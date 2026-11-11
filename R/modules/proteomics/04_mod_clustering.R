@@ -107,7 +107,7 @@ mod_proteomics_clustering <- function(pre, de_res, config, out_dir, display = NU
   )
   
   if (isTRUE(flags$hierarchical)) {
-    annot_hier <- build_proteomics_sample_annotation(pre$meta, cfg)
+    annot_hier <- annotation_for_pheatmap(build_proteomics_sample_annotation(pre$meta, cfg), cfg)
     zlim <- (cl$heatmap %||% list())[["zscore_limit"]]
     h <- .run_hierarchical_step(expr_mat, pre$meta, de_features, cfg,
                                 annot_hier, annot_context,

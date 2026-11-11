@@ -90,7 +90,10 @@ test_that("a QC heatmap draws exactly the resolver's annotation when the key is 
                                     dimnames = list(paste0("P", 1:10), rev(meta$SampleID))))
 
     hm_ann <- proteomics_heatmap_annotation(meta, p_cfg, colnames(x))
-    expected <- build_proteomics_sample_annotation(meta, p_cfg)[colnames(x), , drop = FALSE]
+    # pheatmap draws the first column at the bottom and lists it last, so the
+    # columns arrive reversed: time ends up on top and first in the legend.
+    expected <- build_proteomics_sample_annotation(meta, p_cfg)[colnames(x), c("heme", "time"),
+                                                                drop = FALSE]
     expect_equal(hm_ann$annot, expected)
 
     # Capture what wrap_qc_heatmap() hands to pheatmap.
@@ -108,7 +111,12 @@ test_that("a QC heatmap draws exactly the resolver's annotation when the key is 
                     annot = hm_ann$annot, annot_colors = hm_ann$colors)
     expect_equal(seen, expected)
 
-    # Without the key the helper returns NULL and callers keep their annotation.
+    # Without the key the helper returns NULL and callers keep their annotation,
+    # and the default annotation is not reordered.
+    default_annot <- data.frame(a = 1:2, b = 3:4)
+    expect_identical(annotation_for_pheatmap(default_annot,
+                                             list(effects = list(samples = "SampleID"))),
+                     default_annot)
     p_cfg$effects$heatmap_annotations <- NULL
     expect_null(proteomics_heatmap_annotation(meta, p_cfg, colnames(x)))
 })

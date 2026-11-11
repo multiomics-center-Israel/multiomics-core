@@ -40,7 +40,9 @@ mod_proteomics_sample_figures <- function(display, config, out_dir) {
     }
 
     annot <- build_proteomics_sample_annotation(display$meta, cfg)
-    annot_colors <- build_sample_annotation_colors(annot)
+    # pheatmap gets the columns in its drawing order; the PCA keeps `annot`.
+    annot_hm <- annotation_for_pheatmap(annot, cfg)
+    annot_colors <- build_sample_annotation_colors(annot_hm)
     n_samples <- ncol(display$mat)
     rdbu <- grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(11, "RdBu")))(100)
 
@@ -72,7 +74,7 @@ mod_proteomics_sample_figures <- function(display, config, out_dir) {
         }
 
         ph_cor <- plot_sample_correlation_heatmap(
-            x, method = "pearson", annotation_col = annot,
+            x, method = "pearson", annotation_col = annot_hm,
             main = sprintf("Sample correlation, %s\n(protein-centred, Pearson)", set_label),
             colors = rdbu, fontsize = 16, base_fontsize = 16,
             center_features = TRUE, limits = c(-1, 1), annotation_colors = annot_colors
@@ -83,7 +85,7 @@ mod_proteomics_sample_figures <- function(display, config, out_dir) {
                                                height_in = 0.3 * n_samples + 7))
 
         ph_z <- plot_zscore_heatmap(
-            x, annotation_col = annot, annotation_colors = annot_colors,
+            x, annotation_col = annot_hm, annotation_colors = annot_colors,
             cluster_rows = TRUE, cluster_cols = TRUE,
             distance = "euclidean", linkage = "complete", zlim = 3, fontsize = 16,
             title = sprintf("%s, row z-score, Euclidean / complete", set_label)
@@ -137,8 +139,9 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
     cfg_pca <- cfg
     if (!is.null(annot) && ncol(annot) > 0) {
         for (col in names(annot)) {
-            meta_pca[[col]] <- annot[[col]][match(as.character(meta_pca[[sample_col]]),
-                                                 rownames(annot))]
+            v <- annot[[col]][match(as.character(meta_pca[[sample_col]]), rownames(annot))]
+            # Fill and shape are discrete scales here.
+            meta_pca[[col]] <- if (is.numeric(v)) factor(v) else v
         }
         cfg_pca$effects$color <- names(annot)[1]
         cfg_pca$effects$shape <- if (ncol(annot) > 1) names(annot)[2] else NULL
@@ -159,16 +162,43 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
     # is added; adding to a ggplot builds a new object without those attributes.
     # Same colours as the heatmap annotation bars, so a group looks the same in
     # every figure.
+    # Points are filled shapes (21, 24, ...) with a dark grey outline, so the
+    # palest fill (0h) stays visible on white. The plot is drawn from
+    # qc_pca_scatter()'s scores and variance; its own point layer is not used.
     ann_cols <- build_sample_annotation_colors(annot)
-    colour_scale <- function() {
-        cc <- if (!is.null(annot) && ncol(annot) > 0) ann_cols[[names(annot)[1]]] else NULL
-        if (is.null(cc)) NULL else ggplot2::scale_colour_manual(values = cc)
-    }
+    fill_col <- cfg_pca$effects$color
+    shape_col <- cfg_pca$effects$shape
+    filled_shapes <- c(21, 24, 22, 23, 25)
     panel <- function(mat, title, subtitle = NULL) {
         p <- qc_pca_scatter(mat[ids, , drop = FALSE], meta_pca, cfg_pca, pcs = c(1, 2))
-        list(plot = p + ggplot2::geom_point(size = 4) + colour_scale() + label_layer() +
-                 ggplot2::labs(title = title, subtitle = subtitle) + theme_print_text(16),
-             scores = attr(p, "scores"), var_expl = attr(p, "var_expl"))
+        sc <- attr(p, "scores")
+        ve <- attr(p, "var_expl")
+        if (is.null(shape_col)) {
+            g <- ggplot2::ggplot(sc, ggplot2::aes(x = .data[["PC1"]], y = .data[["PC2"]],
+                                                  fill = .data[[fill_col]])) +
+                ggplot2::geom_point(size = 4.5, shape = 21, colour = "grey25", stroke = 0.7)
+        } else {
+            g <- ggplot2::ggplot(sc, ggplot2::aes(x = .data[["PC1"]], y = .data[["PC2"]],
+                                                  fill = .data[[fill_col]],
+                                                  shape = .data[[shape_col]])) +
+                ggplot2::geom_point(size = 4.5, colour = "grey25", stroke = 0.7) +
+                ggplot2::scale_shape_manual(values = filled_shapes, name = shape_col)
+        }
+        g <- g + label_layer()
+        fc <- ann_cols[[fill_col]]
+        g <- g + (if (is.null(fc)) ggplot2::scale_fill_discrete(name = fill_col)
+                  else ggplot2::scale_fill_manual(values = fc, name = fill_col)) +
+            # The fill legend needs a fillable key shape to show its colours.
+            ggplot2::guides(fill = ggplot2::guide_legend(
+                override.aes = list(shape = 21, colour = "grey25"), order = 1),
+                shape = if (is.null(shape_col)) "none" else ggplot2::guide_legend(
+                    override.aes = list(fill = "grey80", colour = "grey25"), order = 2)) +
+            ggplot2::labs(title = title, subtitle = subtitle,
+                          x = sprintf("PC1: %.2f%% of variance", 100 * ve[1]),
+                          y = sprintf("PC2: %.2f%% of variance", 100 * ve[2])) +
+            ggplot2::theme_minimal() +
+            theme_print_text(16)
+        list(plot = g, scores = sc, var_expl = ve)
     }
     before <- panel(display$before, "Before: DE matrix")
     # Percent variance is relative to what is left after removal, so PC1 can
@@ -181,10 +211,10 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
     cov_panels <- lapply(colnames(display$covariates), function(cv) {
         scores$.cov <- meta_pca[[cv]][match(scores$sample, as.character(meta_pca[[sample_col]]))]
         ggplot2::ggplot(scores, ggplot2::aes(x = .data[["PC1"]], y = .data[["PC2"]],
-                                             colour = .data[[".cov"]])) +
-            ggplot2::geom_point(size = 4) +
+                                             fill = .data[[".cov"]])) +
+            ggplot2::geom_point(size = 4.5, shape = 21, colour = "grey25", stroke = 0.7) +
             label_layer() +
-            ggplot2::scale_colour_gradient(low = "#DADAEB", high = "#3F007D", name = cv) +
+            ggplot2::scale_fill_gradient(low = "#DADAEB", high = "#3F007D", name = cv) +
             ggplot2::labs(title = paste0("Before, coloured by ", cv),
                           x = axis_lab[1], y = axis_lab[2]) +
             ggplot2::theme_minimal() +

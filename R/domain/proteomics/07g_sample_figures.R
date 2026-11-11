@@ -118,12 +118,33 @@ build_sample_annotation_colors <- function(annot) {
     if (length(out) == 0) NULL else out
 }
 
+#' Put the annotation columns in pheatmap's drawing order
+#'
+#' pheatmap draws the first annotation column at the bottom of the bar stack
+#' and lists it last in the legend. Reversing the columns at the pheatmap
+#' boundary puts the first configured column (e.g. time) on top and first in
+#' the legend. Only when \code{effects$heatmap_annotations} is set, so the
+#' default annotation of other projects is drawn exactly as before; the PCA
+#' keeps the configured order (colour = first column, shape = second).
+#'
+#' @param annot Annotation data.frame from [build_proteomics_sample_annotation()].
+#' @param p_cfg The \code{modes$proteomics} config branch.
+#' @return \code{annot} with its columns reversed, or unchanged.
+annotation_for_pheatmap <- function(annot, p_cfg) {
+    if (is.null(annot) || ncol(annot) < 2 ||
+        is.null(get_proteomics_sample_annotation_cols(p_cfg))) {
+        return(annot)
+    }
+    annot[, rev(seq_len(ncol(annot))), drop = FALSE]
+}
+
 #' Sample annotation and colours for one proteomics heatmap
 #'
 #' What every pre-existing proteomics QC heatmap calls: NULL when
 #' \code{effects$heatmap_annotations} is unset, so the caller keeps the
 #' annotation it has always drawn; otherwise the resolver's annotation aligned
-#' to \code{sample_ids}, with its colours.
+#' to \code{sample_ids} and in pheatmap's drawing order
+#' ([annotation_for_pheatmap()]), with its colours.
 #'
 #' @param meta Sample metadata.
 #' @param p_cfg The \code{modes$proteomics} config branch.
@@ -134,6 +155,7 @@ proteomics_heatmap_annotation <- function(meta, p_cfg, sample_ids) {
     annot <- build_proteomics_sample_annotation(meta, p_cfg)
     if (is.null(annot)) return(NULL)
     annot <- annot[intersect(sample_ids, rownames(annot)), , drop = FALSE]
+    annot <- annotation_for_pheatmap(annot, p_cfg)
     list(annot = annot, colors = build_sample_annotation_colors(annot))
 }
 
