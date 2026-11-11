@@ -146,24 +146,35 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
 
     label_layer <- function() {
         if (requireNamespace("ggrepel", quietly = TRUE)) {
-            ggrepel::geom_text_repel(ggplot2::aes(label = .data[["sample"]]), size = 3.5,
+            ggrepel::geom_text_repel(ggplot2::aes(label = .data[["sample"]]), size = 3.2,
                                      max.overlaps = Inf, show.legend = FALSE,
                                      colour = "grey25")
         } else {
-            ggplot2::geom_text(ggplot2::aes(label = .data[["sample"]]), size = 3.5,
+            ggplot2::geom_text(ggplot2::aes(label = .data[["sample"]]), size = 3.2,
                                vjust = -0.8, check_overlap = TRUE, show.legend = FALSE,
                                colour = "grey25")
         }
     }
     # Scores and variance are read off qc_pca_scatter()'s plot before any layer
     # is added; adding to a ggplot builds a new object without those attributes.
-    panel <- function(mat, title) {
+    # Same colours as the heatmap annotation bars, so a group looks the same in
+    # every figure.
+    ann_cols <- build_sample_annotation_colors(annot)
+    colour_scale <- function() {
+        cc <- if (!is.null(annot) && ncol(annot) > 0) ann_cols[[names(annot)[1]]] else NULL
+        if (is.null(cc)) NULL else ggplot2::scale_colour_manual(values = cc)
+    }
+    panel <- function(mat, title, subtitle = NULL) {
         p <- qc_pca_scatter(mat[ids, , drop = FALSE], meta_pca, cfg_pca, pcs = c(1, 2))
-        list(plot = p + label_layer() + ggplot2::labs(title = title) + theme_print_text(16),
+        list(plot = p + ggplot2::geom_point(size = 4) + colour_scale() + label_layer() +
+                 ggplot2::labs(title = title, subtitle = subtitle) + theme_print_text(16),
              scores = attr(p, "scores"), var_expl = attr(p, "var_expl"))
     }
     before <- panel(display$before, "Before: DE matrix")
-    after <- panel(display$mat, "After: covariate removed")
+    # Percent variance is relative to what is left after removal, so PC1 can
+    # explain a smaller share once a dominant axis is gone.
+    after <- panel(display$mat, "After: covariate removed",
+                   "% variance relative to the variation left after removal")
 
     scores <- before$scores
     axis_lab <- sprintf("PC%d: %.2f%% of variance", 1:2, 100 * before$var_expl[1:2])
@@ -171,7 +182,7 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
         scores$.cov <- meta_pca[[cv]][match(scores$sample, as.character(meta_pca[[sample_col]]))]
         ggplot2::ggplot(scores, ggplot2::aes(x = .data[["PC1"]], y = .data[["PC2"]],
                                              colour = .data[[".cov"]])) +
-            ggplot2::geom_point(size = 3) +
+            ggplot2::geom_point(size = 4) +
             label_layer() +
             ggplot2::scale_colour_gradient(low = "#DADAEB", high = "#3F007D", name = cv) +
             ggplot2::labs(title = paste0("Before, coloured by ", cv),
@@ -180,16 +191,25 @@ write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
             theme_print_text(16)
     })
 
-    combined <- patchwork::wrap_plots(c(list(before$plot, after$plot), cov_panels),
-                                      ncol = 2 + length(cov_panels))
-    width_in <- 8 * (2 + length(cov_panels))
+    # Before and after side by side, each panel large enough to read; the
+    # covariate-coloured view is its own figure.
+    combined <- patchwork::wrap_plots(list(before$plot, after$plot), ncol = 2)
     f_png <- file.path(fig_dir, "PCA_covariate_before_after.png")
     f_pdf <- sub("\\.png$", ".pdf", f_png)
-    ggplot2::ggsave(f_png, combined, width = width_in, height = 7.5, dpi = 300)
-    ggplot2::ggsave(f_pdf, combined, width = width_in, height = 7.5)
+    ggplot2::ggsave(f_png, combined, width = 20, height = 9, dpi = 300)
+    ggplot2::ggsave(f_pdf, combined, width = 20, height = 9)
+    f_cov <- character(0)
+    if (length(cov_panels) > 0) {
+        f_cov <- file.path(fig_dir, "PCA_covariate_colouring.png")
+        cov_fig <- patchwork::wrap_plots(cov_panels, ncol = length(cov_panels))
+        ggplot2::ggsave(f_cov, cov_fig, width = 10 * length(cov_panels), height = 9, dpi = 300)
+        ggplot2::ggsave(sub("\\.png$", ".pdf", f_cov), cov_fig,
+                        width = 10 * length(cov_panels), height = 9)
+        f_cov <- c(f_cov, sub("\\.png$", ".pdf", f_cov))
+    }
 
     index <- data.frame(figure = "pca_before_after", set = "fully_measured",
                         n_proteins = length(ids), png = basename(f_png),
                         matrix = display$label, stringsAsFactors = FALSE)
-    list(files = c(f_png, f_pdf), index = index)
+    list(files = c(f_png, f_pdf, f_cov), index = index)
 }
