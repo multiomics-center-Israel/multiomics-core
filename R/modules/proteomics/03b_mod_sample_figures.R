@@ -1,0 +1,195 @@
+#' Whole-matrix sample figures on the DE matrix (proteomics)
+#'
+#' For each protein set -- the top N by variance among fully measured proteins
+#' (\code{report$sample_heatmap_top_n}, default 500, 1000, 2000) and all fully
+#' measured proteins -- writes:
+#' \itemize{
+#'   \item a sample x sample Pearson correlation heatmap on the protein-centred
+#'     matrix (pheatmap clustering of the correlation matrix, Euclidean /
+#'     complete; colour scale fixed at -1..1);
+#'   \item a samples x proteins heatmap of row z-scores, Euclidean / complete on
+#'     both axes, colours clipped at +/-3.
+#' }
+#' When the DE model fitted \code{de$covariates}, also a PCA of the DE matrix
+#' before and after removing them, on the fully measured proteins.
+#'
+#' The matrix is [resolve_proteomics_display_matrix()]: the DE matrix, with
+#' the covariates removed when they were fitted. Figures go to
+#' \code{Diagnostic_plots/DE_matrix/} as PNG and PDF, with
+#' \code{figures_index.tsv} listing each figure and the facts its caption needs.
+#'
+#' @param display Output of [resolve_proteomics_display_matrix()] (the
+#'   prot_display_matrix target, shared with the clustering heatmap).
+#' @param config Full pipeline config.
+#' @param out_dir Proteomics output directory.
+#' @return list(files, index) -- written paths and the index data.frame (NULL
+#'   when the figures are switched off).
+mod_proteomics_sample_figures <- function(display, config, out_dir) {
+    cfg <- config$modes$proteomics
+    rep_cfg <- cfg$report %||% list()
+    fig_dir <- file.path(create_legacy_output_dirs(out_dir)$diagnostic_plots, "DE_matrix")
+    ensure_dir(fig_dir)
+    # Everything here is rebuilt each run; an earlier run's set or PCA must not
+    # be left behind for the report to pick up.
+    old <- list.files(fig_dir, full.names = TRUE)
+    if (length(old) > 0) file.remove(old)
+
+    if (isFALSE(rep_cfg$show_sample_heatmaps)) {
+        message("Sample heatmaps on the DE matrix: off (report$show_sample_heatmaps: false).")
+        return(list(files = character(0), index = NULL))
+    }
+
+    annot <- build_proteomics_sample_annotation(display$meta, cfg)
+    annot_colors <- build_sample_annotation_colors(annot)
+    n_samples <- ncol(display$mat)
+    rdbu <- grDevices::colorRampPalette(rev(RColorBrewer::brewer.pal(11, "RdBu")))(100)
+
+    fully <- select_top_variable_measured(display$mat, display$observed, n = NULL)
+    sets <- list()
+    for (n in sort(as.integer(unlist(rep_cfg$sample_heatmap_top_n %||% c(500, 1000, 2000))))) {
+        if (n < length(fully)) {
+            sets[[paste0("top", n)]] <- select_top_variable_measured(display$mat, display$observed, n)
+        } else {
+            message(sprintf("  Sample heatmaps: top %d skipped, only %d proteins are fully measured.",
+                            n, length(fully)))
+        }
+    }
+    sets$fully_measured <- fully
+
+    files <- character(0)
+    index <- list()
+    for (nm in names(sets)) {
+        ids <- sets[[nm]]
+        if (length(ids) < 3) {
+            message(sprintf("  Sample heatmaps: '%s' skipped, %d proteins.", nm, length(ids)))
+            next
+        }
+        x <- display$mat[ids, , drop = FALSE]
+        set_label <- if (nm == "fully_measured") {
+            sprintf("all %d fully measured proteins", length(ids))
+        } else {
+            sprintf("top %d fully measured proteins by variance", length(ids))
+        }
+
+        ph_cor <- plot_sample_correlation_heatmap(
+            x, method = "pearson", annotation_col = annot,
+            main = sprintf("Sample correlation, %s\n(protein-centred, Pearson)", set_label),
+            colors = rdbu, fontsize = 16, base_fontsize = 16,
+            center_features = TRUE, limits = c(-1, 1), annotation_colors = annot_colors
+        )
+        f_cor <- file.path(fig_dir, sprintf("sample_correlation_heatmap_%s.png", nm))
+        files <- c(files, save_heatmap_png_pdf(ph_cor, f_cor,
+                                               width_in = 0.3 * n_samples + 10,
+                                               height_in = 0.3 * n_samples + 7))
+
+        ph_z <- plot_zscore_heatmap(
+            x, annotation_col = annot, annotation_colors = annot_colors,
+            cluster_rows = TRUE, cluster_cols = TRUE,
+            distance = "euclidean", linkage = "complete", zlim = 3, fontsize = 16,
+            title = sprintf("%s, row z-score, Euclidean / complete", set_label)
+        )
+        f_z <- file.path(fig_dir, sprintf("samples_protein_heatmap_%s.png", nm))
+        files <- c(files, save_heatmap_png_pdf(ph_z, f_z,
+                                               width_in = 0.35 * n_samples + 8,
+                                               height_in = 10))
+
+        index[[length(index) + 1]] <- data.frame(
+            figure = c("correlation", "zscore"), set = nm, n_proteins = length(ids),
+            png = basename(c(f_cor, f_z)), matrix = display$label,
+            stringsAsFactors = FALSE)
+    }
+
+    if (!is.null(display$covariates)) {
+        pca <- write_covariate_pca_panels(display, annot, cfg, fully, fig_dir)
+        files <- c(files, pca$files)
+        if (!is.null(pca$index)) index[[length(index) + 1]] <- pca$index
+    }
+
+    index <- if (length(index) > 0) do.call(rbind, index) else NULL
+    if (!is.null(index)) {
+        f_idx <- file.path(fig_dir, "figures_index.tsv")
+        utils::write.table(index, f_idx, sep = "\t", quote = FALSE, row.names = FALSE)
+        files <- c(files, f_idx)
+    }
+    list(files = files, index = index)
+}
+
+#' PCA of the DE matrix before and after covariate removal
+#'
+#' Reuses \code{qc_pca_scatter()} (the pipeline's PCA) on the same proteins
+#' for both panels, coloured by the first sample annotation column and shaped
+#' by the second. A third panel colours the "before" scores by each covariate.
+#'
+#' @param display Output of [resolve_proteomics_display_matrix()] with
+#'   covariates.
+#' @param annot Output of [build_proteomics_sample_annotation()].
+#' @param cfg The \code{modes$proteomics} config branch.
+#' @param ids Proteins to use (the fully measured set).
+#' @param fig_dir Output directory.
+#' @return list(files, index).
+write_covariate_pca_panels <- function(display, annot, cfg, ids, fig_dir) {
+    if (length(ids) < 3) {
+        message("  Covariate PCA skipped: fewer than 3 fully measured proteins.")
+        return(list(files = character(0), index = NULL))
+    }
+    sample_col <- cfg$effects$samples %||% "SampleID"
+    meta_pca <- display$meta
+    cfg_pca <- cfg
+    if (!is.null(annot) && ncol(annot) > 0) {
+        for (col in names(annot)) {
+            meta_pca[[col]] <- annot[[col]][match(as.character(meta_pca[[sample_col]]),
+                                                 rownames(annot))]
+        }
+        cfg_pca$effects$color <- names(annot)[1]
+        cfg_pca$effects$shape <- if (ncol(annot) > 1) names(annot)[2] else NULL
+    }
+
+    label_layer <- function() {
+        if (requireNamespace("ggrepel", quietly = TRUE)) {
+            ggrepel::geom_text_repel(ggplot2::aes(label = .data[["sample"]]), size = 3.5,
+                                     max.overlaps = Inf, show.legend = FALSE,
+                                     colour = "grey25")
+        } else {
+            ggplot2::geom_text(ggplot2::aes(label = .data[["sample"]]), size = 3.5,
+                               vjust = -0.8, check_overlap = TRUE, show.legend = FALSE,
+                               colour = "grey25")
+        }
+    }
+    # Scores and variance are read off qc_pca_scatter()'s plot before any layer
+    # is added; adding to a ggplot builds a new object without those attributes.
+    panel <- function(mat, title) {
+        p <- qc_pca_scatter(mat[ids, , drop = FALSE], meta_pca, cfg_pca, pcs = c(1, 2))
+        list(plot = p + label_layer() + ggplot2::labs(title = title) + theme_print_text(16),
+             scores = attr(p, "scores"), var_expl = attr(p, "var_expl"))
+    }
+    before <- panel(display$before, "Before: DE matrix")
+    after <- panel(display$mat, "After: covariate removed")
+
+    scores <- before$scores
+    axis_lab <- sprintf("PC%d: %.2f%% of variance", 1:2, 100 * before$var_expl[1:2])
+    cov_panels <- lapply(colnames(display$covariates), function(cv) {
+        scores$.cov <- meta_pca[[cv]][match(scores$sample, as.character(meta_pca[[sample_col]]))]
+        ggplot2::ggplot(scores, ggplot2::aes(x = .data[["PC1"]], y = .data[["PC2"]],
+                                             colour = .data[[".cov"]])) +
+            ggplot2::geom_point(size = 3) +
+            label_layer() +
+            ggplot2::scale_colour_gradient(low = "#DADAEB", high = "#3F007D", name = cv) +
+            ggplot2::labs(title = paste0("Before, coloured by ", cv),
+                          x = axis_lab[1], y = axis_lab[2]) +
+            ggplot2::theme_minimal() +
+            theme_print_text(16)
+    })
+
+    combined <- patchwork::wrap_plots(c(list(before$plot, after$plot), cov_panels),
+                                      ncol = 2 + length(cov_panels))
+    width_in <- 8 * (2 + length(cov_panels))
+    f_png <- file.path(fig_dir, "PCA_covariate_before_after.png")
+    f_pdf <- sub("\\.png$", ".pdf", f_png)
+    ggplot2::ggsave(f_png, combined, width = width_in, height = 7.5, dpi = 300)
+    ggplot2::ggsave(f_pdf, combined, width = width_in, height = 7.5)
+
+    index <- data.frame(figure = "pca_before_after", set = "fully_measured",
+                        n_proteins = length(ids), png = basename(f_png),
+                        matrix = display$label, stringsAsFactors = FALSE)
+    list(files = c(f_png, f_pdf), index = index)
+}
