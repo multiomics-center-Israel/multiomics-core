@@ -1205,9 +1205,9 @@ render_commentary("expr_heatmap")
 if (file.exists(.dm_idx_file)) {
     .dm <- read.delim(.dm_idx_file, stringsAsFactors = FALSE)
     .dm_matrix <- .dm$matrix[1]
-    .dm_ann <- unlist(report_cfg$sample_annotation_cols)
+    .dm_ann <- unlist(prot_cfg$effects$heatmap_annotations)
     .dm_ann_txt <- if (length(.dm_ann) > 0) {
-        sprintf("Samples are annotated by %s (report.sample_annotation_cols).",
+        sprintf("Samples are annotated by %s (effects.heatmap_annotations).",
                 paste(.dm_ann, collapse = " and "))
     } else {
         "Samples are annotated by the condition column."

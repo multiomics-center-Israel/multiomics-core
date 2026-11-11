@@ -58,10 +58,12 @@ plot_density_overlay <- function(expr_mat,
 #' @param dist_method distance metric
 #' @param show_labels show sample names on axes (default FALSE for readability)
 #' @param cluster_rows,cluster_cols enable hierarchical clustering (default TRUE)
+#' @param annotation_colors Optional pheatmap \code{annotation_colors} list.
 #' @return invisibly returns pheatmap object
 plot_sample_distance_heatmap <- function(expr_mat,
                                          dist_method = "euclidean",
                                          annotation_col = NULL,
+                                         annotation_colors = NULL,
                                          main = NULL,
                                          colors = NULL,
                                          fontsize = 12,
@@ -87,6 +89,7 @@ plot_sample_distance_heatmap <- function(expr_mat,
     cluster_cols = cluster_cols,
     annotation_col = annotation_col,
     annotation_row = annotation_col, # Issue 2 FIX: Mirror annotations for symmetry
+    annotation_colors = if (is.null(annotation_colors)) NA else annotation_colors,
     main = main,
     col = colors,
     show_rownames = show_labels, # Issue 1 FIX: Hide by default
@@ -1222,7 +1225,7 @@ wrap_clustering_heatmap <- function(expr_mat, meta, cfg,
   color_col  <- get_color_config(cfg)
   
   # A caller may pass its own sample annotation (proteomics passes
-  # report$sample_annotation_cols); the default is unchanged.
+  # effects$heatmap_annotations); the default is unchanged.
   annot_col <- annotation_col %||% build_heatmap_annotation_col(meta, cfg)
   # annot_col <- data.frame(
   #   Condition = meta[[color_col]],

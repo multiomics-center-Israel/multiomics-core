@@ -224,6 +224,18 @@ modes:
       shape: null
       samples: "SampleID"
 
+      # Heatmap annotation columns (optional), as in the RNA-seq template.
+      # Sample annotation bars of every proteomics heatmap (QC distance,
+      # correlation and expression heatmaps, top-DE heatmaps, the clustering
+      # heatmap, the DE-matrix sample heatmaps) and the PCA before/after covariate
+      # removal (first = colour, second = shape), in this order. Levels are
+      # ordered by a leading number when every value has one (0h, 4h, 24h),
+      # else no/yes-type pairs negative first, else first appearance.
+      # If not specified, uses the color variable only.
+      # heatmap_annotations:
+      #   - "time"
+      #   - "treatment"
+
     # --------------------------------------------------------
     # Report customization
     # --------------------------------------------------------
@@ -248,11 +260,6 @@ modes:
       show_identified_proteins_venn: false  # Pre-imputation identified proteins Venn diagram
       force_pca: false                     # Force PCA even with <2 replicates per group
 
-      # Sample annotation for the DE-matrix sample heatmaps, the PCA before/after
-      # covariate removal and the clustering heatmap: metadata columns, in the
-      # order the bars are drawn (first = PCA colour, second = PCA shape).
-      # null: the condition column (effects.color), as before.
-      sample_annotation_cols: null         # e.g. ["time_h", "treatment"]
       # Whole-matrix sample heatmaps on the DE matrix (Diagnostic_plots/DE_matrix/):
       # correlation and z-score heatmaps for the top-N proteins by variance among
       # fully measured proteins, and for all fully measured proteins. With

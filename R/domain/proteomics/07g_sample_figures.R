@@ -5,25 +5,63 @@
 # which metadata columns annotate the samples, their colours, and which
 # proteins enter a top-N-by-variance set.
 
-#' Metadata columns that annotate samples in the report's heatmaps and PCA
+#' Metadata columns that annotate samples in the proteomics heatmaps and PCA
 #'
-#' The single reader of \code{report$sample_annotation_cols}.
+#' The single reader of \code{effects$heatmap_annotations}, the key the RNA-seq
+#' and metabolomics modes already use for the same purpose. Every proteomics
+#' heatmap with a sample annotation goes through it.
 #'
 #' @param p_cfg The \code{modes$proteomics} config branch.
 #' @return Character vector of column names, or NULL when the key is unset
-#'   (callers then keep the condition column, as before).
+#'   (callers then keep their condition-column annotation unchanged).
 get_proteomics_sample_annotation_cols <- function(p_cfg) {
-    cols <- (p_cfg$report %||% list())[["sample_annotation_cols"]]
+    cols <- (p_cfg$effects %||% list())[["heatmap_annotations"]]
     if (is.null(cols) || length(cols) == 0) return(NULL)
     as.character(unlist(cols))
 }
 
+#' Order the levels of one sample-annotation column
+#'
+#' One rule for every annotation bar:
+#' \enumerate{
+#'   \item values that all start with a number ("0", "4", "24", or "0h", "4h",
+#'     "24h") are ordered by that number, so 4h comes before 24h;
+#'   \item otherwise a negative/positive pair (no/yes, absent/present,
+#'     false/true, any case) puts the negative first;
+#'   \item otherwise the order of first appearance in the metadata.
+#' }
+#'
+#' @param x A metadata column.
+#' @return A factor with the levels in that order.
+#' @examples
+#' order_annotation_levels(c("24h", "0h", "4h", "0h"))
+order_annotation_levels <- function(x) {
+    chr <- as.character(x)
+    vals <- unique(chr[!is.na(chr)])
+    lead <- suppressWarnings(as.numeric(sub("^\\s*([-+]?[0-9]*\\.?[0-9]+).*$", "\\1", vals)))
+    starts_numeric <- grepl("^\\s*[-+]?[0-9]*\\.?[0-9]+", vals)
+    lv <- if (length(vals) > 0 && all(starts_numeric) && !anyNA(lead)) {
+        vals[order(lead, seq_along(vals))]
+    } else {
+        neg <- c("no", "absent", "false")
+        pos <- c("yes", "present", "true")
+        low <- tolower(vals)
+        pair <- which(neg %in% low & pos %in% low)
+        if (length(vals) == 2 && length(pair) == 1) {
+            vals[order(match(low, c(neg[pair], pos[pair])))]
+        } else {
+            vals
+        }
+    }
+    factor(chr, levels = lv)
+}
+
 #' Sample annotation data.frame for pheatmap and PCA
 #'
-#' With \code{report$sample_annotation_cols} set, those columns in that order,
-#' each as a factor: numeric columns get levels in numeric order (so a time
-#' column reads 0, 4, 24 rather than 0, 24, 4), other columns keep the order of
-#' first appearance in the metadata. Without the key it is
+#' With \code{effects$heatmap_annotations} set, those columns in that order,
+#' each a factor ordered by [order_annotation_levels()]. Columns missing from
+#' the metadata are dropped with a warning; if none is left, the colour column
+#' is used, as the RNA-seq mode does. Without the key it is
 #' \code{build_heatmap_annotation_col()}, the annotation the clustering heatmap
 #' has always used, so nothing changes for other projects.
 #'
@@ -36,52 +74,67 @@ build_proteomics_sample_annotation <- function(meta, p_cfg) {
 
     missing <- setdiff(cols, colnames(meta))
     if (length(missing) > 0) {
-        stop("report$sample_annotation_cols names column(s) not in the sample metadata: ",
-             paste(missing, collapse = ", "), ".\n",
-             "  Available columns: ", paste(colnames(meta), collapse = ", "),
-             call. = FALSE)
+        warning("effects$heatmap_annotations names column(s) not in the sample metadata: ",
+                paste(missing, collapse = ", "), ". ",
+                if (length(missing) == length(cols)) "Using the colour column instead." else
+                    "They are left out.", call. = FALSE)
+        cols <- setdiff(cols, missing)
+        if (length(cols) == 0) return(build_heatmap_annotation_col(meta, p_cfg))
     }
     sample_col <- p_cfg$effects$samples %||% p_cfg$id_columns$sample_col %||% "SampleID"
-    annot <- as.data.frame(lapply(meta[, cols, drop = FALSE], function(x) {
-        num <- suppressWarnings(as.numeric(as.character(x)))
-        if (is.numeric(x) || (!all(is.na(x)) && identical(is.na(num), is.na(x)))) {
-            # Numbers, or numbers read in as text: numeric level order.
-            lv <- sort(unique(num[!is.na(num)]))
-            factor(num, levels = lv, labels = as.character(lv))
-        } else {
-            factor(as.character(x), levels = unique(as.character(x[!is.na(x)])))
-        }
-    }), stringsAsFactors = FALSE)
+    annot <- as.data.frame(lapply(meta[, cols, drop = FALSE], order_annotation_levels),
+                           stringsAsFactors = FALSE)
     colnames(annot) <- cols
     rownames(annot) <- as.character(meta[[sample_col]])
     annot
 }
 
-#' Muted colours for the sample annotation bars
+#' Colours for the sample annotation bars
 #'
-#' A sequential purple ramp for columns whose levels came from numbers (an
-#' ordered quantity such as time), grey and ochre for two-level columns, and a
-#' muted qualitative palette otherwise.
+#' The palettes of the exploratory sample heatmaps: a light-to-dark purple
+#' ramp for a column whose values start with numbers (time), grey then brown
+#' for a no/yes-type pair (in level order). Any other column is left to
+#' pheatmap's default colours.
 #'
 #' @param annot Output of [build_proteomics_sample_annotation()].
 #' @return Named list of named colour vectors, as pheatmap's
-#'   \code{annotation_colors} expects; NULL for a NULL annotation.
+#'   \code{annotation_colors} expects, or NULL when no column has a palette.
 build_sample_annotation_colors <- function(annot) {
     if (is.null(annot) || ncol(annot) == 0) return(NULL)
     out <- lapply(names(annot), function(col) {
         lv <- levels(factor(annot[[col]]))
         n <- length(lv)
-        numeric_levels <- !anyNA(suppressWarnings(as.numeric(lv)))
-        pal <- if (numeric_levels && n >= 2) {
-            grDevices::colorRampPalette(c("#DADAEB", "#54278F"))(n)
-        } else if (n == 2) {
-            c("#BDBDBD", "#B8864B")
-        } else {
-            grDevices::colorRampPalette(RColorBrewer::brewer.pal(8, "Set2"))(max(n, 1))[seq_len(n)]
+        if (n >= 2 && all(grepl("^\\s*[-+]?[0-9]*\\.?[0-9]+", lv))) {
+            return(stats::setNames(
+                grDevices::colorRampPalette(c("#DADAEB", "#9E9AC8", "#54278F"))(n), lv))
         }
-        stats::setNames(pal, lv)
+        if (n == 2 && any(tolower(lv[1]) == c("no", "absent", "false"))) {
+            return(stats::setNames(c("#BDBDBD", "#B8864B"), lv))
+        }
+        NULL
     })
-    stats::setNames(out, names(annot))
+    names(out) <- names(annot)
+    out <- out[!vapply(out, is.null, logical(1))]
+    if (length(out) == 0) NULL else out
+}
+
+#' Sample annotation and colours for one proteomics heatmap
+#'
+#' What every pre-existing proteomics QC heatmap calls: NULL when
+#' \code{effects$heatmap_annotations} is unset, so the caller keeps the
+#' annotation it has always drawn; otherwise the resolver's annotation aligned
+#' to \code{sample_ids}, with its colours.
+#'
+#' @param meta Sample metadata.
+#' @param p_cfg The \code{modes$proteomics} config branch.
+#' @param sample_ids Column names of the matrix to be drawn.
+#' @return NULL, or list(annot, colors).
+proteomics_heatmap_annotation <- function(meta, p_cfg, sample_ids) {
+    if (is.null(get_proteomics_sample_annotation_cols(p_cfg))) return(NULL)
+    annot <- build_proteomics_sample_annotation(meta, p_cfg)
+    if (is.null(annot)) return(NULL)
+    annot <- annot[intersect(sample_ids, rownames(annot)), , drop = FALSE]
+    list(annot = annot, colors = build_sample_annotation_colors(annot))
 }
 
 #' Proteins for a whole-matrix sample figure

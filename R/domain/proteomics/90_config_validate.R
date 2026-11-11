@@ -423,18 +423,22 @@ validate_proteomics_config <- function(cfg) {
                            "advanced_stats$run_robust_regression", allow_null = TRUE)
     }
 
+    # 9a. Heatmap sample annotation (get_proteomics_sample_annotation_cols()).
+    #     Columns missing from the metadata are warned about at run time, as
+    #     in RNA-seq; here only the type is checked.
+    ha <- (cfg$effects %||% list())[["heatmap_annotations"]]
+    if (!is.null(ha) && !(is.character(unlist(ha)) && length(unlist(ha)) > 0 &&
+                          !anyNA(unlist(ha)) && all(nzchar(unlist(ha))))) {
+        stop("effects$heatmap_annotations must be a list of sample-metadata column names, ",
+             "for example heatmap_annotations: [\"time\", \"treatment\"].", call. = FALSE)
+    }
+
     # 9b. Report display keys read outside the report template
     #     (07g_sample_figures.R, 03b_mod_sample_figures.R, 05c_mod_enrichment_heatmaps.R)
     if (!is.null(cfg$report)) {
         rp <- cfg$report
         assert_scalar_bool(rp$show_sample_heatmaps, "report$show_sample_heatmaps", allow_null = TRUE)
         assert_scalar_bool(rp$show_enrichment_heatmaps, "report$show_enrichment_heatmaps", allow_null = TRUE)
-        sac <- rp[["sample_annotation_cols"]]
-        if (!is.null(sac) && !(is.character(unlist(sac)) && length(unlist(sac)) > 0 &&
-                               !anyNA(unlist(sac)) && all(nzchar(unlist(sac))))) {
-            stop("report$sample_annotation_cols must be a list of sample-metadata column names, ",
-                 "for example sample_annotation_cols: [\"time_h\", \"heme\"].", call. = FALSE)
-        }
         tn <- rp[["sample_heatmap_top_n"]]
         if (!is.null(tn) && !(is.numeric(unlist(tn)) && length(unlist(tn)) > 0 &&
                               all(unlist(tn) >= 2))) {
