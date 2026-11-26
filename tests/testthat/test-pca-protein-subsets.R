@@ -111,7 +111,8 @@ test_that("the QC module uses the shared rule, clears old panels and namespaces 
     skip_if(is.na(f), "01_mod_qc_pre.R not found from the test working directory")
 
     src <- readLines(f, warn = FALSE)
-    expect_true(any(grepl("select_complete_case_features(", src, fixed = TRUE)))
+    expect_true(any(grepl("complete_case_pca_rows(", src, fixed = TRUE)))
+    expect_true(any(grepl("proteomics_pca_main_matrix(", src, fixed = TRUE)))
     expect_true(any(grepl('"PCA_subset_%s.png"', src, fixed = TRUE)))
     expect_false(any(grepl('sprintf("PCA_%s.png"', src, fixed = TRUE)))
     # complete-case and top-N panels, plus the stale PCA_all.png and earlier
@@ -124,15 +125,11 @@ test_that("the QC module uses the shared rule, clears old panels and namespaces 
     # is if anything more informative there.
     expect_false(any(grepl('identical(imp_method, "none")', src, fixed = TRUE)))
 
-    # The mask is judged on the samples the PCA runs on, and says so loudly if
-    # it cannot be aligned.
-    expect_true(any(grepl("pca_samples", src, fixed = TRUE)))
-    expect_true(any(grepl("missing_flag_cols", src, fixed = TRUE)))
-
-    # "All proteins" reuses the existing full-matrix PCA rather than writing a
-    # second copy under another name: the full matrix is projected twice, for
+    # "All proteins" reuses the existing main PCA rather than writing a second
+    # copy under another name: the main matrix is projected twice, for
     # PC1-vs-PC2 and PC1-vs-PC3, and not a third time.
-    expect_equal(sum(grepl("qc_pca_scatter(pre$expr_imp_single", src, fixed = TRUE)), 2)
+    expect_equal(sum(grepl("qc_pca_scatter(pca_mat", src, fixed = TRUE)), 2)
+    expect_false(any(grepl("qc_pca_scatter(pre$expr_imp_single", src, fixed = TRUE)))
 })
 
 test_that("the report shows the complete-case panel, once, outside the selector", {
@@ -327,4 +324,69 @@ test_that("restricting the flags to the PCA samples changes which features quali
         rownames(flag)[select_complete_case_features(flag[, pca_samples, drop = FALSE])],
         "f_ok"
     )
+})
+
+# ---- qc$pca_features: which proteins the main PCA is drawn from ----------
+
+make_pca_pre <- function() {
+    expr <- matrix(c(10, 11, 12, 13,
+                     20, 21, 22, 23,
+                     30, 31, 32, 33,
+                     40, 41, 42, 43,
+                      5,  6,  7,  8), nrow = 5, byrow = TRUE,
+                   dimnames = list(paste0("P", 1:5), paste0("S", 1:4)))
+    flag <- matrix(FALSE, nrow = 5, ncol = 4, dimnames = dimnames(expr))
+    flag["P5", "S2"] <- TRUE            # P5 has one imputed value
+    list(expr_imp_single = expr,
+         meta = data.frame(SampleID = paste0("S", 1:4), group = c("a", "a", "b", "b")),
+         imputation_qc = list(imputed_flag = flag))
+}
+pca_cfg <- function(v = NULL) list(effects = list(samples = "SampleID"), qc = list(pca_features = v))
+
+test_that("pca_features defaults to all and rejects anything else", {
+    expect_equal(get_proteomics_pca_features(list()), "all")
+    expect_equal(get_proteomics_pca_features(pca_cfg("complete_case")), "complete_case")
+    expect_error(get_proteomics_pca_features(pca_cfg("complete")), "pca_features")
+    expect_error(get_proteomics_pca_features(pca_cfg(c("all", "complete_case"))), "pca_features")
+})
+
+test_that("the main PCA matrix is the full imputed matrix unless complete_case is asked for", {
+    pre <- make_pca_pre()
+    expect_identical(proteomics_pca_main_matrix(pre, pca_cfg()), pre$expr_imp_single)
+    cc <- proteomics_pca_main_matrix(pre, pca_cfg("complete_case"))
+    expect_equal(rownames(cc), paste0("P", 1:4))
+    expect_equal(colnames(cc), paste0("S", 1:4))
+})
+
+test_that("complete-case rows are judged on the PCA samples only", {
+    pre <- make_pca_pre()
+    pre$meta <- pre$meta[pre$meta$SampleID != "S2", ]   # S2 is not in the PCA
+    expect_equal(rownames(pre$expr_imp_single)[complete_case_pca_rows(pre, pca_cfg())],
+                 paste0("P", 1:5))
+})
+
+test_that("complete_case stops with a clear message when it cannot be honoured", {
+    pre <- make_pca_pre()
+    no_flags <- pre; no_flags$imputation_qc <- list()
+    expect_error(proteomics_pca_main_matrix(no_flags, pca_cfg("complete_case")), "missingness flags")
+    expect_null(complete_case_pca_rows(no_flags, pca_cfg()))
+
+    few <- pre; few$imputation_qc$imputed_flag[c("P1", "P2", "P3"), "S1"] <- TRUE
+    expect_error(proteomics_pca_main_matrix(few, pca_cfg("complete_case")), "at least 3")
+
+    unaligned <- pre; unaligned$imputation_qc$imputed_flag <- pre$imputation_qc$imputed_flag[, 1:3]
+    expect_error(complete_case_pca_rows(unaligned, pca_cfg()), "Cannot align")
+})
+
+test_that("the report labels the main PCA by the proteins it is drawn from", {
+    expect_equal(pca_main_label(pca_cfg())$label, "All proteins")
+    expect_equal(pca_main_label(pca_cfg("complete_case"))$label, "All complete-case proteins")
+    expect_match(pca_main_label(pca_cfg("complete_case"))$legend, "observed in every sample")
+
+    d <- tempfile("pca-panels-")
+    dir.create(d)
+    on.exit(unlink(d, recursive = TRUE), add = TRUE)
+    touch_pngs(d, c("PCA_PC1.vs.PC2.png", "PCA_top500.png"))
+    panels <- list_pca_feature_panels(d, all_label = "All complete-case proteins")
+    expect_equal(panels$label[panels$key == "all"], "All complete-case proteins")
 })

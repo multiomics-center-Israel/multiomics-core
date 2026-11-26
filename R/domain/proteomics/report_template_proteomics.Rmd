@@ -775,7 +775,7 @@ if (file.exists(p)) knitr::include_graphics(p)
 ```
 
 ```{r legend-pca-12, eval=show_pca_section, results='asis'}
-figure_legend("Principal Component Analysis (PCA) of imputed protein expression data, showing sample separation along PC1 and PC2. Each point represents one sample, colored by experimental group.")
+figure_legend(pca_main_label(prot_cfg)$legend)
 ```
 
 ```{r commentary-pca, eval=show_pca_section, results='asis'}
@@ -869,7 +869,7 @@ if (file.exists(pca_cc_file)) {
 # panels exist, their order and their labels, so the dropdown and its tests run
 # the same code. The complete-case panel is not among them -- it has its own
 # section above, so turning this selector on cannot show it a second time.
-pca_panels <- list_pca_feature_panels(diag_dir)
+pca_panels <- list_pca_feature_panels(diag_dir, all_label = pca_main_label(prot_cfg)$label)
 pca_data_map <- list()
 for (i in seq_len(nrow(pca_panels))) {
     pca_data_map[[pca_panels$key[i]]] <- knitr::image_uri(pca_panels$path[i])

@@ -304,6 +304,75 @@ select_complete_case_features <- function(imputed_flag) {
     which(rowSums(as.matrix(imputed_flag), na.rm = TRUE) == 0)
 }
 
+#' Which proteins the main proteomics PCA is drawn from
+#'
+#' The one reader of \code{modes$proteomics$qc$pca_features}. "all" (the
+#' default) keeps every protein that passed filtering, imputed values included;
+#' "complete_case" keeps only proteins observed in every PCA sample, for data
+#' where missingness itself tracks a technical axis and imputed values would
+#' carry it into the PCA.
+#'
+#' @param cfg Mode-level config (\code{config$modes$proteomics}).
+#' @return "all" or "complete_case".
+get_proteomics_pca_features <- function(cfg) {
+    v <- cfg$qc$pca_features %||% "all"
+    if (!(is.character(v) && length(v) == 1 && v %in% c("all", "complete_case"))) {
+        stop("qc$pca_features must be \"all\" or \"complete_case\", got: ",
+             paste(format(v), collapse = ", "), call. = FALSE)
+    }
+    v
+}
+
+#' Rows of the imputed matrix observed in every PCA sample
+#'
+#' Judges the missingness flags on exactly the samples the PCA runs on:
+#' \code{qc_pca_scatter()} aligns the matrix to the metadata, so a sample it
+#' drops must not disqualify a protein.
+#'
+#' @param pre List returned by \code{preprocess_proteomics()}.
+#' @param cfg Mode-level config (\code{config$modes$proteomics}).
+#' @return Integer row indices into \code{pre$expr_imp_single}, or NULL when
+#'   the preprocessing output carries no missingness flags.
+complete_case_pca_rows <- function(pre, cfg) {
+    imp_flag <- pre$imputation_qc$imputed_flag
+    if (is.null(imp_flag)) return(NULL)
+    sample_col <- cfg$effects$samples %||% cfg$id_columns$sample_col %||% "SampleID"
+    pca_samples <- intersect(as.character(pre$meta[[sample_col]]),
+                             colnames(pre$expr_imp_single))
+    missing_flag_cols <- setdiff(pca_samples, colnames(imp_flag))
+    if (length(missing_flag_cols) > 0) {
+        stop(sprintf(
+            paste0("Cannot align the missingness flags to the PCA samples: %s ",
+                   "present in the expression matrix and metadata but absent from ",
+                   "imputation_qc$imputed_flag. The complete-case panel would be ",
+                   "judged on a different sample set than the PCA it is compared with."),
+            paste(missing_flag_cols, collapse = ", ")), call. = FALSE)
+    }
+    select_complete_case_features(imp_flag[, pca_samples, drop = FALSE])
+}
+
+#' Matrix the main proteomics PCA is drawn from
+#'
+#' @param pre List returned by \code{preprocess_proteomics()}.
+#' @param cfg Mode-level config (\code{config$modes$proteomics}).
+#' @return \code{pre$expr_imp_single}, restricted to complete-case rows when
+#'   \code{qc$pca_features} is "complete_case".
+proteomics_pca_main_matrix <- function(pre, cfg) {
+    if (identical(get_proteomics_pca_features(cfg), "all")) return(pre$expr_imp_single)
+    idx <- complete_case_pca_rows(pre, cfg)
+    if (is.null(idx)) {
+        stop("qc$pca_features is \"complete_case\" but the preprocessing output has no ",
+             "missingness flags (imputation_qc$imputed_flag), so complete proteins ",
+             "cannot be identified. Use pca_features: \"all\".", call. = FALSE)
+    }
+    if (length(idx) < 3) {
+        stop(sprintf(paste0("qc$pca_features is \"complete_case\" but only %d proteins ",
+                            "are observed in every sample; a PCA needs at least 3. ",
+                            "Use pca_features: \"all\"."), length(idx)), call. = FALSE)
+    }
+    pre$expr_imp_single[idx, , drop = FALSE]
+}
+
 #' Perseus-like imputation (downshifted & narrowed normal distribution)
 perseus_like_impute_with_flags <- function(expr_mat, width = 0.3, downshift = 1.8) {
     expr_mat <- as.matrix(expr_mat)

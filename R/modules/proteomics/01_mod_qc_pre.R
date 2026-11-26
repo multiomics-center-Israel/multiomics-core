@@ -18,8 +18,14 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
     files <- character(0)
 
     # ---------- PCA ----------
+    # qc$pca_features picks the proteins every PCA below is drawn from: all
+    # filtered proteins (imputed values included) or only those observed in
+    # every sample. One resolver, so the main plot, the PC1-vs-PC3 view, the 3D
+    # view, the top-N panels and the sample subsets always agree.
+    pca_features <- get_proteomics_pca_features(cfg)
+    pca_mat <- proteomics_pca_main_matrix(pre, cfg)
     f_pca12 <- file.path(out_qc, "PCA_PC1.vs.PC2.png")
-    p12 <- qc_pca_scatter(pre$expr_imp_single, pre$meta, cfg, pcs = c(1, 2), out_file = f_pca12)
+    p12 <- qc_pca_scatter(pca_mat, pre$meta, cfg, pcs = c(1, 2), out_file = f_pca12)
     files <- c(files, f_pca12)
     plots$pca_1_2 <- p12
 
@@ -46,7 +52,7 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
     files <- c(files, .save_pca_labeled(p12, "PCA_PC1.vs.PC2", "PC2"))
 
     f_pca13 <- file.path(out_qc, "PCA_PC1.vs.PC3.png")
-    p13 <- qc_pca_scatter(pre$expr_imp_single, pre$meta, cfg, pcs = c(1, 3), out_file = f_pca13)
+    p13 <- qc_pca_scatter(pca_mat, pre$meta, cfg, pcs = c(1, 3), out_file = f_pca13)
     files <- c(files, f_pca13)
     plots$pca_1_3 <- p13
     files <- c(files, .save_pca_labeled(p13, "PCA_PC1.vs.PC3", "PC3"))
@@ -77,30 +83,16 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
     #
     # Each dropdown panel removes its file before rebuilding it, so a panel that
     # is skipped or fails leaves no earlier run's image for the report to show.
+    # When the main PCA is already complete-case this panel would repeat it,
+    # so it is not drawn.
     f_pca_robust <- file.path(out_qc, "PCA_robust.png")
     if (file.exists(f_pca_robust)) file.remove(f_pca_robust)
-    imp_flag <- pre$imputation_qc$imputed_flag
-    if (is.null(imp_flag)) {
+    robust_idx <- if (identical(pca_features, "all")) complete_case_pca_rows(pre, cfg)
+    if (identical(pca_features, "complete_case")) {
+        message("  Complete-case PCA is the main PCA (qc$pca_features); no separate panel")
+    } else if (is.null(robust_idx)) {
         message("  Skipping complete-case PCA: no missingness flags in the preprocessing output")
     } else {
-        # Judge the mask on exactly the samples the PCA runs on: qc_pca_scatter()
-        # aligns the matrix to the metadata, so a sample it drops must not
-        # disqualify a protein. Encoded rather than assumed from preprocessing.
-        sample_col <- cfg$effects$samples %||% cfg$id_columns$sample_col %||% "SampleID"
-        pca_samples <- intersect(as.character(pre$meta[[sample_col]]),
-                                 colnames(pre$expr_imp_single))
-        missing_flag_cols <- setdiff(pca_samples, colnames(imp_flag))
-        if (length(missing_flag_cols) > 0) {
-            stop(sprintf(
-                paste0("Cannot align the missingness flags to the PCA samples: %s ",
-                       "present in the expression matrix and metadata but absent from ",
-                       "imputation_qc$imputed_flag. The complete-case panel would be ",
-                       "judged on a different sample set than the PCA it is compared with."),
-                paste(missing_flag_cols, collapse = ", ")), call. = FALSE)
-        }
-        imp_flag <- imp_flag[, pca_samples, drop = FALSE]
-
-        robust_idx <- select_complete_case_features(imp_flag)
         if (length(robust_idx) >= 3) {
             mat_robust <- pre$expr_imp_single[robust_idx, , drop = FALSE]
             tryCatch({
@@ -110,7 +102,7 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
                 plots$pca_robust <- p_robust
                 message(sprintf(
                     "  Generated PCA with the %d of %d proteins observed in every sample",
-                    length(robust_idx), nrow(imp_flag)))
+                    length(robust_idx), nrow(pre$expr_imp_single)))
             }, error = function(e) {
                 message(sprintf("  Could not generate complete-case PCA: %s", e$message))
             })
@@ -123,16 +115,16 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
 
     # ---------- PCA with top variable proteins (for report dropdown) ----------
     n_top_values <- c(500, 1000, 2000)
-    n_features <- nrow(pre$expr_imp_single)
+    n_features <- nrow(pca_mat)
     cfg_temp <- cfg
 
     for (n_top in n_top_values) {
         f_pca_top <- file.path(out_qc, sprintf("PCA_top%d.png", n_top))
         if (file.exists(f_pca_top)) file.remove(f_pca_top)
         if (n_top <= n_features) {
-            prot_vars <- apply(pre$expr_imp_single, 1, var, na.rm = TRUE)
+            prot_vars <- apply(pca_mat, 1, var, na.rm = TRUE)
             top_idx <- order(prot_vars, decreasing = TRUE)[1:n_top]
-            mat_top <- pre$expr_imp_single[top_idx, , drop = FALSE]
+            mat_top <- pca_mat[top_idx, , drop = FALSE]
 
             tryCatch({
                 p_top <- qc_pca_scatter(mat_top, pre$meta, cfg_temp, pcs = c(1, 2), out_file = f_pca_top)
@@ -173,7 +165,7 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
             }
 
             sample_ids <- pre$meta[[sample_col_name]][keep_samples]
-            mat_subset <- pre$expr_imp_single[, colnames(pre$expr_imp_single) %in% sample_ids, drop = FALSE]
+            mat_subset <- pca_mat[, colnames(pca_mat) %in% sample_ids, drop = FALSE]
             meta_subset <- pre$meta[keep_samples, , drop = FALSE]
 
             safe_name <- gsub("[^a-zA-Z0-9_]", "_", subset_name)
@@ -190,7 +182,7 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
     }
 
     f_pca3d <- file.path(out_qc, "PCA_3D.html")
-    p_3d <- qc_pca_3d(pre$expr_imp_single, pre$meta, cfg, out_file = f_pca3d)
+    p_3d <- qc_pca_3d(pca_mat, pre$meta, cfg, out_file = f_pca3d)
     files <- c(files, f_pca3d)
     if (!is.null(p_3d)) plots$pca_3d <- p_3d
 

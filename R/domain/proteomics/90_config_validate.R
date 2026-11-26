@@ -458,6 +458,7 @@ validate_proteomics_config <- function(cfg) {
                           allow_null = TRUE, min_val = 2)
         assert_scalar_num(cfg$qc$outlier_sd_threshold, "qc$outlier_sd_threshold",
                           allow_null = TRUE, min_val = 0)
+        get_proteomics_pca_features(cfg)
     }
 
     invisible(TRUE)

@@ -206,6 +206,26 @@ render_proteomics_report <- function(run_dir, config, config_file = NULL, report
     out_html
 }
 
+#' Report wording for the proteins the main PCA is drawn from
+#'
+#' @param cfg Mode-level config (\code{config$modes$proteomics}).
+#' @return List with \code{label} (dropdown entry) and \code{legend} (figure
+#'   legend of the main PC1-vs-PC2 plot).
+pca_main_label <- function(cfg) {
+    if (identical(get_proteomics_pca_features(cfg), "complete_case")) {
+        list(label = "All complete-case proteins",
+             legend = paste0("Principal Component Analysis (PCA) of the proteins observed in every ",
+                             "sample (qc$pca_features: complete_case), showing sample separation ",
+                             "along PC1 and PC2. Each point represents one sample, colored by ",
+                             "experimental group."))
+    } else {
+        list(label = "All proteins",
+             legend = paste0("Principal Component Analysis (PCA) of imputed protein expression data, ",
+                             "showing sample separation along PC1 and PC2. Each point represents one ",
+                             "sample, colored by experimental group."))
+    }
+}
+
 #' PCA feature-set panels for the report's protein-subset dropdown
 #'
 #' Lists the panel images for the report's feature-set selector, in the order
@@ -219,9 +239,12 @@ render_proteomics_report <- function(run_dir, config, config_file = NULL, report
 #' an entry here — so enabling this selector cannot draw it a second time.
 #'
 #' @param diag_dir Directory holding the proteomics diagnostic plots.
+#' @param all_label Dropdown label of the main PCA; "All complete-case proteins"
+#'   when \code{qc$pca_features} is "complete_case" (see
+#'   \code{pca_main_label()}).
 #' @return Data frame with columns \code{key} (dropdown value), \code{path} and
 #'   \code{label}, one row per panel whose image exists; zero rows if none do.
-list_pca_feature_panels <- function(diag_dir) {
+list_pca_feature_panels <- function(diag_dir, all_label = "All proteins") {
     panels <- data.frame(key = character(0), path = character(0),
                          label = character(0), stringsAsFactors = FALSE)
     add <- function(panels, key, path, label) {
@@ -233,7 +256,7 @@ list_pca_feature_panels <- function(diag_dir) {
     # All proteins is the main PC1-vs-PC2 plot, not a panel of its own: it is
     # already the PCA of the full matrix, so the QC module writes it once and
     # this maps it to the dropdown's "all" entry.
-    panels <- add(panels, "all", file.path(diag_dir, "PCA_PC1.vs.PC2.png"), "All proteins")
+    panels <- add(panels, "all", file.path(diag_dir, "PCA_PC1.vs.PC2.png"), all_label)
 
     top_files <- list.files(diag_dir, pattern = "^PCA_top[0-9]+\\.png$", full.names = TRUE)
     n_top <- as.numeric(sub("^PCA_top([0-9]+)\\.png$", "\\1", basename(top_files)))
