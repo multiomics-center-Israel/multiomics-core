@@ -258,7 +258,8 @@ get_payload_key_definitions <- function() {
                 "batch_cols, group_col, qc_keys_corrected, de, figures (pca,",
                 "samples_hm, top_de_hm). Filled for RNA-seq when a correction",
                 "ran; NULL otherwise, and NULL in proteomics and metabolomics",
-                "for now. See new_batch_qc_payload()."
+                "for now. See new_batch_qc_payload() and",
+                "validate_batch_qc_payload()."
             )
         )
     )
@@ -437,6 +438,12 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
       validate_enrichment_payload(payload$enrichment, strict = FALSE)
     }
   }
+
+  # batch_qc (optional; RNA-seq). Absent/NULL is valid: older payloads and runs
+  # without a correction. A present block must have the shape that
+  # new_batch_qc_payload() builds, so a malformed one is caught here rather
+  # than when the app dereferences it.
+  validate_batch_qc_payload(payload$batch_qc, strict = strict, context = context)
 
   # 5. Dimensional consistency
   expr_samples <- colnames(payload$expr_norm)
@@ -626,6 +633,117 @@ new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_correcte
             top_de_hm  = pair_or_null(top_de_hm)
         )
     )
+}
+
+#' Check the structure of a `batch_qc` payload block
+#'
+#' Checks the fields the app reads, in the shape [new_batch_qc_payload()]
+#' builds. The figures' classes are not checked, only that each one is there:
+#' they are whatever the report's plotting functions return.
+#'
+#' @param batch_qc The block, or `NULL` (valid: no correction ran, or a
+#'   payload written before the key existed).
+#' @param strict If `TRUE` (default), stop at the first problem; otherwise
+#'   warn about each one.
+#' @param context Label that starts each message, e.g. the omics.
+#' @return `TRUE` invisibly when the block is valid; `FALSE` invisibly when it
+#'   is not and `strict = FALSE`.
+#' @examples
+#' validate_batch_qc_payload(NULL)                     # TRUE: nothing to check
+#' validate_batch_qc_payload("limma", strict = FALSE)  # warns: not a list
+validate_batch_qc_payload <- function(batch_qc, strict = TRUE, context = "payload") {
+    if (is.null(batch_qc)) return(invisible(TRUE))
+
+    ok <- TRUE
+    signal <- function(...) {
+        ok <<- FALSE
+        msg <- paste0("[", context, "] batch_qc", ...)
+        if (strict) stop(msg, call. = FALSE) else warning(msg, call. = FALSE)
+    }
+    is_string <- function(x, na_ok = FALSE) {
+        is.character(x) && length(x) == 1 && (na_ok || !is.na(x))
+    }
+    is_flag <- function(x, na_ok = FALSE) {
+        is.logical(x) && length(x) == 1 && (na_ok || !is.na(x))
+    }
+
+    if (!is.list(batch_qc)) {
+        signal(" must be a list or NULL, got ", class(batch_qc)[1],
+               ". Build it with new_batch_qc_payload().")
+        return(invisible(FALSE))
+    }
+
+    fields <- c("method", "batch_cols", "group_col", "qc_keys_corrected", "de", "figures")
+    present <- fields[!vapply(fields, function(k) is.null(batch_qc[[k]]), logical(1))]
+    if (length(present) < length(fields)) {
+        signal(" is missing: ", paste(setdiff(fields, present), collapse = ", "),
+               ". Build it with new_batch_qc_payload().")
+    }
+
+    if ("method" %in% present && !is_string(batch_qc$method)) {
+        signal("$method must be a single string (the correction method that ran)")
+    }
+    if ("batch_cols" %in% present &&
+        (!is.character(batch_qc$batch_cols) || length(batch_qc$batch_cols) == 0 ||
+         anyNA(batch_qc$batch_cols))) {
+        signal("$batch_cols must be a non-empty character vector without NA")
+    }
+    if ("group_col" %in% present && !is_string(batch_qc$group_col, na_ok = TRUE)) {
+        signal("$group_col must be a single string (NA when none was recorded)")
+    }
+    if ("qc_keys_corrected" %in% present && !is_flag(batch_qc$qc_keys_corrected)) {
+        signal("$qc_keys_corrected must be TRUE or FALSE")
+    }
+
+    if ("de" %in% present) {
+        de <- batch_qc$de
+        if (!is.list(de) || !all(c("fitted", "input", "batch_covariate") %in% names(de))) {
+            signal("$de must be a list with fitted, input and batch_covariate")
+        } else if (!is_flag(de$fitted) || !is_string(de$input, na_ok = TRUE) ||
+                   !is_flag(de$batch_covariate, na_ok = TRUE)) {
+            signal("$de must hold fitted (TRUE/FALSE), input (a string or NA) and ",
+                   "batch_covariate (TRUE/FALSE/NA); see rna_de_batch_treatment()")
+        }
+    }
+
+    if ("figures" %in% present) {
+        fig <- batch_qc$figures
+        if (!is.list(fig)) {
+            signal("$figures must be a list with pca, samples_hm and top_de_hm")
+        } else {
+            if (!is.list(fig$pca)) {
+                signal("$figures$pca must be a list with one entry per colour column")
+            } else {
+                entry_fields <- c("column", "label", "uncorrected", "corrected")
+                for (i in seq_along(fig$pca)) {
+                    e <- fig$pca[[i]]
+                    where <- sprintf("$figures$pca[[%d]]", i)
+                    if (!is.list(e)) {
+                        signal(where, " must be a list with ", paste(entry_fields, collapse = ", "))
+                        next
+                    }
+                    lacking <- entry_fields[vapply(entry_fields, function(k) is.null(e[[k]]),
+                                                   logical(1))]
+                    if (length(lacking) > 0) {
+                        signal(where, " is missing: ", paste(lacking, collapse = ", "))
+                    } else if (!is_string(e$column) || !is_string(e$label)) {
+                        signal(where, " column and label must be single strings")
+                    }
+                }
+            }
+            # A pair is NULL when either side was not drawn; never half a pair.
+            for (k in c("samples_hm", "top_de_hm")) {
+                pair <- fig[[k]]
+                if (!is.null(pair) &&
+                    (!is.list(pair) || is.null(pair$uncorrected) || is.null(pair$corrected))) {
+                    signal("$figures$", k, " must be NULL or a list with both ",
+                           "uncorrected and corrected")
+                }
+            }
+        }
+    }
+
+    invisible(ok)
 }
 
 

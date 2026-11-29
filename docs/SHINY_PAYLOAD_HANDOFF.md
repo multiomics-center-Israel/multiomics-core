@@ -161,7 +161,8 @@ and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
 in the report. The uncorrected `samples_hm` is the same figure as the canonical
 `samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
 objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
-`grid`/`gtable` for the heatmaps.
+`grid`/`gtable` for the heatmaps. The block is validated by
+`validate_batch_qc_payload()`.
 
 ```r
 bq <- payload$batch_qc
