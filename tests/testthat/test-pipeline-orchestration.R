@@ -280,9 +280,16 @@ test_that("editing a pre-computed DE table invalidates the proteomics DE chain",
     # Structurally: prot_de_res and prot_bundle sit downstream of the file target.
     result  <- pipe_proteomics()
     by_name <- setNames(result, get_target_names(result))
-    expect_true("prot_input_files" %in% by_name$prot_inputs$command$deps)
-    expect_true("prot_inputs" %in% by_name$prot_de_res$command$deps)
-    expect_true("prot_de_res" %in% by_name$prot_bundle$command$deps)
+    # command$deps can be empty until targets analyses the pipeline; the
+    # symbols of the command are what it reads.
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true("prot_input_files" %in% target_deps(by_name$prot_inputs))
+    expect_true("prot_inputs" %in% target_deps(by_name$prot_de_res))
+    expect_true("prot_de_res" %in% target_deps(by_name$prot_bundle))
 
     # And by {targets} itself: build the real file target plus a reader, edit
     # one DE table, and ask what is outdated.
