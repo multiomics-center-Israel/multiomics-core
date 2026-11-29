@@ -69,8 +69,8 @@ mmc_check_engine <- function(config) {
 #'
 #' A per-polarity name is not refused when it is exactly one of this engine's
 #' exports for one of its contrast slugs (a contrast whose slug itself ends in
-#' `_positive_ions`, say): a slug listed in the stage's `contrasts.tsv` or a
-#' contrast dir holding `metaboanalyst/` results. That file is the R engine's own.
+#' `_positive_ions`, say), i.e. a contrast dir holding `metaboanalyst/`
+#' results. `contrasts.tsv` does not count: the python engine wrote one too.
 #'
 #' An engine record that names the R engine is the pipeline's own bookkeeping,
 #' which is no longer written; it is removed so that it cannot describe a later
@@ -92,16 +92,10 @@ mmc_check_engine <- function(config) {
                         pattern = "^mummichog_.*_(positive|negative)_ions\\.[A-Za-z]+$")
   # A contrast whose own slug ends in "_positive_ions" or "_negative_ions" has
   # R-engine exports of that shape. Its slug is a contrast dir holding
-  # metaboanalyst/ results, and is listed in the stage's contrasts.tsv; either
-  # is enough, so deleting one of them (a tracked output, rebuilt by the
-  # stage) does not turn the run's own exports into a refusal.
-  map <- file.path(mummi_dir, "contrasts.tsv")
-  mapped <- if (file.exists(map)) tryCatch(
-    as.character(readr::read_tsv(map, col_types = readr::cols(.default = "c"),
-                                 progress = FALSE)$dir),
-    error = function(e) character(0)) else character(0)
-  with_results <- basename(dirname(Sys.glob(file.path(mummi_dir, "*", .MMC_MA_SUBDIR))))
-  own_slugs <- unique(c(mapped, with_results))
+  # metaboanalyst/ results, which only this engine writes. Not contrasts.tsv:
+  # the python stage wrote one too, listing its per-polarity runs
+  # ("<contrast>_positive_ions"), so a map is no evidence of this engine.
+  own_slugs <- basename(dirname(Sys.glob(file.path(mummi_dir, "*", .MMC_MA_SUBDIR))))
   # as.character(): with no slug, unlist() gives NULL, which basename() refuses.
   own <- basename(as.character(unlist(lapply(own_slugs, function(s)
     .mmc_contrast_export_paths(mummi_dir, s, all = TRUE)), use.names = FALSE)))

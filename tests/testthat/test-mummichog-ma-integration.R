@@ -208,28 +208,38 @@ test_that("a folder of python results alone is refused with the migration messag
 
 test_that("a contrast whose slug ends in _negative_ions keeps its own exports", {
   dir <- withr::local_tempdir()
-  # A rerun: the previous R run wrote the map and this contrast's exports.
-  writeLines(c("dir\tcontrast", "T_vs_negative_ions\tT vs negative_ions",
-               "T_vs_B\tT vs B"), file.path(dir, "contrasts.tsv"))
-  for (f in c("mummichog_summary_T_vs_negative_ions.tsv",
-              "mummichog_pathway_table_T_vs_negative_ions.csv",
-              "mummichog_gsea_scatter_T_vs_negative_ions.png")) {
-    writeLines("x", file.path(dir, f))
-  }
-  expect_null(.mmc_refuse_python_results(dir))
-
-  # Self-healing: with the map deleted (a tracked output the stage rebuilds),
-  # the contrast's own metaboanalyst/ results still name the slug.
-  unlink(file.path(dir, "contrasts.tsv"))
+  # A rerun: the previous R run wrote this contrast's results and exports.
+  own <- c("mummichog_summary_T_vs_negative_ions.tsv",
+           "mummichog_pathway_table_T_vs_negative_ions.csv",
+           "mummichog_gsea_scatter_T_vs_negative_ions.png")
+  for (f in own) writeLines("x", file.path(dir, f))
+  # Without the engine's result dir there is no evidence they are its own.
   expect_error(.mmc_refuse_python_results(dir), "T_vs_negative_ions")
   dir.create(file.path(dir, "T_vs_negative_ions", "metaboanalyst"), recursive = TRUE)
   expect_null(.mmc_refuse_python_results(dir))
+  # Self-healing: contrasts.tsv, a tracked output the stage rebuilds, plays no
+  # part, so deleting it changes nothing.
+  expect_false(file.exists(file.path(dir, "contrasts.tsv")))
 
   # A python per-polarity export is still refused: its name is no R export of
   # any of the engine's slugs.
   py <- file.path(dir, "mummichog_summary_T_vs_B_negative_ions.tsv")
   writeLines("x", py)
   expect_error(.mmc_refuse_python_results(dir), "T_vs_B_negative_ions")
+  expect_true(file.exists(py))
+})
+
+test_that("a python run's own contrasts.tsv does not exempt its exports", {
+  # The python stage mapped its per-polarity runs as "<contrast>_<pol>_ions",
+  # so its exports are exactly <stem>_<mapped dir>.<ext>. With its v2/ trees
+  # and engine record gone, the map must not vouch for them.
+  dir <- withr::local_tempdir()
+  writeLines(c("dir\tcontrast", "A_vs_B_positive_ions\tA_vs_B, positive ions",
+               "A_vs_B_negative_ions\tA_vs_B, negative ions"),
+             file.path(dir, "contrasts.tsv"))
+  py <- file.path(dir, "mummichog_summary_A_vs_B_positive_ions.tsv")
+  writeLines("x", py)
+  expect_error(.mmc_refuse_python_results(dir), "A_vs_B_positive_ions")
   expect_true(file.exists(py))
 })
 
