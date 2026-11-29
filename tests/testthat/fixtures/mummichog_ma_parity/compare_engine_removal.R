@@ -85,6 +85,11 @@ WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Resu
                      "GSEA Results", "EC Evidence", "Feature Evidence")
 EVIDENCE_STEMS <- c("mummichog_evidence_pathways", "mummichog_evidence_empirical_compounds",
                     "mummichog_evidence_features")
+# Every per-contrast TSV export is <stem>_<slug>.tsv (.mmc_contrast_export_paths
+# in R/domain/metabolomics/06e_mummichog_plots.R); kept here because the script
+# loads no pipeline code.
+EXPORT_STEMS <- c("mummichog_pathway_table", "mummichog_summary", "mummichog_gsea_table",
+                  EVIDENCE_STEMS)
 
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) {
@@ -146,10 +151,13 @@ snapshot <- function(run, store, out, expect = NULL) {
       if (file.exists(csv)) {
         e$upstream_csv <- utils::read.csv(csv, colClasses = "character", check.names = FALSE)
       }
-      for (name in c("ma_run_info.json", "ma_failed.json")) {
-        if (file.exists(file.path(ma, name))) {
-          e[[name]] <- jsonlite::fromJSON(file.path(ma, name), simplifyVector = FALSE)
-        }
+      # The run record only: a JSON `null` would read as R NULL and assigning it
+      # would drop the element, so its presence is judged from e$files and its
+      # content checked in snapshot_problems(). ma_failed.json is judged by
+      # presence alone.
+      info <- file.path(ma, "ma_run_info.json")
+      if (file.exists(info)) {
+        e["ma_run_info.json"] <- list(jsonlite::fromJSON(info, simplifyVector = FALSE))
       }
       snap$engine[[basename(d)]] <- e
     }
@@ -191,10 +199,15 @@ snapshot <- function(run, store, out, expect = NULL) {
   # Top-level files that belong to a contrast with engine results (by its
   # export slug, the section's own when the sections are there), and the rest.
   slugs <- slugs_of(snap)
+  # Exact names, not suffixes: with live slug "B", a stale
+  # mummichog_summary_A_B.tsv must stay unattributed.
+  live <- if (length(slugs)) {
+    as.vector(outer(EXPORT_STEMS, slugs, function(s, g) paste0(s, "_", g, ".tsv")))
+  } else character(0)
   if (dir.exists(mm_dir)) {
     for (tsv in list.files(mm_dir, pattern = "\\.tsv$")) {
       if (identical(tsv, "contrasts.tsv")) next
-      mine <- any(endsWith(tsv, paste0("_", slugs, ".tsv")))
+      mine <- tsv %in% live
       if (mine) snap$exports[[tsv]] <- read_chr_tsv(file.path(mm_dir, tsv))
       else snap$unattributed <- c(snap$unattributed, tsv)
     }
@@ -253,10 +266,16 @@ snapshot_problems <- function(snap, expect = NULL) {
   for (d in names(snap$engine)) {
     e <- snap$engine[[d]]
     lab <- label_of(snap, d)
-    if (!is.null(e[["ma_failed.json"]])) p <- c(p, sprintf("[%s] the engine recorded the contrast as failed", lab))
+    if ("ma_failed.json" %in% e$files) p <- c(p, sprintf("[%s] the engine recorded the contrast as failed", lab))
     need <- c(ENGINE_FILES, if (gsea_ran(e)) "ma_gsea_results.tsv")
     miss <- setdiff(need, e$files)
     if (length(miss)) p <- c(p, sprintf("[%s] engine file(s) missing: %s", lab, paste(miss, collapse = ", ")))
+    if ("ma_run_info.json" %in% e$files) {
+      ri <- e[["ma_run_info.json"]]
+      if (!is.list(ri) || length(ri) == 0L) {
+        p <- c(p, sprintf("[%s] ma_run_info.json holds no run record", lab))
+      }
+    }
     s <- snap$sections[[lab]]
     slug <- s$slug %||% d
     exp_needed <- c(paste0(c("mummichog_pathway_table_", "mummichog_summary_"), slug, ".tsv"),
@@ -264,10 +283,14 @@ snapshot_problems <- function(snap, expect = NULL) {
                     if (!is.null(s$evidence)) paste0(EVIDENCE_STEMS, "_", slug, ".tsv"))
     miss <- setdiff(exp_needed, names(snap$exports))
     if (length(miss)) p <- c(p, sprintf("[%s] export(s) missing: %s", lab, paste(miss, collapse = ", ")))
-    if (!is.null(snap$payload_contract) && !lab %in% snap$payload_contract$entries) {
-      p <- c(p, sprintf("[%s] no entry in the Shiny payload", lab))
+    # By content, not by name: a named NULL entry is captured as list() (lapply
+    # over NULL), so a name check alone would accept it.
+    if (!is.null(snap$payload_contract) && length(snap$payload[[lab]]) == 0L) {
+      p <- c(p, sprintf("[%s] no entry in the Shiny payload, or an empty one", lab))
     }
-    if (!is.null(snap$sections) && is.null(s)) p <- c(p, sprintf("[%s] no report section", lab))
+    if (!is.null(snap$sections) && length(s) == 0L) {
+      p <- c(p, sprintf("[%s] no report section, or an empty one", lab))
+    }
   }
   if (is.null(snap$workbook)) {
     p <- c(p, "workbook mummichog_results_all_contrasts.xlsx missing")
