@@ -59,7 +59,8 @@ plot_density_overlay <- function(expr_mat,
 #' @param show_labels show sample names on axes (default FALSE for readability)
 #' @param cluster_rows,cluster_cols enable hierarchical clustering (default TRUE)
 #' @param annotation_colors Optional pheatmap \code{annotation_colors} list.
-#' @return invisibly returns pheatmap object
+#' @return invisibly returns pheatmap object, built but not drawn (draw its
+#'   \code{gtable}, e.g. with \code{save_heatmap_to_file()}).
 plot_sample_distance_heatmap <- function(expr_mat,
                                          dist_method = "euclidean",
                                          annotation_col = NULL,
@@ -98,7 +99,11 @@ plot_sample_distance_heatmap <- function(expr_mat,
     fontsize_col = fontsize,
     annotation_legend = TRUE,
     legend = TRUE,
-    border_color = NA # Issue 2 FIX: Remove grid lines for cleaner look
+    border_color = NA, # Issue 2 FIX: Remove grid lines for cleaner look
+    # Build only: callers draw the gtable into their own device
+    # (save_heatmap_to_file()); otherwise pheatmap also draws it to the active
+    # device, which in a non-interactive run is an Rplots.pdf.
+    silent = TRUE
   )
 }
 #' Sample–sample correlation heatmap
@@ -121,7 +126,7 @@ plot_sample_distance_heatmap <- function(expr_mat,
 #' @param fontsize Numeric font size for row/column labels.
 #' @param annotation_colors Optional pheatmap \code{annotation_colors} list.
 #'
-#' @return pheatmap object.
+#' @return pheatmap object, built but not drawn (draw its \code{gtable}).
 #'
 #' @seealso qc_sample_correlation_heatmap
 #'
@@ -190,7 +195,8 @@ plot_sample_correlation_heatmap <- function(expr_mat,
     fontsize_col = fontsize,
     annotation_legend = TRUE,
     legend = TRUE,
-    border_color = NA # Issue 2 FIX: Cleaner appearance
+    border_color = NA, # Issue 2 FIX: Cleaner appearance
+    silent = TRUE      # build only, as in plot_sample_distance_heatmap()
   )
 }
 
@@ -204,7 +210,8 @@ plot_sample_correlation_heatmap <- function(expr_mat,
 #' @param max_rows Optional cap on rows; when exceeded, the \code{max_rows}
 #'   most variable rows are kept, in their input order.
 #' @param ... Extra arguments passed to \code{pheatmap::pheatmap()}.
-#' @return A pheatmap object
+#' @return A pheatmap object, built but not drawn unless \code{silent = FALSE}
+#'   is passed via \code{...}.
 plot_heatmap_core <- function(expr_mat,
                               annotation_col = NULL,
                               title = NULL,
@@ -263,7 +270,10 @@ plot_heatmap_core <- function(expr_mat,
   # Default: no cell borders for cleaner appearance.
   # Caller can override by passing border_color via `...`.
   if (is.null(args$border_color)) args$border_color <- NA
-  
+  # Build only, as in plot_sample_distance_heatmap(): callers save the gtable
+  # themselves. A caller can still pass silent = FALSE via `...`.
+  if (is.null(args$silent)) args$silent <- TRUE
+
   do.call(pheatmap::pheatmap, args)
 }
 
