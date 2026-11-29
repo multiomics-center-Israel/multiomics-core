@@ -137,6 +137,46 @@ is worth testing that they print in the app's environment (see section 8).
 `gene_index`; expression, `de_stats` and `feature_annot` are not duplicated in it.
 The block is validated by `validate_enrichment_payload()`.
 
+### Batch-correction QC (RNA-seq only for now)
+
+`batch_qc` holds the before/after batch-correction figures of the HTML report's
+"Batch Correction (exploratory)" section, as R objects. **For now it is filled
+for RNA-seq only**, when a correction actually ran (`modes.rna.batch_correction`);
+it is `NULL` in RNA-seq runs without a correction, and `NULL` in proteomics and
+metabolomics whatever ran there. `method`, `batch_cols` (character vector) and
+`group_col` describe the correction that ran, from its runtime record.
+`qc_keys_corrected` says whether this payload's `expr_norm`, `pca_*` and
+`samples_hm` hold corrected values; it is `FALSE` in RNA-seq, where every other
+key is uncorrected and the corrected values appear only in `batch_qc`. `de`
+says how the differential analysis treated batch: `fitted` (`FALSE` for
+pre-computed DE tables), `input` (`"uncorrected"`: the corrected values never
+enter the RNA-seq DE) and `batch_covariate` (batch in the DE model, via
+`batch_in_model`). `figures$pca` is a list with one entry per colour column of
+the report panel (`column`, `label`, `uncorrected` and `corrected` ggplots).
+Both sides of an entry are fitted on the same genes but separately, so their
+axes are not comparable, and they are a different PCA from `pca_object` (other
+genes, other variance percentages). `figures$samples_hm` (sample distances)
+and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
+(`uncorrected`, `corrected`); a pair is `NULL` unless both sides were drawn, as
+in the report. The uncorrected `samples_hm` is the same figure as the canonical
+`samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
+objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
+`grid`/`gtable` for the heatmaps.
+
+```r
+bq <- payload$batch_qc
+if (!is.null(bq)) {
+  for (e in bq$figures$pca) {                     # one row per colour column
+    print(e$uncorrected + ggplot2::theme_bw())    # restyle freely
+    print(e$corrected   + ggplot2::theme_bw())
+  }
+  hm <- bq$figures$samples_hm
+  if (!is.null(hm)) {
+    grid::grid.newpage(); grid::grid.draw(hm$corrected$gtable)
+  }
+}
+```
+
 ## 4. Where the omics differ
 
 ### 4.1 What `expr_norm` is
@@ -361,6 +401,10 @@ If the app was written against an earlier payload, these are the differences.
    carries the report's updated one.
 7. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
    (the content of `de_final_table`).
+8. **New optional canonical key `batch_qc`** (section 3): before/after
+   batch-correction figures as R objects, filled for RNA-seq only for now;
+   `NULL` in proteomics and metabolomics, and absent from older payloads (read
+   it defensively). Additive; `payload_version` stays `"2.0"`.
 
 ## 8. Open items and questions for the app owner
 

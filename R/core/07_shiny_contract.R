@@ -247,6 +247,19 @@ get_payload_key_definitions <- function() {
                 "gsea_rankings, pathway_membership. NULL when enrichment was not",
                 "run or is incompatible. See validate_enrichment_payload()."
             )
+        ),
+
+        # --- Batch-correction QC (1 key; RNA-seq only for now) ---
+        batch_qc = list(
+            type = "list",
+            required = FALSE,
+            description = paste(
+                "Before/after batch-correction QC figures as R objects: method,",
+                "batch_cols, group_col, qc_keys_corrected, de, figures (pca,",
+                "samples_hm, top_de_hm). Filled for RNA-seq when a correction",
+                "ran; NULL otherwise, and NULL in proteomics and metabolomics",
+                "for now. See new_batch_qc_payload()."
+            )
         )
     )
 }
@@ -356,6 +369,8 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   # ABSENT in older/pre-3C RNA payloads and in non-RNA omics. Never flag its
   # absence (present-but-NULL and present-block are both handled below).
   missing_keys <- setdiff(missing_keys, "enrichment")
+  # Same for `batch_qc`: payloads written before it existed do not carry it.
+  missing_keys <- setdiff(missing_keys, "batch_qc")
   if (length(missing_keys) > 0) {
     signal(paste0(
       prefix, " missing canonical keys: ",
@@ -526,6 +541,91 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
     }
 
     invisible(de_stats)
+}
+
+
+# ------------------------------------------------------------
+# Batch-correction QC block
+# ------------------------------------------------------------
+
+#' Assemble the `batch_qc` payload block
+#'
+#' Puts figures that were already built (by the same functions that draw the
+#' report's before/after figures) into the shape of the canonical `batch_qc`
+#' key. Nothing is computed here. Call it only when a correction ran; the
+#' builder stores `NULL` otherwise.
+#'
+#' A heatmap pair is kept only when both sides exist, as the report shows a
+#' before/after pair only when both figures were drawn. The `pca_result`
+#' attribute that [qc_pca_scatter()] attaches (the full `prcomp`, with one
+#' loading per feature) is dropped: the plots do not need it, and it would
+#' make the payload grow with the number of features.
+#'
+#' @param method Correction method that ran (from its runtime record).
+#' @param batch_cols Character vector of the batch column(s) corrected for.
+#' @param group_col The group column the correction kept, or `NA` when none
+#'   was recorded.
+#' @param qc_keys_corrected Logical: do this payload's `expr_norm`, `pca_*` and
+#'   `samples_hm` hold corrected values?
+#' @param de List describing how the differential analysis treated batch
+#'   (`fitted`, `input`, `batch_covariate`).
+#' @param pca_panels List of ggplots, uncorrected and corrected alternating,
+#'   one pair per row of `pca_columns`.
+#' @param pca_columns Data.frame with `column` and `label`, one row per pair,
+#'   in the order of `pca_panels`.
+#' @param samples_hm,top_de_hm Lists with `uncorrected` and `corrected`
+#'   heatmap objects (either may be `NULL`), or `NULL`.
+#' @return A list: `method`, `batch_cols`, `group_col`, `qc_keys_corrected`,
+#'   `de`, `figures` (`pca`: a list of `list(column, label, uncorrected,
+#'   corrected)`; `samples_hm`, `top_de_hm`: a pair or `NULL`).
+#' @examples
+#' p <- ggplot2::ggplot(data.frame(x = 1:2, y = 1:2), ggplot2::aes(x, y))
+#' bq <- new_batch_qc_payload(
+#'     method = "limma", batch_cols = "Batch", group_col = "Condition",
+#'     qc_keys_corrected = FALSE,
+#'     de = list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE),
+#'     pca_panels = list(p, p),
+#'     pca_columns = data.frame(column = "Batch", label = "Batch (batch)"),
+#'     samples_hm = list(uncorrected = NULL, corrected = NULL))
+#' is.null(bq$figures$samples_hm)  # TRUE: one side is missing
+new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_corrected, de,
+                                 pca_panels, pca_columns,
+                                 samples_hm = NULL, top_de_hm = NULL) {
+    if (length(pca_panels) != 2 * nrow(pca_columns)) {
+        stop("[batch_qc] Expected two PCA plots (uncorrected, corrected) per colour column: ",
+             nrow(pca_columns), " column(s) but ", length(pca_panels), " plot(s). ",
+             "The panels and their labels must come from the same panel builder.",
+             call. = FALSE)
+    }
+    without_pca_result <- function(p) {
+        attr(p, "pca_result") <- NULL
+        p
+    }
+    pca <- lapply(seq_len(nrow(pca_columns)), function(i) {
+        list(
+            column      = as.character(pca_columns$column[i]),
+            label       = as.character(pca_columns$label[i]),
+            uncorrected = without_pca_result(pca_panels[[2 * i - 1]]),
+            corrected   = without_pca_result(pca_panels[[2 * i]])
+        )
+    })
+    pair_or_null <- function(pair) {
+        if (is.null(pair$uncorrected) || is.null(pair$corrected)) return(NULL)
+        list(uncorrected = pair$uncorrected, corrected = pair$corrected)
+    }
+
+    list(
+        method            = as.character(method),
+        batch_cols        = as.character(batch_cols),
+        group_col         = as.character(group_col),
+        qc_keys_corrected = isTRUE(qc_keys_corrected),
+        de                = de,
+        figures           = list(
+            pca        = pca,
+            samples_hm = pair_or_null(samples_hm),
+            top_de_hm  = pair_or_null(top_de_hm)
+        )
+    )
 }
 
 
