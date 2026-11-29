@@ -72,6 +72,9 @@
 # --diff writes the report text lines found in only one run to a local file for
 # you to read. It can hold numbers from the report, so it is written to disk,
 # never printed.
+#
+# CI runs this script end to end on synthetic runs:
+# tests/testthat/test-mummichog-compare-script.R. Change both together.
 
 suppressPackageStartupMessages({
   library(readr)

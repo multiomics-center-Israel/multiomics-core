@@ -1,0 +1,254 @@
+# tests/testthat/test-mummichog-compare-script.R
+#
+# Regression tests for the before/after check of the python-engine removal
+# (fixtures/mummichog_ma_parity/compare_engine_removal.R).
+#
+# The script is a check, so the failures that matter are the ones where it
+# passes without having looked. Each case below was a way for two runs that
+# lack the same required output to PASS, found by review and fixed:
+#   - a Shiny payload entry or report section that is present by name but NULL;
+#   - a run record or failure marker whose JSON is `null` (it vanished from the
+#     snapshot);
+#   - a stale export whose slug merely ends in a live one (it was read in as
+#     that contrast's export);
+#   - a run with no contrast at all (building the export names crashed).
+# A complete, valid run must PASS, so the cases cannot all fail for one shared
+# reason.
+#
+# The script is run the way it is used: `Rscript ... snapshot`, then
+# `Rscript ... compare`, on synthetic run folders and a {targets} store built
+# here. Exit status and printed lines are what is checked. All data synthetic.
+
+compare_script <- normalizePath(test_path("fixtures", "mummichog_ma_parity",
+                                          "compare_engine_removal.R"))
+
+# Run the script in a fresh R with this session's library, so it sees exactly
+# the packages the tests do (--vanilla: no profile, so renv does not re-resolve).
+run_compare_script <- function(...) {
+  args <- c("--vanilla", shQuote(compare_script), vapply(c(...), shQuote, ""))
+  out <- withr::with_envvar(
+    c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)),
+    suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), args,
+                             stdout = TRUE, stderr = TRUE)))
+  list(status = attr(out, "status") %||% 0L, output = out)
+}
+
+.tsv <- function(x, path) {
+  utils::write.table(x, path, sep = "\t", quote = FALSE, row.names = FALSE)
+}
+
+# One synthetic run folder and its targets store, complete unless told otherwise.
+#   contrasts  named vector: DE contrast label -> contrast dir (also its slug)
+#   null_entry the label whose payload entry and report section are NULL
+#   run_info   text of every ma_run_info.json
+#   failed     text of an ma_failed.json in every contrast dir, or NULL
+#   stray      named list: file name under mummichog_pinned/ -> data frame
+make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL,
+                     run_info = '{"gsea": {"ran": false}}', failed = NULL,
+                     stray = list()) {
+  run <- file.path(root, "run")
+  mm <- file.path(run, "metabolomics", "mummichog_pinned")
+  dir.create(mm, recursive = TRUE)
+  labels <- names(contrasts) %||% character(0)   # names(character(0)) is NULL
+  .tsv(data.frame(dir = unname(contrasts), contrast = labels),
+       file.path(mm, "contrasts.tsv"))
+
+  ora <- data.frame(pathway = c("P1", "P2"), hits = c(3L, 1L), FET = c(0.01, 0.4))
+  entry <- function(slug) list(slug = slug, title = "Synthetic pathways",
+                               table = ora, evidence = NULL, gsea = NULL)
+  sections <- list()
+  for (lab in labels) {
+    slug <- contrasts[[lab]]
+    ma <- file.path(mm, slug, "metaboanalyst")
+    dir.create(ma, recursive = TRUE)
+    .tsv(ora, file.path(ma, "ma_pathway_results.tsv"))
+    utils::write.csv(ora, file.path(ma, "mummichog_pathway_enrichment_mummichog.csv"),
+                     row.names = FALSE)
+    .tsv(data.frame(feature_id = c("f1", "f2"), ec = c("EC1", "EC2")),
+         file.path(ma, "ma_matched_features.tsv"))
+    .tsv(data.frame(m.z = c(100.5, 200.5), p.value = c(0.01, 0.2)),
+         file.path(ma, "ma_input.tsv"))
+    writeLines(run_info, file.path(ma, "ma_run_info.json"))
+    if (!is.null(failed)) writeLines(failed, file.path(ma, "ma_failed.json"))
+    .tsv(ora, file.path(mm, paste0("mummichog_pathway_table_", slug, ".tsv")))
+    .tsv(data.frame(n_pathways = 2L), file.path(mm, paste0("mummichog_summary_", slug, ".tsv")))
+    sections[lab] <- list(if (identical(lab, null_entry)) NULL else entry(slug))
+  }
+  for (f in names(stray)) .tsv(stray[[f]], file.path(mm, f))
+
+  wb <- openxlsx::createWorkbook()
+  for (s in c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
+              "GSEA Results", "EC Evidence", "Feature Evidence")) {
+    openxlsx::addWorksheet(wb, s)
+    openxlsx::writeData(wb, s, data.frame(col = c("x", "y")))
+  }
+  openxlsx::saveWorkbook(wb, file.path(mm, "mummichog_results_all_contrasts.xlsx"))
+
+  writeLines(c("<html><body><h2>Mummichog Pathway Analysis</h2>",
+               "<p>Synthetic report text.</p></body></html>"),
+             file.path(run, "report_metabolomics.html"))
+  saveRDS(list(expr_norm = NULL, mummichog = sections),
+          file.path(run, "metabolomics", "shiny_payload_metabolomics_synthetic.rds"))
+
+  # The store holds metab_mummichog_sections, the one target the script reads.
+  sec_rds <- file.path(root, "sections.rds")
+  saveRDS(sections, sec_rds)
+  script <- file.path(root, "_targets.R")
+  store <- file.path(root, "_targets")
+  writeLines(sprintf("list(targets::tar_target(metab_mummichog_sections, readRDS(%s)))",
+                     deparse(sec_rds)), script)
+  withr::with_dir(root, suppressMessages(targets::tar_make(
+    script = script, store = store, callr_function = NULL, reporter = "silent")))
+  list(run = run, store = store)
+}
+
+# A snapshot never fails on a missing output (it lists it); it must not crash.
+snapshot_run <- function(r, out, contrasts = NULL) {
+  s <- run_compare_script("snapshot", "--run", r$run, "--store", r$store, "--out", out,
+                          if (!is.null(contrasts)) c("--contrasts", contrasts))
+  expect_identical(s$status, 0L, info = paste(s$output, collapse = "\n"))
+  s
+}
+
+# The script's verdict, not just its exit status: a crash also exits with 1.
+expect_script_pass <- function(cmp) {
+  out <- paste(cmp$output, collapse = "\n")
+  expect_identical(cmp$status, 0L, info = out)
+  expect_true(any(startsWith(cmp$output, "PASS:")), info = out)
+}
+expect_script_fail <- function(cmp) {
+  out <- paste(cmp$output, collapse = "\n")
+  expect_identical(cmp$status, 1L, info = out)
+  expect_true(any(startsWith(cmp$output, "FAIL:")), info = out)
+  expect_false(any(startsWith(cmp$output, "PASS:")))
+}
+
+skip_unless_compare_script_can_run <- function() {
+  for (p in c("targets", "openxlsx", "readr", "jsonlite")) skip_if_not_installed(p)
+}
+
+# ---- positive control -----------------------------------------------------------
+
+test_that("two complete, identical runs PASS", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  r <- make_run(file.path(root, "x"))
+  snap <- file.path(root, "snap.rds")
+
+  s <- snapshot_run(r, snap, contrasts = "A vs B")
+  expect_true(any(grepl("all required outputs present", s$output, fixed = TRUE)),
+              info = paste(s$output, collapse = "\n"))
+
+  # Both exports were attributed to the contrast; nothing is left over.
+  sn <- readRDS(snap)
+  expect_setequal(names(sn$exports), c("mummichog_pathway_table_A_vs_B.tsv",
+                                       "mummichog_summary_A_vs_B.tsv"))
+  expect_length(sn$unattributed, 0L)
+
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap,
+                            "--contrasts", "A vs B")
+  expect_script_pass(cmp)
+  expect_false(any(grepl("^\\[(required|contract|scientific|provenance)", cmp$output)))
+})
+
+# ---- Codex finding 1: NULL payload entry / report section ------------------------
+
+test_that("a payload entry and a report section that are NULL in both runs FAIL", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  r <- make_run(file.path(root, "x"), null_entry = "A vs B")
+  snap <- file.path(root, "snap.rds")
+  snapshot_run(r, snap)
+
+  # The entry is there by name: a name check alone would have accepted it.
+  expect_identical(readRDS(snap)$payload_contract$entries, "A vs B")
+
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_fail(cmp)
+  expect_match(out, "[A vs B] no entry in the Shiny payload, or an empty one", fixed = TRUE)
+  expect_match(out, "[A vs B] no report section, or an empty one", fixed = TRUE)
+})
+
+# ---- Codex finding 2: JSON `null` run record / failure marker --------------------
+
+test_that("a `null` run record and a `null` failure marker are not lost", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  r <- make_run(file.path(root, "x"), run_info = "null", failed = "null")
+  snap <- file.path(root, "snap.rds")
+  snapshot_run(r, snap)
+
+  e <- readRDS(snap)$engine[["A_vs_B"]]
+  expect_true("ma_run_info.json" %in% names(e))   # kept, as NULL
+  expect_null(e[["ma_run_info.json"]])
+
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_fail(cmp)
+  expect_match(out, "[A vs B] ma_run_info.json holds no run record", fixed = TRUE)
+  expect_match(out, "[A vs B] the engine recorded the contrast as failed", fixed = TRUE)
+})
+
+test_that("an empty run record `{}` is reported as missing too", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  r <- make_run(file.path(root, "x"), run_info = "{}")
+  snap <- file.path(root, "snap.rds")
+  snapshot_run(r, snap)
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+  expect_script_fail(cmp)
+  expect_match(paste(cmp$output, collapse = "\n"),
+               "[A vs B] ma_run_info.json holds no run record", fixed = TRUE)
+})
+
+# ---- Codex finding 3: exports matched by exact name ------------------------------
+
+test_that("a stale export whose slug ends in a live slug stays unattributed", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  stale <- "mummichog_summary_A_B.tsv"   # ends in "_B.tsv"; live slug is "B"
+  # The stale file differs between the runs: read in as contrast B's export it
+  # would be a scientific difference and FAIL; unattributed it is metadata.
+  rb <- make_run(file.path(root, "before"), contrasts = c(B = "B"),
+                 stray = stats::setNames(list(data.frame(n = 1L)), stale))
+  ra <- make_run(file.path(root, "after"), contrasts = c(B = "B"),
+                 stray = stats::setNames(list(data.frame(n = 2L)), stale))
+  sb <- file.path(root, "before.rds")
+  sa <- file.path(root, "after.rds")
+  snapshot_run(rb, sb)
+  snapshot_run(ra, sa)
+
+  snap <- readRDS(sb)
+  expect_setequal(names(snap$exports), c("mummichog_pathway_table_B.tsv",
+                                         "mummichog_summary_B.tsv"))
+  expect_identical(snap$unattributed, stale)
+
+  cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_pass(cmp)
+  expect_match(out, paste0("[metadata  ] mummichog_pinned/", stale,
+                           ": belongs to no contrast with R-engine results (both)"),
+               fixed = TRUE)
+  expect_false(grepl("[scientific]", out, fixed = TRUE))
+})
+
+# ---- zero contrasts -------------------------------------------------------------
+
+test_that("a run with no contrast is snapshotted and FAILS, it does not crash", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  r <- make_run(file.path(root, "x"), contrasts = character(0),
+                stray = list("mummichog_summary_old.tsv" = data.frame(n = 1L)))
+  snap <- file.path(root, "snap.rds")
+  s <- snapshot_run(r, snap)
+  out_s <- paste(s$output, collapse = "\n")
+  expect_match(out_s, "(0 contrast(s) with engine results)", fixed = TRUE)
+  expect_match(out_s, "no contrast has R-engine results", fixed = TRUE)
+  expect_identical(readRDS(snap)$unattributed, "mummichog_summary_old.tsv")
+
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_fail(cmp)
+  expect_match(out, "no contrast has R-engine results under mummichog_pinned/", fixed = TRUE)
+})
