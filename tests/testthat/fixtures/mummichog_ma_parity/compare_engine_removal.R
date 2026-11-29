@@ -29,10 +29,12 @@
 #   * ma_pathway_results.tsv, mummichog_pathway_enrichment_mummichog.csv,
 #     ma_matched_features.tsv, ma_input.tsv, ma_run_info.json, and
 #     ma_gsea_results.tsv when the run record says GSEA ran; no ma_failed.json;
-#   * the exports mummichog_pathway_table_<slug>.tsv and
-#     mummichog_summary_<slug>.tsv, mummichog_gsea_table_<slug>.tsv when GSEA
-#     ran, and the three mummichog_evidence_*_<slug>.tsv when the section holds
-#     evidence;
+#   * the exports, in every format written: mummichog_pathway_table_<slug> and
+#     mummichog_summary_<slug>, mummichog_gsea_table_<slug> when GSEA ran, and
+#     the three mummichog_evidence_*_<slug> when the section holds evidence,
+#     each as .tsv and .csv (the .tsv is the one compared); and
+#     mummichog_pathway_bubble_<slug> and mummichog_gsea_scatter_<slug> as .png
+#     and .pdf when the section holds that plot;
 #   * a non-empty entry in the Shiny payload and in the report sections;
 #   * a row in the workbook's per-contrast input table;
 # and for the run: at least one contrast, the workbook with its sheets and the
@@ -85,7 +87,7 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
-SNAPSHOT_FORMAT <- 2L
+SNAPSHOT_FORMAT <- 3L
 ENGINE_FILES <- c("ma_pathway_results.tsv", "mummichog_pathway_enrichment_mummichog.csv",
                   "ma_matched_features.tsv", "ma_input.tsv", "ma_run_info.json")
 WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
@@ -115,9 +117,14 @@ read_chr_tsv <- function(f) {
                 check.names = FALSE, stringsAsFactors = FALSE)
 }
 
-# A ggplot is kept as what defines it: its data and labels.
+# A ggplot is kept as what defines it: its data and labels. In ggplot2 >= 4 a
+# plot is an S7 object whose `$` is ggplot2's own method, so its namespace must
+# be loaded here; reading a stored plot does not load it.
 strip_plot <- function(x) {
   if (!inherits(x, "ggplot")) return(x)
+  if (!requireNamespace("ggplot2", quietly = TRUE)) {
+    stop("ggplot2 is needed to read the plots stored in the run (the pipeline's own library has it)")
+  }
   list(plot_data = if (is.data.frame(x$data)) as.data.frame(x$data) else NULL,
        plot_labels = x$labels)
 }
@@ -159,11 +166,14 @@ split_readme <- function(wb) {
 snapshot <- function(run, store, out, expect = NULL) {
   mm_dir <- file.path(run, "metabolomics", "mummichog_pinned")
   snap <- list(format = SNAPSHOT_FORMAT, contrast_map = NULL, engine = list(),
-               exports = list(), unattributed = character(0), engine_record = NULL,
+               exports = list(), top_files = character(0),
+               unattributed = character(0), engine_record = NULL,
                workbook = NULL, payload_contract = NULL, payload = NULL,
                sections = NULL, report_text = NULL)
 
   if (dir.exists(mm_dir)) {
+    # File names only: which exports were written, in every format.
+    snap$top_files <- list.files(mm_dir)
     map_file <- file.path(mm_dir, "contrasts.tsv")
     if (file.exists(map_file)) snap$contrast_map <- read_chr_tsv(map_file)
     for (d in list.dirs(mm_dir, recursive = FALSE)) {
@@ -314,11 +324,17 @@ snapshot_problems <- function(snap, expect = NULL) {
     }
     s <- snap$sections[[lab]]
     slug <- s$slug %||% d
-    exp_needed <- c(paste0(c("mummichog_pathway_table_", "mummichog_summary_"), slug, ".tsv"),
-                    if (gsea_ran(e)) paste0("mummichog_gsea_table_", slug, ".tsv"),
-                    if (!is.null(s$evidence)) paste0(EVIDENCE_STEMS, "_", slug, ".tsv"))
-    miss <- setdiff(exp_needed, names(snap$exports))
-    if (length(miss)) p <- c(p, sprintf("[%s] export(s) missing: %s", lab, paste(miss, collapse = ", ")))
+    # Every format save_mummichog_exports() writes: tables as TSV + CSV (only
+    # the TSV is compared), plots as PNG + PDF when the section holds the plot.
+    tables <- c("mummichog_pathway_table", "mummichog_summary",
+                if (gsea_ran(e) || !is.null(s$gsea)) "mummichog_gsea_table",
+                if (!is.null(s$evidence)) EVIDENCE_STEMS)
+    plots <- c(if (!is.null(s$plot)) "mummichog_pathway_bubble",
+               if (!is.null(s$gsea_plot)) "mummichog_gsea_scatter")
+    exp_needed <- c(outer(paste0(tables, "_", slug), c(".tsv", ".csv"), paste0),
+                    if (length(plots)) outer(paste0(plots, "_", slug), c(".png", ".pdf"), paste0))
+    miss <- setdiff(exp_needed, snap$top_files)
+    if (length(miss)) p <- c(p, sprintf("[%s] export(s) missing: %s", lab, paste(sort(miss), collapse = ", ")))
     # By content, not by name: a named NULL entry is captured as list() (lapply
     # over NULL), so a name check alone would accept it.
     if (!is.null(snap$payload_contract) && length(snap$payload[[lab]]) == 0L) {

@@ -46,10 +46,12 @@ run_compare_script <- function(...) {
 #   input_rows labels with a row in the workbook's input table
 #   n_input    the input count written in that table
 #   python_v2  also leave a python v2/ tree beside each metaboanalyst/
+#   plot       give each section a real ggplot bubble plot (and its PNG/PDF)
+#   drop       export file names to leave out
 make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL,
                      run_info = '{"gsea": {"ran": false}}', failed = NULL,
                      stray = list(), input_rows = names(contrasts), n_input = 2L,
-                     python_v2 = FALSE) {
+                     python_v2 = FALSE, plot = FALSE, drop = character(0)) {
   run <- file.path(root, "run")
   mm <- file.path(run, "metabolomics", "mummichog_pinned")
   dir.create(mm, recursive = TRUE)
@@ -58,8 +60,23 @@ make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL
        file.path(mm, "contrasts.tsv"))
 
   ora <- data.frame(pathway = c("P1", "P2"), hits = c(3L, 1L), FET = c(0.01, 0.4))
+  # A real ggplot (S7 in ggplot2 >= 4), as the pipeline stores: reading its
+  # data needs ggplot2's methods in the script's own R process.
+  bubble <- if (plot) ggplot2::ggplot(ora, ggplot2::aes(x = hits, y = pathway)) +
+    ggplot2::geom_point()
   entry <- function(slug) list(slug = slug, title = "Synthetic pathways",
-                               table = ora, evidence = NULL, gsea = NULL)
+                               table = ora, plot = bubble, evidence = NULL,
+                               gsea = NULL)
+  # Each export the pipeline writes: tables as TSV + CSV, plots as PNG + PDF.
+  export <- function(df, stem, slug) {
+    for (ext in c("tsv", "csv")) {
+      f <- paste0(stem, "_", slug, ".", ext)
+      if (!f %in% drop) {
+        if (ext == "tsv") .tsv(df, file.path(mm, f))
+        else utils::write.csv(df, file.path(mm, f), row.names = FALSE)
+      }
+    }
+  }
   sections <- list()
   for (lab in labels) {
     slug <- contrasts[[lab]]
@@ -79,8 +96,13 @@ make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL
       dir.create(v2, recursive = TRUE)
       .tsv(ora, file.path(v2, paste0("mcg_pathwayanalysis_", slug, ".tsv")))
     }
-    .tsv(ora, file.path(mm, paste0("mummichog_pathway_table_", slug, ".tsv")))
-    .tsv(data.frame(n_pathways = 2L), file.path(mm, paste0("mummichog_summary_", slug, ".tsv")))
+    export(ora, "mummichog_pathway_table", slug)
+    export(data.frame(n_pathways = 2L), "mummichog_summary", slug)
+    if (plot) {
+      for (f in paste0("mummichog_pathway_bubble_", slug, c(".png", ".pdf"))) {
+        if (!f %in% drop) writeLines("synthetic image", file.path(mm, f))
+      }
+    }
     sections[lab] <- list(if (identical(lab, null_entry)) NULL else entry(slug))
   }
   for (f in names(stray)) .tsv(stray[[f]], file.path(mm, f))
@@ -145,7 +167,7 @@ expect_script_fail <- function(cmp) {
 }
 
 skip_unless_compare_script_can_run <- function() {
-  for (p in c("targets", "openxlsx", "readr", "jsonlite")) skip_if_not_installed(p)
+  for (p in c("targets", "openxlsx", "readr", "jsonlite", "ggplot2")) skip_if_not_installed(p)
 }
 
 # ---- positive control -----------------------------------------------------------
@@ -153,7 +175,7 @@ skip_unless_compare_script_can_run <- function() {
 test_that("two complete, identical runs PASS", {
   skip_unless_compare_script_can_run()
   root <- withr::local_tempdir()
-  r <- make_run(file.path(root, "x"))
+  r <- make_run(file.path(root, "x"), plot = TRUE)
   snap <- file.path(root, "snap.rds")
 
   s <- snapshot_run(r, snap, contrasts = "A vs B")
@@ -168,6 +190,10 @@ test_that("two complete, identical runs PASS", {
   # The input table is split out of the README sheet and compared on its own.
   expect_identical(sn$workbook[["README_input"]]$Contrast, "A vs B")
   expect_false("What entered Mummichog, per contrast" %in% sn$workbook[["README"]][[1]])
+  # The stored ggplot was read in the script's own R process, down to its data.
+  for (src in c("sections", "payload")) {
+    expect_s3_class(sn[[src]][["A vs B"]]$plot$plot_data, "data.frame")
+  }
 
   cmp <- run_compare_script("compare", "--before", snap, "--after", snap,
                             "--contrasts", "A vs B")
@@ -255,6 +281,22 @@ test_that("a stale export whose slug ends in a live slug stays unattributed", {
                            ": not R-engine output of any contrast (both)"),
                fixed = TRUE)
   expect_false(grepl("[scientific]", out, fixed = TRUE))
+})
+
+# ---- every export format is required --------------------------------------------
+
+test_that("a missing CSV twin or plot file FAILS, though the TSVs match", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  gone <- c("mummichog_summary_A_vs_B.csv", "mummichog_pathway_bubble_A_vs_B.pdf")
+  r <- make_run(file.path(root, "x"), plot = TRUE, drop = gone)
+  snap <- file.path(root, "snap.rds")
+  snapshot_run(r, snap)
+  cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+  expect_script_fail(cmp)
+  expect_match(paste(cmp$output, collapse = "\n"),
+               paste0("[A vs B] export(s) missing: ", paste(sort(gone), collapse = ", ")),
+               fixed = TRUE)
 })
 
 # ---- workbook input table (06v README_input, inside the README sheet) -----------
