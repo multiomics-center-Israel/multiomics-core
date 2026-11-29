@@ -535,6 +535,32 @@ test_that("validate_config rejects characters invalid in Windows folder names", 
                  "config$project$name contains a control character (\\t)", fixed = TRUE)
 })
 
+test_that("validate_config rejects blank project.name and analysis_round", {
+    for (field in c("name", "analysis_round")) {
+        for (v in c("", "   ")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- v
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " is empty"),
+                         fixed = TRUE, info = paste0("'", v, "'"))
+        }
+    }
+})
+
+test_that("validate_config rejects an analysis_round ending in '.' or a space", {
+    for (round in c("A01.", "A01 ")) {
+        expect_error(validate_config(config_with_project(
+            list(name = "Proj", analysis_round = round))),
+            "Windows does not allow a folder name to end with", fixed = TRUE,
+            info = round)
+    }
+    # Inside the folder name a trailing '.' or space is harmless.
+    expect_error(validate_config(config_with_project(
+        list(name = "Proj.", analysis_round = "A01"))), NA)
+    expect_error(validate_config(config_with_project(
+        list(name = "Proj", analysis_round = "v1.2"))), NA)
+})
+
 test_that("an unedited <PROJECT_NAME> template placeholder is rejected", {
     expect_error(validate_config(config_with_project(list(name = "<PROJECT_NAME>"))),
                  "config$project$name contains '<', '>'", fixed = TRUE)

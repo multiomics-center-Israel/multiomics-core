@@ -40,8 +40,9 @@ validate_config <- function(config) {
 #' truncates the run name (\code{get_run_name()} takes its \code{basename()})
 #' and hides the omics bundles from \code{list_omics_bundles()}. The other
 #' characters Windows forbids in a folder name would make the run fail there
-#' only, so they are rejected on every OS. Absent values are left to the
-#' defaults in \code{get_run_out_dir()} ("Project", "Analysis").
+#' only, so they are rejected on every OS, as are blank values and a round
+#' ending in '.' or a space (it ends the folder name). Absent values are left
+#' to the defaults in \code{get_run_out_dir()} ("Project", "Analysis").
 #'
 #' @param project The \code{config$project} list, or NULL.
 #' @return \code{TRUE}, invisibly, when both values are acceptable.
@@ -57,6 +58,21 @@ validate_project_config <- function(project) {
             stop(key, " must be a single string or number.", call. = FALSE)
         }
         value <- as.character(value)
+        # An empty value is not NULL, so it skips the defaults and later fails
+        # the omics bundle's non-empty identity check, after the analysis ran.
+        if (!nzchar(trimws(value))) {
+            stop(key, " is empty. Give it a value, or remove the key to use the ",
+                 "default ('", if (field == "name") "Project" else "Analysis", "').",
+                 call. = FALSE)
+        }
+        # The round ends the folder name, and Windows drops a trailing '.' or
+        # space from a folder name, so the run could not find its own folder.
+        if (field == "analysis_round" && grepl("[. ]$", value)) {
+            stop(key, " '", value, "' ends with '", substring(value, nchar(value)),
+                 "'. It ends the run folder name 'Results_<name>_<round>', and ",
+                 "Windows does not allow a folder name to end with '.' or a space. ",
+                 "Remove the trailing character.", call. = FALSE)
+        }
         bad <- unique(regmatches(value, gregexpr('[/\\\\:*?"<>|[:cntrl:]]', value,
                                                  perl = TRUE))[[1]])
         if (length(bad) > 0) {
