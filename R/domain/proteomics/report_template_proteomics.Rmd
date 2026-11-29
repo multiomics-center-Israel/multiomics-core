@@ -137,6 +137,12 @@ adv_stats_plot_dir <- file.path(adv_stats_dir, "plots")
 cfg <- yaml::read_yaml(config_path)
 prot_cfg <- cfg$modes$proteomics
 report_cfg <- prot_cfg$report %||% list()  # new report-level parameters
+# Whether pass.imputs.<contrast> holds a vote across imputation runs (see the
+# volcano/MA cutoff-panel registrations). A config the resolver rejects keeps
+# the flag, as before, rather than failing the report.
+pass_flag_is_consensus <- tryCatch(
+    proteomics_imputation_runs(prot_cfg$imputation %||% list()) > 1L,
+    error = function(e) TRUE)
 
 # Resolve project.dir to absolute path (handles "." which is relative to repo root, not Rmd location)
 proj_dir_resolved <- cfg$project$dir
@@ -1674,9 +1680,16 @@ make_volcano_plotly_prot <- function(df, contrast, padj_cut = 0.05, lfc_cut = lo
     # Include both raw p-value and adjusted p-value if available
     pval_col <- paste0("pvalue.imputs.", contrast)
     raw_pval <- if (pval_col %in% names(df)) as.numeric(df[[pval_col]]) else plot_df$padj
-    # Imputation-consensus pass flag — ensures interactive counts match pipeline
+    # The pass flag gates the cutoff panel at every setting, so it is sent only
+    # when it carries a vote across imputation runs the panel cannot recompute.
+    # With one run it is that run's cut-off alone; leaving it out lets the panel
+    # recompute calls when the p-value type or a cut-off changes.
     pass_col <- paste0("pass.imputs.", contrast)
-    pass_flag <- if (pass_col %in% names(df)) as.numeric(df[[pass_col]]) else NULL
+    pass_flag <- if (pass_col %in% names(df) && pass_flag_is_consensus) {
+        as.numeric(df[[pass_col]])
+    } else {
+        NULL
+    }
     reg_df <- data.frame(name = as.character(plot_df$protein),
                          logFC = plot_df$logFC,
                          pval = raw_pval,
@@ -1957,8 +1970,13 @@ make_ma_plotly_prot <- function(df, expr_df, contrast, padj_cut = 0.05, lfc_cut 
     # Match raw_pval and pass flag to filtered plot_df rows
     keep_mask <- !is.na(baseMean) & baseMean > 0
     raw_pval_filt <- raw_pval[keep_mask]
+    # Same rule as the volcano registration (pass_flag_is_consensus).
     pass_col <- paste0("pass.imputs.", contrast)
-    pass_flag <- if (pass_col %in% names(df)) as.numeric(df[[pass_col]])[keep_mask] else NULL
+    pass_flag <- if (pass_col %in% names(df) && pass_flag_is_consensus) {
+        as.numeric(df[[pass_col]])[keep_mask]
+    } else {
+        NULL
+    }
     reg_df <- data.frame(name = as.character(plot_df$protein),
                          logFC = plot_df$logFC,
                          pval = raw_pval_filt,
