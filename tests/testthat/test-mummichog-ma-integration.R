@@ -209,8 +209,15 @@ test_that("a contrast whose slug ends in _negative_ions keeps its own exports", 
   }
   expect_null(.mmc_refuse_python_results(dir))
 
-  # A python per-polarity export is still refused, map or not: its name is
-  # no R export of any listed slug.
+  # Self-healing: with the map deleted (a tracked output the stage rebuilds),
+  # the contrast's own metaboanalyst/ results still name the slug.
+  unlink(file.path(dir, "contrasts.tsv"))
+  expect_error(.mmc_refuse_python_results(dir), "T_vs_negative_ions")
+  dir.create(file.path(dir, "T_vs_negative_ions", "metaboanalyst"), recursive = TRUE)
+  expect_null(.mmc_refuse_python_results(dir))
+
+  # A python per-polarity export is still refused: its name is no R export of
+  # any of the engine's slugs.
   py <- file.path(dir, "mummichog_summary_T_vs_B_negative_ions.tsv")
   writeLines("x", py)
   expect_error(.mmc_refuse_python_results(dir), "T_vs_B_negative_ions")
