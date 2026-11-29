@@ -5,8 +5,7 @@
 #
 # Two methods (`gsea_method`, see 06g): the default "fgsea" hands the two inputs
 # below to mmc_gsea_fgsea(), i.e. standard fgsea::fgsea() (multilevel) through
-# the pipeline's shared run_fgsea_core(), the same function the python engine's
-# GSEA uses. "metaboanalyst_legacy" reproduces
+# the pipeline's shared run_fgsea_core(). "metaboanalyst_legacy" reproduces
 # MetaboAnalystR's own peaks GSEA, with its known defects, and is described in
 # the rest of this header. The ECs, their scores and the pathway sets are the
 # engine's in both cases; only the test differs.
@@ -22,11 +21,7 @@
 #     sets the ORA tests.
 # The legacy statistical part is reused unchanged: mmc_gsea_ranked_inputs() (upstream
 # L3470-L3483) and mmc_gsea_metaboanalyst() (util_fgsea.R .run_fgsea_inner),
-# both validated against the pinned reference by the GSEA parity fixture. What
-# the python adapter run_mummichog_gsea() adds — reading python mummichog's EC
-# tables, its m/z merge (mmc_ec_scores) and pathway mapping
-# (mmc_pathway_ec_sets) — is not used: MetaboAnalyst builds these inputs itself,
-# and this engine reproduces that.
+# both validated against the pinned reference by the GSEA parity fixture.
 #
 # ===========================================================================
 # BEHAVIOURAL REFERENCE — xia-lab/MetaboAnalystR @ 398476ae, R/peaks_to_function.R
@@ -68,7 +63,7 @@
 #'   empty for `"fgsea"`), `reference`, `metric_label`, `nes_note`, `ties`
 #'   (`mmc_gsea_tie_summary()`; NULL for legacy), `n_p_unavailable`,
 #'   `log2err` (fgsea's expected error of each log2 p-value, named by pathway,
-#'   as `run_mummichog_gsea()` returns it; NULL for legacy) and
+#'   NULL for legacy) and
 #'   `log2err_summary` (`mmc_gsea_log2err_summary()`; NULL for legacy), `n_ec`,
 #'   `n_positions`, `n_pathways`. The legacy method also returns `resmat`
 #'   (MetaboAnalyst's 5-column table, rounded and ordered as upstream), and its
@@ -128,7 +123,9 @@ mmc_ma_gsea <- function(ecs, pathways, n_perm = .MMC_GSEA_DEFAULTS$n_perm,
     return(list(
       fgsea = res, table = table, method = method,
       method_label = mmc_gsea_method_label(method, fgsea_version),
-      # `nperm_simple`, not `n_perm_simple`: see run_mummichog_gsea().
+      # Deliberately `nperm_simple`, not `n_perm_simple`: `$` matches list
+      # names partially, so `params$n_perm` on the latter would return
+      # nPermSimple as if it were a fixed permutation count.
       params = list(nperm_simple = .MMC_GSEA_NPERM_SIMPLE, min_size = min_size,
                     max_size = max_size, gsea_param = 1, seed = seed,
                     fgsea_version = fgsea_version),
