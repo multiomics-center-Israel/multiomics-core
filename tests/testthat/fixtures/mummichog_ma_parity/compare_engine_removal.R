@@ -1,35 +1,61 @@
 # tests/testthat/fixtures/mummichog_ma_parity/compare_engine_removal.R
 #
 # Before/after check for the removal of the python mummichog engine: the
-# MetaboAnalyst-compatible engine's results must not change. Run it on a real
-# run of the R engine, once with the code before the removal and once after.
+# MetaboAnalyst-compatible engine's results must not change. It compares two
+# complete runs of the R engine on the same config and data: a baseline made
+# with code from before the removal, and a run made with the removal branch.
 #
-#   1. On the commit before the removal, run the pipeline, then snapshot:
-#        Rscript tests/testthat/fixtures/mummichog_ma_parity/compare_engine_removal.R \
-#            snapshot --run /path/Results_<project>_<round> --out before.rds \
-#            [--store /path/to/targets/store]
-#   2. On the removal branch, run the pipeline again on the same config and
-#      output directory (the stage reruns), then snapshot to after.rds.
-#   3. Compare:
-#        Rscript tests/testthat/fixtures/mummichog_ma_parity/compare_engine_removal.R \
-#            compare --before before.rds --after after.rds --diff report_text_diff.txt
+#   Rscript compare_engine_removal.R snapshot --run DIR --store DIR --out FILE
+#                                             [--contrasts "A_vs_B,C_vs_D"]
+#   Rscript compare_engine_removal.R compare --before FILE --after FILE
+#                                            [--contrasts "A_vs_B,C_vs_D"]
+#                                            [--diff report_text_diff.txt]
 #
-# The snapshot reads only the run's own files (and, with --store, the report
-# sections from the {targets} store) with base R, readr, jsonlite, openxlsx and
-# targets -- no pipeline function -- so the same script reads both runs the
-# same way.
+#   --run    the run directory (Results_<project>_<round>)
+#   --store  that run's {targets} store (required: the report sections are read
+#            from it)
+#   --contrasts  the DE contrast labels the run must hold, comma-separated;
+#            checked by both commands when given
+#
+# The snapshot only READS: files under --run (readr, jsonlite, openxlsx,
+# readRDS, readLines) and the sections target from --store (targets::tar_read).
+# It loads no pipeline code, so it can be run from any checkout against a run
+# made by any commit, including a baseline made before this script existed. It
+# writes only --out.
+#
+# Required outputs. A snapshot lists every required output it did not find, and
+# `compare` FAILS when either snapshot misses one, so two runs that both lack
+# an output can never PASS. Required for each contrast with engine results:
+#   * ma_pathway_results.tsv, mummichog_pathway_enrichment_mummichog.csv,
+#     ma_matched_features.tsv, ma_input.tsv, ma_run_info.json, and
+#     ma_gsea_results.tsv when the run record says GSEA ran; no ma_failed.json;
+#   * the exports mummichog_pathway_table_<slug>.tsv and
+#     mummichog_summary_<slug>.tsv, mummichog_gsea_table_<slug>.tsv when GSEA
+#     ran, and the three mummichog_evidence_*_<slug>.tsv when the section holds
+#     evidence;
+#   * an entry in the Shiny payload and in the report sections;
+# and for the run: at least one contrast, the workbook with its sheets, the
+# HTML report with its Mummichog section, the Shiny payload with a `mummichog`
+# key, and the sections target. With --contrasts, exactly those contrasts.
 #
 # What is compared, and as what:
+#   required    the list above (both snapshots must be complete);
+#   contract    the Shiny payload's top-level key names in order, the names of
+#               its mummichog entries in order, and each entry's field names in
+#               order with which fields are NULL;
 #   scientific  every engine result file per contrast (ORA table, MetaboAnalyst's
 #               own CSV, GSEA table, matched features = EC membership, input
-#               peak list), every TSV export (Summary, ORA and GSEA tables,
-#               evidence at three grains), every data sheet of the workbook,
-#               and every table of the Shiny payload's mummichog entries and of
-#               the report sections, plus the data behind each plot;
-#   provenance  the run record (ma_run_info.json) and the GSEA result's own
-#               fields (method, label, settings, deviations, ties, log2err);
+#               peak list), the per-contrast TSV exports (Summary, ORA and GSEA
+#               tables, evidence at three grains), every data sheet of the
+#               workbook, every table of the payload's mummichog entries and of
+#               the report sections, and the data behind each plot;
+#   provenance  the run record (ma_run_info.json), the section's run record, and
+#               the GSEA result's own fields (method, label, settings,
+#               deviations, ties, log2err);
 #   metadata    titles, slugs, notes, plot labels, the fields a section holds,
-#               the engine record mummichog_engine.json;
+#               the engine record mummichog_engine.json, and files under
+#               mummichog_pinned/ that belong to no contrast with R-engine
+#               results (e.g. left there by an earlier python run);
 #   wording     the workbook README and the HTML report's text.
 # Tables are compared cell by cell as text, so a value is either identical or
 # reported different; a difference is described by its columns and the number
@@ -37,11 +63,11 @@
 #
 # Expected, intentional differences (not regressions):
 #   * metadata: report sections no longer carry `engine` and `polarity`;
-#     mummichog_engine.json is no longer written, and the stage removes one
-#     that names the R engine;
+#     mummichog_engine.json is no longer written;
 #   * wording: the HTML Methods sentence names the R reimplementation instead of
-#     "the version-pinned engine".
-# Any scientific or provenance difference is a regression: the script exits 1.
+#     "the version-pinned engine"; a run made under another analysis_round also
+#     differs in the report's run name and title.
+# A required, contract, scientific or provenance difference FAILS (exit 1).
 #
 # --diff writes the report text lines found in only one run to a local file for
 # you to read. It can hold numbers from the report, so it is written to disk,
@@ -52,12 +78,22 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
+SNAPSHOT_FORMAT <- 2L
+ENGINE_FILES <- c("ma_pathway_results.tsv", "mummichog_pathway_enrichment_mummichog.csv",
+                  "ma_matched_features.tsv", "ma_input.tsv", "ma_run_info.json")
+WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
+                     "GSEA Results", "EC Evidence", "Feature Evidence")
+EVIDENCE_STEMS <- c("mummichog_evidence_pathways", "mummichog_evidence_empirical_compounds",
+                    "mummichog_evidence_features")
+
 args <- commandArgs(trailingOnly = TRUE)
 opt <- function(name, default = NULL) {
   i <- match(paste0("--", name), args)
   if (is.na(i) || i == length(args)) default else args[[i + 1L]]
 }
 mode <- if (length(args)) args[[1]] else ""
+`%||%` <- function(x, y) if (is.null(x)) y else x
+split_csv <- function(x) if (is.null(x)) NULL else trimws(strsplit(x, ",", fixed = TRUE)[[1]])
 
 read_chr_tsv <- function(f) {
   as.data.frame(readr::read_tsv(f, col_types = readr::cols(.default = "c"),
@@ -83,73 +119,174 @@ report_text <- function(html_file) {
   txt[nzchar(txt)]
 }
 
-snapshot <- function(run, out, store = NULL) {
+# ---- snapshot ---------------------------------------------------------------
+
+snapshot <- function(run, store, out, expect = NULL) {
   mm_dir <- file.path(run, "metabolomics", "mummichog_pinned")
-  if (!dir.exists(mm_dir)) stop("no mummichog output under ", mm_dir)
-  snap <- list(engine = list(), exports = list(), workbook = NULL,
-               engine_record = NULL, payload = NULL, sections = NULL,
-               report_text = NULL)
+  snap <- list(format = SNAPSHOT_FORMAT, contrast_map = NULL, engine = list(),
+               exports = list(), unattributed = character(0), engine_record = NULL,
+               workbook = NULL, payload_contract = NULL, payload = NULL,
+               sections = NULL, report_text = NULL)
 
-  for (d in list.dirs(mm_dir, recursive = FALSE)) {
-    ma <- file.path(d, "metaboanalyst")
-    if (!dir.exists(ma)) next
-    f <- function(name) file.path(ma, name)
-    e <- list()
-    for (name in c("ma_pathway_results.tsv", "ma_gsea_results.tsv",
-                   "ma_matched_features.tsv", "ma_input.tsv")) {
-      if (file.exists(f(name))) e[[name]] <- read_chr_tsv(f(name))
-    }
-    csv <- f("mummichog_pathway_enrichment_mummichog.csv")
-    if (file.exists(csv)) {
-      e$upstream_csv <- utils::read.csv(csv, colClasses = "character",
-                                        check.names = FALSE)
-    }
-    for (name in c("ma_run_info.json", "ma_failed.json")) {
-      if (file.exists(f(name))) {
-        e[[name]] <- jsonlite::fromJSON(f(name), simplifyVector = FALSE)
+  if (dir.exists(mm_dir)) {
+    map_file <- file.path(mm_dir, "contrasts.tsv")
+    if (file.exists(map_file)) snap$contrast_map <- read_chr_tsv(map_file)
+    for (d in list.dirs(mm_dir, recursive = FALSE)) {
+      ma <- file.path(d, "metaboanalyst")
+      if (!dir.exists(ma)) {
+        snap$unattributed <- c(snap$unattributed, paste0(basename(d), "/"))
+        next
       }
+      e <- list(files = sort(list.files(ma)))
+      for (name in c("ma_pathway_results.tsv", "ma_gsea_results.tsv",
+                     "ma_matched_features.tsv", "ma_input.tsv")) {
+        if (file.exists(file.path(ma, name))) e[[name]] <- read_chr_tsv(file.path(ma, name))
+      }
+      csv <- file.path(ma, "mummichog_pathway_enrichment_mummichog.csv")
+      if (file.exists(csv)) {
+        e$upstream_csv <- utils::read.csv(csv, colClasses = "character", check.names = FALSE)
+      }
+      for (name in c("ma_run_info.json", "ma_failed.json")) {
+        if (file.exists(file.path(ma, name))) {
+          e[[name]] <- jsonlite::fromJSON(file.path(ma, name), simplifyVector = FALSE)
+        }
+      }
+      snap$engine[[basename(d)]] <- e
     }
-    snap$engine[[basename(d)]] <- e
-  }
+    rec <- file.path(mm_dir, "mummichog_engine.json")
+    if (file.exists(rec)) snap$engine_record <- jsonlite::fromJSON(rec, simplifyVector = FALSE)
 
-  for (tsv in list.files(mm_dir, pattern = "\\.tsv$", full.names = TRUE)) {
-    snap$exports[[basename(tsv)]] <- read_chr_tsv(tsv)
-  }
-  rec <- file.path(mm_dir, "mummichog_engine.json")
-  if (file.exists(rec)) snap$engine_record <- jsonlite::fromJSON(rec, simplifyVector = FALSE)
-
-  wb <- file.path(mm_dir, "mummichog_results_all_contrasts.xlsx")
-  if (file.exists(wb) && requireNamespace("openxlsx", quietly = TRUE)) {
-    sheets <- openxlsx::getSheetNames(wb)
-    snap$workbook <- stats::setNames(lapply(sheets, function(s) {
-      x <- openxlsx::read.xlsx(wb, sheet = s, colNames = FALSE)
-      if (is.null(x)) data.frame() else as.data.frame(lapply(x, as.character),
-                                                        stringsAsFactors = FALSE)
-    }), sheets)
+    wb <- file.path(mm_dir, "mummichog_results_all_contrasts.xlsx")
+    if (file.exists(wb)) {
+      if (!requireNamespace("openxlsx", quietly = TRUE)) stop("openxlsx is needed to read ", wb)
+      sheets <- openxlsx::getSheetNames(wb)
+      snap$workbook <- stats::setNames(lapply(sheets, function(s) {
+        x <- openxlsx::read.xlsx(wb, sheet = s, colNames = FALSE)
+        if (is.null(x)) data.frame() else as.data.frame(lapply(x, as.character),
+                                                          stringsAsFactors = FALSE)
+      }), sheets)
+    }
   }
 
   pl <- Sys.glob(file.path(run, "metabolomics", "shiny_payload_metabolomics_*.rds"))
+  if (length(pl) > 1L) stop("more than one Shiny payload under ", file.path(run, "metabolomics"))
   if (length(pl) == 1L) {
     payload <- readRDS(pl)
+    snap$payload_contract <- list(
+      top = names(payload),
+      mummichog_is_null = is.null(payload$mummichog),
+      entries = names(payload$mummichog),
+      fields = lapply(payload$mummichog, function(e)
+        data.frame(field = names(e), is_null = vapply(e, is.null, logical(1)),
+                   stringsAsFactors = FALSE, row.names = NULL)))
     snap$payload <- lapply(payload$mummichog, strip_plots)
-  } else if (length(pl) > 1L) {
-    stop("more than one Shiny payload under ", file.path(run, "metabolomics"))
   }
 
   if (!is.null(store)) {
+    if (!dir.exists(store)) stop("--store '", store, "' is not a directory")
     secs <- targets::tar_read(metab_mummichog_sections, store = store)
     snap$sections <- lapply(secs, strip_plots)
+  }
+
+  # Top-level files that belong to a contrast with engine results (by its
+  # export slug, the section's own when the sections are there), and the rest.
+  slugs <- slugs_of(snap)
+  if (dir.exists(mm_dir)) {
+    for (tsv in list.files(mm_dir, pattern = "\\.tsv$")) {
+      if (identical(tsv, "contrasts.tsv")) next
+      mine <- any(endsWith(tsv, paste0("_", slugs, ".tsv")))
+      if (mine) snap$exports[[tsv]] <- read_chr_tsv(file.path(mm_dir, tsv))
+      else snap$unattributed <- c(snap$unattributed, tsv)
+    }
   }
 
   html <- file.path(run, "report_metabolomics.html")
   if (file.exists(html)) snap$report_text <- report_text(html)
 
   saveRDS(snap, out)
-  cat(sprintf("snapshot written: %s (%d contrast(s), %d export table(s)%s%s%s)\n", out,
-              length(snap$engine), length(snap$exports),
-              if (!is.null(snap$workbook)) ", workbook" else "",
-              if (!is.null(snap$payload)) ", Shiny payload" else "",
-              if (!is.null(snap$sections)) ", sections" else ""))
+  problems <- snapshot_problems(snap, expect)
+  cat(sprintf("snapshot written: %s (%d contrast(s) with engine results)\n", out,
+              length(snap$engine)))
+  if (length(snap$unattributed)) {
+    cat(sprintf("note: %d file(s) or folder(s) under mummichog_pinned/ belong to no contrast with R-engine results\n",
+                length(snap$unattributed)))
+  }
+  if (length(problems)) {
+    cat("MISSING required output(s) -- a comparison with this snapshot will fail:\n")
+    cat(paste0("  - ", problems, "\n"), sep = "")
+  } else {
+    cat("all required outputs present\n")
+  }
+}
+
+# Contrast dir -> DE contrast label (the stage's contrasts.tsv).
+label_of <- function(snap, dir) {
+  m <- snap$contrast_map
+  if (is.data.frame(m) && all(c("dir", "contrast") %in% names(m)) && dir %in% m$dir) {
+    m$contrast[match(dir, m$dir)]
+  } else dir
+}
+
+# Export slug of each contrast with engine results.
+slugs_of <- function(snap) {
+  vapply(names(snap$engine), function(d) {
+    snap$sections[[label_of(snap, d)]]$slug %||% d
+  }, character(1), USE.NAMES = FALSE)
+}
+
+gsea_ran <- function(e) isTRUE(e[["ma_run_info.json"]]$gsea$ran)
+
+snapshot_problems <- function(snap, expect = NULL) {
+  p <- character(0)
+  if (!identical(snap$format, SNAPSHOT_FORMAT)) {
+    return(sprintf("snapshot format %s, expected %d: take it again with this script",
+                   format(snap$format %||% "none"), SNAPSHOT_FORMAT))
+  }
+  if (length(snap$engine) == 0L) p <- c(p, "no contrast has R-engine results under mummichog_pinned/")
+  labels <- vapply(names(snap$engine), function(d) label_of(snap, d), character(1))
+  if (!is.null(expect)) {
+    miss <- setdiff(expect, labels)
+    extra <- setdiff(labels, expect)
+    if (length(miss)) p <- c(p, paste0("expected contrast(s) absent: ", paste(miss, collapse = ", ")))
+    if (length(extra)) p <- c(p, paste0("contrast(s) not expected: ", paste(extra, collapse = ", ")))
+  }
+  for (d in names(snap$engine)) {
+    e <- snap$engine[[d]]
+    lab <- label_of(snap, d)
+    if (!is.null(e[["ma_failed.json"]])) p <- c(p, sprintf("[%s] the engine recorded the contrast as failed", lab))
+    need <- c(ENGINE_FILES, if (gsea_ran(e)) "ma_gsea_results.tsv")
+    miss <- setdiff(need, e$files)
+    if (length(miss)) p <- c(p, sprintf("[%s] engine file(s) missing: %s", lab, paste(miss, collapse = ", ")))
+    s <- snap$sections[[lab]]
+    slug <- s$slug %||% d
+    exp_needed <- c(paste0(c("mummichog_pathway_table_", "mummichog_summary_"), slug, ".tsv"),
+                    if (gsea_ran(e)) paste0("mummichog_gsea_table_", slug, ".tsv"),
+                    if (!is.null(s$evidence)) paste0(EVIDENCE_STEMS, "_", slug, ".tsv"))
+    miss <- setdiff(exp_needed, names(snap$exports))
+    if (length(miss)) p <- c(p, sprintf("[%s] export(s) missing: %s", lab, paste(miss, collapse = ", ")))
+    if (!is.null(snap$payload_contract) && !lab %in% snap$payload_contract$entries) {
+      p <- c(p, sprintf("[%s] no entry in the Shiny payload", lab))
+    }
+    if (!is.null(snap$sections) && is.null(s)) p <- c(p, sprintf("[%s] no report section", lab))
+  }
+  if (is.null(snap$workbook)) {
+    p <- c(p, "workbook mummichog_results_all_contrasts.xlsx missing")
+  } else {
+    miss <- setdiff(WORKBOOK_SHEETS, names(snap$workbook))
+    if (length(miss)) p <- c(p, paste0("workbook sheet(s) missing: ", paste(miss, collapse = ", ")))
+  }
+  if (is.null(snap$report_text)) {
+    p <- c(p, "HTML report report_metabolomics.html missing")
+  } else if (!any(grepl("Mummichog Pathway Analysis", snap$report_text, fixed = TRUE))) {
+    p <- c(p, "HTML report has no Mummichog section")
+  }
+  if (is.null(snap$payload_contract)) {
+    p <- c(p, "Shiny payload shiny_payload_metabolomics_*.rds missing")
+  } else if (!"mummichog" %in% snap$payload_contract$top || isTRUE(snap$payload_contract$mummichog_is_null)) {
+    p <- c(p, "Shiny payload has no mummichog results")
+  }
+  if (is.null(snap$sections)) p <- c(p, "report sections not read (pass --store)")
+  p
 }
 
 # ---- comparison --------------------------------------------------------------
@@ -225,20 +362,65 @@ field_category <- function(field) {
   "scientific"
 }
 
-compare <- function(before, after, diff_file = NULL) {
+compare_contract <- function(a, b) {
+  ca <- a$payload_contract
+  cb <- b$payload_contract
+  if (is.null(ca) || is.null(cb)) return(invisible())   # reported as required
+  if (!identical(ca$top, cb$top)) {
+    note("payload: top-level keys", "contract", paste0(
+      "names or order differ",
+      if (length(setdiff(ca$top, cb$top))) paste0("; only before: ", paste(setdiff(ca$top, cb$top), collapse = ", ")) else "",
+      if (length(setdiff(cb$top, ca$top))) paste0("; only after: ", paste(setdiff(cb$top, ca$top), collapse = ", ")) else ""))
+  }
+  if (!identical(ca$mummichog_is_null, cb$mummichog_is_null)) {
+    note("payload$mummichog", "contract", "NULL in one payload only")
+  }
+  if (!identical(ca$entries, cb$entries)) {
+    note("payload$mummichog: entry names", "contract", "names or order differ")
+  }
+  for (ct in union(names(ca$fields), names(cb$fields))) {
+    fa <- ca$fields[[ct]]
+    fb <- cb$fields[[ct]]
+    if (is.null(fa) || is.null(fb)) next                  # entry names reported above
+    if (!identical(fa$field, fb$field)) {
+      note(sprintf("payload$mummichog[%s]: field names", ct), "contract", "names or order differ")
+    } else if (!identical(fa$is_null, fb$is_null)) {
+      note(sprintf("payload$mummichog[%s]: NULL fields", ct), "contract", paste0(
+        "NULL in one payload only: ", paste(fa$field[fa$is_null != fb$is_null], collapse = ", ")))
+    }
+  }
+}
+
+compare <- function(before, after, expect = NULL, diff_file = NULL) {
   a <- readRDS(before)
   b <- readRDS(after)
+
+  for (side in list(list("before", a), list("after", b))) {
+    for (p in snapshot_problems(side[[2]], expect)) note(side[[1]], "required", p)
+  }
+  compare_contract(a, b)
 
   for (ct in union(names(a$engine), names(b$engine))) {
     ea <- a$engine[[ct]]
     eb <- b$engine[[ct]]
+    if (is.null(ea) || is.null(eb)) {
+      note(sprintf("engine[%s]", ct), "scientific", if (is.null(ea)) "only after" else "only before")
+      next
+    }
     for (k in union(names(ea), names(eb))) {
       cat_k <- if (grepl("\\.json$", k)) "provenance" else "scientific"
       walk(ea[[k]], eb[[k]], sprintf("engine[%s]$%s", ct, k), cat_k)
     }
   }
+  walk(a$contrast_map, b$contrast_map, "contrasts.tsv", "scientific")
   walk(a$exports, b$exports, "exports", "scientific")
   walk(a$engine_record, b$engine_record, "mummichog_engine.json", "metadata")
+  for (u in union(a$unattributed, b$unattributed)) {
+    note(paste0("mummichog_pinned/", u), "metadata",
+         sprintf("belongs to no contrast with R-engine results (%s)",
+                 if (u %in% a$unattributed && u %in% b$unattributed) "both"
+                 else if (u %in% a$unattributed) "before only" else "after only"))
+  }
   for (s in union(names(a$workbook), names(b$workbook))) {
     walk(a$workbook[[s]], b$workbook[[s]], sprintf("workbook[%s]", s),
          if (identical(s, "README")) "wording" else "scientific")
@@ -265,7 +447,7 @@ compare <- function(before, after, diff_file = NULL) {
   }
   ta <- a$report_text
   tb <- b$report_text
-  if (!is.null(ta) || !is.null(tb)) {
+  if (!is.null(ta) && !is.null(tb)) {
     gone  <- setdiff(ta, tb)
     added <- setdiff(tb, ta)
     if (length(gone) || length(added)) {
@@ -277,36 +459,35 @@ compare <- function(before, after, diff_file = NULL) {
     }
   }
 
-  cat(sprintf("compared %d contrast(s): %d difference(s)\n",
+  order_cat <- c("required", "contract", "scientific", "provenance", "metadata", "wording")
+  cat(sprintf("compared %d contrast(s): %d difference(s) or problem(s)\n",
               length(union(names(a$engine), names(b$engine))), nrow(results)))
   if (nrow(results)) {
-    results <- results[order(match(results$category,
-                                   c("scientific", "provenance", "metadata", "wording"))), ]
-    for (i in seq_len(nrow(results))) {
-      cat(sprintf("[%-10s] %s: %s\n", results$category[i], results$path[i],
-                  results$detail[i]))
+    r <- results[order(match(results$category, order_cat)), ]
+    for (i in seq_len(nrow(r))) {
+      cat(sprintf("[%-10s] %s: %s\n", r$category[i], r$path[i], r$detail[i]))
     }
   }
-  bad <- results$category %in% c("scientific", "provenance")
+  bad <- results$category %in% c("required", "contract", "scientific", "provenance")
   if (any(bad)) {
-    cat(sprintf("\nFAIL: %d scientific or provenance difference(s).\n", sum(bad)))
+    cat(sprintf("\nFAIL: %d required, contract, scientific or provenance item(s).\n", sum(bad)))
     quit(status = 1)
   }
-  cat("\nPASS: no scientific or provenance difference. Review any metadata or",
-      "wording lines above against the expected list in this script's header.\n")
+  cat("\nPASS: both runs complete; no contract, scientific or provenance difference.",
+      "Review any metadata or wording lines above against the expected list in",
+      "this script's header.\n")
 }
 
 if (identical(mode, "snapshot")) {
-  run <- opt("run")
-  out <- opt("out")
-  if (is.null(run) || is.null(out)) stop("snapshot needs --run and --out")
-  snapshot(run, out, store = opt("store"))
-} else if (identical(mode, "compare")) {
-  if (is.null(opt("before")) || is.null(opt("after"))) {
-    stop("compare needs --before and --after")
+  if (is.null(opt("run")) || is.null(opt("out")) || is.null(opt("store"))) {
+    stop("snapshot needs --run, --store and --out")
   }
-  compare(opt("before"), opt("after"), diff_file = opt("diff"))
+  snapshot(opt("run"), opt("store"), opt("out"), expect = split_csv(opt("contrasts")))
+} else if (identical(mode, "compare")) {
+  if (is.null(opt("before")) || is.null(opt("after"))) stop("compare needs --before and --after")
+  compare(opt("before"), opt("after"), expect = split_csv(opt("contrasts")),
+          diff_file = opt("diff"))
 } else {
-  stop("usage: compare_engine_removal.R snapshot --run DIR --out FILE [--store DIR]\n",
-       "       compare_engine_removal.R compare --before FILE --after FILE [--diff FILE]")
+  stop("usage: compare_engine_removal.R snapshot --run DIR --store DIR --out FILE [--contrasts A,B]\n",
+       "       compare_engine_removal.R compare --before FILE --after FILE [--contrasts A,B] [--diff FILE]")
 }
