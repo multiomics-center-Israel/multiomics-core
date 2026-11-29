@@ -348,6 +348,116 @@ test_that("pipe_metabolomics returns expected number of targets", {
     expect_gte(length(result), 8)
 })
 
+test_that("the metabolomics bundle is an analysis-mode leaf written from finished objects", {
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    for (mcg in c(FALSE, TRUE)) {
+        single  <- pipe_metabolomics("pqn", mummichog_enabled = mcg)
+        by_name <- setNames(single, get_target_names(single))
+        expect_true("metab_bundle" %in% names(by_name), info = mcg)
+        expect_identical(by_name$metab_bundle$settings$format, "file")
+        expect_identical(by_name$metab_bundle$settings$error, "continue")
+        expect_true(all(c("metab_pre", "metab_de_res", "metab_enrichment_res",
+                          "metab_mummichog_report_pathways", "metab_mummichog_sections",
+                          "config") %in% target_deps(by_name$metab_bundle)), info = mcg)
+
+        # Scientific results only: no reporting, Shiny, feature selection.
+        reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
+                       "metab_standard_outputs", "metab_final_results",
+                       "metab_shiny_payload", "metab_commentary", "metab_report",
+                       "metab_pipeline_summary", "metab_pptx", "metab_feature_sel_res",
+                       "metab_mummichog_exports")
+        expect_length(intersect(reporting, target_deps(by_name$metab_bundle)), 0L)
+
+        readers <- names(by_name)[vapply(by_name, function(tgt) {
+            "metab_bundle" %in% target_deps(tgt)
+        }, logical(1))]
+        expect_length(readers, 0L)
+    }
+    # No bundle in QC-review mode (no DE) or when multiomics takes the outputs.
+    expect_false("metab_bundle" %in% get_target_names(pipe_metabolomics(NULL)))
+    expect_false("metab_bundle" %in% get_target_names(pipe_metabolomics("pqn",
+                                                                        skip_outputs = TRUE)))
+})
+
+# The paths the real metab_input_files target yields for `files`.
+metab_input_files_paths <- function(files) {
+    cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),
+                modes = list(metabolomics = list(files = files)))
+    result <- pipe_metabolomics("pqn")
+    tgt <- setNames(result, get_target_names(result))$metab_input_files
+    env <- new.env(parent = globalenv())
+    env$config <- cfg
+    value <- NULL
+    for (e in as.list(tgt$command$expr)) value <- eval(e, env)
+    value
+}
+
+test_that("the contrasts file and pre-computed DE tables are tracked as input files", {
+    paths <- metab_input_files_paths(list(
+        data = "metab/data.csv", metadata = "metab/meta.csv",
+        contrasts = "metab/contrasts.csv",
+        de_table = list("metab/de_B_vs_A.tsv", "/elsewhere/de_C_vs_A.tsv")
+    ))
+    # Relative DE tables are read under paths.raw, absolute ones as given --
+    # how load_precomputed_metabolomics_de() resolves them.
+    expect_true(all(c("/proj/data/metab/data.csv", "/proj/data/metab/meta.csv",
+                      "/proj/data/metab/contrasts.csv", "/proj/data/metab/de_B_vs_A.tsv",
+                      "/elsewhere/de_C_vs_A.tsv") %in% paths))
+    expect_false(any(duplicated(paths)))
+
+    without <- metab_input_files_paths(list(data = "metab/data.csv"))
+    expect_identical(without, "/proj/data/metab/data.csv")
+})
+
+test_that("editing the contrasts file or a DE table invalidates the metabolomics inputs", {
+    skip_if_not_installed("withr")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    raw  <- file.path(proj, "data")
+    ext  <- file.path(proj, "external")
+    dir.create(raw)
+    dir.create(ext)
+    for (f in c("data.csv", "meta.csv", "contrasts.csv", "de_B_vs_A.tsv")) {
+        writeLines("x", file.path(raw, f))
+    }
+    writeLines("x", file.path(ext, "de_C_vs_A.tsv"))
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data"),
+                 modes = list(metabolomics = list(files = list(
+                     data = "data.csv", metadata = "meta.csv", contrasts = "contrasts.csv",
+                     de_table = list("de_B_vs_A.tsv", file.path(ext, "de_C_vs_A.tsv")))))),
+            file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", deparse(file.path(repo, "R/core/00_paths.R"))),
+        sprintf("source(%s)", deparse(file.path(repo, "R/pipeline/metabolomics/00_pipe_metabolomics.R"))),
+        "tgts <- pipe_metabolomics('pqn')",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$metab_input_files,",
+        "     tar_target(input_reader, length(metab_input_files)))"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        writeLines("edited", file.path(raw, "contrasts.csv"))
+        expect_true(all(c("metab_input_files", "input_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        # An absolute-path DE table outside paths.raw is tracked too.
+        writeLines("edited", file.path(ext, "de_C_vs_A.tsv"))
+        expect_true(all(c("metab_input_files", "input_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+    })
+})
+
 test_that("the metab shiny payload target passes only arguments the builder takes", {
     # save_shiny_payload_metabolomics() takes `...` and forwards it straight
     # into build_shiny_payload_metabolomics(), so an argument name the builder

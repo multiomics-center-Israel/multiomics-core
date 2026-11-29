@@ -125,7 +125,9 @@ filter_to_biological <- function(mat, meta, condition_col, sample_col,
 #'   (NULL) and \code{padj_provenance} -- one row per contrast with
 #'   \code{contrast}, \code{padj_source} (\code{"input"} or
 #'   \code{"computed_bh"}) and \code{padj_column} (the input column the
-#'   adjusted p-values came from, NA when computed here).
+#'   adjusted p-values came from, NA when computed here). \code{contrasts}
+#'   and \code{de_input} are NULL: the labels come from file names, and the
+#'   tables were not computed from this run's matrices.
 load_precomputed_metabolomics_de <- function(config) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
@@ -283,7 +285,11 @@ load_precomputed_metabolomics_de <- function(config) {
         method     = "precomputed",
         de_tables  = de_tables,
         de_model   = NULL,
-        padj_provenance = padj_provenance
+        padj_provenance = padj_provenance,
+        # Imported tables: their labels come from the file names, which say
+        # nothing reliable about direction, and no local matrix produced them.
+        contrasts  = NULL,
+        de_input   = NULL
     )
 }
 
@@ -340,9 +346,21 @@ describe_padj_provenance <- function(padj_provenance) {
 #' pre <- list(expr_work = matrix(1:4, 2), info = list(normalization = list(scaling = "none")))
 #' resolve_metab_de_matrix(pre)
 resolve_metab_de_matrix <- function(pre) {
-    if (!is.null(pre$expr_unscaled)) return(pre$expr_unscaled)
+    pre[[metab_de_matrix_name(pre)]]
+}
+
+#' Name of the matrix metabolomics DE tests
+#'
+#' The decision behind \code{resolve_metab_de_matrix()}, as a name, so a result
+#' can record which matrix it was computed from without deciding it again.
+#'
+#' @param pre Metabolomics preprocessing list (the \code{metab_pre} target).
+#' @return \code{"expr_unscaled"}, or \code{"expr_work"} when the object has no
+#'   \code{expr_unscaled} and no feature scaling was applied.
+metab_de_matrix_name <- function(pre) {
+    if (!is.null(pre$expr_unscaled)) return("expr_unscaled")
     scaling <- tolower(pre$info$normalization$scaling %||% "none")
-    if (identical(scaling, "none")) return(pre$expr_work)
+    if (identical(scaling, "none")) return("expr_work")
     stop(sprintf(paste0(
         "metabolomics DE: the preprocessing object has no 'expr_unscaled' ",
         "matrix and its working matrix is feature-scaled (scaling = '%s'), so ",
@@ -367,6 +385,13 @@ resolve_metab_de_matrix <- function(pre) {
 #'   \code{method = "limma"}, \code{de_model} is the single fit every table was
 #'   read from, with one coefficient per contrast, named as \code{de_tables}
 #'   is (see \code{fit_metab_limma_contrasts()}); NULL for the other methods.
+#'   Also \code{contrasts} (one row per contrast: \code{label}, as
+#'   \code{de_tables} is keyed; \code{expression}, "<numerator> -
+#'   <denominator>"; \code{condition_column}) and \code{de_input}
+#'   (\code{matrix}: the metab_pre matrix tested; \code{samples}: the
+#'   biological samples it was restricted to; \code{fold_change_from}: the
+#'   matrix the fold changes came from, \code{"expr_filt"} for the non-limma
+#'   methods when it is available).
 run_metabolomics_de <- function(pre, config, contrast_table) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
@@ -404,6 +429,7 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         if (is.list(contrasts)) contrasts <- unlist(contrasts)
     }
 
+    de_matrix    <- metab_de_matrix_name(pre)
     mat_for_test <- resolve_metab_de_matrix(pre)
     scaling_used <- pre$info$normalization$scaling %||% "none"
     if (!identical(tolower(scaling_used), "none")) {
@@ -541,7 +567,23 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         padj_provenance = data.frame(contrast = names(de_tables),
                                      padj_source = rep("computed_bh", length(de_tables)),
                                      padj_column = rep(NA_character_, length(de_tables)),
-                                     stringsAsFactors = FALSE)
+                                     stringsAsFactors = FALSE),
+        # What was tested, recorded as it was resolved above: each contrast's
+        # expression ("<numerator> - <denominator>") with the label its table
+        # is stored under and the condition column it compares levels of.
+        contrasts = data.frame(label            = contrast_labels,
+                               expression       = unname(contrasts),
+                               condition_column = condition_col,
+                               stringsAsFactors = FALSE),
+        # The matrix the tests ran on (a name in metab_pre) restricted to the
+        # biological samples kept by filter_to_biological(). The non-limma
+        # methods take their fold changes from a different matrix -- the
+        # linear-scale expr_filt, same samples -- when it is available.
+        de_input = list(
+            matrix           = de_matrix,
+            samples          = colnames(mat_for_test),
+            fold_change_from = if (method == "limma" || is.null(mat_raw)) de_matrix else "expr_filt"
+        )
     )
 }
 
