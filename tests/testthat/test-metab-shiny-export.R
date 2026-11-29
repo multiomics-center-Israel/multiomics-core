@@ -152,16 +152,11 @@ test_that("clust_patterns_list stays present as NULL when patterns have no list"
 
 # --- mummichog extension --------------------------------------------------
 
-# Columns as mummichog delivers them (literal `p-value`), see test-mummichog-plots.R.
+# Columns as the engine's table reader delivers them (helper-mummichog-ma.R).
 make_mummichog_pathways <- function() {
-    data.frame(
-        check.names      = FALSE,
-        stringsAsFactors = FALSE,
-        pathway      = c("Pathway one", "Pathway two", "Pathway three"),
-        overlap_size = c(5, 3, 8),
-        pathway_size = c(10, 6, 12),
-        "p-value"    = c(0.02, 0.20, 0.60)
-    )
+    ma_pathway_table(c("Pathway one", "Pathway two", "Pathway three"),
+                     overlap = c(5, 3, 8), size = c(10, 6, 12),
+                     p = c(0.02, 0.20, 0.60))
 }
 
 test_that("mummichog is NULL, with the key present, when it did not run or has no result", {
@@ -179,7 +174,7 @@ test_that("mummichog sections match build_mummichog_report_sections() output", {
     by_contrast <- list(A_vs_B = make_mummichog_pathways())
 
     p      <- build_metab_payload(fx, mummichog_pathways = by_contrast)
-    direct <- build_mummichog_report_sections(by_contrast, fx$config)
+    direct <- suppressWarnings(build_mummichog_report_sections(by_contrast, fx$config))
 
     expect_named(p$mummichog, names(direct))
     sec <- p$mummichog[["A_vs_B"]]
@@ -334,17 +329,13 @@ MUMMICHOG_ALL_KEYS    <- c(MUMMICHOG_LEGACY_KEYS, MUMMICHOG_ADDED_KEYS,
 
 # More pathways than the Summary keeps, so a truncated table would show.
 make_many_mummichog_pathways <- function(n = 30) {
-    data.frame(
-        check.names      = FALSE,
-        stringsAsFactors = FALSE,
-        pathway      = sprintf("Pathway %02d", seq_len(n)),
-        overlap_size = rep(c(5, 3, 8), length.out = n),
-        pathway_size = rep(c(10, 6, 12), length.out = n),
-        "p-value"    = seq(0.001, 0.9, length.out = n)
-    )
+    ma_pathway_table(sprintf("Pathway %02d", seq_len(n)),
+                     overlap = rep(c(5, 3, 8), length.out = n),
+                     size = rep(c(10, 6, 12), length.out = n),
+                     p = seq(0.001, 0.9, length.out = n))
 }
 
-# Shaped like run_mummichog_gsea()$table: one row per tested pathway.
+# Shaped like mmc_ma_gsea()$table: one row per tested pathway.
 make_mummichog_gsea_table <- function(n = 30) {
     data.frame(
         check.names      = FALSE,
@@ -362,10 +353,10 @@ make_mummichog_gsea_table <- function(n = 30) {
 # Two contrasts as the sections target holds them: the first with GSEA, the
 # second without (GSEA switched off or unavailable for it).
 make_mummichog_sections <- function(fx) {
-    sections <- suppressMessages(build_mummichog_report_sections(
+    sections <- suppressWarnings(suppressMessages(build_mummichog_report_sections(
         list(A_vs_B = make_many_mummichog_pathways(),
              C_vs_B = make_mummichog_pathways()),
-        fx$config))
+        fx$config)))
     gsea_tbl <- make_mummichog_gsea_table()
     sections$A_vs_B$gsea <- list(table = gsea_tbl, metric_label = "t-statistic")
     # A stand-in for the scatter: the payload passes the section's plot object

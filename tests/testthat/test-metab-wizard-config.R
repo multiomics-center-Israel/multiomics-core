@@ -204,3 +204,113 @@ test_that("wizard.html configs validate and select the chosen normalization", {
   expect_null(qc$modes$metabolomics$preprocessing$chosen_norm)
   expect_null(qc$modes$metabolomics$preprocessing$biological_factor_col)
 })
+
+
+# ---- mummichog: the terminal wizard sets up the R engine -----------------------
+#
+# wizard_mummichog_yaml() is evaluated out of run.R with its prompts stubbed:
+# each stub hands out the next scripted answer. The written block is parsed
+# the way a config file reaches the pipeline.
+
+# Run the wizard's mummichog questions on scripted answers. `choices` answers
+# ask_choice() in order, `answers` answers ask(); a model path is "valid" when
+# the file exists, as in run.R's own validate_file().
+run_mummichog_wizard <- function(choices, answers = character(0),
+                                 data_cols = character(0)) {
+  run_r <- run_r_definitions("wizard_mummichog_yaml")
+  env <- environment(run_r$wizard_mummichog_yaml)
+  state <- new.env()
+  state$choices <- choices
+  state$answers <- answers
+  env$ask_choice <- function(prompt, choices, default = 1) {
+    out <- state$choices[[1]]
+    state$choices <- state$choices[-1]
+    out
+  }
+  env$ask <- function(prompt, default = NULL) {
+    if (length(state$answers) == 0L) stop("the wizard asked more than scripted: ", prompt)
+    out <- state$answers[[1]]
+    state$answers <- state$answers[-1]
+    if (!nzchar(out) && !is.null(default)) default else out
+  }
+  env$validate_file <- function(path, label) {
+    if (file.exists(path)) normalizePath(path, winslash = "/") else NULL
+  }
+  out <- NULL
+  utils::capture.output(out <- run_r$wizard_mummichog_yaml(data_cols))
+  list(yaml = out, unused_answers = state$answers, unused_choices = state$choices)
+}
+
+# The mummichog block parsed inside a config, as the pipeline reads it.
+mummichog_block <- function(yaml_text) {
+  cfg <- yaml::yaml.load(paste0(
+    "modes:\n  metabolomics:\n    enrichment:\n      run_enrichment: false",
+    yaml_text))
+  cfg
+}
+
+test_that("run.R wizard writes an R-engine mummichog block with a model", {
+  model <- withr::local_tempfile(fileext = ".json")
+  writeLines("{}", model)
+  w <- run_mummichog_wizard(choices = c(1, 1), answers = model)
+  cfg <- mummichog_block(w$yaml)
+  mm <- cfg$modes$metabolomics$enrichment$mummichog
+  expect_true(mm$enabled)
+  expect_identical(mm$ionization_mode, "positive")
+  expect_identical(mm$model_json, normalizePath(model, winslash = "/"))
+  # Nothing of the removed python engine.
+  expect_null(mm$engine)
+  expect_null(mm$positive_mode)
+  expect_false(grepl("pos_default|engine:|human_mfn", w$yaml))
+  expect_null(mmc_check_engine(cfg))
+})
+
+test_that("run.R wizard asks for the polarity column in mixed mode, and checks it", {
+  w <- run_mummichog_wizard(
+    choices = c(3, 2),
+    answers = c("Polarity", "Reference Ion",
+                "https://example.org/m.json", strrep("a", 64)),
+    data_cols = c("Name", "m/z", "Reference Ion"))
+  mm <- mummichog_block(w$yaml)$modes$metabolomics$enrichment$mummichog
+  expect_identical(mm$ionization_mode, "mixed")
+  # "Polarity" is not a column of the data file: it was asked again.
+  expect_identical(mm$polarity_column, "Reference Ion")
+  expect_identical(mm$model_ref$url, "https://example.org/m.json")
+  expect_identical(mm$model_ref$sha256, strrep("a", 64))
+  expect_length(w$unused_answers, 0L)
+})
+
+test_that("run.R wizard never turns mummichog off because a model is missing", {
+  model <- withr::local_tempfile(fileext = ".json")
+  writeLines("{}", model)
+  # A missing file, then a malformed model_ref: each is asked again, and the
+  # third answer is a valid model.
+  w <- run_mummichog_wizard(
+    choices = c(2, 1, 2, 1),
+    answers = c(file.path(tempdir(), "no-such-model.json"),
+                "ftp://example.org/m.json", strrep("a", 64),
+                model))
+  mm <- mummichog_block(w$yaml)$modes$metabolomics$enrichment$mummichog
+  expect_true(mm$enabled)
+  expect_identical(mm$ionization_mode, "negative")
+  expect_identical(mm$model_json, normalizePath(model, winslash = "/"))
+  expect_length(w$unused_answers, 0L)
+  expect_length(w$unused_choices, 0L)
+})
+
+test_that("run.R wizard turns mummichog off only when the user chooses that", {
+  w <- run_mummichog_wizard(choices = c(1, 3))
+  expect_identical(w$yaml, "")
+})
+
+test_that("neither wizard writes the removed python engine's settings", {
+  run_r <- paste(readLines(file.path(wizard_repo_root, "run.R"), warn = FALSE,
+                           encoding = "UTF-8"), collapse = "\n")
+  html  <- paste(readLines(file.path(wizard_repo_root, "wizard.html"), warn = FALSE,
+                           encoding = "UTF-8"), collapse = "\n")
+  for (src in list(run_r = run_r, wizard.html = html)) {
+    expect_false(grepl("engine: python", src, fixed = TRUE))
+    expect_false(grepl("pos_default", src, fixed = TRUE))
+    expect_false(grepl("human_mfn", src, fixed = TRUE))
+  }
+})

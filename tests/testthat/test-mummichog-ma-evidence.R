@@ -123,27 +123,6 @@ test_that("ECs roll their features up into the four states, counted at two grain
                       use.names = FALSE), c(2, 2, 2))
 })
 
-test_that("the python agreement rule is unchanged: all EC candidates, no own-match filter", {
-  fx <- ma_evidence_fixture()
-  inp <- read_mummichog_ma_evidence_inputs(fx$files, fx$de)
-  py <- .mmc_assemble_evidence(
-    fx$pathways, lapply(fx$pathways$ec_hits, .mmc_split_cell, sep = ";"),
-    split(inp$cand, inp$cand$EID), split(inp$feat, inp$feat$EID),
-    fx$model, fx$annot, own_matches = FALSE)
-  # Under the python rule F04 is compared with EC0001's candidate and conflicts;
-  # the MetaboAnalyst rule leaves it unassessed. The switch is the only change.
-  ft <- py$feature_table
-  expect_identical(ft$Agreement[ft$EmpiricalCompound == "EC0001" & ft$Feature == "F04"],
-                   "Conflict")
-  expect_named(ft, c("Pathway", "EmpiricalCompound", "Feature", "m/z", "RT",
-                     "Adduct/ion", "Feature p-value",
-                     "Feature log2FC (mummichog input)", "Original annotation",
-                     "Annotation ID", "Annotation confidence", "Agreement"))
-  expect_false("Polarities" %in% names(py$ec_table))
-  expect_identical(py$pathway_summary[["Supporting ECs"]],
-                   ma_ev(fx)$pathway_summary[["Supporting ECs"]])
-})
-
 # ---- polarity, statistic, traceability --------------------------------------------
 
 test_that("mixed polarity: one EC holds both polarities, each feature keeps its own", {
@@ -265,7 +244,7 @@ ma_sections <- function(fx, model = fx$model, de_res = fx$de_res) {
 test_that("MA sections carry the evidence and fill the Summary's evidence columns", {
   fx <- ma_evidence_fixture()
   s <- ma_sections(fx)[["HL_vs_LL"]]
-  expect_identical(s$engine, "metaboanalyst")
+  expect_identical(s$ma_info$engine, "metaboanalyst")
   expect_null(s$evidence_note)
   expect_null(s$evidence_log2fc_note)          # every feature has a DE logFC
   expect_identical(s$evidence, ma_ev(fx))
@@ -290,7 +269,7 @@ test_that("evidence changes no ORA, GSEA or Summary statistic", {
   # ORA table: exactly what the engine's table gives, in its order.
   expect_identical(s$table, build_mummichog_pathway_table(fx$pathways))
   expect_identical(s$table$p.value, fx$pathways$FET)
-  # GSEA: the engine's own result, untouched; python GSEA never ran.
+  # GSEA: the engine's own result, untouched.
   expect_identical(s$gsea, attr(fx$pathways, "ma_gsea"))
   # Summary: everything except the evidence cells equals a Summary built with
   # no evidence at all.
@@ -378,18 +357,6 @@ test_that("a contrast without result files gets a reason, not a silent gap", {
   expect_match(r$note, "no MetaboAnalyst-compatible result files")
 })
 
-test_that("python sections never get an evidence note", {
-  pw <- data.frame(pathway = c("a", "b"), overlap_size = c(1, 2),
-                   pathway_size = c(4, 5), `p-value` = c(0.2, 0.01),
-                   check.names = FALSE)
-  s <- suppressMessages(build_mummichog_report_sections(
-    list(A_vs_B = pw), list(modes = list(metabolomics = list(enrichment = list(
-      mummichog = list(enabled = TRUE, engine = "python")))))))[["A_vs_B"]]
-  expect_identical(s$engine, "python")
-  expect_null(s$evidence)
-  expect_null(s$evidence_note)
-})
-
 # ---- {targets}: the engine stage's dependencies are untouched ---------------------
 
 test_that("no evidence or report-section function is reachable from the engine stage", {
@@ -398,7 +365,7 @@ test_that("no evidence or report-section function is reachable from the engine s
   # Every object of ours the stage's command can reach, as {targets} walks it:
   # the globals of each function, recursively.
   seen <- character(0)
-  queue <- c("mod_mummichog_metaboanalyst", "write_mummichog_engine_info")
+  queue <- "mod_mummichog_metaboanalyst"
   while (length(queue) > 0) {
     nm <- queue[[1]]
     queue <- queue[-1]
@@ -408,7 +375,7 @@ test_that("no evidence or report-section function is reachable from the engine s
     if (is.function(obj)) queue <- c(queue, codetools::findGlobals(obj))
   }
   expect_true("read_mummichog_model_pathways" %in% seen)   # the walk works
-  changed <- c("build_mummichog_pathway_evidence", ".mmc_assemble_evidence",
+  changed <- c(".mmc_assemble_evidence",
                "build_mummichog_ma_pathway_evidence",
                "read_mummichog_ma_evidence_inputs", "mmc_ma_section_evidence",
                "mmc_load_model_pathways", "build_mummichog_report_sections")

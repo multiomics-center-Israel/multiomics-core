@@ -211,36 +211,32 @@ test_that("the mummichog sections depend on both fingerprints, the mummichog run
                mapping = c("/proj/data/refs/map.tsv" = "89abcdef"))
     refs <- c("metab_kegg_mapping_ref", "metab_enrichment_gmt_ref")
 
-    for (engine in c("metaboanalyst", "python")) {
-        result  <- pipe_metabolomics("pqn", mummichog_enabled = TRUE,
-                                     mummichog_engine = engine, reference_files = fp)
-        by_name <- setNames(result, ref_target_names(result))
+    result  <- pipe_metabolomics("pqn", mummichog_enabled = TRUE,
+                                 reference_files = fp)
+    by_name <- setNames(result, ref_target_names(result))
 
-        sec <- by_name$metab_mummichog_sections
-        expect_true(all(refs %in% ref_target_deps(sec)), info = engine)
-        # It still calls what it called before, on the same inputs.
-        expect_true("mod_mummichog_sections" %in% all.names(ref_target_command(sec)),
-                    info = engine)
-        expect_true(all(c("metab_mummichog_report_pathways", "metab_mummichog_report_files",
-                          "metab_pre", "metab_de_res", "metab_enrichment_res") %in%
-                            ref_target_deps(sec)), info = engine)
+    sec <- by_name$metab_mummichog_sections
+    expect_true(all(refs %in% ref_target_deps(sec)))
+    # It still calls what it called before, on the same inputs.
+    expect_true("mod_mummichog_sections" %in% all.names(ref_target_command(sec)))
+    expect_true(all(c("metab_mummichog_report_pathways", "metab_mummichog_report_files",
+                      "metab_pre", "metab_de_res", "metab_enrichment_res") %in%
+                        ref_target_deps(sec)))
 
-        # The run and the targets that only pass its files on read neither
-        # file, so a changed library must not reach them directly.
-        for (nm in c("metab_mummichog_pinned_files", "metab_mummichog_report_pathways",
-                     "metab_mummichog_report_files", "metab_mummichog_exports")) {
-            expect_false(any(refs %in% ref_target_deps(by_name[[nm]])),
-                         info = sprintf("%s (%s) depends on a reference fingerprint",
-                                        nm, engine))
-        }
-
-        # With mummichog enabled the readers are exactly these three.
-        readers <- names(by_name)[vapply(by_name, function(t) {
-            any(refs %in% ref_target_deps(t))
-        }, logical(1))]
-        expect_setequal(readers, c("met_raw", "metab_enrichment_res",
-                                   "metab_mummichog_sections"))
+    # The run and the targets that only pass its files on read neither
+    # file, so a changed library must not reach them directly.
+    for (nm in c("metab_mummichog_pinned_files", "metab_mummichog_report_pathways",
+                 "metab_mummichog_report_files", "metab_mummichog_exports")) {
+        expect_false(any(refs %in% ref_target_deps(by_name[[nm]])),
+                     info = sprintf("%s depends on a reference fingerprint", nm))
     }
+
+    # With mummichog enabled the readers are exactly these three.
+    readers <- names(by_name)[vapply(by_name, function(t) {
+        any(refs %in% ref_target_deps(t))
+    }, logical(1))]
+    expect_setequal(readers, c("met_raw", "metab_enrichment_res",
+                               "metab_mummichog_sections"))
 
     # Under multi-omics the sections are still built, and still tracked.
     core <- pipe_metabolomics("pqn", skip_outputs = TRUE, mummichog_enabled = TRUE,

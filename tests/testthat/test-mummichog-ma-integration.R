@@ -1,8 +1,8 @@
 # tests/testthat/test-mummichog-ma-integration.R
 #
-# MetaboAnalyst-compatible mummichog, component 5: the engine switch, the stage
-# module (05d), the result files (06n), the report sections and the DAG
-# wiring. The end-to-end tests run the stage on the shared synthetic fixture
+# MetaboAnalyst-compatible mummichog, component 5: the engine check (the
+# removed python engine is refused), the stage module (05d), the result files
+# (06n), the report sections and the DAG wiring. The end-to-end tests run the stage on the shared synthetic fixture
 # and compare what it WRITES with the pinned MetaboAnalystR's own output
 # (fixtures/mummichog_ma_parity/stats_reference.rds). All data synthetic.
 
@@ -73,230 +73,150 @@ test_that("the stage stops on gsea_permutations with the default GSEA method", {
   expect_false(grepl("gsea_permutations", err, fixed = TRUE))
 })
 
-# ---- engine selection, default and record -------------------------------------
-# An enabled config that names no engine gets metaboanalyst; python stays an
-# explicit choice; a disabled config selects nothing.
+# ---- engine key: one engine; the removed python engine is refused --------------
 
-test_that("an explicit engine is honoured whatever the other settings", {
-  for (m in c("pos_default", "positive", "negative", "mixed")) {
-    expect_identical(mmc_engine(ma_cfg(engine = "python", ionization_mode = m)),
-                     "python", label = m)
-  }
-  expect_identical(mmc_engine(ma_cfg(engine = "python", positive_mode = "positive")),
-                   "python")
-  for (m in c("positive", "negative", "mixed")) {
-    expect_identical(mmc_engine(ma_cfg(engine = "metaboanalyst", ionization_mode = m)),
-                     "metaboanalyst", label = m)
-  }
-  expect_identical(mmc_engine(ma_cfg(engine = " Python ")), "python")
-  expect_identical(mmc_engine(ma_cfg(engine = "MetaboAnalyst")), "metaboanalyst")
-  expect_error(mmc_engine(ma_cfg(engine = "mummichog3")), "must be")
-})
-
-test_that("an enabled config without an engine defaults to metaboanalyst", {
-  # Whatever else the config says: python-only settings (pos_default,
-  # positive_mode) do not steer the choice. They make the MetaboAnalyst stage
-  # stop instead (next test).
-  for (m in list("positive", "negative", "mixed", "pos_default", NULL)) {
-    cfg <- ma_cfg(engine = NULL)
-    cfg$modes$metabolomics$enrichment$mummichog$ionization_mode <- m
-    lab <- if (is.null(m)) "no ionization_mode" else m
-    expect_identical(mmc_engine(cfg), "metaboanalyst", label = lab)
-  }
-  expect_identical(mmc_engine(ma_cfg(engine = NULL, positive_mode = "positive")),
-                   "metaboanalyst")
-})
-
-test_that("a defaulted engine says so, and stops rather than falling back to python", {
-  si <- list(pre = list(row_data = data.frame(feature_id = "F1")),
-             de_res = list(de_tables = list(a = data.frame())))
-  # A config shaped for the python engine (built-in human model, pos_default)
-  # with no engine: the default is announced, then the stage stops on its own
-  # prerequisite. No python stage is reached from here.
-  human <- ma_cfg(engine = NULL, ionization_mode = "positive")
-  human$modes$metabolomics$organism <- "Homo sapiens"
-  msgs <- character(0)
-  err <- tryCatch(
-    withCallingHandlers(
-      mod_mummichog_metaboanalyst(si$pre, si$de_res, human, tempfile("ma_def_")),
-      message = function(m) {
-        msgs <<- c(msgs, conditionMessage(m))
-        invokeRestart("muffleMessage")
-      }),
-    error = conditionMessage)
-  expect_true(any(grepl("names no engine", msgs)))
-  expect_true(any(grepl("engine: python", msgs, fixed = TRUE)))
-  expect_match(err, "readable metabolic model")
-  expect_error(suppressMessages(mod_mummichog_metaboanalyst(
-    si$pre, si$de_res, ma_cfg(engine = NULL, ionization_mode = "pos_default"),
-    tempfile("ma_def_"))), "pos_default")
-
-  # An explicit engine is not announced as a default.
-  msgs <- character(0)
-  human$modes$metabolomics$enrichment$mummichog$engine <- "metaboanalyst"
-  try(withCallingHandlers(
-    mod_mummichog_metaboanalyst(si$pre, si$de_res, human, tempfile("ma_def_")),
-    message = function(m) {
-      msgs <<- c(msgs, conditionMessage(m))
-      invokeRestart("muffleMessage")
-    }), silent = TRUE)
-  expect_false(any(grepl("names no engine", msgs)))
-})
-
-test_that("a disabled config selects no engine and validates none", {
-  expect_null(mmc_engine_record(list()))
-  expect_null(mmc_engine_record(ma_cfg(engine = NULL, enabled = FALSE)))
-  expect_null(mmc_engine_record(ma_cfg(engine = "python", enabled = FALSE)))
-  # not even an unknown engine is looked at
-  expect_null(mmc_engine_record(ma_cfg(engine = "mummichog3", enabled = FALSE)))
-
-  out <- tempfile("ma_engine_off_")
-  expect_null(write_mummichog_engine_info(
-    ma_cfg(engine = "mummichog3", enabled = FALSE), out))
+test_that("engine: python stops with a migration message, before any work", {
+  cfg <- ma_cfg(engine = "python", ionization_mode = "pos_default")
+  err <- tryCatch(mmc_check_engine(cfg), error = conditionMessage)
+  expect_match(err, "engine: python is no longer supported", fixed = TRUE)
+  expect_match(err, substr(.MMC_PYTHON_ENGINE_COMMIT, 1, 12), fixed = TRUE)
+  expect_match(err, "analysis_round", fixed = TRUE)
+  expect_match(err, "model_ref or model_json", fixed = TRUE)
+  expect_error(mmc_check_engine(ma_cfg(engine = " Python ")), "no longer supported")
+  # The stage refuses it too, before it reads an input or writes anything:
+  # never a silent run of the other engine.
+  out <- tempfile("ma_py_")
+  expect_error(mod_mummichog_metaboanalyst(list(), list(), cfg, out),
+               "no longer supported")
   expect_false(dir.exists(out))
 })
 
-test_that("the engine record names both engines and tells explicit from default", {
-  expect_identical(mmc_engine_record(ma_cfg(engine = NULL)),
-                   list(engine = "metaboanalyst", engine_source = "default",
-                        configured_engine = NULL))
-  expect_identical(mmc_engine_record(ma_cfg(engine = "metaboanalyst")),
-                   list(engine = "metaboanalyst", engine_source = "config",
-                        configured_engine = "metaboanalyst"))
-  # the resolved engine is normalised; the configured value is kept as written
-  expect_identical(mmc_engine_record(ma_cfg(engine = " Python ")),
-                   list(engine = "python", engine_source = "config",
-                        configured_engine = " Python "))
-  expect_error(mmc_engine_record(ma_cfg(engine = "mummichog3")), "must be")
+test_that("engine: metaboanalyst, or no engine key, is accepted", {
+  expect_null(mmc_check_engine(ma_cfg(engine = "metaboanalyst")))
+  expect_null(mmc_check_engine(ma_cfg(engine = " MetaboAnalyst ")))
+  expect_null(mmc_check_engine(ma_cfg(engine = NULL)))
+  expect_error(mmc_check_engine(ma_cfg(engine = "mummichog3")), "must be")
 })
 
-test_that("the engine record is written beside the mummichog outputs", {
-  read_rec <- function(cfg) {
-    out <- tempfile("ma_engine_")
-    path <- write_mummichog_engine_info(cfg, out)
-    expect_identical(path, file.path(out, "mummichog_pinned",
-                                     "mummichog_engine.json"))
-    expect_true(file.exists(path))
-    list(rec = jsonlite::read_json(path), text = readLines(path, warn = FALSE))
-  }
-  def <- read_rec(ma_cfg(engine = NULL))
-  expect_identical(def$rec$engine, "metaboanalyst")
-  expect_identical(def$rec$engine_source, "default")
-  expect_null(def$rec$configured_engine)
-  # the absent key is written as an explicit null, not dropped
-  expect_true(any(grepl("\"configured_engine\": null", def$text)))
-
-  ma <- read_rec(ma_cfg(engine = "metaboanalyst"))
-  expect_identical(ma$rec$engine, "metaboanalyst")
-  expect_identical(ma$rec$engine_source, "config")
-  expect_identical(ma$rec$configured_engine, "metaboanalyst")
-
-  py <- read_rec(ma_cfg(engine = "python", ionization_mode = "pos_default"))
-  expect_identical(py$rec$engine, "python")
-  expect_identical(py$rec$engine_source, "config")
-  expect_identical(py$rec$configured_engine, "python")
-
-  # same selection, same bytes: nothing in the record depends on when it ran
-  expect_identical(read_rec(ma_cfg(engine = "python"))$text,
-                   read_rec(ma_cfg(engine = "python"))$text)
+test_that("a disabled config is not checked, whatever its engine", {
+  expect_null(mmc_check_engine(list()))
+  expect_null(mmc_check_engine(ma_cfg(engine = "python", enabled = FALSE)))
+  expect_null(mmc_check_engine(ma_cfg(engine = "mummichog3", enabled = FALSE)))
+  expect_null(suppressMessages(mod_mummichog_metaboanalyst(
+    list(), list(), ma_cfg(engine = "python", enabled = FALSE), tempdir())))
 })
 
-test_that("the template leaves the engine to the default, which is metaboanalyst", {
+test_that("positive_mode is warned about and the stage carries on", {
+  si <- list(pre = list(row_data = data.frame(feature_id = "F1")),
+             de_res = list(de_tables = list(a = data.frame())))
+  # No model here, so the stage stops later, on that; the warning comes first.
+  expect_warning(
+    expect_error(mod_mummichog_metaboanalyst(
+      si$pre, si$de_res, ma_cfg(positive_mode = "positive"), tempfile("ma_pm_")),
+      "metabolic model"),
+    "positive_mode")
+})
+
+test_that("the template names no engine, so its config passes the check", {
   tpl <- file.path(normalizePath(if (dir.exists("R")) "." else "../..", mustWork = FALSE),
                    "config", "templates", "metabolomics_template.yaml")
   skip_if_not(file.exists(tpl), "template not found")
   mm <- yaml::read_yaml(tpl)$modes$metabolomics$enrichment$mummichog
-  # No active engine key: the template shows `engine: python` only as a
-  # commented-out option, so a project copied from it runs the default.
   expect_null(mm$engine)
+  expect_null(mm$positive_mode)
   expect_false(isTRUE(mm$enabled))
+  expect_true(mm$ionization_mode %in% c("positive", "negative", "mixed"))
   mm$enabled <- TRUE
-  cfg <- list(modes = list(metabolomics = list(enrichment = list(mummichog = mm))))
-  expect_identical(mmc_engine(cfg), "metaboanalyst")
-  expect_identical(mmc_engine_record(cfg)$engine_source, "default")
-})
-
-test_that("the wizard names the python engine for its built-in human model", {
-  run_r <- file.path(normalizePath(if (dir.exists("R")) "." else "../..", mustWork = FALSE),
-                     "run.R")
-  skip_if_not(file.exists(run_r), "run.R not found")
-  src <- paste(readLines(run_r, warn = FALSE), collapse = "\n")
-  block <- regmatches(src, regexpr("mummichog_yaml <- '[^']*'", src))
-  expect_length(block, 1L)
-  expect_match(block, "engine: python", fixed = TRUE)
-  expect_match(block, "enabled: true", fixed = TRUE)
-})
-
-test_that("a joint mixed run is labelled by its contrast, never split", {
-  lab <- "A_vs_B, positive ions"
-  expect_identical(mmc_run_label_parts(lab, ma_cfg())$contrast, lab)
-  expect_true(is.na(mmc_run_label_parts(lab, ma_cfg())$polarity))
-  py <- ma_cfg(engine = "python")
-  expect_identical(mmc_run_label_parts(lab, py)$polarity, "positive")
+  expect_null(mmc_check_engine(list(modes = list(metabolomics = list(
+    enrichment = list(mummichog = mm))))))
 })
 
 test_that("the stage refuses settings with no MetaboAnalyst meaning", {
   si <- list(pre = list(row_data = data.frame(feature_id = "F1")),
              de_res = list(de_tables = list(a = data.frame())))
-  expect_error(mod_mummichog_metaboanalyst(
-    si$pre, si$de_res, ma_cfg(ionization_mode = "pos_default"), tempdir()),
-    "no\\s+MetaboAnalyst equivalent|pos_default")
+  err <- tryCatch(mod_mummichog_metaboanalyst(
+    si$pre, si$de_res, ma_cfg(ionization_mode = "pos_default"), tempfile("ma_pd_")),
+    error = conditionMessage)
+  expect_match(err, "pos_default", fixed = TRUE)
+  expect_match(err, "removed python engine", fixed = TRUE)
+  # No model: there is no built-in one to fall back to.
   human <- ma_cfg()
-  human$modes$metabolomics$organism <- "Homo sapiens"   # built-in human_mfn
-  expect_error(mod_mummichog_metaboanalyst(si$pre, si$de_res, human, tempdir()),
-               "readable metabolic model")
+  human$modes$metabolomics$organism <- "Homo sapiens"
+  expect_error(mod_mummichog_metaboanalyst(si$pre, si$de_res, human,
+                                           tempfile("ma_nomodel_")),
+               "needs a metabolic model")
+  expect_error(mod_mummichog_metaboanalyst(
+    si$pre, si$de_res, ma_cfg(model_json = tempfile(fileext = ".json")),
+    tempfile("ma_nofile_")), "not a\\s+readable file")
   expect_null(suppressMessages(mod_mummichog_metaboanalyst(
     si$pre, si$de_res, ma_cfg(enabled = FALSE), tempdir())))
 })
 
+# ---- outputs of the removed python engine are never mixed with these ------------
+
+test_that("the stage refuses to write beside python engine outputs, deleting none", {
+  si <- list(pre = list(row_data = data.frame(feature_id = "F1")),
+             de_res = list(de_tables = list(a = data.frame())))
+  cfg <- ma_cfg(model_json = tempfile(fileext = ".json"))
+  out <- tempfile("ma_old_")
+  tables <- file.path(out, "mummichog_pinned", "HL_vs_LL", "v2", "1.run", "tables")
+  dir.create(tables, recursive = TRUE)
+  old <- file.path(tables, "mcg_pathwayanalysis_HL_vs_LL.tsv")
+  writeLines("pathway\tp-value", old)
+  err <- tryCatch(mod_mummichog_metaboanalyst(si$pre, si$de_res, cfg, out),
+                  error = conditionMessage)
+  expect_match(err, "removed python mummichog engine", fixed = TRUE)
+  expect_match(err, "analysis_round", fixed = TRUE)
+  expect_true(file.exists(old))
+})
+
+test_that("python engine records and per-polarity exports are refused too", {
+  dir <- withr::local_tempdir()
+  expect_null(.mmc_refuse_python_results(file.path(dir, "absent")))
+  expect_null(.mmc_refuse_python_results(dir))
+
+  rec <- file.path(dir, "mummichog_engine.json")
+  jsonlite::write_json(list(engine = "python", engine_source = "config"), rec,
+                       auto_unbox = TRUE)
+  expect_error(.mmc_refuse_python_results(dir), "mummichog_engine.json")
+  expect_true(file.exists(rec))
+
+  # The R engine's own, no longer written, record is removed instead.
+  jsonlite::write_json(list(engine = "metaboanalyst", engine_source = "default"),
+                       rec, auto_unbox = TRUE)
+  expect_null(.mmc_refuse_python_results(dir))
+  expect_false(file.exists(rec))
+
+  exp <- file.path(dir, "mummichog_summary_A_vs_B_positive_ions.tsv")
+  writeLines("x", exp)
+  expect_error(.mmc_refuse_python_results(dir), "positive_ions")
+  expect_true(file.exists(exp))
+  unlink(exp)
+  # The R engine's own exports are not mistaken for python ones.
+  writeLines("x", file.path(dir, "mummichog_summary_A_vs_B.tsv"))
+  expect_null(.mmc_refuse_python_results(dir))
+})
+
 # ---- DAG wiring ------------------------------------------------------------------
 
-test_that("the DAG runs the MA stage by default and the python stage on request", {
+test_that("the DAG runs the R engine stage, with no engine switch or record", {
   skip_if_not_installed("targets")
   # pipe_metabolomics() calls tar_target() unqualified, as _targets.R does
   # after attaching targets; attach it for this test only, so the file runs
   # on its own.
   withr::local_package("targets")
-  cmd <- function(tl) {
-    nm <- vapply(tl, function(t) t$settings$name, character(1))
-    paste(deparse(tl[[which(nm == "metab_mummichog_pinned_files")]]$command$expr),
-          collapse = " ")
-  }
-  py <- pipe_metabolomics("pqn", mummichog_enabled = TRUE,
-                          mummichog_engine = "python")
-  ma <- pipe_metabolomics("pqn", mummichog_enabled = TRUE,
-                          mummichog_engine = "metaboanalyst")
-  # the default plan is the MetaboAnalyst-compatible stage
-  expect_identical(cmd(pipe_metabolomics("pqn", mummichog_enabled = TRUE)), cmd(ma))
-  expect_match(cmd(py), "mod_mummichog_pinned\\(")
-  expect_false(grepl("metaboanalyst", cmd(py)))
-  expect_match(cmd(ma), "mod_mummichog_metaboanalyst\\(")
   names_of <- function(tl) sort(vapply(tl, function(t) t$settings$name, character(1)))
-  expect_identical(names_of(ma), names_of(py))
-
-  # the engine record: a file target under either engine, absent when disabled
-  for (tl in list(ma, py)) {
-    nm <- vapply(tl, function(t) t$settings$name, character(1))
-    expect_identical(sum(nm == "metab_mummichog_engine_info"), 1L)
-    expect_identical(
-      tl[[which(nm == "metab_mummichog_engine_info")]]$settings$format, "file")
-  }
-  # ... and written before the stage: the stage's command depends on it, so a
-  # stage that stops still leaves the current selection on disk, never the
-  # previous run's.
-  for (tl in list(ma, py)) {
-    nm <- vapply(tl, function(t) t$settings$name, character(1))
-    stage <- tl[[which(nm == "metab_mummichog_pinned_files")]]
-    expect_true("metab_mummichog_engine_info" %in% all.vars(stage$command$expr))
-    rec <- tl[[which(nm == "metab_mummichog_engine_info")]]
-    expect_false("metab_mummichog_pinned_files" %in% all.vars(rec$command$expr))
-  }
+  on  <- pipe_metabolomics("pqn", mummichog_enabled = TRUE)
   off <- pipe_metabolomics("pqn", mummichog_enabled = FALSE)
+  nm <- vapply(on, function(t) t$settings$name, character(1))
+  stage <- on[[which(nm == "metab_mummichog_pinned_files")]]
+  expect_match(paste(deparse(stage$command$expr), collapse = " "),
+               "mod_mummichog_metaboanalyst\\(")
+  expect_identical(stage$settings$format, "file")
+  expect_false("metab_mummichog_engine_info" %in% names_of(on))
   expect_false("metab_mummichog_engine_info" %in% names_of(off))
-  # _targets.R passes no engine for a disabled config
-  expect_identical(names_of(pipe_metabolomics("pqn", mummichog_enabled = FALSE,
-                                              mummichog_engine = NULL)),
-                   names_of(off))
+  expect_error(pipe_metabolomics("pqn", mummichog_enabled = TRUE,
+                                 mummichog_engine = "python"), "unused argument")
 })
 
 # ---- the stage end to end, against MetaboAnalystR's own output -------------------
@@ -338,6 +258,32 @@ for (mode in c("mixed", "positive", "negative")) {
     expect_identical(attr(tbl, "ma_info")$params$ionization_mode, mode)
   })
 }
+
+test_that("positive_mode changes no result the stage writes", {
+  ref <- ma_int_ref()
+  a <- ma_run_stage(ref, "mixed")
+  si <- ma_stage_inputs(ref$inputs)
+  cfg <- ma_cfg(ionization_mode = "mixed", model_json = si$model,
+                positive_mode = "positive")
+  out <- tempfile("ma_pm_")
+  warned <- character(0)
+  files <- withCallingHandlers(
+    mod_mummichog_metaboanalyst(si$pre, si$de_res, cfg, out),
+    warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  expect_true(any(grepl("positive_mode", warned, fixed = TRUE)))
+  rel <- function(f, root) {
+    root <- normalizePath(root, winslash = "/")
+    substring(normalizePath(f, winslash = "/"), nchar(root) + 2L)
+  }
+  expect_identical(sort(rel(files, out)), sort(rel(a$files, a$out)))
+  for (f in rel(a$files, a$out)) {
+    expect_identical(readLines(file.path(out, f), warn = FALSE),
+                     readLines(file.path(a$out, f), warn = FALSE), label = f)
+  }
+})
 
 test_that("the matched-feature table carries feature ids and polarity", {
   ref <- ma_int_ref()
@@ -470,8 +416,7 @@ test_that("MA sections show FET with Holm columns, the MA GSEA, and their eviden
     pw, st$cfg, files = st$files, row_data = st$si$pre$row_data,
     de_res = st$si$de_res))
   s <- secs[["HL_vs_LL"]]
-  expect_identical(s$engine, "metaboanalyst")
-  # GSEA: the engine's own, on its joint-polarity ECs; never python's
+  # GSEA: the engine's own, on its joint-polarity ECs
   expect_false(is.null(s$gsea))
   expect_identical(s$gsea$engine, "metaboanalyst")
   expect_true(all(c("Pathway", "NES", "P.Value", "padj", "EmpiricalCompounds") %in%
@@ -503,7 +448,9 @@ test_that("MA sections show FET with Holm columns, the MA GSEA, and their eviden
   # The Summary's evidence cells are filled wherever ORA is nominal.
   nom <- !is.na(s$summary[["ORA p.value"]]) & s$summary[["ORA p.value"]] < 0.05
   expect_false(any(s$summary[["Supporting evidence"]][nom] == "Not available"))
-  expect_true(is.na(s$polarity))
+  expect_null(s$polarity)
+  expect_null(s$engine)
+  expect_identical(s$de_contrast, "HL_vs_LL")
   expect_false(is.null(s$ma_info))
   expect_true(all(c("p.value", "p.value EASE", "p.value Gamma",
                     "p.value empirical", "adj.p Holm FET", "adj.p Holm EASE",
@@ -515,12 +462,9 @@ test_that("MA sections show FET with Holm columns, the MA GSEA, and their eviden
   expect_true(all(.METAB_SHINY_MUMMICHOG_KEYS %in% names(s)))
 })
 
-test_that("python pathway tables keep their table shape and order", {
+test_that("a table that is not the engine's is refused, not reshaped", {
   pw <- data.frame(pathway = c("b", "a"), overlap_size = c(1, 2),
                    pathway_size = c(4, 5), `p-value` = c(0.2, 0.01),
                    check.names = FALSE)
-  tbl <- build_mummichog_pathway_table(pw)
-  expect_named(tbl, c("Pathway", "Overlap", "Pathway size", "Enrichment ratio",
-                      "p.value"))
-  expect_identical(tbl$Pathway, c("a", "b"))
+  expect_error(build_mummichog_pathway_table(pw), "not a pathway table")
 })
