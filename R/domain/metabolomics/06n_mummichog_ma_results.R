@@ -102,8 +102,9 @@ mmc_check_engine <- function(config) {
     error = function(e) character(0)) else character(0)
   with_results <- basename(dirname(Sys.glob(file.path(mummi_dir, "*", .MMC_MA_SUBDIR))))
   own_slugs <- unique(c(mapped, with_results))
-  own <- basename(unlist(lapply(own_slugs, function(s)
-    .mmc_contrast_export_paths(mummi_dir, s, all = TRUE)), use.names = FALSE))
+  # as.character(): with no slug, unlist() gives NULL, which basename() refuses.
+  own <- basename(as.character(unlist(lapply(own_slugs, function(s)
+    .mmc_contrast_export_paths(mummi_dir, s, all = TRUE)), use.names = FALSE)))
   found <- c(found, file.path(mummi_dir, setdiff(exports, own)))
   if (length(found) == 0L) return(invisible(NULL))
   .mmc_stop(

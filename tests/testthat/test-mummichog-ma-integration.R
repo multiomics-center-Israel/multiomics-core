@@ -197,6 +197,15 @@ test_that("python engine records and per-polarity exports are refused too", {
   expect_null(.mmc_refuse_python_results(dir))
 })
 
+test_that("a folder of python results alone is refused with the migration message", {
+  # No contrasts.tsv and no metaboanalyst/ dir: the engine has no slug of its
+  # own here, and the guard must still refuse, not fail on the empty set.
+  dir <- withr::local_tempdir()
+  dir.create(file.path(dir, "A_vs_B", "v2"), recursive = TRUE)
+  writeLines("x", file.path(dir, "mummichog_summary_A_vs_B_positive_ions.tsv"))
+  expect_error(.mmc_refuse_python_results(dir), "removed python mummichog engine")
+})
+
 test_that("a contrast whose slug ends in _negative_ions keeps its own exports", {
   dir <- withr::local_tempdir()
   # A rerun: the previous R run wrote the map and this contrast's exports.
