@@ -141,11 +141,15 @@ build_limma_results_multimp_wide <- function(runs_de_tables, contrast_name, stat
 #'   [build_group_mean_adjusted_proteomics()] (only when the model fitted
 #'   \code{de$covariates}); placed right after the \code{Mean.<group>} block.
 #'   NULL leaves the table as it was.
+#' @param covariate_slope Optional \code{slope.<covariate>} columns from
+#'   [build_covariate_slope_proteomics()]; placed right after \code{Mean.adj.}.
+#'   Shown only with the group-mean block (\code{excel$group_cv}).
 #'
 #' @return A consolidated dataframe with statistics, expression values, and Z-scores.
 build_final_results_proteomics <- function(pre, summary_df, contrasts_df, row_data = NULL,
                                             feature_id_col = "FeatureID", config = NULL,
-                                            expr_model = NULL, mean_adj = NULL) {
+                                            expr_model = NULL, mean_adj = NULL,
+                                            covariate_slope = NULL) {
     # The exported .norm and Mean. columns must describe the SAME imputation
     # limma was fitted on. perseus_like is stochastic and the pipeline draws
     # twice -- once in preprocessing (expr_imp_single) and once per model run
@@ -164,6 +168,12 @@ build_final_results_proteomics <- function(pre, summary_df, contrasts_df, row_da
         # ^Mean\\. column except Mean.raw. under the model-input means.
         mean_cols <- cbind(mean_cols,
                            mean_adj[match(rownames(mean_cols), rownames(mean_adj)), , drop = FALSE])
+    }
+    if (!is.null(mean_cols) && !is.null(covariate_slope) && ncol(covariate_slope) > 0) {
+        # Next to Mean.adj., whose gap from Mean. it explains.
+        mean_cols <- cbind(mean_cols,
+                           covariate_slope[match(rownames(mean_cols), rownames(covariate_slope)), ,
+                                           drop = FALSE])
     }
 
     # Pre-imputation estimate, computed on expr_filt (NAs still present). This

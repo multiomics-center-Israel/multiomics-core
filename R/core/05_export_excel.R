@@ -346,7 +346,18 @@ build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE,
                         "Mean.adj.<numerator> minus Mean.adj.<denominator> reproduces log2FC.imputs."
                     }),
                 stringsAsFactors = FALSE)
-            glossary <- rbind(glossary[seq_len(i_mean), , drop = FALSE], adj_row,
+            slope_row <- data.frame(
+                Column = "slope.<covariate>",
+                Meaning = paste0(
+                    "Fitted coefficient of that covariate in the DE model: the change in log2 abundance ",
+                    "per unit of the covariate, one value per feature, estimated from all samples. ",
+                    "For a contrast, Mean.<numerator> minus Mean.<denominator>, minus slope times the ",
+                    "difference of the two groups' mean covariate values (summed over covariates), gives Mean.adj.<numerator> ",
+                    "minus Mean.adj.<denominator>. With one covariate and a fully measured feature, the ",
+                    "same holds for log2FC_from_raw and log2FC.imputs. The per-sample covariate values ",
+                    "are in the sample metadata file."),
+                stringsAsFactors = FALSE)
+            glossary <- rbind(glossary[seq_len(i_mean), , drop = FALSE], adj_row, slope_row,
                               glossary[-seq_len(i_mean), , drop = FALSE])
             rownames(glossary) <- NULL
 
@@ -887,7 +898,8 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
         # N.observed. matches nothing at all and would drift into the
         # annotation columns at the front of the sheet.
         raw_summary_cols <- grep("^(Mean\\.raw\\.|N\\.observed\\.)", names(de_df), value = TRUE)
-        mean_cols_present <- setdiff(grep("^Mean\\.", names(de_df), value = TRUE),
+        # slope.<covariate> sits with Mean.adj., whose gap from Mean. it explains.
+        mean_cols_present <- setdiff(grep("^(Mean|slope)\\.", names(de_df), value = TRUE),
                                      raw_summary_cols)
         cv_cols_present <- grep("^CV\\.", names(de_df), value = TRUE)
         # Same alternation as de_col_pattern above, and each name has to be
