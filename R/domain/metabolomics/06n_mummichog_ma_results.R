@@ -67,6 +67,10 @@ mmc_check_engine <- function(config) {
 #' an export or table could be read as belonging to the current analysis. So
 #' the stage stops, deleting nothing, and says how to proceed.
 #'
+#' A per-polarity name is not refused when it is exactly one of this engine's
+#' exports for a slug listed in the stage's `contrasts.tsv` (a contrast whose
+#' slug itself ends in `_positive_ions`, say): that file is the R engine's own.
+#'
 #' An engine record that names the R engine is the pipeline's own bookkeeping,
 #' which is no longer written; it is removed so that it cannot describe a later
 #' run. A record naming any other engine, or one that cannot be read, is kept
@@ -85,7 +89,17 @@ mmc_check_engine <- function(config) {
   }
   exports <- list.files(mummi_dir,
                         pattern = "^mummichog_.*_(positive|negative)_ions\\.[A-Za-z]+$")
-  found <- c(found, file.path(mummi_dir, exports))
+  # A contrast whose own slug ends in "_positive_ions" or "_negative_ions" has
+  # R-engine exports of that shape. The stage's contrasts.tsv names the slugs
+  # it wrote exports for; their exact export names are this engine's own.
+  map <- file.path(mummi_dir, "contrasts.tsv")
+  own_slugs <- if (file.exists(map)) tryCatch(
+    as.character(readr::read_tsv(map, col_types = readr::cols(.default = "c"),
+                                 progress = FALSE)$dir),
+    error = function(e) character(0)) else character(0)
+  own <- basename(unlist(lapply(own_slugs, function(s)
+    .mmc_contrast_export_paths(mummi_dir, s, all = TRUE)), use.names = FALSE))
+  found <- c(found, file.path(mummi_dir, setdiff(exports, own)))
   if (length(found) == 0L) return(invisible(NULL))
   .mmc_stop(
     "'", mummi_dir, "' holds outputs of the removed python mummichog engine (",

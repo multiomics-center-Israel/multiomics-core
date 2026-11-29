@@ -197,6 +197,26 @@ test_that("python engine records and per-polarity exports are refused too", {
   expect_null(.mmc_refuse_python_results(dir))
 })
 
+test_that("a contrast whose slug ends in _negative_ions keeps its own exports", {
+  dir <- withr::local_tempdir()
+  # A rerun: the previous R run wrote the map and this contrast's exports.
+  writeLines(c("dir\tcontrast", "T_vs_negative_ions\tT vs negative_ions",
+               "T_vs_B\tT vs B"), file.path(dir, "contrasts.tsv"))
+  for (f in c("mummichog_summary_T_vs_negative_ions.tsv",
+              "mummichog_pathway_table_T_vs_negative_ions.csv",
+              "mummichog_gsea_scatter_T_vs_negative_ions.png")) {
+    writeLines("x", file.path(dir, f))
+  }
+  expect_null(.mmc_refuse_python_results(dir))
+
+  # A python per-polarity export is still refused, map or not: its name is
+  # no R export of any listed slug.
+  py <- file.path(dir, "mummichog_summary_T_vs_B_negative_ions.tsv")
+  writeLines("x", py)
+  expect_error(.mmc_refuse_python_results(dir), "T_vs_B_negative_ions")
+  expect_true(file.exists(py))
+})
+
 # ---- DAG wiring ------------------------------------------------------------------
 
 test_that("the DAG runs the R engine stage, with no engine switch or record", {
