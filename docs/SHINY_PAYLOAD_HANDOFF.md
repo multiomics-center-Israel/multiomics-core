@@ -254,9 +254,8 @@ available.
   are absent, so iterate over `names(payload$mummichog)` rather than over
   `contrasts$Contrast_name`. The entry name is the original DE contrast label
   (the sanitised directory name is used only if the pipeline's mapping file is
-  missing). With the python engine in mixed ionization mode there are two
-  entries per contrast, one per polarity, named `"<contrast>, positive ions"`
-  and `"<contrast>, negative ions"`.
+  missing). Mixed ionization mode is one joint analysis per contrast, so it has
+  one entry per contrast too.
 - The whole key is `NULL` when mummichog was not run or no contrast has a result.
 - Every entry has the same nineteen fields, in this order: the ten below, then
   the nine report objects in the second table. Read the explicitly named
@@ -271,7 +270,7 @@ available.
   | `slug` | character | filesystem-safe, de-duplicated token for the entry (for file names) |
   | `summary_table` | data.frame | the report's Summary: the top-ranked pathways across ORA and GSEA (at most 20 rows). The first seven columns are the ones the report displays; the remaining eight are the values behind them (`Pathway ID`, `Nominal Mummichog signal`, `ORA p.value`, `GSEA P.Value`, `GSEA padj`, `Supporting ECs`, `Supporting features`, `Identified methods tested`). |
   | `ora_plot` | `ggplot` | ORA bubble plot (enrichment ratio vs. -log10 p, bubble size = pathway size, dashed line at the p cutoff) |
-  | `ora_table` | data.frame | **every** ORA pathway. Columns `Pathway`, `Overlap`, `Pathway size`, `Enrichment ratio`, `p.value`; the MetaboAnalyst-compatible engine adds its other p-values and Holm-adjusted columns. |
+  | `ora_table` | data.frame | **every** ORA pathway. Columns `Pathway`, `Overlap`, `Pathway size`, `Enrichment ratio`, `p.value` (Fisher's exact test, FET), then `p.value EASE`, `p.value Gamma`, `p.value empirical` and their Holm adjustments `adj.p Holm FET`, `adj.p Holm EASE`, `adj.p Holm Gamma`, in the engine's row order. |
   | `gsea_plot` | `ggplot` or `NULL` | GSEA scatter plot |
   | `gsea_table` | data.frame or `NULL` | **every** GSEA pathway tested, with `Pathway`, `ES`, `NES`, `P.Value`, `padj`, the leading-edge EmpiricalCompounds and the engine's size columns |
 
@@ -282,10 +281,10 @@ available.
   |---|---|---|
   | `overview_table` | data.frame | the report's updated pathway summary, **every** pathway of the contrast, in the Summary's ranking (smaller raw p of ORA and GSEA first); its first 20 rows are the report's Summary. ORA status, raw p and Holm-adjusted p; GSEA status, raw p and BH FDR; `ORA overlap ECs (Sig.EC)`, `Features in overlap ECs` and `Annotation agreement (ECs)` (filled only for pathways nominal in ORA); identified-metabolite enrichment; `Interpretation` |
   | `ora_detail_table` | data.frame or `NULL` | the complete ORA results, every engine column named for what it holds (incl. `Hits.*` = putative compound matches) |
-  | `input_counts` | data.frame (one row) | what entered the engine for this contrast, from its run record (engine counts are `NA` for the python engine) |
+  | `input_counts` | data.frame (one row) | what entered the engine for this contrast, from its run record (a count the record does not hold is `NA`) |
   | `evidence_pathway_table` | data.frame or `NULL` | one row per pathway with evidence: `Supporting ECs`, `Supporting features` (distinct), and agreement counts at EC and feature-EC-link grain |
   | `evidence_ec_table` | data.frame or `NULL` | one row per pathway × empirical compound (EC): its pathway-matching candidate(s), candidate names and KEGG IDs (listed separately, **not** paired one-to-one), original annotation, agreement |
-  | `evidence_feature_table` | data.frame or `NULL` | one row per pathway × EC × measured feature: m/z, RT, adduct, raw DE p-value, the statistic or log2FC the engine was given (column names differ by engine), original annotation, agreement; for the MetaboAnalyst-compatible engine also `Pathway candidate(s) matched by feature` and, right after it, `Candidate metabolite name(s) (putative)` (the k-th name belongs to the k-th ID; same mapping as the workbook) |
+  | `evidence_feature_table` | data.frame or `NULL` | one row per pathway × EC × measured feature: m/z, RT, adduct, raw DE p-value, the signed statistic the engine was given (`Feature statistic (MetaboAnalyst input)`) and the DE log2FC (`Feature log2FC (DE)`), original annotation, agreement; also `Pathway candidate(s) matched by feature` and, right after it, `Candidate metabolite name(s) (putative)` (the k-th name belongs to the k-th ID; same mapping as the workbook) |
   | `evidence_note`, `evidence_log2fc_note` | character or `NULL` | why evidence, or its log2FC column, is missing for this contrast |
   | `p_cutoff` | numeric | the nominal threshold (`mummichog.p_cutoff`) behind the statuses in `overview_table`; the feature cutoff the engine ran with is `input_counts$"Significance rule"` |
 
@@ -306,8 +305,8 @@ available.
     EC without matching a compound of that pathway itself (agreement
     `Not assessed`).
 - **Joining.** The evidence tables carry the pathway name only (`Pathway`), the
-  key the engines themselves use; join on the exact string. The
-  MetaboAnalyst-compatible engine refuses a model with duplicate pathway names;
+  key the engine itself uses; join on the exact string. The engine refuses a
+  model with duplicate pathway names;
   `Pathway ID` is in `overview_table`.
 - When evidence could not be built for a contrast, the three evidence tables are
   `NULL` and `evidence_note` says why. The ORA and GSEA results are unaffected.
@@ -359,7 +358,14 @@ If the app was written against an earlier payload, these are the differences.
    `p_cutoff`, see 5.1). The first ten fields, and their contents, are
    unchanged; `summary_table` keeps its earlier wording, and `overview_table`
    carries the report's updated one.
-7. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+7. **Mummichog has one engine.** The pinned python mummichog engine was removed
+   from the pipeline. Every entry now comes from the MetaboAnalyst-compatible
+   engine: its `ora_table` always has the FET, EASE, Gamma, empirical and Holm
+   columns, and there are no more per-polarity entries named
+   `"<contrast>, positive ions"` / `"<contrast>, negative ions"` (the python
+   engine's mixed mode). Keys, field names and field order are unchanged.
+   Payloads written earlier from python-engine runs keep their own shape.
+8. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
    (the content of `de_final_table`).
 
 ## 8. Open items and questions for the app owner

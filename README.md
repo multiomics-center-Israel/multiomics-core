@@ -215,11 +215,9 @@ For a detailed introduction, tutorials, and best practices, see the official **t
 
 ## Mummichog pathway analysis (metabolomics, optional)
 
-The metabolomics mode can run [mummichog](http://mummichog.org) 2.7.0 for m/z-based pathway enrichment, in a pinned Python venv that is kept out of git. It is **off by default**; turn it on with `enabled: true` under `modes.metabolomics.enrichment.mummichog`. When it is off, the venv is never needed.
+The metabolomics mode can run mummichog m/z-based pathway analysis (ORA and GSEA) with a native R reimplementation of MetaboAnalyst's MS Peaks-to-Pathways module; no Python is needed. It is **off by default**; turn it on with `enabled: true` under `modes.metabolomics.enrichment.mummichog`, and give it a metabolic model (`model_ref` or `model_json`).
 
-One-time setup is `make setup`, which builds the venv and prints the `MUMMICHOG_PYTHON=...` line to add to your `.Renviron`.
-
-Setup, model selection (`model_ref` / `model_json` / built-in human model), output layout and the stochasticity caveat are in **[docs/mummichog.md](docs/mummichog.md)**.
+The earlier pinned python mummichog engine was removed (last in commit `ca64945e90cd`); a config with `engine: python` now stops with migration instructions. Model selection, mixed-polarity data, output layout and the migration are in **[docs/mummichog.md](docs/mummichog.md)**.
 
 ------------------------------------------------------------------------
 

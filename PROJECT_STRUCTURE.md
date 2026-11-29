@@ -59,7 +59,7 @@ Run `targets::tar_visnetwork()` to see any mode's full graph.
 Whenever `modes.multiomics` is present, the RNA-seq, proteomics and metabolomics
 factories run with `skip_outputs = TRUE`: they skip QC, reports and exports, but still
 build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog. So a multi-omics run can still need the mummichog
-venv and the enrichment runtime. This happens even when
+model and the enrichment runtime. This happens even when
 fewer than two single-omics modes are configured, in which case the integration
 pipeline itself is not added either.
 
@@ -150,7 +150,6 @@ Metabolomics specifics that are easy to get wrong:
 | `Rscript run.R --new` / `--fresh` / `--help` | Terminal wizard / full rerun that clears that project's cache, using `MULTIOMICS_CONFIG` or else the newest `config/*.yaml` / usage |
 | `docker-run.bat`, `Dockerfile` | The wizard in Docker; see `DOCKER.md` |
 | `install.bat`, `launch_wizard.*`, `configure_wizard.*`, `create_shortcut.vbs` | Windows install and launcher helpers |
-| `make setup` | Builds the pinned mummichog venv (see `docs/mummichog.md`) |
 | `tests/testthat/` | Unit tests. The end-to-end `test-e2e-*.R` files are opt-in (`RUN_E2E_OMICS=1`). CI: `.github/workflows/ci.yml` |
 
 ---
