@@ -33,10 +33,12 @@
 #     mummichog_summary_<slug>.tsv, mummichog_gsea_table_<slug>.tsv when GSEA
 #     ran, and the three mummichog_evidence_*_<slug>.tsv when the section holds
 #     evidence;
-#   * an entry in the Shiny payload and in the report sections;
-# and for the run: at least one contrast, the workbook with its sheets, the
-# HTML report with its Mummichog section, the Shiny payload with a `mummichog`
-# key, and the sections target. With --contrasts, exactly those contrasts.
+#   * a non-empty entry in the Shiny payload and in the report sections;
+#   * a row in the workbook's per-contrast input table;
+# and for the run: at least one contrast, the workbook with its sheets and the
+# input table in its README sheet, the HTML report with its Mummichog section,
+# the Shiny payload with a `mummichog` key, and the sections target. With
+# --contrasts, exactly those contrasts.
 #
 # What is compared, and as what:
 #   required    the list above (both snapshots must be complete);
@@ -47,7 +49,8 @@
 #               own CSV, GSEA table, matched features = EC membership, input
 #               peak list), the per-contrast TSV exports (Summary, ORA and GSEA
 #               tables, evidence at three grains), every data sheet of the
-#               workbook, every table of the payload's mummichog entries and of
+#               workbook and the input table in its README sheet (compared as
+#               README_input), every table of the payload's mummichog entries and of
 #               the report sections, and the data behind each plot;
 #   provenance  the run record (ma_run_info.json), the section's run record, and
 #               the GSEA result's own fields (method, label, settings,
@@ -55,8 +58,9 @@
 #   metadata    titles, slugs, notes, plot labels, the fields a section holds,
 #               the engine record mummichog_engine.json, and files under
 #               mummichog_pinned/ that belong to no contrast with R-engine
-#               results (e.g. left there by an earlier python run);
-#   wording     the workbook README and the HTML report's text.
+#               results, or sit in a contrast folder beside metaboanalyst/
+#               (e.g. a v2/ tree left there by an earlier python run);
+#   wording     the workbook README's guide and the HTML report's text.
 # Tables are compared cell by cell as text, so a value is either identical or
 # reported different; a difference is described by its columns and the number
 # of cells, never by its values, so the printed result holds no data.
@@ -86,6 +90,8 @@ ENGINE_FILES <- c("ma_pathway_results.tsv", "mummichog_pathway_enrichment_mummic
                   "ma_matched_features.tsv", "ma_input.tsv", "ma_run_info.json")
 WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
                      "GSEA Results", "EC Evidence", "Feature Evidence")
+# 06v writes README_input into the README sheet, below this line.
+INPUT_MARKER <- "What entered Mummichog, per contrast"
 EVIDENCE_STEMS <- c("mummichog_evidence_pathways", "mummichog_evidence_empirical_compounds",
                     "mummichog_evidence_features")
 # Every per-contrast TSV export is <stem>_<slug>.tsv (.mmc_contrast_export_paths
@@ -127,6 +133,27 @@ report_text <- function(html_file) {
   txt[nzchar(txt)]
 }
 
+# The README sheet holds the guide (wording) and, below INPUT_MARKER, the
+# per-contrast input table (06v's README_input: what entered the engine), which
+# is scientific. Split it out as its own pseudo-sheet so it is compared, and
+# required, as such.
+split_readme <- function(wb) {
+  r <- wb[["README"]]
+  if (!is.data.frame(r) || ncol(r) == 0L) return(wb)
+  at <- match(INPUT_MARKER, r[[1]])
+  if (is.na(at)) return(wb)
+  if (at + 1L <= nrow(r)) {
+    hdr <- unlist(r[at + 1L, ], use.names = FALSE)
+    keep <- !is.na(hdr)
+    input <- r[seq.int(at + 2L, length.out = nrow(r) - at - 1L), keep, drop = FALSE]
+    names(input) <- hdr[keep]
+    rownames(input) <- NULL
+    wb[["README_input"]] <- input
+  }
+  wb[["README"]] <- r[seq_len(at - 1L), , drop = FALSE]
+  wb
+}
+
 # ---- snapshot ---------------------------------------------------------------
 
 snapshot <- function(run, store, out, expect = NULL) {
@@ -145,6 +172,11 @@ snapshot <- function(run, store, out, expect = NULL) {
         snap$unattributed <- c(snap$unattributed, paste0(basename(d), "/"))
         next
       }
+      # Anything beside metaboanalyst/ (a python v2/ tree, say) is not R-engine
+      # output: reported, never compared.
+      other <- setdiff(list.files(d, all.files = TRUE, no.. = TRUE), "metaboanalyst")
+      other <- paste0(other, ifelse(dir.exists(file.path(d, other)), "/", ""))
+      snap$unattributed <- c(snap$unattributed, file.path(basename(d), other))
       e <- list(files = sort(list.files(ma)))
       for (name in c("ma_pathway_results.tsv", "ma_gsea_results.tsv",
                      "ma_matched_features.tsv", "ma_input.tsv")) {
@@ -176,6 +208,7 @@ snapshot <- function(run, store, out, expect = NULL) {
         if (is.null(x)) data.frame() else as.data.frame(lapply(x, as.character),
                                                           stringsAsFactors = FALSE)
       }), sheets)
+      snap$workbook <- split_readme(snap$workbook)
     }
   }
 
@@ -224,7 +257,7 @@ snapshot <- function(run, store, out, expect = NULL) {
   cat(sprintf("snapshot written: %s (%d contrast(s) with engine results)\n", out,
               length(snap$engine)))
   if (length(snap$unattributed)) {
-    cat(sprintf("note: %d file(s) or folder(s) under mummichog_pinned/ belong to no contrast with R-engine results\n",
+    cat(sprintf("note: %d file(s) or folder(s) under mummichog_pinned/ are not R-engine output of any contrast\n",
                 length(snap$unattributed)))
   }
   if (length(problems)) {
@@ -300,6 +333,15 @@ snapshot_problems <- function(snap, expect = NULL) {
   } else {
     miss <- setdiff(WORKBOOK_SHEETS, names(snap$workbook))
     if (length(miss)) p <- c(p, paste0("workbook sheet(s) missing: ", paste(miss, collapse = ", ")))
+    inp <- snap$workbook[["README_input"]]
+    if (!is.data.frame(inp) || !"Contrast" %in% names(inp)) {
+      p <- c(p, "workbook README has no per-contrast input table")
+    } else {
+      miss <- setdiff(labels, inp$Contrast)
+      if (length(miss)) {
+        p <- c(p, paste0("workbook input table has no row for: ", paste(miss, collapse = ", ")))
+      }
+    }
   }
   if (is.null(snap$report_text)) {
     p <- c(p, "HTML report report_metabolomics.html missing")
@@ -443,7 +485,7 @@ compare <- function(before, after, expect = NULL, diff_file = NULL) {
   walk(a$engine_record, b$engine_record, "mummichog_engine.json", "metadata")
   for (u in union(a$unattributed, b$unattributed)) {
     note(paste0("mummichog_pinned/", u), "metadata",
-         sprintf("belongs to no contrast with R-engine results (%s)",
+         sprintf("not R-engine output of any contrast (%s)",
                  if (u %in% a$unattributed && u %in% b$unattributed) "both"
                  else if (u %in% a$unattributed) "before only" else "after only"))
   }

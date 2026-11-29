@@ -43,9 +43,13 @@ run_compare_script <- function(...) {
 #   run_info   text of every ma_run_info.json
 #   failed     text of an ma_failed.json in every contrast dir, or NULL
 #   stray      named list: file name under mummichog_pinned/ -> data frame
+#   input_rows labels with a row in the workbook's input table
+#   n_input    the input count written in that table
+#   python_v2  also leave a python v2/ tree beside each metaboanalyst/
 make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL,
                      run_info = '{"gsea": {"ran": false}}', failed = NULL,
-                     stray = list()) {
+                     stray = list(), input_rows = names(contrasts), n_input = 2L,
+                     python_v2 = FALSE) {
   run <- file.path(root, "run")
   mm <- file.path(run, "metabolomics", "mummichog_pinned")
   dir.create(mm, recursive = TRUE)
@@ -70,14 +74,31 @@ make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL
          file.path(ma, "ma_input.tsv"))
     writeLines(run_info, file.path(ma, "ma_run_info.json"))
     if (!is.null(failed)) writeLines(failed, file.path(ma, "ma_failed.json"))
+    if (python_v2) {
+      v2 <- file.path(mm, slug, "v2", "1.run", "tables")
+      dir.create(v2, recursive = TRUE)
+      .tsv(ora, file.path(v2, paste0("mcg_pathwayanalysis_", slug, ".tsv")))
+    }
     .tsv(ora, file.path(mm, paste0("mummichog_pathway_table_", slug, ".tsv")))
     .tsv(data.frame(n_pathways = 2L), file.path(mm, paste0("mummichog_summary_", slug, ".tsv")))
     sections[lab] <- list(if (identical(lab, null_entry)) NULL else entry(slug))
   }
   for (f in names(stray)) .tsv(stray[[f]], file.path(mm, f))
 
+  # README as 06v writes it: the guide, a gap, the marker line, the input table.
   wb <- openxlsx::createWorkbook()
-  for (s in c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
+  guide <- data.frame(Sheet = c("ORA Results", "EC Evidence"),
+                      Explanation = c("Synthetic guide text.", "More guide text."))
+  openxlsx::addWorksheet(wb, "README")
+  openxlsx::writeData(wb, "README", guide)
+  if (length(input_rows)) {   # as 06v: the block only when it has rows
+    at <- nrow(guide) + 3L
+    openxlsx::writeData(wb, "README", "What entered Mummichog, per contrast", startRow = at)
+    openxlsx::writeData(wb, "README", startRow = at + 1L, data.frame(
+      Contrast = input_rows, `Features in DE table` = rep(n_input, length(input_rows)),
+      check.names = FALSE))
+  }
+  for (s in c("Across Contrasts", "Pathway Overview", "ORA Results",
               "GSEA Results", "EC Evidence", "Feature Evidence")) {
     openxlsx::addWorksheet(wb, s)
     openxlsx::writeData(wb, s, data.frame(col = c("x", "y")))
@@ -144,6 +165,9 @@ test_that("two complete, identical runs PASS", {
   expect_setequal(names(sn$exports), c("mummichog_pathway_table_A_vs_B.tsv",
                                        "mummichog_summary_A_vs_B.tsv"))
   expect_length(sn$unattributed, 0L)
+  # The input table is split out of the README sheet and compared on its own.
+  expect_identical(sn$workbook[["README_input"]]$Contrast, "A vs B")
+  expect_false("What entered Mummichog, per contrast" %in% sn$workbook[["README"]][[1]])
 
   cmp <- run_compare_script("compare", "--before", snap, "--after", snap,
                             "--contrasts", "A vs B")
@@ -228,9 +252,61 @@ test_that("a stale export whose slug ends in a live slug stays unattributed", {
   out <- paste(cmp$output, collapse = "\n")
   expect_script_pass(cmp)
   expect_match(out, paste0("[metadata  ] mummichog_pinned/", stale,
-                           ": belongs to no contrast with R-engine results (both)"),
+                           ": not R-engine output of any contrast (both)"),
                fixed = TRUE)
   expect_false(grepl("[scientific]", out, fixed = TRUE))
+})
+
+# ---- workbook input table (06v README_input, inside the README sheet) -----------
+
+test_that("the workbook's input table is required, with a row per contrast", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  for (case in list(list(rows = "Other contrast",
+                         msg = "workbook input table has no row for: A vs B"),
+                    list(rows = character(0),
+                         msg = "workbook README has no per-contrast input table"))) {
+    r <- make_run(file.path(root, length(case$rows)), input_rows = case$rows)
+    snap <- file.path(root, paste0(length(case$rows), ".rds"))
+    snapshot_run(r, snap)
+    cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+    expect_script_fail(cmp)
+    expect_match(paste(cmp$output, collapse = "\n"), case$msg, fixed = TRUE)
+  }
+})
+
+test_that("a changed input count is a scientific difference, not wording", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  sb <- file.path(root, "before.rds")
+  sa <- file.path(root, "after.rds")
+  snapshot_run(make_run(file.path(root, "before"), n_input = 2L), sb)
+  snapshot_run(make_run(file.path(root, "after"), n_input = 3L), sa)
+  cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_fail(cmp)
+  expect_match(out, "[scientific] workbook[README_input]: 'Features in DE table': 1 cell(s)",
+               fixed = TRUE)
+  expect_false(grepl("[wording   ] workbook[README]", out, fixed = TRUE))
+})
+
+# ---- python v2/ tree beside metaboanalyst/ ---------------------------------------
+
+test_that("a python v2/ tree inside a contrast folder is reported, not hidden", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  sb <- file.path(root, "before.rds")
+  sa <- file.path(root, "after.rds")
+  snapshot_run(make_run(file.path(root, "before"), python_v2 = TRUE), sb)
+  snapshot_run(make_run(file.path(root, "after")), sa)
+  expect_identical(readRDS(sb)$unattributed, "A_vs_B/v2/")
+
+  # It is not R-engine output, so it is metadata: the R results still PASS.
+  cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
+  expect_script_pass(cmp)
+  expect_match(paste(cmp$output, collapse = "\n"),
+               "[metadata  ] mummichog_pinned/A_vs_B/v2/: not R-engine output of any contrast (before only)",
+               fixed = TRUE)
 })
 
 # ---- zero contrasts -------------------------------------------------------------
