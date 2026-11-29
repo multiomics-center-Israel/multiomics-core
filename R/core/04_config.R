@@ -16,6 +16,8 @@ validate_config <- function(config) {
     if (is.null(config$modes)) stop("config$modes is missing")
     if (is.null(config$params)) stop("config$params is missing")
 
+    validate_project_config(config$project)
+
     if (!is.null(config$modes$proteomics)) validate_proteomics_config(config$modes$proteomics)
     if (!is.null(config$modes$rna)) validate_rna_config(config$modes$rna)
     if (!is.null(config$modes$metabolomics)) validate_metabolomics_config(config$modes$metabolomics)
@@ -29,6 +31,47 @@ validate_config <- function(config) {
     }
 
     invisible(config)
+}
+
+#' Check that project.name and project.analysis_round can name the run folder
+#'
+#' Both values are pasted into the run folder \code{Results_<name>_<round>} by
+#' \code{get_run_out_dir()}. A path separator there nests the run folder, which
+#' truncates the run name (\code{get_run_name()} takes its \code{basename()})
+#' and hides the omics bundles from \code{list_omics_bundles()}. The other
+#' characters Windows forbids in a folder name would make the run fail there
+#' only, so they are rejected on every OS. Absent values are left to the
+#' defaults in \code{get_run_out_dir()} ("Project", "Analysis").
+#'
+#' @param project The \code{config$project} list, or NULL.
+#' @return \code{TRUE}, invisibly, when both values are acceptable.
+validate_project_config <- function(project) {
+    if (is.null(project)) return(invisible(TRUE))
+    assert_named_list(project, "config$project")
+    for (field in c("name", "analysis_round")) {
+        value <- project[[field]]
+        if (is.null(value)) next
+        key <- paste0("config$project$", field)
+        # YAML reads a round such as `analysis_round: 2` as a number.
+        if (!(is.character(value) || is.numeric(value)) || length(value) != 1 || is.na(value)) {
+            stop(key, " must be a single string or number.", call. = FALSE)
+        }
+        value <- as.character(value)
+        bad <- unique(regmatches(value, gregexpr('[/\\\\:*?"<>|[:cntrl:]]', value,
+                                                 perl = TRUE))[[1]])
+        if (length(bad) > 0) {
+            shown <- ifelse(grepl("[[:cntrl:]]", bad, perl = TRUE),
+                            paste0("a control character (", encodeString(bad), ")"),
+                            paste0("'", bad, "'"))
+            stop(key, " contains ", paste(shown, collapse = ", "), ", which cannot ",
+                 "appear in a folder name. project.name and project.analysis_round ",
+                 "form the run folder 'Results_<name>_<round>', so neither may contain ",
+                 "/ \\ : * ? \" < > | or control characters. Replace ",
+                 if (length(bad) > 1) "them" else "it", " (for example with '_' or '-').",
+                 call. = FALSE)
+        }
+    }
+    invisible(TRUE)
 }
 
 # (Note: validate_proteomics_config and validate_rna_config are dispatch hooks

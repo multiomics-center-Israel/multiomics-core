@@ -476,3 +476,76 @@ test_that("validate_config keeps config$modes$multiomics a list", {
         validated$modes$multiomics$feature_selection$top_n, 500
     )
 })
+
+# --- Project name / analysis round (#463) ---
+
+config_with_project <- function(project) {
+    list(
+        paths   = list(raw = "data", out = "outputs"),
+        params  = list(seed = 1),
+        modes   = list(),
+        project = project
+    )
+}
+
+test_that("validate_config accepts valid project names and rounds", {
+    valid <- list(
+        list(name = "Noam_Ziv", analysis_round = "A07"),
+        list(name = "My Project-X.v2", analysis_round = "R 1"),
+        list(name = "Proj", analysis_round = 2L),   # YAML `analysis_round: 2`
+        list(name = "Proj", analysis_round = 1.5),
+        list(name = "Proj"),                         # round falls back to "Analysis"
+        list(dir = "/proj")                          # both fall back to the defaults
+    )
+    for (p in valid) {
+        expect_error(validate_config(config_with_project(p)), NA,
+                     info = paste(names(p), unlist(p), collapse = "; "))
+    }
+    expect_error(validate_config(config_with_project(NULL)), NA)
+})
+
+test_that("the default project name and round still pass", {
+    expect_error(validate_config(config_with_project(
+        list(name = "Project", analysis_round = "Analysis"))), NA)
+})
+
+test_that("validate_config rejects path separators in project.name and analysis_round", {
+    for (field in c("name", "analysis_round")) {
+        for (ch in c("/", "\\")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- paste0("a", ch, "b")
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " contains '", ch, "'"),
+                         fixed = TRUE)
+        }
+    }
+})
+
+test_that("validate_config rejects characters invalid in Windows folder names", {
+    for (field in c("name", "analysis_round")) {
+        for (ch in c(":", "*", "?", "\"", "<", ">", "|")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- paste0("a", ch, "b")
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " contains '", ch, "'"),
+                         fixed = TRUE, info = ch)
+        }
+    }
+    expect_error(validate_config(config_with_project(list(name = "a\tb"))),
+                 "config$project$name contains a control character (\\t)", fixed = TRUE)
+})
+
+test_that("an unedited <PROJECT_NAME> template placeholder is rejected", {
+    expect_error(validate_config(config_with_project(list(name = "<PROJECT_NAME>"))),
+                 "config$project$name contains '<', '>'", fixed = TRUE)
+})
+
+test_that("validate_config rejects a project.name or analysis_round that is not one value", {
+    expect_error(validate_config(config_with_project(list(name = c("a", "b")))),
+                 "config$project$name must be a single string or number", fixed = TRUE)
+    expect_error(validate_config(config_with_project(list(analysis_round = TRUE))),
+                 "config$project$analysis_round must be a single string or number",
+                 fixed = TRUE)
+    expect_error(validate_config(config_with_project(list(name = NA_character_))),
+                 "config$project$name must be a single string or number", fixed = TRUE)
+})
