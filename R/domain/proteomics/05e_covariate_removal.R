@@ -79,8 +79,10 @@ remove_covariate_effects <- function(expr_mat, covariates, group,
 #' @param p_cfg The \code{modes$proteomics} config branch.
 #' @return List: \code{mat} (covariates removed, or the input when none are
 #'   configured), \code{before} (the input aligned to the metadata),
-#'   \code{meta} (metadata aligned to the columns) and \code{covariates}
-#'   (the centred covariate matrix, or NULL).
+#'   \code{meta} (metadata aligned to the columns), \code{covariates}
+#'   (the centred covariate matrix, or NULL) and \code{slope} (features x
+#'   covariates matrix of the fitted covariate coefficients, log2 per covariate
+#'   unit, or NULL).
 remove_proteomics_de_covariates <- function(expr_mat, meta, p_cfg) {
     sample_col <- p_cfg$effects$samples %||% "SampleID"
     expr_mat <- align_matrix_to_meta(as.matrix(expr_mat), meta, sample_col)
@@ -88,14 +90,15 @@ remove_proteomics_de_covariates <- function(expr_mat, meta, p_cfg) {
 
     covariates <- resolve_de_covariates(meta_aligned, p_cfg)
     if (is.null(covariates)) {
-        return(list(mat = expr_mat, before = expr_mat, meta = meta_aligned, covariates = NULL))
+        return(list(mat = expr_mat, before = expr_mat, meta = meta_aligned, covariates = NULL,
+                    slope = NULL))
     }
 
     group <- factor(meta_aligned[[get_proteomics_de_group_col(p_cfg)]])
+    design <- build_proteomics_de_design(group, covariates = covariates)
     block <- resolve_de_block(meta_aligned, p_cfg, sample_col)
     correlation <- NULL
     if (!is.null(block)) {
-        design <- build_proteomics_de_design(group, covariates = covariates)
         correlation <- limma::duplicateCorrelation(expr_mat, design, block = block)$consensus
         # The fit drops the block on a non-finite consensus; do the same here.
         if (!is.finite(correlation)) {
@@ -106,7 +109,21 @@ remove_proteomics_de_covariates <- function(expr_mat, meta, p_cfg) {
 
     adjusted <- remove_covariate_effects(expr_mat, covariates, group,
                                          block = block, correlation = correlation)
-    list(mat = adjusted, before = expr_mat, meta = meta_aligned, covariates = covariates)
+
+    # The slope removeBatchEffect() subtracted, read from the same fit the DE
+    # step makes (same design, block and correlation), so slope x covariate
+    # difference accounts for the gap between raw and adjusted group means.
+    fit <- if (is.null(block)) {
+        limma::lmFit(expr_mat, design)
+    } else {
+        limma::lmFit(expr_mat, design, block = block, correlation = correlation)
+    }
+    cov_idx <- seq.int(ncol(design) - ncol(covariates) + 1L, ncol(design))
+    slope <- fit$coefficients[, cov_idx, drop = FALSE]
+    colnames(slope) <- colnames(covariates)
+
+    list(mat = adjusted, before = expr_mat, meta = meta_aligned, covariates = covariates,
+         slope = slope)
 }
 
 #' The matrix the report's sample-level figures are drawn from
@@ -185,6 +202,34 @@ build_group_mean_adjusted_proteomics <- function(pre, de_res, contrasts_df, conf
     if (length(per_draw) == 1) return(per_draw[[1]])
 
     pooled <- Reduce(`+`, lapply(per_draw, as.matrix)) / length(per_draw)
+    as.data.frame(pooled, stringsAsFactors = FALSE)
+}
+
+#' Per-protein covariate slopes for the proteomics results table
+#'
+#' \code{slope.<covariate>}: the fitted coefficient of each \code{de$covariates}
+#' term, in log2 units per unit of the covariate, estimated from all samples by
+#' the same fit as [remove_proteomics_de_covariates()]. For a contrast between
+#' groups A and B, \code{Mean.A - Mean.B} minus \code{slope} times the
+#' difference of the groups' mean covariate gives \code{Mean.adj.A - Mean.adj.B}.
+#' Averaged over the imputation draws when there are several.
+#'
+#' @param pre Preprocessed proteomics object (its \code{meta} is used).
+#' @param de_res DE result from \code{mod_proteomics_de()}.
+#' @param config Full pipeline config.
+#' @return Feature-indexed data.frame with one \code{slope.<covariate>} column
+#'   per covariate, or NULL when no covariate was fitted or no draw exists.
+build_covariate_slope_proteomics <- function(pre, de_res, config) {
+    p_cfg <- config$modes$proteomics %||% list()
+    if (is.null(de_res$covariate_design) || length(de_res$imputations) == 0) return(NULL)
+
+    per_draw <- lapply(de_res$imputations, function(x) {
+        remove_proteomics_de_covariates(x, pre$meta, p_cfg)$slope
+    })
+    if (is.null(per_draw[[1]])) return(NULL)
+
+    pooled <- Reduce(`+`, per_draw) / length(per_draw)
+    colnames(pooled) <- paste0("slope.", colnames(pooled))
     as.data.frame(pooled, stringsAsFactors = FALSE)
 }
 

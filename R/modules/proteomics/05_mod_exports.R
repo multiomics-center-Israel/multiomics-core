@@ -155,7 +155,8 @@ mod_proteomics_exports <- function(
             expr_model = expr_model,
             # Mean.adj.<group>: only when the model fitted de$covariates
             # (de_res$covariate_design is the evidence); NULL otherwise.
-            mean_adj = build_group_mean_adjusted_proteomics(pre, de_res, inputs$contrasts, config)
+            mean_adj = build_group_mean_adjusted_proteomics(pre, de_res, inputs$contrasts, config),
+            covariate_slope = build_covariate_slope_proteomics(pre, de_res, config)
         )
 
         # Write final_results TSV

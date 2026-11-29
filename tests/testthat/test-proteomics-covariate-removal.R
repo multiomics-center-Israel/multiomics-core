@@ -8,6 +8,8 @@
 #     without covariates
 #   - build_group_mean_adjusted_proteomics(): Mean.adj differences reproduce the
 #     fitted log2FC of run_limma_proteomics() (single imputation draw)
+#   - build_covariate_slope_proteomics(): slope.<covariate> is the fitted
+#     coefficient, and Mean. diff - slope x covariate diff = Mean.adj. diff
 #
 # Synthetic, seeded data only.
 
@@ -142,6 +144,56 @@ test_that("the Excel notes name the design and the adjusted columns only with co
     cols <- with_cov$glossary$Column
     expect_true("Mean.adj.<group>" %in% cols)
     expect_equal(which(cols == "Mean.adj.<group>"), which(cols == "Mean.<group>") + 1L)
+    expect_equal(which(cols == "slope.<covariate>"), which(cols == "Mean.adj.<group>") + 1L)
+    expect_false("slope.<covariate>" %in% plain$glossary$Column)
     expect_true(any(grepl("~ 0 + Group + depth", with_cov$notes, fixed = TRUE)))
     expect_match(with_cov$glossary$Meaning[cols == "Mean.<group>"], "Not adjusted", fixed = TRUE)
+})
+
+test_that("slope.<covariate> is the fitted coefficient and bridges raw and adjusted means", {
+    fx <- make_removal_fixture()
+    config <- removal_cfg()
+    fit <- run_limma_proteomics(fx$expr, fx$meta, fx$contrasts_df, fx$prot_tbl, config)
+    pre <- list(meta = fx$meta, expr_filt = fx$expr, expr_imp_single = fx$expr)
+    de_res <- list(imputations = list(fx$expr), covariate_design = fit$covariate_design)
+
+    slope <- build_covariate_slope_proteomics(pre, de_res, config)
+    expect_identical(colnames(slope), "slope.depth")
+    expect_identical(rownames(slope), rownames(fx$expr))
+
+    g <- factor(fx$meta$Group)
+    design <- cbind(stats::model.matrix(~ 0 + g), depth = fx$meta$depth)
+    ref <- limma::lmFit(fx$expr, design)$coefficients[, "depth"]
+    expect_equal(slope$slope.depth, unname(ref), tolerance = 1e-10)
+
+    adj_means <- build_group_mean_adjusted_proteomics(pre, de_res, fx$contrasts_df, config)
+    for (i in seq_len(nrow(fx$contrasts_df))) {
+        num <- fx$contrasts_df$Numerator[i]
+        den <- fx$contrasts_df$Denominator[i]
+        raw_diff <- rowMeans(fx$expr[, g == num]) - rowMeans(fx$expr[, g == den])
+        cov_diff <- mean(fx$meta$depth[g == num]) - mean(fx$meta$depth[g == den])
+        adj_diff <- adj_means[[paste0("Mean.adj.", num)]] - adj_means[[paste0("Mean.adj.", den)]]
+        expect_equal(unname(raw_diff - slope$slope.depth * cov_diff), adj_diff, tolerance = 1e-8)
+    }
+})
+
+test_that("slopes are averaged over imputation draws", {
+    fx <- make_removal_fixture()
+    config <- removal_cfg()
+    pre <- list(meta = fx$meta, expr_filt = fx$expr, expr_imp_single = fx$expr)
+    draw2 <- fx$expr + outer(seq_len(nrow(fx$expr)) / 100, fx$meta$depth)
+    one <- function(m) build_covariate_slope_proteomics(
+        pre, list(imputations = list(m), covariate_design = list(notes = character())), config)
+    both <- build_covariate_slope_proteomics(
+        pre, list(imputations = list(fx$expr, draw2), covariate_design = list(notes = character())),
+        config)
+    expect_equal(both$slope.depth, (one(fx$expr)$slope.depth + one(draw2)$slope.depth) / 2,
+                 tolerance = 1e-10)
+})
+
+test_that("no slope columns without a fitted covariate", {
+    fx <- make_removal_fixture()
+    pre <- list(meta = fx$meta, expr_filt = fx$expr, expr_imp_single = fx$expr)
+    de_res <- list(imputations = list(fx$expr), covariate_design = NULL)
+    expect_null(build_covariate_slope_proteomics(pre, de_res, removal_cfg(covariates = NULL)))
 })
