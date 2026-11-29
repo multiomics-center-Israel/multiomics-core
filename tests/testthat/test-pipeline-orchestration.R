@@ -208,6 +208,116 @@ test_that("pipe_proteomics returns expected number of targets", {
     expect_gte(length(result), 10)
 })
 
+test_that("the proteomics bundle is a single-omics leaf written from finished objects", {
+    single <- pipe_proteomics()
+    by_name <- setNames(single, get_target_names(single))
+
+    expect_true("prot_bundle" %in% names(by_name))
+    expect_false("prot_bundle" %in% get_target_names(pipe_proteomics(skip_outputs = TRUE)))
+    expect_identical(by_name$prot_bundle$settings$format, "file")
+    expect_identical(by_name$prot_bundle$settings$error, "continue")
+
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true(all(c("prot_pre", "prot_de_res", "prot_pathway_res",
+                      "prot_pathway_pooled_res", "config")
+                    %in% target_deps(by_name$prot_bundle)))
+
+    # Same contract as rna_bundle: scientific results, not report artefacts.
+    reporting <- c("prot_qc_pre_obj", "prot_qc_post_obj", "prot_exports", "prot_ppi_res",
+                   "prot_domain_res", "prot_adv_stats", "prot_exec_summary",
+                   "prot_commentary_file", "prot_report", "prot_pipeline_summary")
+    expect_length(intersect(reporting, target_deps(by_name$prot_bundle)), 0L)
+
+    readers <- names(by_name)[vapply(by_name, function(tgt) {
+        "prot_bundle" %in% target_deps(tgt)
+    }, logical(1))]
+    expect_length(readers, 0L)
+})
+
+# A minimal pipeline around the real prot_input_files target, for the
+# file-tracking tests below. `files` is modes$proteomics$files.
+prot_input_files_paths <- function(files) {
+    cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),
+                modes = list(proteomics = list(files = files)))
+    result <- pipe_proteomics()
+    tgt <- setNames(result, get_target_names(result))$prot_input_files
+    expr <- tgt$command$expr
+    if (is.list(expr) || is.expression(expr)) expr <- expr[[1]]
+    env <- new.env(parent = globalenv())
+    env$config <- cfg
+    eval(expr, envir = env)
+}
+
+test_that("pre-computed proteomics DE tables are tracked as input files", {
+    # load_precomputed_proteomics_de() reads files$de_table directly; left out
+    # of the file target, editing one would leave prot_de_res and the bundle
+    # built from it looking up to date with the old values.
+    paths <- prot_input_files_paths(list(
+        metadata  = "prot/meta.csv",
+        contrasts = "prot/contrasts.csv",
+        protein   = "prot/report.tsv",
+        de_table  = list("prot/de_A.tsv", "prot/de_B.tsv")
+    ))
+    expect_true(all(c("/proj/data/prot/de_A.tsv", "/proj/data/prot/de_B.tsv",
+                      "/proj/data/prot/meta.csv", "/proj/data/prot/contrasts.csv",
+                      "/proj/data/prot/report.tsv") %in% paths))
+    expect_false(any(duplicated(paths)))
+
+    # Without de_table nothing extra is tracked.
+    without <- prot_input_files_paths(list(metadata = "prot/meta.csv",
+                                           contrasts = "prot/contrasts.csv",
+                                           protein = "prot/report.tsv"))
+    expect_setequal(without, c("/proj/data/prot/meta.csv", "/proj/data/prot/contrasts.csv",
+                               "/proj/data/prot/report.tsv"))
+})
+
+test_that("editing a pre-computed DE table invalidates the proteomics DE chain", {
+    skip_if_not_installed("withr")
+    # Structurally: prot_de_res and prot_bundle sit downstream of the file target.
+    result  <- pipe_proteomics()
+    by_name <- setNames(result, get_target_names(result))
+    expect_true("prot_input_files" %in% by_name$prot_inputs$command$deps)
+    expect_true("prot_inputs" %in% by_name$prot_de_res$command$deps)
+    expect_true("prot_de_res" %in% by_name$prot_bundle$command$deps)
+
+    # And by {targets} itself: build the real file target plus a reader, edit
+    # one DE table, and ask what is outdated.
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    raw  <- file.path(proj, "data")
+    dir.create(raw)
+    for (f in c("meta.csv", "contrasts.csv", "report.tsv", "de_A.tsv", "de_B.tsv")) {
+        writeLines("x", file.path(raw, f))
+    }
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data"),
+                 modes = list(proteomics = list(files = list(
+                     metadata = "meta.csv", contrasts = "contrasts.csv",
+                     protein = "report.tsv", de_table = list("de_A.tsv", "de_B.tsv"))))),
+            file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", deparse(file.path(repo, "R/core/00_paths.R"))),
+        sprintf("source(%s)", deparse(file.path(repo, "R/pipeline/proteomics/00_pipe_proteomics.R"))),
+        "tgts <- pipe_proteomics()",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$prot_input_files,",
+        "     tar_target(de_reader, length(prot_input_files)))"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+        writeLines("edited", file.path(raw, "de_B.tsv"))
+        expect_true(all(c("prot_input_files", "de_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+    })
+})
+
 
 # =============================================================================
 # Tests: pipe_metabolomics()

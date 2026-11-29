@@ -1,7 +1,8 @@
 # tests/testthat/test-run-completion-lines.R
 #
 # run.R must not end on an unqualified "Pipeline complete." when a target
-# failed without stopping tar_make() -- rna_bundle has error = "continue", and
+# failed without stopping tar_make() -- the omics bundles (rna_bundle,
+# prot_bundle) have error = "continue", and
 # tar_make() returns normally when it fails. Checked without running a pipeline:
 # pipeline_completion_lines() is evaluated out of run.R, which cannot be
 # sourced because it ends by calling main().
@@ -40,11 +41,26 @@ test_that("a failed RNA bundle is reported even when the reports were written", 
   expect_false(grepl("Pipeline complete.", out, fixed = TRUE))
 })
 
+test_that("a failed proteomics bundle gets the same warning, and both are reported", {
+  lines <- run_r_function("pipeline_completion_lines")
+  out <- paste(lines("prot_bundle", store), collapse = "\n")
+  expect_match(out, "WARNING: proteomics bundle export failed (target prot_bundle)",
+               fixed = TRUE)
+  expect_match(out, "No new proteomics bundle", fixed = TRUE)
+  expect_match(out, "predates this run", fixed = TRUE)
+  expect_false(grepl("RNA bundle", out, fixed = TRUE))
+  expect_false(grepl("Pipeline complete.", out, fixed = TRUE))
+
+  both <- paste(lines(c("prot_bundle", "rna_bundle"), store), collapse = "\n")
+  expect_match(both, "RNA bundle export failed", fixed = TRUE)
+  expect_match(both, "proteomics bundle export failed", fixed = TRUE)
+})
+
 test_that("other errored targets are listed without the bundle warning", {
   lines <- run_r_function("pipeline_completion_lines")
   out <- paste(lines(c("b_target", "a_target", "a_target"), store), collapse = "\n")
   expect_match(out, "errored targets: a_target, b_target", fixed = TRUE)
-  expect_false(grepl("RNA bundle", out, fixed = TRUE))
+  expect_false(grepl("bundle export failed", out, fixed = TRUE))
   expect_false(grepl("Pipeline complete.", out, fixed = TRUE))
 })
 

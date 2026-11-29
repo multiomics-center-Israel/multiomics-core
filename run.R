@@ -2521,7 +2521,7 @@ wizard_multiomics <- function(project_dir, project_name, analyst, round) {
 # --- Pipeline Runner ----------------------------------------------------------
 #' Closing lines of a pipeline run, given the targets that errored
 #'
-#' Targets with \code{error = "continue"} (the RNA bundle) can fail while
+#' Targets with \code{error = "continue"} (the omics bundles) can fail while
 #' \code{tar_make()} returns normally, so the run has to say so itself rather
 #' than end on "Pipeline complete.".
 #'
@@ -2533,13 +2533,16 @@ wizard_multiomics <- function(project_dir, project_name, analyst, round) {
 pipeline_completion_lines <- function(errored, store) {
   errored <- sort(unique(as.character(errored)))
   if (length(errored) == 0) return("  Pipeline complete.")
+  # Each omics bundle target, with the name its warning uses.
+  bundle_targets <- c(rna_bundle = "RNA", prot_bundle = "proteomics")
   lines <- character(0)
-  if ("rna_bundle" %in% errored) {
+  for (tgt in intersect(names(bundle_targets), errored)) {
+    omics <- bundle_targets[[tgt]]
     lines <- c(lines,
-      "  WARNING: RNA bundle export failed (target rna_bundle). No new RNA bundle",
-      "  was written for this run, even if the reports above were generated. An RNA",
-      "  bundle already listed for this project and round predates this run and",
-      "  does not reflect it. Fix the cause and run again: only the bundle is rebuilt.")
+      sprintf("  WARNING: %s bundle export failed (target %s). No new %s bundle", omics, tgt, omics),
+      "  was written for this run, even if the reports above were generated. Any",
+      sprintf("  %s bundle already listed for this project and round predates this run", omics),
+      "  and does not reflect it. Fix the cause and run again: only the bundle is rebuilt.")
   }
   c(lines,
     sprintf("  Pipeline finished with errored targets: %s", paste(errored, collapse = ", ")),
