@@ -318,10 +318,24 @@ test_that("an engine error or empty result is recorded as failed, then stops", {
                  "fusion exploded")
     expect_identical(status_in(out, "snf")$status, "failed")
 
-    stub("run_mofa2_integration", function(...) { message("Error creating MOFA object: boom"); NULL })
+    # A run that wrote files (e.g. the model, a plot) before failing leaves
+    # only its failed record behind.
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
+        writeLines("model", hdf5_path)
+        writeLines("plot", file.path(out_dir, "mofa_variance_heatmap.png"))
+        message("Error creating MOFA object: boom")
+        NULL
+    })
     expect_error(suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"),
                                                         out, available)), "boom")
     expect_match(status_in(out, "mofa")$reason, "Error creating MOFA object: boom")
+    expect_identical(list.files(file.path(out, "mofa")), "engine_status.csv")
+    stub("run_snf_integration", function(mae, config, out_dir) {
+        writeLines("plot", file.path(out_dir, "snf_network_heatmap.png"))
+        stop("fusion exploded")
+    })
+    expect_error(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available))
+    expect_identical(list.files(file.path(out, "snf")), "engine_status.csv")
 })
 test_that("the summary is written, and stops when an engine failed or none ran", {
     out <- withr::local_tempdir()

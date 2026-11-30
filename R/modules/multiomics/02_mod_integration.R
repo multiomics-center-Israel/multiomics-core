@@ -286,6 +286,9 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     finish <- function(state, reason = "") {
         status$status <- state
         status$reason <- reason
+        # Whatever a failed run wrote before failing (a model file, plots, part
+        # of the results) is not a result; only the failed record stays.
+        if (state == "failed") clear_engine_outputs(dir)
         write_engine_status(status, dir)
         if (state == "failed") stop(engine, " integration failed: ", reason, call. = FALSE)
         if (state == "skipped") message(engine, " integration skipped: ", reason)
@@ -340,8 +343,8 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
                                        paste(utils::tail(msgs, 3), collapse = " | "))))
     }
 
-    # A failed write would leave a partial result set; clear it and record the
-    # failure so the other engines go on and nothing partial is read as done.
+    # A failed write would leave a partial result set; finish("failed") clears
+    # it, so nothing partial is read as done.
     written <- tryCatch({
         switch(engine,
             MOFA2  = write_mofa_results(res, dir),
@@ -349,10 +352,7 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
             SNF    = write_snf_results(res, dir))
         TRUE
     }, error = function(e) conditionMessage(e))
-    if (!isTRUE(written)) {
-        clear_engine_outputs(dir)
-        return(finish("failed", paste0("writing results failed: ", written)))
-    }
+    if (!isTRUE(written)) return(finish("failed", paste0("writing results failed: ", written)))
     if (engine == "DIABLO") {
         tryCatch(plot_diablo_feature_heatmap(aligned, dir, config),
                  error = function(e) warning("DIABLO feature heatmap failed: ", e$message))

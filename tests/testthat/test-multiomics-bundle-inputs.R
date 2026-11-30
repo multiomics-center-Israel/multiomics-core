@@ -145,6 +145,16 @@ test_that("bundle-mode keys are checked for shape", {
     bad(list(integration = list(mofa2 = list(convergence_mode = "quick"))))
     bad(list(feature_selection = list(method = "de")))
     bad(list(feature_selection = list(method = "combined")))
+    bad(list(feature_selection = list(top_n = 0)))
+    bad(list(feature_selection = list(min_var_percentile = 150)))
+    bad(list(feature_selection = list(per_omics = 100)))                       # not a map
+    bad(list(feature_selection = list(per_omics = list(rnaseq = 100))))        # not an assay
+    bad(list(feature_selection = list(per_omics = list(proteomics = -5))))
+    bad(list(feature_selection = list(per_omics = list(transcriptomics = 2.5))))
+    ok <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"),
+                        feature_selection = list(top_n = 200, per_omics = list(
+                            transcriptomics = 300, proteomics = 100)))
+    expect_error(validate_config(ok), NA)
 })
 
 test_that("bundle mode writes no legacy defaults: no methods means all three engines", {
