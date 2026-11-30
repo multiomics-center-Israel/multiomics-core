@@ -48,10 +48,13 @@ run_compare_script <- function(...) {
 #   python_v2  also leave a python v2/ tree beside each metaboanalyst/
 #   plot       give each section a real ggplot bubble plot (and its PNG/PDF)
 #   drop       export file names to leave out
+#   annotation an `Original annotation` column for the pathway-table export,
+#              written as the pipeline writes it (TSV unquoted, CSV quoted)
 make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL,
                      run_info = '{"gsea": {"ran": false}}', failed = NULL,
                      stray = list(), input_rows = names(contrasts), n_input = 2L,
-                     python_v2 = FALSE, plot = FALSE, drop = character(0)) {
+                     python_v2 = FALSE, plot = FALSE, drop = character(0),
+                     annotation = NULL) {
   run <- file.path(root, "run")
   mm <- file.path(run, "metabolomics", "mummichog_pinned")
   dir.create(mm, recursive = TRUE)
@@ -96,7 +99,9 @@ make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL
       dir.create(v2, recursive = TRUE)
       .tsv(ora, file.path(v2, paste0("mcg_pathwayanalysis_", slug, ".tsv")))
     }
-    export(ora, "mummichog_pathway_table", slug)
+    export(if (is.null(annotation)) ora else
+             cbind(ora, `Original annotation` = annotation, stringsAsFactors = FALSE),
+           "mummichog_pathway_table", slug)
     export(data.frame(n_pathways = 2L), "mummichog_summary", slug)
     if (plot) {
       for (f in paste0("mummichog_pathway_bubble_", slug, c(".png", ".pdf"))) {
@@ -184,8 +189,12 @@ test_that("two complete, identical runs PASS", {
 
   # Both exports were attributed to the contrast; nothing is left over.
   sn <- readRDS(snap)
-  expect_setequal(names(sn$exports), c("mummichog_pathway_table_A_vs_B.tsv",
-                                       "mummichog_summary_A_vs_B.tsv"))
+  # Each export is compared through its CSV, its TSV by bytes only.
+  expect_setequal(names(sn$exports), c("mummichog_pathway_table_A_vs_B.csv",
+                                       "mummichog_summary_A_vs_B.csv"))
+  expect_setequal(names(sn$export_tsv_md5), c("mummichog_pathway_table_A_vs_B.tsv",
+                                              "mummichog_summary_A_vs_B.tsv"))
+  expect_length(sn$parse_problems, 0L)
   expect_length(sn$unattributed, 0L)
   # The input table is split out of the README sheet and compared on its own.
   expect_identical(sn$workbook[["README_input"]]$Contrast, "A vs B")
@@ -270,8 +279,8 @@ test_that("a stale export whose slug ends in a live slug stays unattributed", {
   snapshot_run(ra, sa)
 
   snap <- readRDS(sb)
-  expect_setequal(names(snap$exports), c("mummichog_pathway_table_B.tsv",
-                                         "mummichog_summary_B.tsv"))
+  expect_setequal(names(snap$exports), c("mummichog_pathway_table_B.csv",
+                                         "mummichog_summary_B.csv"))
   expect_identical(snap$unattributed, stale)
 
   cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
@@ -303,6 +312,60 @@ test_that("a missing contrasts.tsv, or a missing row in it, FAILS", {
     cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
     expect_script_fail(cmp)
     expect_match(paste(cmp$output, collapse = "\n"), cases[[nm]]$msg, fixed = TRUE)
+  }
+})
+
+# ---- malformed tables (#305) ----------------------------------------------------
+
+test_that("an export TSV split by a line break is compared by bytes, its CSV parsed", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  note <- c("line one\nline two", "plain")   # unquoted in the TSV, as the pipeline writes it
+  sb <- file.path(root, "before.rds")
+  sa <- file.path(root, "after.rds")
+  snapshot_run(make_run(file.path(root, "before"), annotation = note), sb)
+  snapshot_run(make_run(file.path(root, "after"), annotation = note), sa)
+
+  snap <- readRDS(sb)
+  tbl <- snap$exports[["mummichog_pathway_table_A_vs_B.csv"]]
+  expect_identical(nrow(tbl), 2L)                       # one row per record
+  expect_identical(tbl[["Original annotation"]], note)  # the line break intact
+  expect_length(snap$parse_problems, 0L)                # the broken TSV is never parsed
+  expect_true("mummichog_pathway_table_A_vs_B.tsv" %in% names(snap$export_tsv_md5))
+
+  expect_script_pass(run_compare_script("compare", "--before", sb, "--after", sa))
+
+  # A TSV whose bytes changed FAILS, though its CSV twin is unchanged.
+  tsv <- file.path(root, "after", "run", "metabolomics", "mummichog_pinned",
+                   "mummichog_pathway_table_A_vs_B.tsv")
+  cat("trailing line\n", file = tsv, append = TRUE)
+  snapshot_run(list(run = file.path(root, "after", "run"),
+                    store = file.path(root, "after", "_targets")), sa)
+  cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
+  expect_script_fail(cmp)
+  expect_match(paste(cmp$output, collapse = "\n"),
+               "[scientific] export TSV bytes$mummichog_pathway_table_A_vs_B.tsv: value differs",
+               fixed = TRUE)
+})
+
+test_that("a table with parsing problems FAILS, though both copies match", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  # A ragged row: identical in both runs, so a lenient read would compare
+  # two equal misparses and PASS.
+  for (f in c("A_vs_B/metaboanalyst/ma_pathway_results.tsv",
+              "mummichog_summary_A_vs_B.csv")) {
+    r <- make_run(file.path(root, basename(f)))
+    path <- file.path(r$run, "metabolomics", "mummichog_pinned", f)
+    sep <- if (grepl("\\.csv$", f)) "," else "\t"
+    cat(paste("x", "y", "z", "w", sep = sep), "\n", file = path, append = TRUE, sep = "")
+    snap <- file.path(root, paste0(basename(f), ".rds"))
+    snapshot_run(r, snap)
+    cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+    expect_script_fail(cmp)
+    out <- paste(cmp$output, collapse = "\n")
+    expect_match(out, paste0("] before: ", f, ": "), fixed = TRUE)
+    expect_match(out, "parsing problem(s) -- a malformed table is never compared", fixed = TRUE)
   }
 })
 

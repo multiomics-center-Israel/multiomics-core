@@ -32,12 +32,15 @@
 #   * the exports, in every format written: mummichog_pathway_table_<slug> and
 #     mummichog_summary_<slug>, mummichog_gsea_table_<slug> when GSEA ran, and
 #     the three mummichog_evidence_*_<slug> when the section holds evidence,
-#     each as .tsv and .csv (the .tsv is the one compared); and
+#     each as .tsv and .csv (the .csv is parsed and compared; the .tsv is
+#     compared byte for byte only, as it is not round-trippable, see #305); and
 #     mummichog_pathway_bubble_<slug> and mummichog_gsea_scatter_<slug> as .png
 #     and .pdf when the section holds that plot;
 #   * a non-empty entry in the Shiny payload and in the report sections;
 #   * a row in the workbook's per-contrast input table;
 #   * exactly one non-empty row in contrasts.tsv (dir -> contrast label);
+#   * every table the script parses (engine files, MetaboAnalyst's CSV,
+#     contrasts.tsv, export CSVs) parses with zero problems;
 # and for the run: at least one contrast, the workbook with its sheets and the
 # input table in its README sheet, the HTML report with its Mummichog section,
 # the Shiny payload with a `mummichog` key, and the sections target. With
@@ -50,8 +53,9 @@
 #               order with which fields are NULL;
 #   scientific  every engine result file per contrast (ORA table, MetaboAnalyst's
 #               own CSV, GSEA table, matched features = EC membership, input
-#               peak list), the per-contrast TSV exports (Summary, ORA and GSEA
-#               tables, evidence at three grains), every data sheet of the
+#               peak list), the per-contrast exports (Summary, ORA and GSEA
+#               tables, evidence at three grains: each CSV parsed, each TSV's
+#               bytes), every data sheet of the
 #               workbook and the input table in its README sheet (compared as
 #               README_input), every table of the payload's mummichog entries and of
 #               the report sections, and the data behind each plot;
@@ -88,7 +92,7 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
-SNAPSHOT_FORMAT <- 3L
+SNAPSHOT_FORMAT <- 4L
 ENGINE_FILES <- c("ma_pathway_results.tsv", "mummichog_pathway_enrichment_mummichog.csv",
                   "ma_matched_features.tsv", "ma_input.tsv", "ma_run_info.json")
 WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
@@ -112,10 +116,19 @@ mode <- if (length(args)) args[[1]] else ""
 `%||%` <- function(x, y) if (is.null(x)) y else x
 split_csv <- function(x) if (is.null(x)) NULL else trimws(strsplit(x, ",", fixed = TRUE)[[1]])
 
-read_chr_tsv <- function(f) {
-  as.data.frame(readr::read_tsv(f, col_types = readr::cols(.default = "c"),
-                                na = character(), progress = FALSE),
-                check.names = FALSE, stringsAsFactors = FALSE)
+# Every delimited file is read strictly: its parsing problems (a field split by
+# an unquoted line break, a ragged row) are counted under `label`, and any count
+# is a required-output problem, so two equally misparsed copies of a table can
+# never compare as equal. Only the count is kept, never the offending values.
+PARSE_PROBLEMS <- integer(0)
+read_strict <- function(f, delim, label) {
+  x <- suppressWarnings(readr::read_delim(f, delim = delim,
+                                          col_types = readr::cols(.default = "c"),
+                                          na = character(), progress = FALSE))
+  df <- as.data.frame(x, check.names = FALSE, stringsAsFactors = FALSE)
+  n <- nrow(readr::problems(x))
+  if (n > 0L) PARSE_PROBLEMS[[label]] <<- n
+  df
 }
 
 # A ggplot is kept as what defines it: its data and labels. In ggplot2 >= 4 a
@@ -167,7 +180,8 @@ split_readme <- function(wb) {
 snapshot <- function(run, store, out, expect = NULL) {
   mm_dir <- file.path(run, "metabolomics", "mummichog_pinned")
   snap <- list(format = SNAPSHOT_FORMAT, contrast_map = NULL, engine = list(),
-               exports = list(), top_files = character(0),
+               exports = list(), export_tsv_md5 = list(), parse_problems = integer(0),
+               top_files = character(0),
                unattributed = character(0), engine_record = NULL,
                workbook = NULL, payload_contract = NULL, payload = NULL,
                sections = NULL, report_text = NULL)
@@ -176,7 +190,7 @@ snapshot <- function(run, store, out, expect = NULL) {
     # File names only: which exports were written, in every format.
     snap$top_files <- list.files(mm_dir)
     map_file <- file.path(mm_dir, "contrasts.tsv")
-    if (file.exists(map_file)) snap$contrast_map <- read_chr_tsv(map_file)
+    if (file.exists(map_file)) snap$contrast_map <- read_strict(map_file, "\t", "contrasts.tsv")
     for (d in list.dirs(mm_dir, recursive = FALSE)) {
       ma <- file.path(d, "metaboanalyst")
       if (!dir.exists(ma)) {
@@ -191,11 +205,15 @@ snapshot <- function(run, store, out, expect = NULL) {
       e <- list(files = sort(list.files(ma)))
       for (name in c("ma_pathway_results.tsv", "ma_gsea_results.tsv",
                      "ma_matched_features.tsv", "ma_input.tsv")) {
-        if (file.exists(file.path(ma, name))) e[[name]] <- read_chr_tsv(file.path(ma, name))
+        if (file.exists(file.path(ma, name))) {
+          e[[name]] <- read_strict(file.path(ma, name), "\t",
+                                   file.path(basename(d), "metaboanalyst", name))
+        }
       }
       csv <- file.path(ma, "mummichog_pathway_enrichment_mummichog.csv")
       if (file.exists(csv)) {
-        e$upstream_csv <- utils::read.csv(csv, colClasses = "character", check.names = FALSE)
+        e$upstream_csv <- read_strict(csv, ",", file.path(basename(d), "metaboanalyst",
+                                                          basename(csv)))
       }
       # The run record only: a JSON `null` would read as R NULL and assigning it
       # would drop the element, so its presence is judged from e$files and its
@@ -254,11 +272,22 @@ snapshot <- function(run, store, out, expect = NULL) {
   if (dir.exists(mm_dir)) {
     for (tsv in list.files(mm_dir, pattern = "\\.tsv$")) {
       if (identical(tsv, "contrasts.tsv")) next
-      mine <- tsv %in% live
-      if (mine) snap$exports[[tsv]] <- read_chr_tsv(file.path(mm_dir, tsv))
-      else snap$unattributed <- c(snap$unattributed, tsv)
+      if (!tsv %in% live) {
+        snap$unattributed <- c(snap$unattributed, tsv)
+        next
+      }
+      # An export's TSV is not round-trippable: a field holding a line break is
+      # written unquoted and splits its record (#305). So the TSV is compared
+      # byte for byte, never parsed, and its CSV twin (quoted where needed) is
+      # the table that is parsed and compared.
+      snap$export_tsv_md5[[tsv]] <- unname(tools::md5sum(file.path(mm_dir, tsv)))
+      csv <- sub("\\.tsv$", ".csv", tsv)
+      if (file.exists(file.path(mm_dir, csv))) {
+        snap$exports[[csv]] <- read_strict(file.path(mm_dir, csv), ",", csv)
+      }
     }
   }
+  snap$parse_problems <- PARSE_PROBLEMS
 
   html <- file.path(run, "report_metabolomics.html")
   if (file.exists(html)) snap$report_text <- report_text(html)
@@ -303,6 +332,10 @@ snapshot_problems <- function(snap, expect = NULL) {
                    format(snap$format %||% "none"), SNAPSHOT_FORMAT))
   }
   if (length(snap$engine) == 0L) p <- c(p, "no contrast has R-engine results under mummichog_pinned/")
+  for (f in names(snap$parse_problems)) {
+    p <- c(p, sprintf("%s: %d parsing problem(s) -- a malformed table is never compared",
+                      f, snap$parse_problems[[f]]))
+  }
   # contrasts.tsv is a stage output, and the only record of the original
   # labels: label_of() falls back to the dir name, so check the map itself.
   m <- snap$contrast_map
@@ -514,6 +547,7 @@ compare <- function(before, after, expect = NULL, diff_file = NULL) {
   }
   walk(a$contrast_map, b$contrast_map, "contrasts.tsv", "scientific")
   walk(a$exports, b$exports, "exports", "scientific")
+  walk(a$export_tsv_md5, b$export_tsv_md5, "export TSV bytes", "scientific")
   walk(a$engine_record, b$engine_record, "mummichog_engine.json", "metadata")
   for (u in union(a$unattributed, b$unattributed)) {
     note(paste0("mummichog_pinned/", u), "metadata",
