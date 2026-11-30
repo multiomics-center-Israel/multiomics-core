@@ -256,6 +256,25 @@ test_that("metabolomics QC samples are not analysis samples", {
 })
 
 
+test_that("each bundle's sample column is resolved as its own pipeline resolved it", {
+    # Metabolomics without effects.samples: its pipeline default is sample_id.
+    mp <- metab_parts()
+    mp$config$modes$metabolomics$effects$samples <- NULL
+    # RNA reads id_columns.sample_col, not effects.samples.
+    rp <- rna_parts()
+    names(rp$pre$meta)[names(rp$pre$meta) == "SampleID"] <- "lib_id"
+    rp$pre$meta$display <- paste0("D", seq_len(nrow(rp$pre$meta)))
+    rp$config$modes$rna$id_columns <- list(sample_col = "lib_id")
+    rp$config$modes$rna$effects$samples <- "display"
+    l <- loaded_and_linked(bundle_config(c(rnaseq = write_bundle("rnaseq", rp),
+                                           metabolomics = write_bundle("metabolomics", mp))))$linked
+    expect_identical(l$omics$metabolomics$sample_col, "sample_id")
+    expect_identical(l$omics$rnaseq$sample_col, "lib_id")
+    expect_setequal(l$links$canonical_id[l$links$omics == "metabolomics"],
+                    l$links$canonical_id[l$links$omics == "rnaseq"])
+})
+
+
 # --- biological metadata -------------------------------------------------------------
 
 test_that("a condition conflict on a shared sample stops; technical variables do not", {

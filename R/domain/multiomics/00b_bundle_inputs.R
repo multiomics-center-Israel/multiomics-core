@@ -165,6 +165,26 @@ check_bundle_organisms <- function(bundles, declared = NULL) {
 }
 
 
+#' Sample-ID column of a bundle's metadata, as its own pipeline resolved it
+#'
+#' The same rule each pipeline's preprocessing used to name its matrix
+#' columns: RNA \code{id_columns.sample_col}, default \code{SampleID}
+#' (\code{preprocess_rna()}); proteomics \code{effects.samples}, then
+#' \code{id_columns.sample_col} (\code{preprocess_proteomics()}); metabolomics
+#' \code{effects.samples}, default \code{sample_id}.
+#'
+#' @param b One loaded bundle.
+#' @param om Its omics name.
+#' @return Column name.
+bundle_sample_col <- function(b, om) {
+    mode_cfg <- b$config$modes[[.BUNDLE_MODE_KEY[[om]]]]
+    switch(om,
+        rnaseq       = mode_cfg$id_columns$sample_col %||% "SampleID",
+        proteomics   = mode_cfg$effects$samples %||% mode_cfg$id_columns$sample_col %||%
+                           "SampleID",
+        metabolomics = mode_cfg$effects$samples %||% "sample_id")
+}
+
 #' The samples of one bundle that enter integration
 #'
 #' RNA and proteomics: every column of \code{pre$expr_work}. Metabolomics: the
@@ -189,7 +209,7 @@ bundle_analysis_samples <- function(b, om) {
     }
     mcfg <- b$config$modes$metabolomics
     cond_col   <- mcfg$de$condition_column %||% mcfg$effects$color %||% "sample_type"
-    sample_col <- mcfg$effects$samples %||% "sample_id"
+    sample_col <- bundle_sample_col(b, om)
     meta <- b$pre$meta
     meta <- meta[match(cols, meta[[sample_col]]), , drop = FALSE]
     bio <- filter_to_biological(b$pre$expr_work, meta, cond_col, sample_col,
@@ -273,7 +293,7 @@ link_bundle_samples <- function(loaded, config) {
             stop("The ", om, " bundle has ", sum(duplicated(ids)), " duplicated sample ",
                  "column name(s).", call. = FALSE)
         }
-        sample_col <- .mae_sample_col(b$config$modes[[.BUNDLE_MODE_KEY[[om]]]])
+        sample_col <- bundle_sample_col(b, om)
         # A plain data frame, so rows can be taken by sample ID below.
         meta <- as.data.frame(b$pre$meta, stringsAsFactors = FALSE)
         if (!sample_col %in% names(meta)) {

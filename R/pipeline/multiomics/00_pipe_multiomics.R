@@ -407,9 +407,15 @@ pipe_multiomics_bundle_inputs <- function() {
                 load_selected_bundles(config)
             }
         ),
+        # Reads the sample mapping file itself, so it depends on the file
+        # target directly: an edited mapping can leave multiomics_bundles
+        # unchanged, and the links must still be rebuilt.
         tar_target(
             multiomics_sample_links,
-            link_bundle_samples(multiomics_bundles, config)
+            {
+                multiomics_bundle_files
+                link_bundle_samples(multiomics_bundles, config)
+            }
         ),
         tar_target(
             multiomics_contrasts,

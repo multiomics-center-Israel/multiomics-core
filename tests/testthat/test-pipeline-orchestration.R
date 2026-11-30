@@ -655,8 +655,11 @@ test_that("bundle mode builds inputs only, from a file target over every bundle 
         if (length(deps) > 0) return(deps)
         unlist(lapply(as.list(tgt$command$expr), all.vars))
     }
-    # The loader reruns whenever any tracked bundle file changes.
+    # The loader reruns whenever any tracked bundle file changes; the linker
+    # reads the mapping file itself, so it depends on the file target directly
+    # (an edited mapping can leave the loader's value unchanged).
     expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_bundles))
+    expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_sample_links))
     # No single-omics target and no engine is read.
     all_deps <- unique(unlist(lapply(by_name, target_deps)))
     expect_false(any(grepl("^(rna|prot|metab)_", all_deps)))
