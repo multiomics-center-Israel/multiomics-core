@@ -1,19 +1,10 @@
 # Documentation index
 
-## Reading path for new team members
+## Start here
 
-Read these in order. Stop after step 2 if you only run analyses; continue to
-step 4 before you change code.
-
-1. [README](../README.md) — what the pipeline does, and how to install it.
-2. [Onboarding](onboarding.md) — from a fresh clone to your first pipeline run.
-3. [Project structure](../PROJECT_STRUCTURE.md) — the architecture: the five
-   layers under `R/`, how `_targets.R` assembles the plan, and the config layout.
-4. [Contributing](../CONTRIBUTING.md) — branches, commits, pull requests and
-   review. You only need this if you are changing the code.
-
-`CLAUDE.md` in the repository root holds the rules for AI coding agents working
-in this repo. It is worth skimming, but it is not part of the reading path.
+- **Analysts:** [README](../README.md) → [Onboarding](onboarding.md) → [Input data](input_data.md).
+- **Developers:** run an example first, then [Project structure](../PROJECT_STRUCTURE.md) → [Contributing](../CONTRIBUTING.md) → [Developer quickstart](developer_quickstart.md). Read [CLAUDE.md](../CLAUDE.md) before using AI coding agents.
+- **Installation:** [Windows HTML installer](../INSTALL_GUIDE.html) (download/open locally), [manual setup](onboarding.md#1-get-the-code-and-the-r-environment), or [Docker](../DOCKER.md).
 
 ## Reference
 
