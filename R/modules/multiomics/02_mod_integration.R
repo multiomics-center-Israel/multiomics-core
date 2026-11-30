@@ -343,13 +343,32 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     } else {
         cond <- config$modes$multiomics$condition_column %||%
             config$design$condition_column %||% "condition"
-        dropped <- drop_constant_features(aligned)
-        sel <- select(dropped$mae)
-        aligned <- sel$mae
-        problems <- engine_input_problems(engine, aligned, cond)
-        status$views <- paste(sprintf("%s:%d features,%d constant dropped", names(aligned),
-                                      vapply(MultiAssayExperiment::experiments(aligned), nrow,
-                                             integer(1)), dropped$n_constant), collapse = "; ")
+        n_rows <- function(m) vapply(MultiAssayExperiment::experiments(m), nrow, integer(1))
+        n_in <- n_rows(aligned)
+        # Complete data only, nothing imputed: features with a missing value
+        # across these samples go first, then constant ones, then selection.
+        incomplete <- drop_incomplete_features(aligned)
+        dropped <- drop_constant_features(incomplete$mae)
+        empty <- names(n_rows(dropped$mae))[n_rows(dropped$mae) == 0L]
+        if (length(empty) > 0) {
+            # Nothing to select from in a view: skip here, before selection.
+            sel <- list(config = config$modes$multiomics$feature_selection %||% list())
+            aligned <- dropped$mae
+            problems <- c(
+                paste0("no usable features in: ", paste(empty, collapse = ", "),
+                       " (every feature had a missing value or was constant across the ",
+                       "complete-case samples)"),
+                grep("^no selected features", engine_input_problems(engine, aligned, cond),
+                     value = TRUE, invert = TRUE))
+        } else {
+            sel <- select(dropped$mae)
+            aligned <- sel$mae
+            problems <- engine_input_problems(engine, aligned, cond)
+        }
+        status$views <- paste(sprintf(
+            "%s:%d selected,%d with missing values dropped,%d constant dropped,%d features in",
+            names(n_in), n_rows(aligned)[names(n_in)], incomplete$n_missing[names(n_in)],
+            dropped$n_constant[names(n_in)], n_in), collapse = "; ")
     }
     fcfg <- sel$config
     status$feature_selection <- sprintf(

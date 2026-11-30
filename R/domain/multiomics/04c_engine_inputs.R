@@ -171,6 +171,29 @@ prepare_mofa_views <- function(mae, min_obs = .ENGINE_MIN_SAMPLES) {
 }
 
 
+#' Drop features with a missing value across the samples an engine uses
+#'
+#' DIABLO and SNF need complete data and nothing is imputed: a feature not
+#' measured in every one of the complete-case samples is dropped and counted,
+#' never filled. No sample is removed. Run before constant-feature filtering
+#' and variance selection, so such a feature cannot take a selection slot.
+#'
+#' @param mae Complete-case MAE (from \code{align_mae_samples(, "complete")}).
+#' @return List: \code{mae} and \code{n_missing} (named integer per view).
+drop_incomplete_features <- function(mae) {
+    assays <- names(MultiAssayExperiment::experiments(mae))
+    n_missing <- stats::setNames(integer(length(assays)), assays)
+    for (a in assays) {
+        x <- SummarizedExperiment::assay(mae[[a]], "expr")
+        if (nrow(x) == 0) next
+        keep <- rowSums(is.na(x)) == 0
+        n_missing[[a]] <- sum(!keep)
+        if (any(!keep)) mae[[a]] <- mae[[a]][keep, ]
+    }
+    list(mae = mae, n_missing = n_missing)
+}
+
+
 #' Drop features that are constant across the samples an engine uses
 #'
 #' DIABLO and SNF scale each feature; a constant one becomes NaN and breaks
@@ -187,6 +210,7 @@ drop_constant_features <- function(mae) {
     n_constant <- stats::setNames(integer(length(assays)), assays)
     for (a in assays) {
         x <- SummarizedExperiment::assay(mae[[a]], "expr")
+        if (nrow(x) == 0) next
         v <- suppressWarnings(apply(x, 1, stats::var, na.rm = TRUE))
         keep <- is.finite(v) & v > 0
         n_constant[[a]] <- sum(!keep)

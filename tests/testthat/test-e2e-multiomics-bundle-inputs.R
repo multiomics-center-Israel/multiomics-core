@@ -6,9 +6,9 @@
 # tar_make() builds the inputs -- sample links, contrasts, the union MAE and
 # the standardized DE tables -- and runs the data-driven engines (WP4a), each
 # recording its status. This is an integration test, not an orchestration
-# one: at least one engine must actually integrate the real bundles, every
-# engine whose software is installed must run or name a data reason for not
-# running, and the run must not be reported as an integration when none ran.
+# one: at least one engine must actually integrate the real bundles; DIABLO
+# and SNF, when installed, must each do so; every other installed engine must
+# run or name a data reason for not running.
 # Each engine's status is printed (synthetic shipped data only).
 #
 # Heavy + opt-in: set RUN_E2E_OMICS=1. Kept in its own file so it can be run
@@ -79,10 +79,17 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
     message(e, ": ", st$status, if (has_reason) paste0(" (", st$reason, ")"))
     expect_true(st$status %in% c("ok", "skipped"), info = e)
     if (st$status == "skipped") expect_true(has_reason, info = e)
-    # Installed software is never the reason an engine did not run.
+    # Installed software is never the reason an engine did not run; and on
+    # these bundles DIABLO and SNF, when installed, must actually integrate
+    # (features with a missing value are dropped, not imputed), so a
+    # regression in one cannot hide behind another engine succeeding.
     if (is.null(engine_software(engine_of[[e]])$problem)) {
       expect_false(st$status == "skipped" && grepl("not installed|backend is unavailable",
                                                    st$reason), info = e)
+      if (engine_of[[e]] %in% c("DIABLO", "SNF")) {
+        expect_identical(st$status, "ok", info = paste(e, st$reason))
+        message(e, " views: ", st$views)
+      }
     }
     n_ok <- n_ok + (st$status == "ok")
     if (st$status == "ok") expect_identical(st$n_samples_union, n_canonical, info = e)

@@ -342,14 +342,57 @@ test_that("an invalid seed is recorded as the engine's failure", {
     expect_identical(status_in(out, "snf")$status, "failed")
 })
 
-test_that("DIABLO with a missing value is skipped, and nothing is imputed", {
-    out <- withr::local_tempdir()
-    stub("run_diablo_integration", function(...) stop("must not run"))
-    f <- suppressMessages(mod_multiomics_engine("DIABLO", engine_mae(na_at = c(1, 4)),
-                                                engine_cfg("DIABLO"), out, available))
-    st <- status_of(f)
-    expect_identical(st$status, "skipped")
-    expect_match(st$reason, "missing values")
+test_that("DIABLO and SNF drop features with a missing value, never imputing them", {
+    # p1 is missing in S6, a complete-case sample (P_S6 = S6).
+    mae <- engine_mae(na_at = c(1, 4))
+    for (engine in c("DIABLO", "SNF")) {
+        out <- withr::local_tempdir()
+        seen <- NULL
+        run <- function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) }
+        if (engine == "DIABLO") {
+            stub("run_diablo_integration", run)
+            stub("write_diablo_results", function(res, dir) writeLines("x", file.path(dir, "d.csv")))
+            stub("plot_diablo_feature_heatmap", function(...) NULL)
+        } else {
+            stub("run_snf_integration", run)
+            stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "s.csv")))
+        }
+        f <- mod_multiomics_engine(engine, mae, engine_cfg(engine), out, available)
+        st <- status_of(f)
+        expect_identical(st$status, "ok", info = engine)
+        x <- expr_of(seen, "proteomics")
+        expect_false(anyNA(x), info = engine)
+        expect_setequal(rownames(x), c("p2", "p3", "p4"))
+        # The values it gets are the measured ones, untouched; no sample removed.
+        cc <- expr_of(align_mae_samples(mae, "complete"), "proteomics")
+        expect_identical(x[, colnames(cc)], cc[rownames(x), ], info = engine)
+        expect_identical(c(st$n_samples_used, st$n_samples_excluded), c(4L, 4L), info = engine)
+        expect_match(st$views, paste0("proteomics:3 selected,1 with missing values dropped,",
+                                      "0 constant dropped,4 features in"), info = engine)
+        expect_match(st$views, "transcriptomics:5 selected,0 with missing values dropped",
+                     info = engine)
+    }
+})
+
+test_that("DIABLO and SNF skip, not fail, when filtering leaves a view empty", {
+    # Every proteomics feature has a missing value among the complete cases.
+    mae <- engine_mae()
+    x <- SummarizedExperiment::assay(mae[["proteomics"]], "expr")
+    x[cbind(1:4, c(1, 2, 3, 4))] <- NA                          # one NA per feature, in S3-S6
+    mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    for (engine in c("DIABLO", "SNF")) {
+        out <- withr::local_tempdir()
+        stub(if (engine == "DIABLO") "run_diablo_integration" else "run_snf_integration",
+             function(...) stop("must not run"))
+        stub("select_bundle_features", function(...) stop("selection must not run"))
+        f <- suppressMessages(mod_multiomics_engine(engine, mae, engine_cfg(engine), out,
+                                                    available))
+        st <- status_of(f)
+        expect_identical(st$status, "skipped", info = engine)
+        expect_match(st$reason, "no usable features in: proteomics \\(every feature had a missing value",
+                     info = engine)
+        expect_match(st$views, "proteomics:0 selected,4 with missing values dropped", info = engine)
+    }
 })
 
 test_that("MOFA2 trains on the union with NA kept and writes its model file", {
@@ -471,7 +514,8 @@ test_that("constant features are dropped before DIABLO and SNF, and counted", {
     f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out, available)
     # Selection orders features by variance, so compare as a set.
     expect_setequal(rownames(expr_of(seen, "proteomics")), c("p3", "p4"))
-    expect_match(status_of(f)$views, "proteomics:2 features,2 constant dropped")
+    expect_match(status_of(f)$views,
+                 "proteomics:2 selected,0 with missing values dropped,2 constant dropped,4 features in")
 
     # Nothing varies in a view: reported, not run.
     x[] <- 3
@@ -479,7 +523,7 @@ test_that("constant features are dropped before DIABLO and SNF, and counted", {
     st <- status_of(suppressMessages(mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out,
                                                            available)))
     expect_identical(st$status, "skipped")
-    expect_match(st$reason, "no selected features in: proteomics")
+    expect_match(st$reason, "no usable features in: proteomics")
 })
 
 test_that("a failed write is recorded, its partial files removed, other engines unaffected", {
