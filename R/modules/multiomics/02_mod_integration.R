@@ -309,36 +309,54 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     aligned <- align_mae_samples(mae, status$sample_rule)
     al <- S4Vectors::metadata(aligned)$alignment
     status$n_samples_union <- al$n_union
-    # Features are ranked on the samples this engine analyses (the complete
-    # cases for DIABLO and SNF), so variance carried only by samples it drops
-    # cannot take a slot. Label-free: no DE results are passed.
-    fs <- select_bundle_features(aligned, config)
-    aligned <- subset_mae_by_features(aligned, fs$selected_features)
-    fcfg <- fs$config
-    status$feature_selection <- sprintf(
-        "variance on the %s samples (top_n=%s, min_var_percentile=%s%s)", status$sample_rule,
-        fcfg$top_n %||% 500, fcfg$min_var_percentile %||% 50,
-        if (length(fcfg$per_omics)) paste0(", per_omics: ", paste(sprintf("%s=%s",
-            names(fcfg$per_omics), unlist(fcfg$per_omics)), collapse = ",")) else "")
+    # Order matters: first drop features this engine cannot use (constant on
+    # its samples; for MOFA2 also fewer than 3 observed values), then rank the
+    # rest by variance on the samples it analyses -- the complete cases for
+    # DIABLO and SNF -- so neither an unusable feature nor variance carried
+    # only by samples it drops can take a selection slot. Label-free: no DE
+    # results are passed.
+    select <- function(m) {
+        fs <- select_bundle_features(m, config)
+        list(mae = subset_mae_by_features(m, fs$selected_features), config = fs$config)
+    }
     if (engine == "MOFA2") {
-        prep <- prepare_mofa_views(aligned)
-        v <- prep$views
-        status$views <- paste(sprintf("%s:%d/%d features,%d observed,%d missing samples%s",
-                                      v$view, v$n_features_usable, v$n_features,
-                                      v$n_samples_observed, v$n_samples_missing,
-                                      ifelse(v$used, "", ",dropped")), collapse = "; ")
-        problems <- prep$problems
-        aligned <- prep$mae
+        eligible <- prepare_mofa_views(aligned)
+        v <- eligible$views
+        problems <- eligible$problems
+        if (length(problems) == 0) {
+            sel <- select(eligible$mae)
+            # Selection keeps usable features only, so this re-check concerns
+            # the samples: observed ones per view, and connectivity.
+            final <- prepare_mofa_views(sel$mae)
+            problems <- final$problems
+            aligned <- final$mae
+            v$n_selected <- 0L
+            v$n_selected[match(final$views$view, v$view)] <- final$views$n_features
+        } else {
+            sel <- list(config = config$modes$multiomics$feature_selection %||% list())
+            v$n_selected <- NA_integer_
+        }
+        status$views <- paste(sprintf(
+            "%s:%s selected of %d usable/%d features,%d observed,%d missing samples%s",
+            v$view, v$n_selected, v$n_features_usable, v$n_features, v$n_samples_observed,
+            v$n_samples_missing, ifelse(v$used, "", ",dropped")), collapse = "; ")
     } else {
         cond <- config$modes$multiomics$condition_column %||%
             config$design$condition_column %||% "condition"
         dropped <- drop_constant_features(aligned)
-        aligned <- dropped$mae
+        sel <- select(dropped$mae)
+        aligned <- sel$mae
         problems <- engine_input_problems(engine, aligned, cond)
         status$views <- paste(sprintf("%s:%d features,%d constant dropped", names(aligned),
                                       vapply(MultiAssayExperiment::experiments(aligned), nrow,
                                              integer(1)), dropped$n_constant), collapse = "; ")
     }
+    fcfg <- sel$config
+    status$feature_selection <- sprintf(
+        "variance on the %s samples, after dropping unusable features (top_n=%s, min_var_percentile=%s%s)",
+        status$sample_rule, fcfg$top_n %||% 500, fcfg$min_var_percentile %||% 50,
+        if (length(fcfg$per_omics)) paste0(", per_omics: ", paste(sprintf("%s=%s",
+            names(fcfg$per_omics), unlist(fcfg$per_omics)), collapse = ",")) else "")
     status$n_samples_used <- nrow(MultiAssayExperiment::colData(aligned))
     status$n_samples_excluded <- al$n_union - status$n_samples_used
     if (length(problems) > 0) return(finish("skipped", paste(problems, collapse = "; ")))

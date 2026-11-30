@@ -307,6 +307,31 @@ test_that("DIABLO and SNF rank features on the complete cases they analyse", {
     expect_match(status_of(f)$feature_selection, "variance on the complete samples")
 })
 
+test_that("MOFA2 ranks only features it can use: a sparse feature cannot take a slot", {
+    # p1 has only two (extreme) observed values: highest variance, but MOFA2
+    # needs >= 3. With one proteomics slot, a usable feature must get it.
+    mae <- engine_mae()
+    x <- SummarizedExperiment::assay(mae[["proteomics"]], "expr")
+    x["p1", ] <- c(100, -100, NA, NA, NA, NA)
+    mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    out <- withr::local_tempdir()
+    seen <- NULL
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
+        seen <<- mae
+        writeLines("model", hdf5_path)
+        list(factors = data.frame())
+    })
+    stub("write_mofa_results", function(res, dir) invisible(NULL))
+    fs <- list(min_var_percentile = 0, per_omics = list(proteomics = 1))
+    f <- mod_multiomics_engine("MOFA2", mae, engine_cfg("MOFA2", feature_selection = fs), out,
+                               available)
+    expect_identical(status_of(f)$status, "ok")
+    kept <- rownames(expr_of(seen, "proteomics"))
+    expect_length(kept, 1L)
+    expect_false("p1" %in% kept)
+    expect_match(status_of(f)$views, "proteomics:1 selected of 3 usable/4 features")
+})
+
 test_that("an invalid seed is recorded as the engine's failure", {
     out <- withr::local_tempdir()
     stub("run_snf_integration", function(...) list(ok = TRUE))
@@ -356,7 +381,7 @@ test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     f <- suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out,
                                                 available))
     expect_match(status_of(f)$notes, "trained with basilisk \\(fallback")
-    expect_match(st$views, "proteomics:4/4 features,6 observed,2 missing samples")
+    expect_match(st$views, "proteomics:4 selected of 4 usable/4 features,6 observed,2 missing samples")
 })
 
 test_that("an engine error or empty result is recorded as failed, then stops", {
