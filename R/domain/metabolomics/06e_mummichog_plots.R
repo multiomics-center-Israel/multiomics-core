@@ -603,11 +603,14 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
 
   # NULL only: a zero-row frame is still a result, and the pathway table's
   # existing behaviour (written whenever it is not NULL) must not change.
+  # quote = "needed" on the TSV too: write_tsv() defaults to "none", which
+  # writes a field holding a newline, tab or double quote raw and splits or
+  # shifts its record. Both files now parse back to the same frame (#305).
   save_tsv_csv <- function(df, stem) {
     if (is.null(df) || !is.data.frame(df)) return(character(0))
     tsv <- file.path(dest_dir, paste0(stem, suffix, ".tsv"))
     csv <- file.path(dest_dir, paste0(stem, suffix, ".csv"))
-    readr::write_tsv(df, tsv)
+    readr::write_tsv(df, tsv, quote = "needed")
     readr::write_csv(df, csv)
     c(tsv, csv)
   }
