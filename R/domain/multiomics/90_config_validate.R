@@ -13,6 +13,13 @@ validate_multiomics_config <- function(multiomics_cfg) {
         stop("config$modes$multiomics is NULL", call. = FALSE)
     }
 
+    # Bundle mode reads finished omics bundles; WP3 builds its inputs only, so
+    # the integration engines are optional there (validated below when given).
+    if (!is.null(multiomics_cfg$bundles)) {
+        validate_multiomics_bundle_config(multiomics_cfg)
+        if (is.null(multiomics_cfg$integration)) return(invisible(multiomics_cfg))
+    }
+
     # Check for required integration config
     if (is.null(multiomics_cfg$integration)) {
         stop(
@@ -254,4 +261,97 @@ validate_multiomics_config <- function(multiomics_cfg) {
     # config$modes$multiomics, so the defaults applied above must be returned —
     # returning TRUE replaced the whole multiomics section with a logical.
     invisible(multiomics_cfg)
+}
+
+
+#' Validate the bundle-mode keys of the multi-omics config
+#'
+#' Shape only; whether the bundles exist and agree is checked when they are
+#' loaded (\code{R/domain/multiomics/00b_bundle_inputs.R}).
+#'
+#' @param multiomics_cfg \code{config$modes$multiomics}.
+#' @return TRUE (invisibly); stops on the first problem.
+validate_multiomics_bundle_config <- function(multiomics_cfg) {
+    omics_names <- c("rnaseq", "proteomics", "metabolomics")
+    one_string <- function(x) is.character(x) && length(x) == 1 && !is.na(x) && nzchar(x)
+    fail <- function(...) stop("config$modes$multiomics$", ..., call. = FALSE)
+
+    b <- multiomics_cfg$bundles
+    if (!is.list(b) || is.null(names(b)) || any(!nzchar(names(b)))) {
+        fail("bundles must map an omics name (", paste(omics_names, collapse = ", "),
+             ") to a bundle directory.")
+    }
+    bad <- setdiff(names(b), omics_names)
+    if (length(bad) > 0) fail("bundles has unknown omics name(s): ", paste(bad, collapse = ", "), ".")
+    if (anyDuplicated(names(b))) fail("bundles names an omics more than once.")
+    if (length(b) < 2) fail("bundles must select at least two bundles, one per omics.")
+    not_path <- names(b)[!vapply(b, one_string, logical(1))]
+    if (length(not_path) > 0) {
+        fail("bundles entries must each be one bundle directory (problem: ",
+             paste(not_path, collapse = ", "), "). A bundle is selected by its path; ",
+             "the latest one is never picked automatically.")
+    }
+    selected <- names(b)
+
+    s <- multiomics_cfg$samples
+    if (!is.null(s)) {
+        if (!is.list(s)) fail("samples must be a map.")
+        if (!is.null(s$file) && !one_string(s$file)) fail("samples$file must be one path.")
+        bio <- s$biological
+        if (!is.null(bio)) {
+            if (!is.list(bio) || is.null(names(bio))) {
+                fail("samples$biological must map each variable to {<omics>: <column>}.")
+            }
+            for (v in names(bio)) {
+                cols <- bio[[v]]
+                if (!is.list(cols) || is.null(names(cols)) ||
+                    !all(vapply(cols, one_string, logical(1)))) {
+                    fail("samples$biological$", v, " must map omics names to one column each.")
+                }
+                extra <- setdiff(names(cols), selected)
+                if (length(extra) > 0) {
+                    fail("samples$biological$", v, " names omics not in bundles: ",
+                         paste(extra, collapse = ", "), ".")
+                }
+            }
+        }
+    }
+
+    ctr <- multiomics_cfg$contrasts
+    if (!is.null(ctr)) {
+        if (!is.list(ctr) || is.null(names(ctr)) || any(!nzchar(names(ctr)))) {
+            fail("contrasts must map each canonical contrast to {<omics>: <label>}.")
+        }
+        for (k in names(ctr)) {
+            entry <- ctr[[k]]
+            if (!is.list(entry) || is.null(names(entry)) || length(entry) == 0) {
+                fail("contrasts$", k, " must map omics names to a label.")
+            }
+            extra <- setdiff(names(entry), selected)
+            if (length(extra) > 0) {
+                fail("contrasts$", k, " names omics not in bundles: ",
+                     paste(extra, collapse = ", "), ".")
+            }
+            for (om in names(entry)) {
+                e <- entry[[om]]
+                if (one_string(e)) next
+                if (!is.list(e) || !one_string(e$label)) {
+                    fail("contrasts$", k, "$", om, " must be a label, or {label, numerator, ",
+                         "denominator}.")
+                }
+                has_num <- !is.null(e$numerator)
+                has_den <- !is.null(e$denominator)
+                if (has_num != has_den ||
+                    (has_num && !(one_string(e$numerator) && one_string(e$denominator)))) {
+                    fail("contrasts$", k, "$", om, " must give both numerator and ",
+                         "denominator as single levels, or neither.")
+                }
+            }
+        }
+    }
+
+    if (!is.null(multiomics_cfg$organism) && !one_string(multiomics_cfg$organism)) {
+        fail("organism must be one name.")
+    }
+    invisible(TRUE)
 }

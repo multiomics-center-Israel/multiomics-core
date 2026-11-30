@@ -140,6 +140,21 @@ list(
     cfg_raw <- yaml::read_yaml(cfg_path)
     mode_targets <- list()
 
+    # Bundle mode: multiomics reads explicitly selected omics bundles written by
+    # earlier single-omics runs, not this run's single-omics targets. The two
+    # input routes are not mixed, so no single-omics mode may be configured --
+    # which also leaves every branch below without targets to add.
+    if (!is.null(cfg_raw$modes$multiomics$bundles)) {
+      single <- intersect(c("rna", "proteomics", "metabolomics"), names(cfg_raw$modes))
+      if (length(single) > 0) {
+        stop("modes.multiomics.bundles reads finished bundles, so it cannot be combined ",
+             "with single-omics modes (found: ", paste(single, collapse = ", "), "). ",
+             "Remove them, or remove 'bundles' to use the legacy input route.",
+             call. = FALSE)
+      }
+      mode_targets <- c(mode_targets, pipe_multiomics_bundle_inputs())
+    }
+
     # Single-omics pipelines — when multiomics is active, only run core
     # targets (load + preprocess + DE) needed by the integration pipeline;
     # skip all single-omics outputs (QC, reports, exports, etc.)
