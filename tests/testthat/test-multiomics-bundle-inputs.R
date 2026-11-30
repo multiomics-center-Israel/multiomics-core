@@ -460,6 +460,7 @@ test_that("editing one engine's parameters reruns that engine alone", {
         sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
         ".engine_pkg_available <- function(pkg) !identical(getOption('stub_missing'), pkg)",
         "stub_run <- function(key) function(mae, config, out_dir, ...) {",
+        "    if (identical(getOption('stub_fail'), key)) stop('transient failure')",
         "    a <- list(...)",
         "    if (!is.null(a$hdf5_path)) writeLines('model', a$hdf5_path)",
         "    list(seen = deparse(config$modes$multiomics$integration[[key]]))",
@@ -511,22 +512,40 @@ test_that("editing one engine's parameters reruns that engine alone", {
         make()
         expect_true(file.exists(hdf5))
 
-        # An explicitly requested engine without its software fails visibly;
-        # the other engines still complete.
+        # An explicitly requested engine without its software fails visibly:
+        # its own target errors after recording why; the other engines still
+        # complete, and no combined summary is left claiming otherwise.
         withr::local_options(stub_missing = "SNFtool")
         cfg$modes$multiomics$integration$methods <- c("MOFA2", "DIABLO", "SNF")
         save_cfg(cfg); make()
-        expect_true("multiomics_engine_status" %in% targets::tar_errored())
-        expect_match(targets::tar_meta(multiomics_engine_status, error)$error,
-                     "SNF \\(package 'SNFtool' is not installed\\)")
+        expect_true("multiomics_snf" %in% targets::tar_errored())
+        expect_match(targets::tar_meta(multiomics_snf, error)$error,
+                     "SNF integration failed: package 'SNFtool' is not installed")
+        snf_status <- file.path("run", "multiomics", "integration", "snf", "engine_status.csv")
+        expect_identical(utils::read.csv(snf_status)$status, "failed")
         expect_true(file.exists(file.path("run", "multiomics", "integration", "diablo",
                                           "seen.txt")))
+        expect_false(file.exists(file.path("run", "multiomics", "integration",
+                                           "engine_status.csv")))
 
-        # Installing the missing package reruns that engine alone (its software
-        # check runs every time), and the failure clears.
+        # Installing the missing package reruns that engine alone, and the
+        # failure clears.
         options(stub_missing = NULL); make()
         expect_identical(rebuilt(), "multiomics_snf")
-        expect_false("multiomics_engine_status" %in% targets::tar_errored())
+        expect_identical(targets::tar_errored(), character(0))
+
+        # A transient failure is retried on the next run, without
+        # tar_invalidate() or a config change, and clears once it succeeds.
+        options(stub_fail = "diablo")
+        cfg$modes$multiomics$integration$diablo <- list(ncomp = 3)
+        save_cfg(cfg); make()
+        expect_identical(rebuilt(), "multiomics_diablo")
+        expect_true("multiomics_diablo" %in% targets::tar_errored())
+        options(stub_fail = NULL); make()
+        expect_identical(rebuilt(), "multiomics_diablo")
+        expect_identical(targets::tar_errored(), character(0))
+        make()
+        expect_identical(rebuilt(), character(0))     # nothing failed: nothing retried
 
         # The combined status file is tracked too.
         combined <- file.path("run", "multiomics", "integration", "engine_status.csv")

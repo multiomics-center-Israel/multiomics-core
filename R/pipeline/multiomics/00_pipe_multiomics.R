@@ -441,8 +441,10 @@ pipe_multiomics_bundle_inputs <- function() {
 #' check, so editing one engine's parameters reruns that engine alone, and
 #' installing an engine's missing software reruns it. Each is a file target over everything
 #' it wrote, its engine_status.csv and MOFA2's model file included, so a
-#' deleted output reruns it. \code{multiomics_engine_status} collects the
-#' records and errors when an engine failed. Module logic:
+#' deleted output reruns it. A failed engine errors after recording why
+#' (\code{error = "continue"}: the other engines go on, and it is retried on
+#' the next run). \code{multiomics_engine_status} collects the records and
+#' errors when no engine produced a result. Module logic:
 #' \code{mod_multiomics_engine()} in \code{R/modules/multiomics/02_mod_integration.R}.
 #'
 #' @return List of target objects.
@@ -465,7 +467,7 @@ pipe_multiomics_bundle_engines <- function() {
         tar_target(multiomics_engine_cfg_snf,    multiomics_engine_config(config, "SNF")),
         # Re-checked every run: installing a missing package or backend (or a
         # new version) changes the value, so the engine reruns rather than
-        # keeping a cached skip or failure.
+        # keeping a cached skip.
         tar_target(multiomics_engine_sw_mofa, engine_software("MOFA2"),
                    cue = tar_cue(mode = "always")),
         tar_target(multiomics_engine_sw_diablo, engine_software("DIABLO"),
@@ -477,24 +479,34 @@ pipe_multiomics_bundle_engines <- function() {
             mod_multiomics_engine("MOFA2", multiomics_mae_selected, multiomics_engine_cfg_mofa,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_mofa),
-            format = "file"
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
         ),
         tar_target(
             multiomics_diablo,
             mod_multiomics_engine("DIABLO", multiomics_mae_selected, multiomics_engine_cfg_diablo,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_diablo),
-            format = "file"
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
         ),
         tar_target(
             multiomics_snf,
             mod_multiomics_engine("SNF", multiomics_mae_selected, multiomics_engine_cfg_snf,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_snf),
-            format = "file"
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
         ),
-        # Errors (after every engine has run) when one failed, so the run ends
-        # by naming it instead of "Pipeline complete.".
+        # Runs when every engine target completed; errors when no engine
+        # produced a result, so the run ends saying no integration was
+        # performed instead of "Pipeline complete.".
         tar_target(
             multiomics_engine_status,
             summarize_engine_status(c(multiomics_mofa, multiomics_diablo, multiomics_snf),

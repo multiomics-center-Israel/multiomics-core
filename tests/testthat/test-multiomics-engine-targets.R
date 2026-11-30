@@ -49,6 +49,10 @@ engine_cfg <- function(engine, methods = NULL, ...) {
     multiomics_engine_config(cfg, engine)
 }
 
+status_in <- function(out, engine) {
+    utils::read.csv(file.path(out, engine, "engine_status.csv"), stringsAsFactors = FALSE)
+}
+
 status_of <- function(files) {
     utils::read.csv(files[basename(files) == "engine_status.csv"], stringsAsFactors = FALSE)
 }
@@ -240,16 +244,17 @@ test_that("an engine not requested, or without its software, records why", {
     expect_identical(basename(f), "engine_status.csv")
     expect_identical(status_of(f)$status, "skipped")
 
-    no_snf_sw <- engine_software("SNF", function(p) p != "SNFtool")
+    no_snf_sw <- engine_software("SNF", pkg_available = function(p) p != "SNFtool")
     expect_identical(no_snf_sw$version, NA_character_)
     st <- status_of(suppressMessages(mod_multiomics_engine(
         "SNF", engine_mae(), engine_cfg("SNF"), out, no_snf_sw)))
     expect_identical(c(st$status, st$requested), c("skipped", "default"))
     expect_match(st$reason, "not installed")
 
-    expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF", methods = "SNF"),
-                                              out, no_snf_sw), "SNF integration failed")
-    expect_identical(c(status_of(f)$status, status_of(f)$requested), c("failed", "explicit"))
+    expect_error(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF", methods = "SNF"),
+                                       out, no_snf_sw), "SNF integration failed")
+    expect_identical(c(status_in(out, "snf")$status, status_in(out, "snf")$requested),
+                     c("failed", "explicit"))
 })
 
 test_that("SNF runs seeded on complete cases, and stale files are cleared", {
@@ -306,20 +311,18 @@ test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     expect_match(st$views, "proteomics:4/4 features,6 observed,2 missing samples")
 })
 
-test_that("an engine error or empty result is recorded as failed", {
+test_that("an engine error or empty result is recorded as failed, then stops", {
     out <- withr::local_tempdir()
     stub("run_snf_integration", function(...) stop("fusion exploded"))
-    expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
-                                              available), "fusion exploded")
-    expect_identical(status_of(f)$status, "failed")
+    expect_error(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available),
+                 "fusion exploded")
+    expect_identical(status_in(out, "snf")$status, "failed")
 
     stub("run_mofa2_integration", function(...) { message("Error creating MOFA object: boom"); NULL })
-    expect_warning(f <- suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(),
-                                                               engine_cfg("MOFA2"), out,
-                                                               available)), "boom")
-    expect_match(status_of(f)$reason, "Error creating MOFA object: boom")
+    expect_error(suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"),
+                                                        out, available)), "boom")
+    expect_match(status_in(out, "mofa")$reason, "Error creating MOFA object: boom")
 })
-
 test_that("the summary is written, and stops when an engine failed or none ran", {
     out <- withr::local_tempdir()
     skipped <- unlist(lapply(c("SNF", "DIABLO"), function(e) {
@@ -337,11 +340,45 @@ test_that("the summary is written, and stops when an engine failed or none ran",
     expect_identical(path, file.path(out, "engine_status.csv"))
     expect_identical(utils::read.csv(path)$status, c("ok", "skipped"))
 
+    # A failed record handed to it (normally its target never runs then) stops it.
     stub("run_snf_integration", function(...) stop("fusion exploded"))
-    f <- suppressWarnings(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
-                                                available))
-    expect_error(summarize_engine_status(c(f, skipped[grepl("diablo", skipped)]), out),
+    try(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available),
+        silent = TRUE)
+    expect_error(summarize_engine_status(c(file.path(out, "snf", "engine_status.csv"),
+                                           skipped[grepl("diablo", skipped)]), out),
                  "SNF \\(fusion exploded\\)")
+})
+
+test_that("an engine run removes the combined summary until it is rebuilt", {
+    out <- withr::local_tempdir()
+    writeLines("old summary", file.path(out, "engine_status.csv"))
+    mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF", methods = "DIABLO"), out, available)
+    expect_false(file.exists(file.path(out, "engine_status.csv")))
+})
+test_that("constant features are dropped before DIABLO and SNF, and counted", {
+    mae <- engine_mae()
+    x <- SummarizedExperiment::assay(mae[["proteomics"]], "expr")
+    x[1:2, ] <- 3
+    mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    d <- drop_constant_features(align_mae_samples(mae, "complete"))
+    expect_identical(unname(d$n_constant), c(0L, 2L))
+    expect_identical(rownames(expr_of(d$mae, "proteomics")), c("p3", "p4"))
+
+    out <- withr::local_tempdir()
+    seen <- NULL
+    stub("run_snf_integration", function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) })
+    stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
+    f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out, available)
+    expect_identical(rownames(expr_of(seen, "proteomics")), c("p3", "p4"))
+    expect_match(status_of(f)$views, "proteomics:2 features,2 constant dropped")
+
+    # Nothing varies in a view: reported, not run.
+    x[] <- 3
+    mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    st <- status_of(suppressMessages(mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out,
+                                                           available)))
+    expect_identical(st$status, "skipped")
+    expect_match(st$reason, "no selected features in: proteomics")
 })
 
 test_that("a failed write is recorded, its partial files removed, other engines unaffected", {
@@ -351,10 +388,10 @@ test_that("a failed write is recorded, its partial files removed, other engines 
         writeLines("partial", file.path(dir, "snf_clusters.csv"))
         stop("disk full")
     })
-    expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
-                                              available), "writing results failed: disk full")
-    expect_identical(basename(f), "engine_status.csv")
-    expect_identical(status_of(f)$status, "failed")
+    expect_error(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available),
+                 "writing results failed: disk full")
+    expect_identical(list.files(file.path(out, "snf")), "engine_status.csv")
+    expect_identical(status_in(out, "snf")$status, "failed")
 
     stub("run_diablo_integration", function(...) list(ok = TRUE))
     stub("write_diablo_results", function(res, dir) writeLines("x", file.path(dir, "d.csv")))

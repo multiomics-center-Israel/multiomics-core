@@ -171,6 +171,31 @@ prepare_mofa_views <- function(mae, min_obs = .ENGINE_MIN_SAMPLES) {
 }
 
 
+#' Drop features that are constant across the samples an engine uses
+#'
+#' DIABLO and SNF scale each feature; a constant one becomes NaN and breaks
+#' the whole run. The variance selection upstream (shared with the legacy
+#' route, so left as it is) can keep such features when fewer features vary
+#' than \code{top_n}. They carry no information, so they are dropped here and
+#' counted; a view left with none is then reported by
+#' \code{engine_input_problems()}.
+#'
+#' @param mae Complete-case MAE (from \code{align_mae_samples(, "complete")}).
+#' @return List: \code{mae} and \code{n_constant} (named integer per view).
+drop_constant_features <- function(mae) {
+    assays <- names(MultiAssayExperiment::experiments(mae))
+    n_constant <- stats::setNames(integer(length(assays)), assays)
+    for (a in assays) {
+        x <- SummarizedExperiment::assay(mae[[a]], "expr")
+        v <- suppressWarnings(apply(x, 1, stats::var, na.rm = TRUE))
+        keep <- is.finite(v) & v > 0
+        n_constant[[a]] <- sum(!keep)
+        if (any(!keep)) mae[[a]] <- mae[[a]][keep, ]
+    }
+    list(mae = mae, n_constant = n_constant)
+}
+
+
 #' Why DIABLO or SNF cannot run on complete-case inputs
 #'
 #' Both need every sample in every block and no missing value; nothing is

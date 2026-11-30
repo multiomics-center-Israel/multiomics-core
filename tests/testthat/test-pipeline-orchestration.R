@@ -686,6 +686,9 @@ test_that("bundle mode builds inputs and engines, from a file target over every 
         expect_true(all(c(slice[[e]], sw[[e]]) %in% d), info = e)
         expect_false(any(c(setdiff(slice, slice[[e]]), setdiff(sw, sw[[e]])) %in% d), info = e)
         expect_identical(by_name[[e]]$settings$format, "file", info = e)
+        # A failed engine errors (and is retried next run) without stopping
+        # the others.
+        expect_identical(by_name[[e]]$settings$error, "continue", info = e)
         expect_identical(by_name[[sw[[e]]]]$cue$mode, "always", info = e)
     }
     expect_identical(by_name$multiomics_engine_status$settings$error, "continue")

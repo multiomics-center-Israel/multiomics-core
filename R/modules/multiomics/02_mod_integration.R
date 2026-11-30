@@ -220,7 +220,9 @@ multiomics_engine_config <- function(config, engine) {
 #'
 #' Its own target, re-checked on every run (\code{tar_cue("always")}): when a
 #' missing package or backend is installed, or a version changes, the value
-#' changes and the engine reruns instead of keeping its cached skip.
+#' changes and the engine reruns instead of keeping its cached skip. (A failed
+#' engine needs no such cue: its target errors, and {targets} reruns errored
+#' targets.)
 #'
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
 #' @param pkg_available Function(package) -> TRUE/FALSE.
@@ -238,12 +240,17 @@ engine_software <- function(engine, pkg_available = .engine_pkg_available) {
 
 #' Run one integration engine in bundle mode
 #'
-#' Clears the engine's previous files, then records one of:
+#' Clears the engine's previous files and the combined status file (rewritten
+#' only by \code{multiomics_engine_status} once every engine has run), then
+#' records one of:
 #' \itemize{
 #'   \item \code{skipped} -- not requested; its software is unavailable and it
 #'     was not explicitly requested; or the data do not allow it;
 #'   \item \code{failed} -- explicitly requested but its software is
-#'     unavailable (with a warning), or it errored;
+#'     unavailable, or it errored, or writing its results failed. The record is
+#'     written, then the target errors: the other engines go on (their
+#'     targets are \code{error = "continue"}), the run ends by naming it, and
+#'     {targets} retries it on the next run;
 #'   \item \code{ok}.
 #' }
 #' MOFA2 runs on the union of canonical samples, missing views left as NA;
@@ -257,12 +264,15 @@ engine_software <- function(engine, pkg_available = .engine_pkg_available) {
 #' @param out_dir The integration directory; the engine writes to its
 #'   subdirectory (mofa, diablo, snf).
 #' @param software Output of \code{engine_software()}.
-#' @return Paths of every file the engine wrote, engine_status.csv included.
+#' @return Paths of every file the engine wrote, engine_status.csv included;
+#'   stops (after writing engine_status.csv) when the engine failed.
 mod_multiomics_engine <- function(engine, mae, config, out_dir,
                                   software = engine_software(engine)) {
     dir <- file.path(out_dir, .ENGINE_DIR[[engine]])
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     clear_engine_outputs(dir)
+    combined <- file.path(out_dir, "engine_status.csv")
+    if (file.exists(combined)) file.remove(combined)
 
     req <- config$modes$multiomics$engine
     seed <- req$seed %||% config$params$seed %||% 42
@@ -276,9 +286,9 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     finish <- function(state, reason = "") {
         status$status <- state
         status$reason <- reason
-        if (state == "failed") warning(engine, " integration failed: ", reason, call. = FALSE)
-        if (state == "skipped") message(engine, " integration skipped: ", reason)
         write_engine_status(status, dir)
+        if (state == "failed") stop(engine, " integration failed: ", reason, call. = FALSE)
+        if (state == "skipped") message(engine, " integration skipped: ", reason)
         sort(list.files(dir, full.names = TRUE))
     }
 
@@ -303,10 +313,12 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     } else {
         cond <- config$modes$multiomics$condition_column %||%
             config$design$condition_column %||% "condition"
+        dropped <- drop_constant_features(aligned)
+        aligned <- dropped$mae
         problems <- engine_input_problems(engine, aligned, cond)
-        status$views <- paste(sprintf("%s:%d features", names(aligned),
+        status$views <- paste(sprintf("%s:%d features,%d constant dropped", names(aligned),
                                       vapply(MultiAssayExperiment::experiments(aligned), nrow,
-                                             integer(1))), collapse = "; ")
+                                             integer(1)), dropped$n_constant), collapse = "; ")
     }
     status$n_samples_used <- nrow(MultiAssayExperiment::colData(aligned))
     status$n_samples_excluded <- al$n_union - status$n_samples_used
@@ -380,14 +392,14 @@ write_engine_status <- function(status, dir) {
 }
 
 
-#' Collect the engines' status records, and fail visibly when one failed
+#' Collect the engines' status records, and fail visibly when none ran
 #'
-#' Writes integration/engine_status.csv (one row per engine). An engine that
-#' failed does not stop the others; this summary stops instead, naming each
-#' failed engine and why, so the run ends with an errored target rather than
-#' "Pipeline complete.". It also stops when no engine produced a result (every
-#' one skipped), saying that no integration was performed, so a run with
-#' nothing integrated is never reported as a successful integration.
+#' Writes integration/engine_status.csv (one row per engine). It runs only
+#' when no engine target errored (a failed engine stops its own target, which
+#' already ends the run by naming it). It stops when no engine produced a
+#' result (every one skipped), saying that no integration was performed, so a
+#' run with nothing integrated is never reported as a successful integration;
+#' a failed record it is handed also stops it.
 #'
 #' @param files The engine targets' file paths (each includes its
 #'   engine_status.csv).
