@@ -32,7 +32,7 @@ Choose one installation route:
 
 - **Windows native wizard:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. Then go to section 2.
 - **Docker:** see [DOCKER.md](../DOCKER.md).
-- **Manual setup (Windows/macOS/Linux):** install Git, R **4.5.1** (the lockfile version), and optionally RStudio. Bioconductor 3.22 is locked. On Windows install matching [Rtools 4.5](https://cran.r-project.org/bin/windows/Rtools/) and restart R/RStudio. On macOS/Linux, a compiler and system libraries (libxml2, curl, openssl) may be needed. Ensure pandoc is available for HTML reports (RStudio normally provides it).
+- **Manual setup (Windows/macOS/Linux):** install Git, R **4.5.1** (the lockfile version; [Windows archive](https://cran.r-project.org/bin/windows/base/old/4.5.1/)), and optionally RStudio. Bioconductor 3.22 is locked. On Windows install matching [Rtools 4.5](https://cran.r-project.org/bin/windows/Rtools/rtools45/rtools.html) and restart R/RStudio. On macOS/Linux, a compiler and system libraries (libxml2, curl, openssl) may be needed. Ensure pandoc is available for HTML reports (RStudio normally provides it).
 
 In a terminal (Command Prompt, PowerShell, macOS Terminal or Linux shell), from the folder where you want to install the code:
 

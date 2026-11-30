@@ -34,14 +34,17 @@ Review the plan: confirm the source matrices and plot meaning; agree key names a
 
 ### Validate
 
-Review the diff and extend existing tests under `tests/testthat/`. With the intended config and store selected, run:
+Review the diff and extend existing tests under `tests/testthat/`. Use the exact saved example config and store from your earlier run (the CLI sets its config environment variable only for its own process). From the repository root, run:
 
 ```r
+cfg_path <- "path/to/saved_example_config.yaml" # substitute the actual path
+stopifnot(file.exists(cfg_path))
+Sys.setenv(MULTIOMICS_CONFIG = normalizePath(cfg_path))
 targets::tar_validate()
-targets::tar_outdated()
+targets::tar_outdated(store = store)
 ```
 
-The default store is not the CLI's separate store; select the actual store for relevant checks. Run the relevant testthat tests. Test both enabled and disabled batch correction; check object type, meaning, and that plots display in the app environment.
+The default store is not the CLI's separate store; `store` must be the actual path set in the inspection step above (usually `_targets` for a plain interactive run). Run the relevant testthat tests. Test both enabled and disabled batch correction; check object type, meaning, and that plots display in the app environment.
 
 Inspect an actual exported payload:
 
