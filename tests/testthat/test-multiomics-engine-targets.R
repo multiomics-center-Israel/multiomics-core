@@ -469,7 +469,8 @@ test_that("constant features are dropped before DIABLO and SNF, and counted", {
     stub("run_snf_integration", function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) })
     stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
     f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out, available)
-    expect_identical(rownames(expr_of(seen, "proteomics")), c("p3", "p4"))
+    # Selection orders features by variance, so compare as a set.
+    expect_setequal(rownames(expr_of(seen, "proteomics")), c("p3", "p4"))
     expect_match(status_of(f)$views, "proteomics:2 features,2 constant dropped")
 
     # Nothing varies in a view: reported, not run.
