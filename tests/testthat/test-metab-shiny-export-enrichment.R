@@ -318,11 +318,9 @@ test_that("blocked results never stop the payload, even when warnings are errors
 test_that("mummichog is exported on its own, with or without enrichment results", {
     skip_if_not_installed("fgsea")
     fx <- make_export_enrichment_fixture()
-    pathways <- list(A_vs_B = data.frame(
-        check.names = FALSE, stringsAsFactors = FALSE,
-        pathway = c("Pathway one", "Pathway two", "Pathway three"),
-        overlap_size = c(5, 3, 8), pathway_size = c(10, 6, 12),
-        "p-value" = c(0.02, 0.20, 0.60)))
+    pathways <- list(A_vs_B = ma_pathway_table(
+        c("Pathway one", "Pathway two", "Pathway three"),
+        overlap = c(5, 3, 8), size = c(10, 6, 12), p = c(0.02, 0.20, 0.60)))
 
     with_enrichment    <- build_export(fx, mummichog_pathways = pathways)
     without_enrichment <- build_export(fx, enrichment_res = NULL,

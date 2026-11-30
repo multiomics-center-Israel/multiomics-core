@@ -259,18 +259,16 @@ test_that("the MetaboAnalyst-equivalent defaults are the shipped defaults", {
   expect_identical(eng$gsea_param, quote(.MMC_GSEA_DEFAULTS$gsea_param))
   expect_identical(eng$seed,       quote(.MMC_GSEA_DEFAULTS$seed))
 
-  run <- formals(run_mummichog_gsea)
+  run <- formals(mmc_ma_gsea)
   expect_identical(run$n_perm,     quote(.MMC_GSEA_DEFAULTS$n_perm))
   expect_identical(run$min_size,   quote(.MMC_GSEA_DEFAULTS$min_size))
   expect_identical(run$max_size,   quote(.MMC_GSEA_DEFAULTS$max_size))
-  expect_identical(run$gsea_param, quote(.MMC_GSEA_DEFAULTS$gsea_param))
   expect_identical(run$seed,       quote(.MMC_GSEA_DEFAULTS$seed))
 
   # The settings are shared, but the legacy METHOD is not a default anywhere:
   # it runs only when it is named.
   expect_identical(.MMC_GSEA_METHODS, c("fgsea", "metaboanalyst_legacy"))
   expect_identical(run$method, quote(.MMC_GSEA_METHODS[[1]]))
-  expect_identical(formals(mmc_ma_gsea)$method, quote(.MMC_GSEA_METHODS[[1]]))
 })
 
 
@@ -297,34 +295,34 @@ test_that("minSize = 1 keeps size-1 pathways and maxSize = Inf keeps large ones"
 
 test_that("an override of the reference defaults is reported as a deviation", {
   skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
+  ec <- sprintf("E%d", 1:8)
+  ecs <- list(ec_exp = stats::setNames(c(5, 4, 3, 2, 1, -1, -2, -3), ec),
+              cpd_exp_dict = stats::setNames(as.list(1:8), sprintf("C%d", 1:8)))
+  pws <- list(cpds = list(c("C1", "C2", "C3"), c("C6", "C7", "C8")),
+              name = c("A", "B"),
+              emp_cpds = list(c("E1", "E2", "E3"), c("E6", "E7", "E8")),
+              id = c("a", "b"))
 
-  clean <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "HL_vs_LL", de_method = "limma",
-    method = "metaboanalyst_legacy"))
+  clean <- with_legacy_gsea(mmc_ma_gsea(ecs, pws, method = "metaboanalyst_legacy"))
   expect_length(clean$deviations, 0L)
   expect_identical(clean$params$n_perm, 100L)
   expect_equal(clean$params$min_size, 1)
   expect_equal(clean$params$max_size, Inf)
   expect_identical(clean$reference$commit, .MMC_GSEA_REF_COMMIT)
 
-  dev <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "HL_vs_LL", min_size = 3,
-    n_perm = 200L, method = "metaboanalyst_legacy"))
+  dev <- with_legacy_gsea(mmc_ma_gsea(ecs, pws, min_size = 3, n_perm = 200L,
+                                      method = "metaboanalyst_legacy"))
   expect_true(any(grepl("min_size = 3", dev$deviations)))
   expect_true(any(grepl("n_perm = 200", dev$deviations)))
 
   # The default method has no reference defaults to depart from: an override
   # is a setting there, reported in params, never as a deviation. It has no
   # permutation count at all, so n_perm is refused rather than recorded.
-  std <- suppressWarnings(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "HL_vs_LL", min_size = 3))
+  std <- suppressWarnings(mmc_ma_gsea(ecs, pws, min_size = 3))
   expect_length(std$deviations, 0L)
   expect_equal(std$params$min_size, 3)
   expect_null(std$params[["n_perm"]])
-  expect_error(run_mummichog_gsea(f$files, f$de_table, f$model,
-                                  contrast = "HL_vs_LL", n_perm = 200L),
+  expect_error(mmc_ma_gsea(ecs, pws, n_perm = 200L),
                "n_perm is the legacy method")
 })
 

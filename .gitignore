@@ -72,7 +72,9 @@ Rplot.png
 # Local wizard configuration (created by configure_wizard.bat)
 wizard_defaults.json
 
-# Python virtual environments
+# Local environments and caches (envs/mummichog-models/ holds the verified
+# mummichog model downloads). .mummichog_venv/ stays ignored so that a venv
+# left by the removed python mummichog engine is never committed by accident.
 .mummichog_venv/
 envs/
 

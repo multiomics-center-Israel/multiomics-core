@@ -60,7 +60,7 @@ Select **Load Example (Proteomics)** → **Run Pipeline** → **Open Report**. T
 
 ## Optional features
 
-- **Mummichog:** disabled by default. When enabled, the default `engine: metaboanalyst` runs in R with a compatible model JSON; only `engine: python` needs a Python venv and `make setup`. [Mummichog guide](docs/mummichog.md).
+- **Mummichog:** disabled by default. When enabled, it runs in R (a reimplementation of MetaboAnalyst's MS Peaks-to-Pathways) with a metabolic model (`model_ref` or `model_json`); no Python is needed. The earlier python engine was removed (last in commit `ca64945e90cd`). [Mummichog guide](docs/mummichog.md).
 - **Shiny:** the separate app consumes the exported RDS payload. [Payload contract](docs/SHINY_PAYLOAD_HANDOFF.md).
 - **AI commentary:** optional; [setup and privacy notes](docs/onboarding.md#8-optional-ai-commentary).
 

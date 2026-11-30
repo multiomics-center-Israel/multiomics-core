@@ -192,9 +192,9 @@ mmc_nominal_sentence <- function(p, p_cutoff, analysis, padj = NULL,
 #'
 #' @param ora_table   The section's ORA table (`build_mummichog_pathway_table()`),
 #'   or NULL.
-#' @param gsea_table  The GSEA result table (`run_mummichog_gsea()$table`), or
+#' @param gsea_table  The GSEA result table (`mmc_ma_gsea()$table`), or
 #'   NULL when GSEA did not run.
-#' @param evidence    The evidence list (`build_mummichog_pathway_evidence()`),
+#' @param evidence    The evidence list (`build_mummichog_ma_pathway_evidence()`),
 #'   or NULL.
 #' @param pathway_ids Model pathway name -> id (`model$pathway_ids`), or NULL.
 #' @param identified  Result of `mmc_identified_support()`, or NULL.

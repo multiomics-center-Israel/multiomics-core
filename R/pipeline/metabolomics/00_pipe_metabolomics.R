@@ -38,7 +38,6 @@
 # See R/domain/metabolomics/06q_enrichment_reference_files.R.
 pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
                               mummichog_enabled = FALSE,
-                              mummichog_engine = "metaboanalyst",
                               reference_files = list(gmt = character(0),
                                                      mapping = character(0))) {
   # -- Validate chosen_norm at plan-definition time --------------------------
@@ -394,72 +393,29 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   # ==================================================================
   # ANALYSIS MODE — Output targets (skipped when multiomics is active)
   # ==================================================================
-  # Pinned mummichog v2 stage (06c/05b), opt-in via
+  # The mummichog stage (05d, the MetaboAnalyst-compatible engine), opt-in via
   # modes.metabolomics.enrichment.mummichog.enabled. Added to the CORE targets so
-  # it also runs in multiomics mode (as the previous engine did), but only when
-  # enabled — a disabled config never needs the Python venv. Runs on the built-in
-  # human_mfn model by default; a custom model via model_ref/model_json (06d)
-  # overrides it (required for non-human organisms).
+  # it also runs in multiomics mode, but only when enabled. It needs a metabolic
+  # model (model_ref / model_json, 06d).
   #
   # Its report sections and their standalone exports (05c) are core for the same
   # reason: they are the stage's analytical outputs, so they belong with the
   # stage rather than with the HTML report that happens to display them.
   if (isTRUE(mummichog_enabled)) {
     analysis_core <- c(analysis_core, list(
-      # Per-contrast run as ONE format = "file" target: mod_mummichog_pinned()
-      # runs mummichog for every contrast (into mummichog_pinned/<contrast>/) and
-      # returns the flat list of every produced file (mcg result trees incl.
-      # mcg_modularanalysis_*, inputs, id-maps, manifests). Keeping the
-      # side-effecting run as the file-target command means {targets} re-runs the
-      # whole stage if any tracked output is deleted (self-healing).
-      #
-      # The engine is chosen at plan-definition time (mmc_engine() on
-      # modes.metabolomics.enrichment.mummichog.engine): metaboanalyst (05d,
-      # the MetaboAnalyst-compatible engine, also the default when the key
-      # is absent) or python (the same call as before). Both fill this one
-      # target and write under mummichog_pinned/, so every downstream target
-      # reads either the same way.
-      #
-      # Both commands name metab_mummichog_engine_info first. Neither stage
-      # reads it: the dependency only orders the two, so the selection is on
-      # disk before any engine work that can stop the pipeline. Without it a
-      # stage that failed first would leave no record, or the previous run's
-      # record naming another engine.
-      if (identical(mummichog_engine, "metaboanalyst")) {
-        tar_target(
-          metab_mummichog_pinned_files,
-          {
-            .engine_info <- metab_mummichog_engine_info
-            mod_mummichog_metaboanalyst(
-              pre     = metab_pre,
-              de_res  = metab_de_res,
-              config  = config,
-              out_dir = metab_out_dir
-            )
-          },
-          format = "file"
-        )
-      } else {
-        tar_target(
-          metab_mummichog_pinned_files,
-          {
-            .engine_info <- metab_mummichog_engine_info
-            mod_mummichog_pinned(
-              pre     = metab_pre,
-              de_res  = metab_de_res,
-              config  = config,
-              out_dir = metab_out_dir
-            )
-          },
-          format = "file"
-        )
-      },
-      # Which engine the config selected and whether it named it or took the
-      # default (06n). The config snapshot holds the config as written, so a
-      # defaulted engine is recorded only here. Built before the stage above.
+      # Per-contrast run as ONE format = "file" target: the stage runs every
+      # contrast (into mummichog_pinned/<contrast>/metaboanalyst/) and returns
+      # the flat list of every produced file. Keeping the side-effecting run as
+      # the file-target command means {targets} re-runs the whole stage if any
+      # tracked output is deleted (self-healing).
       tar_target(
-        metab_mummichog_engine_info,
-        write_mummichog_engine_info(config = config, out_dir = metab_out_dir),
+        metab_mummichog_pinned_files,
+        mod_mummichog_metaboanalyst(
+          pre     = metab_pre,
+          de_res  = metab_de_res,
+          config  = config,
+          out_dir = metab_out_dir
+        ),
         format = "file"
       ),
       # Report-facing pathways: read each contrast's pathway table back from the
@@ -471,12 +427,12 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       ),
       # Report-facing file list: the same tracked paths under a stable symbol
       # the report target can depend on in both branches. The supporting-
-      # evidence layer (06f) reads the EmpiricalCompound tables from these; the
+      # evidence layer (06s) reads the matched-feature tables from these; the
       # pathway tables above do not carry them.
       #
       # format = "file" here too, not just upstream: as an ordinary target this
       # would hash the path vector rather than the files, so a rerun that
-      # rewrote an EmpiricalCompound table without renaming it would leave this
+      # rewrote a matched-feature table without renaming it would leave this
       # target's hash -- and therefore metab_report -- unchanged, and the report
       # would keep serving the previous run's evidence.
       tar_target(

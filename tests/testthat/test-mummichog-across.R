@@ -75,7 +75,7 @@ test_that("pathways align on the model id, and on the name only without one", {
   expect_identical(w2[["Contrasts with nominal evidence"]], 2L)
 })
 
-test_that("per-polarity runs of one contrast count as one contrast", {
+test_that("sections of one DE contrast count as one contrast", {
   run <- function(de_contrast, p) {
     list(p_cutoff = 0.05, de_contrast = de_contrast, overview = data.frame(
       check.names = FALSE, stringsAsFactors = FALSE,
@@ -83,13 +83,13 @@ test_that("per-polarity runs of one contrast count as one contrast", {
       "ORA raw p" = p, "ORA Holm-adjusted p" = NA_real_,
       "GSEA raw p" = NA_real_, "GSEA BH FDR" = NA_real_))
   }
-  # python mixed mode: one section per polarity, both of contrast A_vs_B.
+  # Two sections that both belong to DE contrast A_vs_B.
   secs <- list("A_vs_B, positive ions" = run("A_vs_B", 0.01),
                "A_vs_B, negative ions" = run("A_vs_B", 0.02))
   ac <- build_mummichog_across_contrasts(secs)
   expect_identical(ac$de_contrasts, "A_vs_B")
   expect_identical(ac$wide[["Contrasts with nominal evidence"]], 1L)
-  # Each polarity keeps its own evidence cell.
+  # Each section keeps its own evidence cell.
   expect_identical(ac$wide[["A_vs_B, positive ions"]], "ORA nominal")
   expect_identical(ac$wide[["A_vs_B, negative ions"]], "ORA nominal")
   # The real sections carry their DE contrast.

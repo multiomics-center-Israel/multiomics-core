@@ -57,11 +57,9 @@ mmc_across_report_rows <- function(wide) {
 
 #' Pathways across contrasts, from each contrast's overview
 #'
-#' Recurrence is counted over DE contrasts, not over report sections: the
-#' python engine's mixed mode gives one section per polarity of a contrast
-#' (labels resolved by `mmc_run_label_parts()` into each section's
-#' `de_contrast`), and two polarity runs of one contrast are not two contrasts.
-#' The per-section evidence cells are kept as they are.
+#' Recurrence is counted over DE contrasts (each section's `de_contrast`). Each
+#' section is one DE contrast: in mixed mode the engine analyses both
+#' polarities of a contrast jointly, in one section.
 #'
 #' @param sections Report sections (`build_mummichog_report_sections()`), each
 #'   carrying `overview`, `p_cutoff` and `de_contrast`. Sections without an

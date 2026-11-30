@@ -39,13 +39,20 @@ render_fixture_sections <- function(with_gsea = TRUE, with_evidence = TRUE,
                                     gsea_method = "fgsea",
                                     tie_sensitive = character(0),
                                     n_p_unavailable = 0L) {
+  # The shape read_mummichog_ma_pathways() returns (FET as `p-value`).
+  p_ora <- if (nominal) c(0.01, 0.30) else c(0.20, 0.30)
   pw <- data.frame(
     check.names = FALSE, stringsAsFactors = FALSE,
+    ma_rank      = c(1, 2),
+    pathway_id   = c("xx00071", "xx00010"),
     pathway      = c("Fatty acid degradation", "Glycolysis"),
     overlap_size = c(2, 1),
     pathway_size = c(2, 4),
-    "p-value"    = if (nominal) c(0.01, 0.30) else c(0.20, 0.30),
-    "overlap_EmpiricalCompounds (id)" = c("E196,E3", "E2")
+    "p-value"    = p_ora,
+    FET = p_ora, EASE = p_ora, Gamma = p_ora, Empirical = p_ora,
+    Holm_adj_FET = pmin(1, 2 * p_ora), Holm_adj_EASE = pmin(1, 2 * p_ora),
+    Holm_adj_Gamma = pmin(1, 2 * p_ora),
+    ec_hits      = c("E196;E3", "E2")
   )
 
   gsea <- NULL
@@ -68,7 +75,7 @@ render_fixture_sections <- function(with_gsea = TRUE, with_evidence = TRUE,
       "ES defaulted by reference implementation" = c(FALSE, FALSE),
       "ES fallback reason"                       = c(NA_character_, NA_character_)
     )
-    # The fields run_mummichog_gsea() returns for the method that ran.
+    # The fields mmc_ma_gsea() returns for the method that ran.
     legacy <- identical(gsea_method, "metaboanalyst_legacy")
     gsea <- list(
       table = gtab, n_ec = 24L, n_pathways = 2L,
@@ -276,7 +283,7 @@ render_ma_sections <- function(model_sha = NULL, de_res = NULL) {
     list(HL_vs_LL = fx$pathways), fx$config, files = fx$files,
     row_data = fx$row_data, de_res = de_res %||% fx$de_res, model = model)))
 }
-MA_RENDER_CFG <- list(engine = "metaboanalyst", ionization_mode = "mixed",
+MA_RENDER_CFG <- list(ionization_mode = "mixed",
                       polarity_column = "Reference Ion")
 
 
@@ -309,7 +316,7 @@ test_that("the mummichog section renders with GSEA and evidence", {
   expect_match(summary_rows, "Mummichog-only candidate", fixed = TRUE)
   expect_match(summary_rows, "Not tested", fixed = TRUE)
   expect_match(summary_tab, "2 ECs / 3 features", fixed = TRUE)
-  expect_match(summary_tab, "no adjusted pathway p-value is reported", fixed = TRUE)
+  expect_match(summary_tab, "unadjusted Fisher exact test (FET) p-value", fixed = TRUE)
   # Ranked, but not nominal: listed, and never called a candidate.
   expect_match(summary_tab, "Glycolysis", fixed = TRUE)
   expect_match(summary_rows, "No nominal Mummichog signal", fixed = TRUE)
@@ -345,8 +352,8 @@ test_that("the mummichog section renders with GSEA and evidence", {
   expect_match(html, "Feature-level evidence", fixed = TRUE)
 
   # Methodology: both analyses named, NES described conservatively.
-  expect_match(html, "complete ranked EC list, without a significance cutoff")
-  expect_match(html, "unadjusted DE p-value below the configured Mummichog cutoff")
+  expect_match(html, "complete ranked EC list without a significance cutoff")
+  expect_match(html, "A feature counts as significant at", fixed = TRUE)
   # The default method: standard fgsea, named as such, with its own NES note
   # and its tie statistics. It is not described as MetaboAnalyst's GSEA.
   expect_match(html, "fgsea::fgsea, adaptive multilevel", fixed = TRUE)
@@ -371,13 +378,11 @@ test_that("the mummichog section renders with GSEA and evidence", {
   expect_false(grepl("have no GSEA p-value", html, fixed = TRUE))
   expect_false(grepl("toward one end", html, fixed = TRUE))
 
-  # Provenance and the evidence rules survive, in the collapsed block.
-  expect_match(html, "Technical details / Reproducibility", fixed = TRUE)
-  # The provenance is the method that ran: fgsea and its version, and no
-  # MetaboAnalystR commit, which only a legacy result may claim.
+  # Provenance, in the collapsed panel: the GSEA method that ran, fgsea and
+  # its version. (The engine's ORA itself is pinned to a MetaboAnalystR
+  # commit, which the same panel names.)
+  expect_match(html, "Parameters and reproducibility", fixed = TRUE)
   expect_match(html, "fgsea 1.36.2", fixed = TRUE)
-  expect_false(grepl(substr(.MMC_GSEA_REF_COMMIT, 1, 10), html, fixed = TRUE))
-  expect_match(html, "not.{0,40}Best guess", perl = TRUE)
 })
 
 test_that("a legacy-method GSEA is named as legacy, with its defects, in visible text", {
@@ -402,7 +407,7 @@ test_that("a legacy-method GSEA is named as legacy, with its defects, in visible
   expect_false(grepl("permutations are drawn over ECs", html, fixed = TRUE))
   # Its p-values come from its own fixed number of permutations, and it has
   # no fgsea error estimate.
-  expect_match(html, "gseaParam = 1, 100 permutations", fixed = TRUE)
+  expect_match(html, "100 permutations, minimum set size", fixed = TRUE)
   expect_false(grepl("adaptive multilevel", html, fixed = TRUE))
   expect_false(grepl("P-value precision", html, fixed = TRUE))
 })
@@ -438,7 +443,7 @@ test_that("every EC's feature table shows annotation and agreement, not only Mix
     substr(rest, 1L, regexpr("</details>", rest, fixed = TRUE))
   }
 
-  # python engine fixture: E196 is Match, E3 is Conflict.
+  # Synthetic sections: E196 is Match, E3 is Conflict.
   html <- render_mummichog_section(render_fixture_sections(), withr::local_tempdir())
   ev_tab <- tab_body(html, "pathway-evidence", "advanced-downloads")
   # Column checks read the table widget only: the candidate block above the
@@ -503,7 +508,7 @@ test_that("the mummichog section renders without GSEA or evidence", {
   expect_match(html, "has no results in this report")
   # It must NOT assert a cause: a NULL GSEA result means either that the
   # analysis could not run or that it ran and found nothing.
-  expect_match(html, "no pathway passed the size filter")
+  expect_match(html, "no pathway passed its size filter")
 })
 
 test_that("a GSEA-only pathway shows no ORA evidence as its support", {
@@ -561,7 +566,7 @@ test_that("a contrast without GSEA says so when another contrast has it", {
   # ... and the one that does not is explained, without asserting a cause it
   # cannot know.
   expect_match(html, "No GSEA results for this contrast")
-  expect_match(html, "no pathway passed the size filter")
+  expect_match(html, "no pathway passed its size filter")
 })
 
 # ---- MetaboAnalyst-compatible engine: Pathway Evidence ---------------------------
@@ -763,82 +768,18 @@ test_that("the mummichog section renders with no results at all", {
 
 # ---- mixed polarity (ionization_mode: mixed) ----------------------------------
 
-# One section per polarity of one contrast, labelled as the stage labels them.
-render_mixed_sections <- function(polarities) {
-  base <- render_fixture_sections(with_gsea = FALSE, with_evidence = FALSE)[[1]]
-  secs <- lapply(polarities, function(p) {
-    s <- base
-    s$subtitle <- sprintf("HL vs LL, %s-ion features only", p)
-    s$polarity <- p
-    s$slug     <- paste0("HL_vs_LL_", p, "_ions")
-    s
-  })
-  stats::setNames(secs, mmc_polarity_label("HL_vs_LL", polarities))
-}
-MIXED_RENDER_CFG <- list(engine          = "python",
-                         ionization_mode = "mixed",
-                         polarity_column = "Reference Ion",
-                         positive_mode   = "positive")
-
-test_that("a two-polarity mixed run renders a tab per polarity and says both ran", {
+test_that("a mixed run renders one tab per contrast and describes the joint analysis", {
   skip_unless_renderable()
 
-  html <- render_mummichog_section(render_mixed_sections(c("positive", "negative")),
-                                   withr::local_tempdir(), MIXED_RENDER_CFG)
-
-  expect_match(html, "HL vs LL, positive ions", fixed = TRUE)
-  expect_match(html, "HL vs LL, negative ions", fixed = TRUE)
-  expect_match(html, "This report has results for <strong>both polarities</strong>",
-               fixed = TRUE)
-  expect_match(html, "<code>positive</code> mode", fixed = TRUE)
-  expect_match(html, "negative-ion features in its <code>negative</code> mode",
-               fixed = TRUE)
-  expect_match(html, "<strong>never combined across polarities</strong>", fixed = TRUE)
-  expect_match(html, "This tab covers <strong>positive-ion features only</strong>",
-               fixed = TRUE)
-  expect_match(html, "This tab covers <strong>negative-ion features only</strong>",
-               fixed = TRUE)
-  expect_match(html, "<strong>contrast-level evidence</strong>", fixed = TRUE)
-  expect_match(html, "<strong>full dataset (both polarities)</strong>", fixed = TRUE)
-  expect_match(html, "It is the same in the positive- and negative-ion tabs.",
-               fixed = TRUE)
-})
-
-test_that("a one-polarity mixed run describes only the polarity that ran", {
-  skip_unless_renderable()
-
-  html <- render_mummichog_section(render_mixed_sections("positive"),
-                                   withr::local_tempdir(), MIXED_RENDER_CFG)
-
-  expect_match(html, "This report has results for <strong>positive-ion features only</strong>",
-               fixed = TRUE)
-  expect_match(html, "This tab covers <strong>positive-ion features only</strong>",
-               fixed = TRUE)
-  expect_match(html, "<strong>full dataset</strong>; it is not specific to positive-ion features",
-               fixed = TRUE)
-  # Nothing may claim a negative-ion run or a second tab that did not happen.
-  expect_false(grepl("both polarities", html, fixed = TRUE))
-  expect_false(grepl("same in the positive- and negative-ion tabs", html, fixed = TRUE))
-  expect_false(grepl("negative-ion features in its", html, fixed = TRUE))
-  expect_false(grepl("HL vs LL, negative ions", html, fixed = TRUE))
-})
-
-test_that("a tab claims a sibling polarity tab only when its own contrast has one", {
-  skip_unless_renderable()
-
-  # Report-wide both polarities ran, but no single contrast has both tabs.
-  a <- render_mixed_sections("positive")
-  b <- render_mixed_sections("negative")
-  b[[1]]$slug <- "XX_vs_YY_negative_ions"
-  secs <- c(a, stats::setNames(b, mmc_polarity_label("XX_vs_YY", "negative")))
-
-  html <- render_mummichog_section(secs, withr::local_tempdir(), MIXED_RENDER_CFG)
-
-  expect_match(html, "This report has results for <strong>both polarities</strong>",
-               fixed = TRUE)
-  expect_match(html, "XX vs YY, negative ions", fixed = TRUE)
-  expect_false(grepl("same in the positive- and negative-ion tabs", html, fixed = TRUE))
-  expect_false(grepl("full dataset (both polarities)", html, fixed = TRUE))
+  # The fixture's run record says ionization_mode: mixed.
+  html <- render_mummichog_section(render_ma_sections(), withr::local_tempdir(),
+                                   MA_RENDER_CFG)
+  expect_match(html, "Mixed-polarity data, analysed jointly", fixed = TRUE)
+  expect_match(html, "Reference Ion", fixed = TRUE)
+  # One analysis per contrast: no per-polarity tabs or their wording.
+  expect_false(grepl("positive ions", html, fixed = TRUE))
+  expect_false(grepl("This tab covers", html, fixed = TRUE))
+  expect_false(grepl("never combined across polarities", html, fixed = TRUE))
 })
 
 test_that("a single-polarity run renders no mixed-polarity text", {

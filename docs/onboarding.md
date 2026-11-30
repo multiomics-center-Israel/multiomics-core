@@ -328,10 +328,9 @@ For anything that is a chain of targets rather than a single function, run
 3.  Use the config from `execution_info/config_used.yaml`, including its
     `params.seed`.
 
-Even then, some output can differ in small ways. For example, mummichog is
-seeded from `params.seed`, so its p-values reproduce, but the order of tied rows
-and of the IDs within an overlap cell can vary (see
-[docs/mummichog.md](mummichog.md)).
+Mummichog results made with the removed python engine need the commit that
+still has it; see "The python engine was removed" in
+[docs/mummichog.md](mummichog.md).
 
 ------------------------------------------------------------------------
 

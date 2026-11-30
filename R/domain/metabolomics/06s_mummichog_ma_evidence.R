@@ -5,9 +5,9 @@
 #     Pathway -> supporting EC -> pathway-matching candidate
 #             -> measured feature -> original annotation -> agreement
 #
-# The python engine's evidence (06f) reads that engine's EC tables. This file
-# reads what the MetaboAnalyst-compatible engine wrote for a contrast and hands
-# the same per-EC shape to the shared assembler, `.mmc_assemble_evidence()`:
+# This file reads what the MetaboAnalyst-compatible engine wrote for a contrast
+# and hands the per-EC shape to the shared assembler, `.mmc_assemble_evidence()`
+# (06f):
 #
 #   ma_pathway_results.tsv   which ECs support a pathway: `ec_hits`, the
 #                            pathway's significant ECs (their count is Sig.EC);
@@ -23,7 +23,7 @@
 # pathway membership is recomputed: the ECs a pathway lists are the engine's
 # `ec_hits`, and the support counts are checked against its Sig.EC.
 #
-# Where this differs from the python evidence, and why:
+# What a reader of this evidence should know:
 #   * A MetaboAnalyst EC can hold features matched to different compounds
 #     (ECs of isobaric matches are merged), so a feature can sit in an EC that
 #     reaches a pathway through a compound the feature never matched. Each
@@ -184,8 +184,7 @@ read_mummichog_ma_evidence_inputs <- function(files, de_table = NULL) {
 
 #' Trace the supporting evidence of a MetaboAnalyst-compatible mummichog result
 #'
-#' The MetaboAnalyst-compatible counterpart of
-#' `build_mummichog_pathway_evidence()`, returning the same three frames. A
+#' Returns the three evidence frames of `.mmc_assemble_evidence()` (06f). A
 #' pathway's supporting ECs are the engine's own `ec_hits` (its significant
 #' ECs); their candidates are the compounds matched in the EC that belong to
 #' the pathway in the model; each EC lists every measured feature the engine
@@ -208,14 +207,9 @@ read_mummichog_ma_evidence_inputs <- function(files, de_table = NULL) {
 #' @param model_sha256 sha256 of the model file `model` was read from;
 #'   defaults to the one `mmc_load_model_pathways()` attaches.
 #' @param contrast Contrast label, used only in the log2FC note.
-#' @return The list described in `build_mummichog_pathway_evidence()`, with
+#' @return The list described in `.mmc_assemble_evidence()`, with
 #'   `attr(, "log2fc_note")` saying why `Feature log2FC (DE)` is empty or
-#'   incomplete (NULL when every evidence feature has one); the
-#'   feature table carries `Polarity`, `Matched compound(s)`,
-#'   `Pathway candidate(s) matched by feature`, `Matched via pathway candidate`,
-#'   `Feature statistic (MetaboAnalyst input)` and `Feature log2FC (DE)` in
-#'   place of the python `Feature log2FC (mummichog input)`, and the EC table
-#'   carries `Polarities`.
+#'   incomplete (NULL when every evidence feature has one).
 #' @examples
 #' \dontrun{
 #' ev <- build_mummichog_ma_pathway_evidence(pw, files, model, annot, de_tbl)
@@ -270,7 +264,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
     pathways, ec_lists,
     cand_by_ec = split(inp$cand, inp$cand$EID),
     feat_by_ec = split(inp$feat, inp$feat$EID),
-    model = model, annot = annot, own_matches = TRUE)
+    model = model, annot = annot)
 
   # Each pathway's supporting ECs must be exactly the ECs the engine counted.
   ps  <- if (is.null(ev)) NULL else ev$pathway_summary

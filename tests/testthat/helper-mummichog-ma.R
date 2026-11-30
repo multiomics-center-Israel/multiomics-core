@@ -33,6 +33,17 @@ ma_write_model <- function(cpd, pathways, path = tempfile(fileext = ".json"),
   path
 }
 
+# A pathway table in the shape read_mummichog_ma_pathways() returns, for
+# tests that need only the table (no result files): the FET as `p-value`, the
+# engine's other p-values and their Holm adjustments, MetaboAnalyst's row order.
+ma_pathway_table <- function(pathway, overlap, size, p, holm = p) {
+  data.frame(check.names = FALSE, stringsAsFactors = FALSE,
+             ma_rank = seq_along(pathway), pathway_id = paste0("id_", seq_along(pathway)),
+             pathway = pathway, overlap_size = overlap, pathway_size = size,
+             "p-value" = p, FET = p, EASE = p, Gamma = p, Empirical = p,
+             Holm_adj_FET = holm, Holm_adj_EASE = holm, Holm_adj_Gamma = holm)
+}
+
 # One contrast's MetaboAnalyst-compatible result files, written by hand so the
 # Pathway Evidence can be checked against values worked out in advance.
 # SYNTHETIC throughout; KEGG-style ids only exercise the id comparison.

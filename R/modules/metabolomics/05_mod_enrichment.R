@@ -344,9 +344,9 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
         }
     }
 
-    # mummichog now runs as its own pinned {targets} stage (06c/05b), wired into
+    # mummichog runs as its own {targets} stage (05d), wired into
     # the metabolomics DAG when modes.metabolomics.enrichment.mummichog.enabled is
-    # true — it is no longer produced here. See mod_mummichog_pinned().
+    # true — it is no longer produced here. See mod_mummichog_metaboanalyst().
 
     # The manifest goes first: if it cannot be written the run stops here, with
     # nothing removed and no manifest, exactly like any other failed run.
