@@ -71,6 +71,9 @@ mmc_check_engine <- function(config) {
 #' exports for one of its contrast slugs (a contrast whose slug itself ends in
 #' `_positive_ions`, say), i.e. a contrast dir holding `metaboanalyst/`
 #' results. `contrasts.tsv` does not count: the python engine wrote one too.
+#' So if such a contrast's `metaboanalyst/` dir is deleted while its exports
+#' are kept, the stage refuses them: a deliberate limitation, documented in
+#' docs/mummichog.md ("Known limitation").
 #'
 #' An engine record that names the R engine is the pipeline's own bookkeeping,
 #' which is no longer written; it is removed so that it cannot describe a later
