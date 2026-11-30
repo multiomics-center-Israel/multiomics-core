@@ -1,5 +1,7 @@
 # Multi-Omics Integration Domain
 
+> **Reference for existing integration, not a new-user quickstart.** Integration is under active development. Some method descriptions, configuration examples and individual output filenames below are historical and not revalidated. Read [onboarding](../../../docs/onboarding.md#4-running-the-pipeline) for current limitations. Bundle exports are available; do not assume this integration implementation consumes bundles.
+
 This directory contains the multi-omics integration functionality for the `multiomics-core` pipeline. It enables joint analysis of 2+ omics layers (RNA-seq, proteomics, metabolomics) to identify coordinated molecular changes across biological scales.
 
 ## Architecture
@@ -52,7 +54,7 @@ harmonization → de_results → enrichment_results
            report
 ```
 
-The pipeline automatically detects which single-omics pipelines have run and integrates only available data.
+The current plan adds integration when a multiomics block and at least two eligible single-omics modes are configured, building dependencies in the same plan. Metabolomics in normalization-review mode supplies no integration layer.
 
 ## Data Flow
 
@@ -136,7 +138,7 @@ modes:
       run_enrichment: true
 ```
 
-See `config/templates/multiomics_config.yaml` for a full example.
+See `config/templates/multiomics_config.yaml` as a reference only; it is not runnable as shipped (see onboarding for the known missing proteomics imputation settings).
 
 ## Requirements
 
@@ -147,7 +149,7 @@ See `config/templates/multiomics_config.yaml` for a full example.
 
 ### Prerequisites
 - At least 2 single-omics modes configured (`rna`, `proteomics`, `metabolomics`)
-- Individual omics pipelines must run first to generate preprocessed data
+- Configure the individual omics in the same plan; targets builds their required dependencies.
 - ≥3 common samples across omics layers
 
 ## Running the Pipeline
@@ -171,7 +173,7 @@ snf_res <- tar_read(multiomics_integration)$snf_results
 
 ## Outputs
 
-All results are saved to `outputs/{project_name}/multiomics/`:
+The current results root is `<project.dir>/<paths.out>/Results_<project.name>_<analysis_round>/multiomics/`. The historical layout below is illustrative, not a current output contract:
 
 ```
 multiomics/

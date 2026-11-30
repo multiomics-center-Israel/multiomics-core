@@ -183,6 +183,12 @@ the main keys with their defaults (not necessarily every key the code reads).
 
 ---
 
+### Single-omics bundles
+
+The single-omics factories define `rna_bundle`, `prot_bundle` and `metab_bundle` leaf targets. They package scientific objects for later integration under `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`. Bundle and report completion are independent. See [onboarding](docs/onboarding.md#5-where-the-results-are) and `R/core/20_omics_bundle.R`.
+
+---
+
 ## 7. The Shiny app
 
 The Shiny app is **not in this repository**; it reads payloads this pipeline
@@ -190,8 +196,7 @@ writes. The contract is defined in `R/core/07_shiny_contract.R`
 (`init_shiny_payload()`, `assert_shiny_payload_contract()`,
 `build_feature_annot()`) and filled by the per-omics `*_shiny_export.R` files.
 The keys and per-omics differences are documented in
-[docs/SHINY_PAYLOAD_HANDOFF.md](docs/SHINY_PAYLOAD_HANDOFF.md). Changing a payload
-key breaks the app, so agree such changes with the app owner first.
+[docs/SHINY_PAYLOAD_HANDOFF.md](docs/SHINY_PAYLOAD_HANDOFF.md). Changing a payload key or its meaning can break the app, so agree such changes with the app owner first. See the [developer quickstart](docs/developer_quickstart.md).
 
 ---
 

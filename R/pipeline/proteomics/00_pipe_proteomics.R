@@ -31,7 +31,17 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           if (nzchar(cfg$files$sample_map %||% ""))
             paths <- c(paths, resolve_raw_path(config, cfg$files$sample_map))
         }
-        paths
+        # Pre-computed DE tables are read by load_precomputed_proteomics_de()
+        # (one file per contrast, or one wide file). Untracked, editing one
+        # would leave prot_de_res -- and every result and bundle built from
+        # it -- looking up to date with the old values.
+        de_tables <- unlist(cfg$files$de_table)
+        for (rel in de_tables) {
+          if (is.character(rel) && nzchar(rel)) {
+            paths <- c(paths, resolve_raw_path(config, rel))
+          }
+        }
+        unique(paths)
       },
       format = "file"
     ),
@@ -156,6 +166,38 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           config  = config,
           out_dir = prot_out_dir
         )
+      ),
+
+      # ---- Omics bundle: this run's finished scientific objects
+      #      (preprocessing, DE with its imputations, enrichment), packaged for
+      #      later integration (R/core/20_omics_bundle.R). Written next to the
+      #      Results_<name>_<round> folder, as <paths.out>/bundles/proteomics/<id>/,
+      #      where a rerun of the round does not overwrite it. A leaf: nothing
+      #      reads it, so it cannot change any analysis, report or output.
+      #
+      #      Same contract as rna_bundle: complete when its scientific inputs
+      #      are available and its own integrity checks pass. It does not wait
+      #      for the reporting targets and does not certify them. error =
+      #      "continue": a failed bundle write is recorded as an errored target
+      #      without stopping reporting, nothing is published (staged write,
+      #      checksums last), the target is retried on the next tar_make(), and
+      #      run.R reports it, since tar_make() returns normally in that case. ----
+      tar_target(
+        prot_bundle,
+        write_omics_bundle(
+          parts      = build_proteomics_bundle_parts(
+            pre                = prot_pre,
+            de_res             = prot_de_res,
+            pathway_res        = prot_pathway_res,
+            pathway_pooled_res = prot_pathway_pooled_res,
+            config             = config
+          ),
+          info       = omics_bundle_info(config, "proteomics"),
+          root       = dirname(get_run_out_dir(config)),
+          provenance = bundle_provenance()
+        ),
+        format = "file",
+        error  = "continue"
       ),
 
       # ---- PPI network analysis ----

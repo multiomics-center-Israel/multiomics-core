@@ -48,6 +48,8 @@ The real-data validation scripts in `tests/testthat/fixtures/mummichog_ma_parity
 
 The stage is wired into the metabolomics DAG (the `metab_mummichog_*` targets) and is **opt-in via config**: set `enabled: true` under `modes.metabolomics.enrichment.mummichog`. When disabled or omitted, its targets are not added to the graph.
 
+It needs only the locked R packages (`renv::restore()`; they include `fitdistrplus`, used for the Gamma-adjusted p-value), a metabolic model and a valid `ionization_mode`. No Python environment is needed.
+
 ``` yaml
 modes:
   metabolomics:
