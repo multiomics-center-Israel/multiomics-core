@@ -1,12 +1,14 @@
-# Mummichog pathway analysis (pinned v2, isolated venv)
+# Mummichog pathway analysis (MetaboAnalyst-compatible R and pinned Python engines)
 
 > Moved here from the top-level README; the stochasticity caveat has since been corrected to match the code. Back to the [docs index](README.md).
 
 > **Engine.** `engine: metaboanalyst` (the MetaboAnalyst-compatible engine, ORA + GSEA with joint mixed polarity; [below](#metaboanalyst-compatible-engine-joint-mixed-polarity)) is the **default**: an enabled config that names no engine runs it, and the stage says so in its log. `engine: python` selects the pinned python mummichog engine described in the next sections, and must be named to be used. The default is not a fallback: if the MetaboAnalyst-compatible engine's prerequisites are missing (a model JSON, a supported `ionization_mode`, `fitdistrplus`), the stage stops; it never switches to python. A disabled config selects no engine. The engine selected for the last enabled run is recorded in `mummichog_pinned/mummichog_engine.json`. Each stage also checks the selection itself: the python stage stops unless the config selects `python`. **Re-running an older config that has no `engine` may not reproduce it** — see [Backward compatibility](#backward-compatibility-configs-without-engine).
 
-The metabolomics mode runs [mummichog](http://mummichog.org) for m/z-based pathway/network enrichment via a **version-pinned, isolated engine** (`R/domain/metabolomics/06c_mummichog_pinned.R`): `mummichog==2.7.0` invoked as a `{processx}` subprocess in a dedicated venv, depending only on light R packages (`readr`, `processx`, `jsonlite`) — no Bioconductor. It runs on mummichog's built-in `human_mfn` model by default.
+**Which setup do I need?** For the default R engine, skip the Python setup and go to [MetaboAnalyst-compatible engine](#metaboanalyst-compatible-engine-joint-mixed-polarity). Use the Python instructions only if explicitly selecting `engine: python`.
 
-## One-time setup
+The optional Python engine runs [mummichog](http://mummichog.org) for m/z-based pathway/network enrichment via a **version-pinned, isolated engine** (`R/domain/metabolomics/06c_mummichog_pinned.R`): `mummichog==2.7.0` invoked as a `{processx}` subprocess in a dedicated venv, depending only on light R packages (`readr`, `processx`, `jsonlite`) — no Bioconductor. It runs on mummichog's built-in `human_mfn` model by default.
+
+## One-time setup (Python engine only)
 
 The pinned engine calls Python in a dedicated venv, kept out of git (`envs/` is `.gitignore`d). Once per machine (or checkout):
 
@@ -42,7 +44,7 @@ On Windows the venv interpreter is at `envs\mummichog\Scripts\python.exe` instea
 If the venv/interpreter is missing when the stage runs, the pipeline fails loudly and names the fix (`run make setup`) — it never silently builds a venv mid-run.
 </details>
 
-## How to run
+## How to run (Python engine)
 
 It's wired into the metabolomics DAG (as `metab_mummichog_pinned_*` targets) and is **opt-in via config** — set `enabled: true` under `modes.metabolomics.enrichment.mummichog`. When disabled or omitted, the targets aren't added to the graph and the Python venv is never needed.
 
@@ -52,6 +54,7 @@ modes:
     enrichment:
       mummichog:
         enabled: true
+        engine: python
         p_cutoff: 0.05
         n_permutations: 100
         tolerance_ppm: 10
@@ -97,11 +100,12 @@ This per-polarity behaviour is the **python engine's**. For one joint analysis o
 - empirical compounds;
 - permutations and pathway statistics.
 
-This engine is the default: it runs when `engine` is `metaboanalyst` or absent. The python engine is untouched and selectable with `engine: python`.
+This engine is the default when mummichog is enabled and `engine` is `metaboanalyst` or absent. The Python engine is selectable with `engine: python`. Restore the locked R packages (including `fitdistrplus`) and supply a compatible model JSON and valid ionization mode; no Python environment is needed.
 
 What only the python engine provides (lost if it is ever removed): mummichog's modular/network analysis outputs and `result.html`, the `pos_default` ion list, the built-in `human_mfn` model, and its own GSEA variant on python mummichog's m/z-merged ECs. Both engines produce the Pathway Evidence section; see [Pathway Evidence with this engine](#pathway-evidence-with-this-engine).
 
 ``` yaml
+        enabled: true
         engine: metaboanalyst
         ionization_mode: mixed             # or positive / negative
         polarity_column: "Reference Ion"   # required for mixed

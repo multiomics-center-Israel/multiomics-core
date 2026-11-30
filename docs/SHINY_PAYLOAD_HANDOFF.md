@@ -6,6 +6,8 @@
 > against what the app actually reads. Section 8 lists the questions that only
 > the app owner can answer.
 
+For contributors extending the payload, see the [developer quickstart](developer_quickstart.md#example-adding-a-batch-correction-plot). App-side behavior still needs validation by the app owner.
+
 ## Quick start
 
 1. Load the file for your omics and check `payload$payload_source` and

@@ -10,13 +10,12 @@ Desktop**.
 
 | Use Docker | Use native `install.bat` |
 |---|---|
-| Different R version than 4.5.2 on the machine | Already on R 4.5.2 + RTools 4.5 |
+| Different R version than 4.5.2 on the machine | Already on recommended native R 4.5.1 + Rtools 4.5 |
 | Bioconductor / RTools install kept failing | Native install worked previously |
 | Want a clean isolated env per project | Need maximum performance / no virtualization overhead |
 | Sharing the pipeline across multiple machines | Single-user, single-machine |
 
-For Ifat-style "I just want it to work on my laptop", Docker is the
-shorter path past the R-version / Bioconductor / RTools maze.
+Docker is an alternative when the native environment is difficult to restore. The native lockfile records R 4.5.1; the Docker image uses R 4.5.2.
 
 ## One-time install (Windows)
 
@@ -79,10 +78,9 @@ docker-run.bat
 
 In the wizard:
 
-1. Click **"Load Example (Metabolomics)"** (or Lipidomics, or Proteomics).
+1. Click **"Load Example (Proteomics)"**. The metabolomics example has not been revalidated end-to-end after wizard changes; lipidomics is not wired into the main targets plan.
 2. Scroll down. **Run Pipeline**.
-3. When the run finishes, the HTML report opens automatically and a
-   copy lives in `<repo>\outputs\` on Windows.
+3. When the run finishes, click **Open Report**. Check the configured host output folder (by default the repository's `outputs/` folder).
 
 No file path setup required — the example data is baked into the image.
 
