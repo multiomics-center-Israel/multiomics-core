@@ -1224,6 +1224,16 @@ metab_preprocessing_yaml <- function(sample_norm, transform, scaling,
 #' @return A single string, indented for `modes.metabolomics.enrichment`
 #'   (starting with a newline), or `""` when the user turned mummichog off.
 wizard_mummichog_yaml <- function(data_cols = character(0)) {
+  # A YAML double-quoted scalar: backslash, double quote and line breaks are
+  # escaped, so a column name or path that holds them still reads back exactly.
+  # Character by character, as gsub() replacement strings treat "\\" specially.
+  yq <- function(x) {
+    ch <- strsplit(x, "", fixed = TRUE)[[1]]
+    esc <- c("\\" = "\\\\", "\"" = "\\\"", "\n" = "\\n", "\r" = "\\r", "\t" = "\\t")
+    hit <- ch %in% names(esc)
+    ch[hit] <- esc[ch[hit]]
+    paste0("\"", paste(ch, collapse = ""), "\"")
+  }
   mode <- c("positive", "negative", "mixed")[ask_choice(
     "Ionization mode of the features:",
     c("positive (every feature is a positive ion)",
@@ -1240,7 +1250,7 @@ wizard_mummichog_yaml <- function(data_cols = character(0)) {
       cat(sprintf("  '%s' is not a column of the data file. Columns: %s\n",
                   pol_col, paste(data_cols, collapse = ", ")))
     }
-    pol_yaml <- sprintf('\n        polarity_column: "%s"', pol_col)
+    pol_yaml <- paste0("\n        polarity_column: ", yq(pol_col))
   }
 
   cat("Mummichog needs a metabolic model for your organism (its compounds and pathways).\n")
@@ -1260,9 +1270,8 @@ wizard_mummichog_yaml <- function(data_cols = character(0)) {
       if (is.null(path)) {
         cat("  Mummichog needs a readable model file. Choose again.\n")
       } else {
-        # Forward slashes: a Windows backslash would start a YAML escape in a
-        # double-quoted string.
-        model_yaml <- sprintf('\n        model_json: "%s"', gsub("\\\\", "/", path))
+        # Forward slashes, as R reads them on every platform; yq() escapes the rest.
+        model_yaml <- paste0("\n        model_json: ", yq(gsub("\\\\", "/", path)))
       }
     } else {
       url <- trimws(ask("Model URL (https://...)"))
@@ -1272,8 +1281,8 @@ wizard_mummichog_yaml <- function(data_cols = character(0)) {
       } else if (!grepl("^[0-9a-f]{64}$", sha)) {
         cat("  The sha256 must be 64 hexadecimal characters. Choose again.\n")
       } else {
-        model_yaml <- sprintf('\n        model_ref:\n          url: "%s"\n          sha256: "%s"',
-                              url, sha)
+        model_yaml <- paste0("\n        model_ref:\n          url: ", yq(url),
+                             "\n          sha256: ", yq(sha))
       }
     }
   }

@@ -303,6 +303,28 @@ test_that("run.R wizard turns mummichog off only when the user chooses that", {
   expect_identical(w$yaml, "")
 })
 
+test_that("run.R wizard's mummichog values round-trip through YAML, quotes included", {
+  # Each value holds characters that break an unescaped double-quoted YAML
+  # scalar: a double quote, a backslash, a line break.
+  col <- 'Ion "mode" \\ (A)\nB'
+  dir <- file.path(withr::local_tempdir(), 'model "dir"')
+  dir.create(dir)
+  model <- file.path(dir, "m.json")
+  writeLines("{}", model)
+  w <- run_mummichog_wizard(choices = c(3, 1), answers = c(col, model),
+                            data_cols = c("Name", col))
+  mm <- mummichog_block(w$yaml)$modes$metabolomics$enrichment$mummichog
+  expect_identical(mm$ionization_mode, "mixed")
+  expect_identical(mm$polarity_column, col)
+  expect_identical(mm$model_json, normalizePath(model, winslash = "/"))
+
+  url <- 'https://example.org/m.json?q="a"&p=b\\c'
+  w <- run_mummichog_wizard(choices = c(1, 2), answers = c(url, strrep("a", 64)))
+  mm <- mummichog_block(w$yaml)$modes$metabolomics$enrichment$mummichog
+  expect_identical(mm$model_ref$url, url)
+  expect_identical(mm$model_ref$sha256, strrep("a", 64))
+})
+
 test_that("neither wizard writes the removed python engine's settings", {
   run_r <- paste(readLines(file.path(wizard_repo_root, "run.R"), warn = FALSE,
                            encoding = "UTF-8"), collapse = "\n")
