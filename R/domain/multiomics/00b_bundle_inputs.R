@@ -211,6 +211,15 @@ bundle_analysis_samples <- function(b, om) {
     cond_col   <- mcfg$de$condition_column %||% mcfg$effects$color %||% "sample_type"
     sample_col <- bundle_sample_col(b, om)
     meta <- b$pre$meta
+    # filter_to_biological() given a column that is not there passes every
+    # sample through, QC included; without the run's condition column the
+    # biological samples cannot be told apart, so this stops instead.
+    if (!all(c(cond_col, sample_col) %in% names(meta))) {
+        stop("Metabolomics bundle ", b$manifest$bundle_id, " records no DE-tested samples ",
+             "(pre-computed DE), and its metadata lacks the condition column '", cond_col,
+             "' or sample column '", sample_col, "' needed to exclude QC, blank and pool ",
+             "samples by the DE rule.", call. = FALSE)
+    }
     meta <- meta[match(cols, meta[[sample_col]]), , drop = FALSE]
     bio <- filter_to_biological(b$pre$expr_work, meta, cond_col, sample_col,
                                 label = "metabolomics bundle",
@@ -231,7 +240,19 @@ bundle_analysis_samples <- function(b, om) {
 #' @return Named list: variable -> named character vector omics -> column.
 bundle_biological_columns <- function(bundles, config) {
     declared <- config$modes$multiomics$samples$biological
-    if (!is.null(declared)) return(lapply(declared, unlist))
+    if (!is.null(declared)) {
+        declared <- lapply(declared, unlist)
+        # Every selected omics, so no layer goes unchecked (also enforced by
+        # validate_multiomics_bundle_config()).
+        for (v in names(declared)) {
+            absent <- setdiff(names(bundles), names(declared[[v]]))
+            if (length(absent) > 0) {
+                stop("samples$biological$", v, " must name a column for every selected ",
+                     "omics; missing: ", paste(absent, collapse = ", "), ".", call. = FALSE)
+            }
+        }
+        return(declared)
+    }
     cols <- vapply(names(bundles), function(om) {
         ct <- bundles[[om]]$de$contrasts
         col <- if (om == "metabolomics") ct$condition_column else ct$Factor
@@ -696,6 +717,22 @@ resolve_bundle_contrasts <- function(loaded, linked, config) {
 }
 
 
+#' Feature-ID column of a proteomics bundle's DE summary
+#'
+#' The run's \code{de_table.id_col} (default \code{FeatureID}), which
+#' \code{summarize_limma_mult_imputation()} keeps as the summary's ID column.
+#'
+#' @param b The loaded proteomics bundle.
+#' @return Column name; stops when the summary has no such column.
+bundle_protein_id_col <- function(b) {
+    col <- b$config$modes$proteomics$de_table$id_col %||% "FeatureID"
+    if (!col %in% names(b$de$summary_df)) {
+        stop("Proteomics bundle ", b$manifest$bundle_id, ": the DE summary has no ",
+             "feature-ID column '", col, "' (de_table.id_col).", call. = FALSE)
+    }
+    col
+}
+
 #' Validated numeric-ID map for a proteomics bundle's DE summary
 #'
 #' Non-numeric FeatureIDs need no map (NULL). Numeric ones are positions in
@@ -709,7 +746,7 @@ resolve_bundle_contrasts <- function(loaded, linked, config) {
 #' @return Named character vector (position -> protein ID) or NULL.
 bundle_protein_id_map <- function(b) {
     sdf <- b$de$summary_df
-    ids <- as.character(sdf$FeatureID)
+    ids <- as.character(sdf[[bundle_protein_id_col(b)]])
     num <- suppressWarnings(as.numeric(ids))
     if (all(is.na(num) | is.na(ids))) return(NULL)
     where <- paste0("Proteomics bundle ", b$manifest$bundle_id, ": ")
@@ -762,7 +799,8 @@ standardize_bundle_de <- function(loaded, contrasts) {
         assay <- .BUNDLE_ASSAY[[om]]
         tabs[[om]] <- if (om == "proteomics") {
             t <- extract_de_tables(b$de, assay, NULL, fold_change = "log2FC.imputs",
-                                   allow_recompute = FALSE, id_map = bundle_protein_id_map(b))
+                                   allow_recompute = FALSE, id_map = bundle_protein_id_map(b),
+                                   id_col = bundle_protein_id_col(b))
             ids <- unique(unlist(lapply(t, `[[`, "feature_id")))
             off <- sum(!ids %in% rownames(b$pre$expr_work))
             if (off > 0 && !identical(b$de$method, "precomputed")) {

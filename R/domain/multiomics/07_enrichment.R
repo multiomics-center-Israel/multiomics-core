@@ -437,10 +437,13 @@ extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL, ...
 #' @param id_map Named character vector mapping numeric FeatureIDs to protein
 #'   IDs, already validated by the caller; NULL builds the legacy positional
 #'   map from \code{harmonization_res}.
+#' @param id_col Feature-ID column of \code{summary_df}: the run's
+#'   \code{de_table.id_col}, \code{"FeatureID"} by default.
 #' @return Named list of standardized tables.
 extract_proteomics_de_tables <- function(de_data, harmonization_res,
                                          fold_change = c("linearFC", "log2FC.imputs"),
-                                         allow_recompute = TRUE, id_map = NULL) {
+                                         allow_recompute = TRUE, id_map = NULL,
+                                         id_col = "FeatureID") {
     fold_change <- match.arg(fold_change)
     cannot_read <- function(why) {
         if (!allow_recompute) {
@@ -491,7 +494,7 @@ extract_proteomics_de_tables <- function(de_data, harmonization_res,
         }
 
         # Map numeric FeatureIDs to UniProt IDs
-        feat_ids <- as.character(sdf$FeatureID)
+        feat_ids <- as.character(sdf[[id_col]])
         if (!is.null(id_map)) {
             resolved <- id_map[feat_ids]
             feat_ids <- ifelse(is.na(resolved), feat_ids, resolved)

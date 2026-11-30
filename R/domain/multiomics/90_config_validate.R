@@ -313,6 +313,13 @@ validate_multiomics_bundle_config <- function(multiomics_cfg) {
                     fail("samples$biological$", v, " names omics not in bundles: ",
                          paste(extra, collapse = ", "), ".")
                 }
+                # A layer left out would go unchecked and the canonical value
+                # would come from the others only.
+                absent <- setdiff(selected, names(cols))
+                if (length(absent) > 0) {
+                    fail("samples$biological$", v, " must name a column for every selected ",
+                         "omics; missing: ", paste(absent, collapse = ", "), ".")
+                }
             }
         }
     }

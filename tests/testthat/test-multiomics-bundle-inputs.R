@@ -137,6 +137,7 @@ test_that("bundle-mode keys are checked for shape", {
     bad(list(bundles = list(rnaseq = "/b/r", proteomics = c("/a", "/b"))))
     bad(list(contrasts = list(B_vs_A = list(proteomics = list(label = "x", numerator = "B")))))
     bad(list(samples = list(biological = list(condition = list(lipids = "c")))))
+    bad(list(samples = list(biological = list(condition = list(rnaseq = "c")))))  # not every omics
     bad(list(organism = c("a", "b")))
 })
 
@@ -240,6 +241,17 @@ test_that("a mapping that is not one-to-one stops with counts, not IDs", {
     expect_match(msgs[["unmapped"]], "unmapped = 1")
     expect_match(msgs[["not_in_bundle"]], "not_in_bundle = 1")
     for (m in msgs) expect_false(grepl("S[0-9]|X[0-9]", m))
+})
+
+test_that("pre-computed metabolomics DE without a condition column stops, not keeps QC", {
+    mp <- metab_parts(de_input = FALSE)
+    mp$config$modes$metabolomics$de$condition_column <- NULL
+    mp$config$modes$metabolomics$effects$color <- NULL      # falls back to 'sample_type'
+    bio <- list(condition = list(rnaseq = "condition", metabolomics = "condition"))
+    cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                           metabolomics = write_bundle("metabolomics", mp)),
+                         samples = list(biological = bio))
+    expect_error(loaded_and_linked(cfg), "lacks the condition column 'sample_type'")
 })
 
 test_that("metabolomics QC samples are not analysis samples", {
@@ -442,9 +454,16 @@ test_that("different condition columns must be declared one variable", {
     p <- write_bundle("proteomics", prot_parts())
     # Default: each omics' own DE column is 'condition' -> comparable.
     expect_error(resolved(bundle_config(c(rnaseq = r, proteomics = p))), NA)
-    # Declared biological variables that do not link condition and Group.
+    # A declared variable must cover every selected omics.
     cfg <- bundle_config(c(rnaseq = r, proteomics = p),
                          samples = list(biological = list(cond = list(rnaseq = "condition"))))
+    expect_error(resolved(cfg), "must name a column for every selected omics")
+    # Declared variables that agree but do not link condition and Group.
+    pp <- prot_parts()
+    pp$pre$meta$grp2 <- pp$pre$meta$Group
+    cfg <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)),
+                         samples = list(biological = list(
+                             cond = list(rnaseq = "condition", proteomics = "grp2"))))
     expect_error(resolved(cfg), "Declare them as one variable")
 })
 
@@ -486,6 +505,24 @@ test_that("the legacy extractor still converts the rounded linear ratio", {
     lin <- pp$de$summary_df$linearFC.imputs.B_vs_A
     expect_identical(t$log2fc, ifelse(lin >= 0, log2(abs(lin)), -log2(abs(lin))))
     expect_identical(names(extract_proteomics_de_tables(pp$de, NULL)), "B_vs_A")
+})
+
+test_that("the proteomics ID column is the run's de_table.id_col", {
+    r <- write_bundle("rnaseq", rna_parts())
+    pp <- prot_parts()
+    names(pp$de$summary_df)[names(pp$de$summary_df) == "FeatureID"] <- "Protein.Group"
+    pp$config$modes$proteomics$de_table <- list(id_col = "Protein.Group")
+    cfg <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)))
+    x <- loaded_and_linked(cfg)
+    ct <- suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+    de <- standardize_bundle_de(x$loaded, ct)
+    expect_identical(de[[1]]$proteomics$feature_id, pp$de$summary_df$Protein.Group)
+
+    pp$config$modes$proteomics$de_table <- list(id_col = "Nope")
+    cfg2 <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)))
+    x2 <- loaded_and_linked(cfg2)
+    ct2 <- suppressMessages(resolve_bundle_contrasts(x2$loaded, x2$linked, cfg2))
+    expect_error(standardize_bundle_de(x2$loaded, ct2), "no feature-ID column 'Nope'")
 })
 
 test_that("numeric proteomics IDs map by position only when annotations confirm it", {
