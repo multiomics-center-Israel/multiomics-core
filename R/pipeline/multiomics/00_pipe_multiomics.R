@@ -381,17 +381,18 @@ pipe_multiomics <- function() {
 }
 
 
-#' Multi-omics input from omics bundles (bundle mode)
+#' Multi-omics from omics bundles (bundle mode)
 #'
 #' Used instead of \code{pipe_multiomics()} when \code{modes.multiomics.bundles}
-#' selects finished bundles (MVP WP3). Builds the inputs only -- loaded and
+#' selects finished bundles. Builds the inputs (MVP WP3) -- loaded and
 #' validated bundles, sample links, contrast correspondence, a union-sample
-#' MultiAssayExperiment and standardized DE tables; no integration engine runs
-#' (connected in WP4). Domain logic: \code{R/domain/multiomics/00b_bundle_inputs.R}.
+#' MultiAssayExperiment and standardized DE tables -- then the data-driven
+#' engines (WP4a, \code{pipe_multiomics_bundle_engines()}). Domain logic:
+#' \code{R/domain/multiomics/00b_bundle_inputs.R}, \code{04c_engine_inputs.R}.
 #'
 #' @return List of target objects.
 pipe_multiomics_bundle_inputs <- function() {
-    list(
+    c(list(
         # Every file of every selected bundle -- manifest, checksums and each
         # part -- plus the sample mapping file, so any change reruns the
         # loader, whose checksum check then refuses a changed part.
@@ -428,6 +429,64 @@ pipe_multiomics_bundle_inputs <- function() {
         tar_target(
             multiomics_de_std,
             standardize_bundle_de(multiomics_bundles, multiomics_contrasts)
+        )
+    ), pipe_multiomics_bundle_engines())
+}
+
+
+#' Data-driven integration engines in bundle mode (MVP WP4a)
+#'
+#' One target per engine. Each reads the label-free feature selection and only
+#' its own config slice (never \code{config} itself), so editing one engine's
+#' parameters reruns that engine alone. Each is a file target over everything
+#' it wrote, its engine_status.csv and MOFA2's model file included, so a
+#' deleted output reruns it. \code{multiomics_engine_status} collects the
+#' records and errors when an engine failed. Module logic:
+#' \code{mod_multiomics_engine()} in \code{R/modules/multiomics/02_mod_integration.R}.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_engines <- function() {
+    list(
+        tar_target(
+            multiomics_out_dir,
+            get_mode_out_dir(run_dir, "multiomics")
+        ),
+        tar_target(
+            multiomics_feature_selection,
+            select_bundle_features(multiomics_mae, config)
+        ),
+        tar_target(
+            multiomics_mae_selected,
+            subset_mae_by_features(multiomics_mae, multiomics_feature_selection$selected_features)
+        ),
+        tar_target(multiomics_engine_cfg_mofa,   multiomics_engine_config(config, "MOFA2")),
+        tar_target(multiomics_engine_cfg_diablo, multiomics_engine_config(config, "DIABLO")),
+        tar_target(multiomics_engine_cfg_snf,    multiomics_engine_config(config, "SNF")),
+        tar_target(
+            multiomics_mofa,
+            mod_multiomics_engine("MOFA2", multiomics_mae_selected, multiomics_engine_cfg_mofa,
+                                  file.path(multiomics_out_dir, "integration")),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_diablo,
+            mod_multiomics_engine("DIABLO", multiomics_mae_selected, multiomics_engine_cfg_diablo,
+                                  file.path(multiomics_out_dir, "integration")),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_snf,
+            mod_multiomics_engine("SNF", multiomics_mae_selected, multiomics_engine_cfg_snf,
+                                  file.path(multiomics_out_dir, "integration")),
+            format = "file"
+        ),
+        # Errors (after every engine has run) when one failed, so the run ends
+        # by naming it instead of "Pipeline complete.".
+        tar_target(
+            multiomics_engine_status,
+            summarize_engine_status(c(multiomics_mofa, multiomics_diablo, multiomics_snf),
+                                    file.path(multiomics_out_dir, "integration")),
+            error = "continue"
         )
     )
 }

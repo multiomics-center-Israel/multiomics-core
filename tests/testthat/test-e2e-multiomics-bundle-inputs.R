@@ -4,7 +4,10 @@
 # metabolomics bundle are built from the shipped synthetic data by two
 # single-omics runs, then a bundle-only multi-omics config selects them and
 # tar_make() builds the inputs -- sample links, contrasts, the union MAE and
-# the standardized DE tables. No integration engine runs.
+# the standardized DE tables -- and runs the data-driven engines (WP4a), each
+# recording its status. Which engines run depends on the machine's packages
+# (MOFA2 also on its Python backend); none may fail when not explicitly
+# requested.
 #
 # Heavy + opt-in: set RUN_E2E_OMICS=1. Kept in its own file so it can be run
 # alone, e.g. on Windows. It also reports the longest bundle file path, for
@@ -28,7 +31,8 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
     "e2e_multiomics_bundles_config.yaml",
     function(raw_dir, repo_root) invisible(NULL),
     c("multiomics_bundles", "multiomics_sample_links", "multiomics_contrasts",
-      "multiomics_mae", "multiomics_de_std"),
+      "multiomics_mae", "multiomics_de_std",
+      "multiomics_mofa", "multiomics_diablo", "multiomics_snf"),
     config_edit = function(cfg) {
       cfg$modes$multiomics$bundles <- as.list(paths)
       cfg
@@ -60,6 +64,23 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
   expect_identical(de[[1]]$proteomics$log2fc,
                    prot$values[["prot_de_res"]]$summary_df[[paste0("log2FC.imputs.", sfx)]][
                      !is.na(prot$values[["prot_de_res"]]$summary_df[[paste0("pvalue.imputs.", sfx)]])])
+
+  # Engines: one status record each; skipped ones say why; MOFA2, when it ran,
+  # kept every canonical sample and wrote its model file.
+  n_canonical <- nrow(MultiAssayExperiment::colData(mae))
+  for (e in c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")) {
+    files <- res$values[[e]]
+    st <- utils::read.csv(files[basename(files) == "engine_status.csv"], stringsAsFactors = FALSE)
+    has_reason <- !is.na(st$reason) && nzchar(st$reason)
+    message(e, ": ", st$status, if (has_reason) paste0(" (", st$reason, ")"))
+    expect_true(st$status %in% c("ok", "skipped"), info = e)
+    if (st$status == "skipped") expect_true(has_reason, info = e)
+    if (st$status == "ok") expect_identical(st$n_samples_union, n_canonical, info = e)
+    if (e == "multiomics_mofa" && st$status == "ok") {
+      expect_identical(st$n_samples_used, n_canonical)
+      expect_true("mofa_model.hdf5" %in% basename(files))
+    }
+  }
 
   longest <- max(nchar(unlist(lapply(unname(paths), omics_bundle_files))))
   message("Longest bundle file path in this run: ", longest, " characters.")

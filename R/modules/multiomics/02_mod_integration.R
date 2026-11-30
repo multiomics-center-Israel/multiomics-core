@@ -144,3 +144,219 @@ mod_multiomics_integration <- function(harmonization_res, de_results = NULL,
         methods_run = methods
     )
 }
+
+
+# =============================================================================
+# Bundle mode (MVP WP4a): one target per engine
+# =============================================================================
+# The legacy route above stays as it is. In bundle mode each engine runs in its
+# own target, on its own config slice and seed, from the WP3 union-sample MAE,
+# and records what it did in engine_status.csv. The engines' own functions
+# (run_*, write_*) are reused unchanged.
+
+#' Label-free feature selection for bundle mode
+#'
+#' Variance-based selection per omics on the union-sample MAE. DE results are
+#' never passed, so selection cannot use the sample labels that DIABLO and the
+#' contrasts are about (the validator refuses \code{method: de} or
+#' \code{combined} in bundle mode; this guards the call too).
+#'
+#' @param mae The WP3 union-sample MAE.
+#' @param config Validated config.
+#' @return Output of \code{select_features_for_integration()}.
+select_bundle_features <- function(mae, config) {
+    method <- config$modes$multiomics$feature_selection$method %||% "variance"
+    if (!identical(method, "variance")) {
+        stop("Bundle mode selects integration features by variance only (label-free); ",
+             "feature_selection$method is '", method, "'.", call. = FALSE)
+    }
+    select_features_for_integration(mae, de_results = NULL, config = config)
+}
+
+
+#' One engine's slice of the config
+#'
+#' The config without the other engines' blocks, \code{integration$methods},
+#' feature selection (applied upstream) and the WP3 input keys, so editing one
+#' engine's parameters -- or toggling another engine -- leaves this slice, and
+#' so this engine's target, unchanged. Adds
+#' \code{modes$multiomics$engine}: name, requested, explicit.
+#'
+#' @param config Validated config.
+#' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
+#' @return The sliced config.
+multiomics_engine_config <- function(config, engine) {
+    key <- c(MOFA2 = "mofa2", DIABLO = "diablo", SNF = "snf")[[engine]]
+    integ <- config$modes$multiomics$integration %||% list()
+    methods <- integ$methods
+    mo <- config$modes$multiomics
+    mo[c("integration", "feature_selection", "bundles", "samples", "contrasts",
+         "organism")] <- NULL
+    if (!is.null(integ[[key]])) mo$integration <- stats::setNames(list(integ[[key]]), key)
+    mo$engine <- list(name = engine,
+                      requested = is.null(methods) || engine %in% methods,
+                      explicit = !is.null(methods) && engine %in% methods)
+    config$modes$multiomics <- mo
+    config
+}
+
+
+#' Run one integration engine in bundle mode
+#'
+#' Clears the engine's previous files, then records one of:
+#' \itemize{
+#'   \item \code{skipped} -- not requested; its software is unavailable and it
+#'     was not explicitly requested; or the data do not allow it;
+#'   \item \code{failed} -- explicitly requested but its software is
+#'     unavailable (with a warning), or it errored;
+#'   \item \code{ok}.
+#' }
+#' MOFA2 runs on the union of canonical samples, missing views left as NA;
+#' DIABLO and SNF on the complete cases. Runs under \code{params$seed}. The
+#' DE-coloured loading plots are not drawn: they read the legacy per-omics DE
+#' objects, not the WP3 DE tables.
+#'
+#' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
+#' @param mae The feature-selected union-sample MAE.
+#' @param config Output of \code{multiomics_engine_config()}.
+#' @param out_dir The integration directory; the engine writes to its
+#'   subdirectory (mofa, diablo, snf).
+#' @param pkg_available Function(package) -> TRUE/FALSE (replaceable in tests).
+#' @return Paths of every file the engine wrote, engine_status.csv included.
+mod_multiomics_engine <- function(engine, mae, config, out_dir,
+                                  pkg_available = .engine_pkg_available) {
+    dir <- file.path(out_dir, .ENGINE_DIR[[engine]])
+    dir.create(dir, recursive = TRUE, showWarnings = FALSE)
+    clear_engine_outputs(dir)
+
+    req <- config$modes$multiomics$engine
+    seed <- config$params$seed %||% 42
+    status <- list(engine = engine, status = NA_character_, reason = "",
+                   requested = if (isTRUE(req$explicit)) "explicit" else
+                       if (isTRUE(req$requested)) "default" else "no",
+                   sample_rule = if (engine == "MOFA2") "union" else "complete",
+                   n_samples_union = NA_integer_, n_samples_used = NA_integer_,
+                   n_samples_excluded = NA_integer_, views = "", seed = seed,
+                   package_version = NA_character_, notes = "")
+    finish <- function(state, reason = "") {
+        status$status <- state
+        status$reason <- reason
+        if (state == "failed") warning(engine, " integration failed: ", reason, call. = FALSE)
+        if (state == "skipped") message(engine, " integration skipped: ", reason)
+        write_engine_status(status, dir)
+        sort(list.files(dir, full.names = TRUE))
+    }
+
+    if (!isTRUE(req$requested)) return(finish("skipped", "not requested in integration$methods"))
+    dep <- engine_dependency_problem(engine, pkg_available)
+    if (!is.null(dep)) return(finish(if (isTRUE(req$explicit)) "failed" else "skipped", dep))
+    status$package_version <- tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
+                                       error = function(e) NA_character_)
+
+    aligned <- align_mae_samples(mae, status$sample_rule)
+    al <- S4Vectors::metadata(aligned)$alignment
+    status$n_samples_union <- al$n_union
+    if (engine == "MOFA2") {
+        prep <- prepare_mofa_views(aligned)
+        v <- prep$views
+        status$views <- paste(sprintf("%s:%d/%d features,%d observed,%d missing samples%s",
+                                      v$view, v$n_features_usable, v$n_features,
+                                      v$n_samples_observed, v$n_samples_missing,
+                                      ifelse(v$used, "", ",dropped")), collapse = "; ")
+        problems <- prep$problems
+        aligned <- prep$mae
+    } else {
+        cond <- config$modes$multiomics$condition_column %||%
+            config$design$condition_column %||% "condition"
+        problems <- engine_input_problems(engine, aligned, cond)
+        status$views <- paste(sprintf("%s:%d features", names(aligned),
+                                      vapply(MultiAssayExperiment::experiments(aligned), nrow,
+                                             integer(1))), collapse = "; ")
+    }
+    status$n_samples_used <- nrow(MultiAssayExperiment::colData(aligned))
+    status$n_samples_excluded <- al$n_union - status$n_samples_used
+    if (length(problems) > 0) return(finish("skipped", paste(problems, collapse = "; ")))
+
+    msgs <- character(0)
+    res <- withr::with_seed(seed, withCallingHandlers(
+        tryCatch(switch(engine,
+            MOFA2  = run_mofa2_integration(aligned, config, dir, keep_missing = TRUE,
+                                           hdf5_path = file.path(dir, "mofa_model.hdf5")),
+            DIABLO = run_diablo_integration(aligned, config, dir),
+            SNF    = run_snf_integration(aligned, config, dir)),
+            error = function(e) structure(list(message = conditionMessage(e)),
+                                          class = "engine_error")),
+        message = function(m) msgs <<- c(msgs, trimws(conditionMessage(m)))))
+    if (inherits(res, "engine_error")) return(finish("failed", res$message))
+    if (is.null(res)) {
+        return(finish("failed", paste0("no result; last messages: ",
+                                       paste(utils::tail(msgs, 3), collapse = " | "))))
+    }
+
+    switch(engine,
+        MOFA2  = write_mofa_results(res, dir),
+        DIABLO = write_diablo_results(res, dir),
+        SNF    = write_snf_results(res, dir))
+    if (engine == "DIABLO") {
+        tryCatch(plot_diablo_feature_heatmap(aligned, dir, config),
+                 error = function(e) warning("DIABLO feature heatmap failed: ", e$message))
+    }
+    if (engine %in% c("MOFA2", "DIABLO")) {
+        status$notes <- "log2FC loading plots deferred: they read the legacy per-omics DE objects, not the bundle DE tables"
+    }
+    finish("ok")
+}
+
+
+#' Remove an engine's files from an earlier run
+#'
+#' Files directly in the engine's own directory only (never a subdirectory or
+#' the directory itself), so a skipped or failed run cannot leave the last
+#' run's results to be read as current.
+#'
+#' @param dir The engine's output directory.
+#' @return Invisibly, the removed paths.
+clear_engine_outputs <- function(dir) {
+    f <- list.files(dir, full.names = TRUE)
+    f <- f[!dir.exists(f)]
+    if (length(f) > 0) file.remove(f)
+    invisible(f)
+}
+
+
+#' Write one engine's status record
+#'
+#' @param status Named list of scalars (see \code{mod_multiomics_engine()}).
+#' @param dir The engine's output directory.
+#' @return Invisibly, the path of engine_status.csv.
+write_engine_status <- function(status, dir) {
+    path <- file.path(dir, "engine_status.csv")
+    utils::write.csv(as.data.frame(status, stringsAsFactors = FALSE), path, row.names = FALSE)
+    invisible(path)
+}
+
+
+#' Collect the engines' status records, and fail visibly when one failed
+#'
+#' Writes integration/engine_status.csv (one row per engine). An engine that
+#' failed does not stop the others; this summary stops instead, naming each
+#' failed engine and why, so the run ends with an errored target rather than
+#' "Pipeline complete.".
+#'
+#' @param files The engine targets' file paths (each includes its
+#'   engine_status.csv).
+#' @param out_dir The integration directory.
+#' @return The combined status data frame.
+summarize_engine_status <- function(files, out_dir) {
+    st <- files[basename(files) == "engine_status.csv"]
+    tab <- do.call(rbind, lapply(st, utils::read.csv, stringsAsFactors = FALSE))
+    utils::write.csv(tab, file.path(out_dir, "engine_status.csv"), row.names = FALSE)
+    failed <- tab[tab$status == "failed", , drop = FALSE]
+    if (nrow(failed) > 0) {
+        stop("Integration engine(s) failed: ",
+             paste(sprintf("%s (%s)", failed$engine, failed$reason), collapse = "; "),
+             ". The other engines' results are written; see ",
+             file.path(out_dir, "engine_status.csv"), ".", call. = FALSE)
+    }
+    tab
+}

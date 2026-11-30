@@ -1,0 +1,207 @@
+#' Engine inputs in bundle mode (MVP WP4a)
+#'
+#' The union-sample MAE from WP3 keeps each bundle's own sample IDs, linked to
+#' canonical IDs by its sampleMap. The integration engines expect every assay to
+#' share one column set, in one order. These helpers build that view per
+#' engine -- the union of canonical samples for MOFA2, the complete cases for
+#' DIABLO and SNF -- and check whether an engine can run on it. Nothing here
+#' imputes a value: a sample an omics did not measure stays NA.
+#'
+#' @name engine_inputs
+NULL
+
+# Package each engine needs, and the subdirectory of integration/ it writes to
+# (the legacy directory names, which the report also reads).
+.ENGINE_PKG <- c(MOFA2 = "MOFA2", DIABLO = "mixOmics", SNF = "SNFtool")
+.ENGINE_DIR <- c(MOFA2 = "mofa", DIABLO = "diablo", SNF = "snf")
+
+# Fewest samples an engine is run on (the legacy MAE's own floor).
+.ENGINE_MIN_SAMPLES <- 3L
+
+
+#' Align an MAE's assays on canonical sample IDs
+#'
+#' Renames each assay's columns to their canonical (primary) IDs through the
+#' sampleMap and puts every assay on the same columns, in colData order.
+#' \code{"union"} keeps every canonical sample measured by at least one assay
+#' and leaves a sample an assay did not measure as NA; \code{"complete"} keeps
+#' only the samples every assay measured.
+#'
+#' @param mae MultiAssayExperiment whose assays hold an \code{expr} matrix.
+#' @param samples \code{"union"} or \code{"complete"}.
+#' @return A MultiAssayExperiment whose assays share their column names (so its
+#'   sampleMap is the identity), with \code{metadata(.)$alignment}: rule,
+#'   n_union, n_used, n_excluded and per-assay n_observed.
+align_mae_samples <- function(mae, samples = c("union", "complete")) {
+    samples <- match.arg(samples)
+    sm <- as.data.frame(MultiAssayExperiment::sampleMap(mae), stringsAsFactors = FALSE)
+    cd <- MultiAssayExperiment::colData(mae)
+    assays <- names(MultiAssayExperiment::experiments(mae))
+
+    observed <- lapply(stats::setNames(assays, assays), function(a) {
+        unique(as.character(sm$primary[sm$assay == a]))
+    })
+    union_ids <- rownames(cd)[rownames(cd) %in% unlist(observed)]
+    keep <- if (samples == "union") union_ids else
+        union_ids[union_ids %in% Reduce(intersect, observed)]
+
+    se_list <- lapply(stats::setNames(assays, assays), function(a) {
+        se <- mae[[a]]
+        x <- SummarizedExperiment::assay(se, "expr")
+        s <- sm[sm$assay == a, , drop = FALSE]
+        primary <- as.character(s$primary[match(colnames(x), s$colname)])
+        if (anyNA(primary) || anyDuplicated(primary)) {
+            stop("Assay '", a, "': its columns do not map one-to-one to canonical ",
+                 "samples through the sampleMap.", call. = FALSE)
+        }
+        out <- matrix(NA_real_, nrow(x), length(keep), dimnames = list(rownames(x), keep))
+        hit <- match(keep, primary)
+        out[, !is.na(hit)] <- x[, hit[!is.na(hit)], drop = FALSE]
+        SummarizedExperiment::SummarizedExperiment(
+            assays = list(expr = out), rowData = SummarizedExperiment::rowData(se))
+    })
+
+    MultiAssayExperiment::MultiAssayExperiment(
+        experiments = MultiAssayExperiment::ExperimentList(se_list),
+        colData = cd[keep, , drop = FALSE],
+        metadata = list(alignment = list(
+            rule = samples,
+            n_union = length(union_ids),
+            n_used = length(keep),
+            n_excluded = length(union_ids) - length(keep),
+            n_observed = vapply(observed, length, integer(1)))))
+}
+
+
+#' Usable MOFA2 views on the union of samples
+#'
+#' A feature is usable when it has at least \code{min_obs} observed values and a
+#' non-zero variance among them; a view is usable when it keeps at least one
+#' usable feature and at least \code{min_obs} samples with an observed value.
+#' Unusable features and views are dropped and counted, then samples observed
+#' in no remaining view. Missing values stay NA.
+#'
+#' @param mae Union-aligned MAE (from \code{align_mae_samples(, "union")}).
+#' @param min_obs Fewest observed values per feature and observed samples per
+#'   view.
+#' @return List: \code{mae} (the usable part), \code{views} (data frame: view,
+#'   n_features, n_features_usable, n_samples_observed, n_samples_missing,
+#'   used) and \code{problems} (character; empty when MOFA2 can run).
+prepare_mofa_views <- function(mae, min_obs = .ENGINE_MIN_SAMPLES) {
+    assays <- names(MultiAssayExperiment::experiments(mae))
+    rows <- list()
+    usable <- list()
+    for (a in assays) {
+        x <- SummarizedExperiment::assay(mae[[a]], "expr")
+        n_obs <- rowSums(!is.na(x))
+        v <- suppressWarnings(apply(x, 1, stats::var, na.rm = TRUE))
+        ok_feat <- n_obs >= min_obs & is.finite(v) & v > 0
+        n_samples_obs <- sum(colSums(!is.na(x[ok_feat, , drop = FALSE])) > 0)
+        used <- sum(ok_feat) >= 1 && n_samples_obs >= min_obs
+        if (used) usable[[a]] <- rownames(x)[ok_feat]
+        rows[[a]] <- data.frame(view = a, n_features = nrow(x),
+                                n_features_usable = sum(ok_feat),
+                                n_samples_observed = n_samples_obs,
+                                n_samples_missing = ncol(x) - n_samples_obs,
+                                used = used, stringsAsFactors = FALSE)
+    }
+    views <- do.call(rbind, rows)
+    rownames(views) <- NULL
+
+    problems <- character(0)
+    if (length(usable) < 2) {
+        problems <- c(problems, sprintf(
+            "fewer than 2 usable views (a view needs a feature with >= %d observed values and non-zero variance, and >= %d observed samples): %s",
+            min_obs, min_obs,
+            paste(sprintf("%s %d/%d features, %d samples", views$view, views$n_features_usable,
+                          views$n_features, views$n_samples_observed), collapse = "; ")))
+        return(list(mae = mae, views = views, problems = problems))
+    }
+
+    out <- mae[, , names(usable)]
+    for (a in names(usable)) out[[a]] <- out[[a]][usable[[a]], ]
+    seen <- Reduce(`|`, lapply(names(usable), function(a) {
+        colSums(!is.na(SummarizedExperiment::assay(out[[a]], "expr"))) > 0
+    }))
+    out <- out[, seen]
+    if (sum(seen) < min_obs) {
+        problems <- c(problems, sprintf("%d samples observed in the usable views (need >= %d)",
+                                        sum(seen), min_obs))
+    }
+    list(mae = out, views = views, problems = problems)
+}
+
+
+#' Why DIABLO or SNF cannot run on complete-case inputs
+#'
+#' Both need every sample in every block and no missing value; nothing is
+#' imputed. DIABLO also needs an outcome: the condition column in colData,
+#' without NA, with at least two classes.
+#'
+#' @param engine \code{"DIABLO"} or \code{"SNF"}.
+#' @param mae Complete-case MAE (from \code{align_mae_samples(, "complete")}).
+#' @param condition_col Outcome column (DIABLO).
+#' @return Character vector of problems; empty when the engine can run.
+engine_input_problems <- function(engine, mae, condition_col = "condition") {
+    ex <- MultiAssayExperiment::experiments(mae)
+    problems <- character(0)
+    if (length(ex) < 2) problems <- c(problems, "fewer than 2 omics layers")
+    n_feat <- vapply(ex, nrow, integer(1))
+    if (any(n_feat == 0)) {
+        problems <- c(problems, paste0("no selected features in: ",
+                                       paste(names(ex)[n_feat == 0], collapse = ", ")))
+    }
+    n <- nrow(MultiAssayExperiment::colData(mae))
+    if (n < .ENGINE_MIN_SAMPLES) {
+        problems <- c(problems, sprintf("%d samples measured in every omics (need >= %d)",
+                                        n, .ENGINE_MIN_SAMPLES))
+    }
+    n_na <- vapply(ex, function(se) sum(is.na(SummarizedExperiment::assay(se, "expr"))),
+                   integer(1))
+    if (any(n_na > 0)) {
+        problems <- c(problems, paste0(
+            "missing values in the complete-case matrices (",
+            paste(sprintf("%s: %d", names(n_na)[n_na > 0], n_na[n_na > 0]), collapse = ", "),
+            "); ", engine, " is run on complete data only and nothing is imputed"))
+    }
+    if (engine == "DIABLO") {
+        cd <- MultiAssayExperiment::colData(mae)
+        if (!condition_col %in% colnames(cd)) {
+            problems <- c(problems, paste0("condition column '", condition_col,
+                                           "' is not in the sample metadata"))
+        } else {
+            y <- as.character(cd[[condition_col]])
+            if (anyNA(y) || any(!nzchar(y))) {
+                problems <- c(problems, sprintf("condition '%s' is missing for %d sample(s)",
+                                                condition_col, sum(is.na(y) | !nzchar(y))))
+            }
+            if (length(unique(y[!is.na(y) & nzchar(y)])) < 2) {
+                problems <- c(problems, sprintf("condition '%s' has fewer than 2 classes",
+                                                condition_col))
+            }
+        }
+    }
+    problems
+}
+
+
+#' Whether an engine's software is available
+#'
+#' The engine's R package; for MOFA2 also its Python backend -- mofapy2
+#' reachable through reticulate, or basilisk, which provides it.
+#' \code{run_mofa2_integration()} tries both.
+#'
+#' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
+#' @param pkg_available Function(package name) -> TRUE/FALSE.
+#' @return NULL when available, else the reason.
+engine_dependency_problem <- function(engine, pkg_available) {
+    pkg <- .ENGINE_PKG[[engine]]
+    if (!pkg_available(pkg)) return(paste0("package '", pkg, "' is not installed"))
+    if (engine == "MOFA2" && !pkg_available("basilisk") &&
+        !(pkg_available("reticulate") && isTRUE(reticulate::py_module_available("mofapy2")))) {
+        return("MOFA2's Python backend is unavailable (no mofapy2 through reticulate, no basilisk)")
+    }
+    NULL
+}
+
+.engine_pkg_available <- function(pkg) requireNamespace(pkg, quietly = TRUE)
