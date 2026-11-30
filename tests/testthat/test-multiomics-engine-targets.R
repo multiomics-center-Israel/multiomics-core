@@ -52,6 +52,7 @@ status_of <- function(files) {
 }
 
 all_available <- function(pkg) TRUE
+available <- list(problem = NULL, version = "0.0")   # engine_software() when all is installed
 
 
 # --- sample alignment ----------------------------------------------------------------
@@ -155,6 +156,14 @@ test_that("an engine's slice ignores the other engines and the methods list", {
                                 diablo = list(ncomp = 2)), base)
     expect_false(identical(engine_cfg("SNF", snf = list(K = 15), diablo = list(ncomp = 2)), base))
     expect_null(base$modes$multiomics$bundles)
+    # The loader's own metadata changes with every edit of the file; it is not
+    # part of any engine's slice.
+    with_meta <- function(mtime) {
+        cfg <- list(.config_path = "c.yaml", .config_mtime = mtime, params = list(seed = 7),
+                    modes = list(multiomics = list(integration = list(snf = list(K = 10)))))
+        multiomics_engine_config(cfg, "SNF")
+    }
+    expect_identical(with_meta(1), with_meta(2))
 
     e <- base$modes$multiomics$engine
     expect_true(e$requested)
@@ -164,6 +173,14 @@ test_that("an engine's slice ignores the other engines and the methods list", {
                      engine_cfg("SNF", methods = c("SNF", "MOFA2")))
     expect_true(engine_cfg("SNF", methods = "SNF")$modes$multiomics$engine$explicit)
     expect_false(engine_cfg("SNF", methods = "DIABLO")$modes$multiomics$engine$requested)
+})
+
+test_that("each engine's seed is resolved once, MOFA2's own seed first", {
+    expect_identical(engine_cfg("SNF")$modes$multiomics$engine$seed, 7)
+    m <- engine_cfg("MOFA2")$modes$multiomics
+    expect_identical(c(m$engine$seed, m$integration$mofa2$seed), c(7, 7))
+    m <- engine_cfg("MOFA2", mofa2 = list(seed = 3))$modes$multiomics
+    expect_identical(c(m$engine$seed, m$integration$mofa2$seed), c(3, 3))
 })
 
 test_that("bundle feature selection is variance only and never sees DE results", {
@@ -182,18 +199,19 @@ test_that("bundle feature selection is variance only and never sees DE results",
 test_that("an engine not requested, or without its software, records why", {
     out <- withr::local_tempdir()
     f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF", methods = "DIABLO"),
-                               out, all_available)
+                               out, available)
     expect_identical(basename(f), "engine_status.csv")
     expect_identical(status_of(f)$status, "skipped")
 
-    no_snf <- function(p) p != "SNFtool"
+    no_snf_sw <- engine_software("SNF", function(p) p != "SNFtool")
+    expect_identical(no_snf_sw$version, NA_character_)
     st <- status_of(suppressMessages(mod_multiomics_engine(
-        "SNF", engine_mae(), engine_cfg("SNF"), out, no_snf)))
+        "SNF", engine_mae(), engine_cfg("SNF"), out, no_snf_sw)))
     expect_identical(c(st$status, st$requested), c("skipped", "default"))
     expect_match(st$reason, "not installed")
 
     expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF", methods = "SNF"),
-                                              out, no_snf), "SNF integration failed")
+                                              out, no_snf_sw), "SNF integration failed")
     expect_identical(c(status_of(f)$status, status_of(f)$requested), c("failed", "explicit"))
 })
 
@@ -208,14 +226,14 @@ test_that("SNF runs seeded on complete cases, and stale files are cleared", {
     })
     stub("write_snf_results", function(res, dir) writeLines(as.character(res$draw),
                                                              file.path(dir, "draw.txt")))
-    f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, all_available)
+    f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available)
     expect_setequal(basename(f), c("draw.txt", "engine_status.csv"))
     st <- status_of(f)
     expect_identical(st$status, "ok")
     expect_identical(c(st$n_samples_union, st$n_samples_used, st$n_samples_excluded), c(8L, 4L, 4L))
     expect_identical(colnames(expr_of(seen, "proteomics")), sprintf("S%d", 3:6))
     first <- readLines(file.path(out, "snf", "draw.txt"))
-    mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, all_available)
+    mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available)
     expect_identical(readLines(file.path(out, "snf", "draw.txt")), first)
 })
 
@@ -223,7 +241,7 @@ test_that("DIABLO with a missing value is skipped, and nothing is imputed", {
     out <- withr::local_tempdir()
     stub("run_diablo_integration", function(...) stop("must not run"))
     f <- suppressMessages(mod_multiomics_engine("DIABLO", engine_mae(na_at = c(1, 4)),
-                                                engine_cfg("DIABLO"), out, all_available))
+                                                engine_cfg("DIABLO"), out, available))
     st <- status_of(f)
     expect_identical(st$status, "skipped")
     expect_match(st$reason, "missing values")
@@ -239,7 +257,7 @@ test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     })
     stub("write_mofa_results", function(res, dir) invisible(NULL))
     stub("plot_mofa_loadings_log2fc", function(...) stop("must not be drawn in bundle mode"))
-    f <- mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out, all_available)
+    f <- mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out, available)
     expect_true(args$keep_missing)
     expect_identical(colnames(expr_of(args$mae, "proteomics")), sprintf("S%d", 1:8))
     expect_true(all(is.na(expr_of(args$mae, "proteomics")[, c("S1", "S2")])))
@@ -255,28 +273,28 @@ test_that("an engine error or empty result is recorded as failed", {
     out <- withr::local_tempdir()
     stub("run_snf_integration", function(...) stop("fusion exploded"))
     expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
-                                              all_available), "fusion exploded")
+                                              available), "fusion exploded")
     expect_identical(status_of(f)$status, "failed")
 
     stub("run_mofa2_integration", function(...) { message("Error creating MOFA object: boom"); NULL })
     expect_warning(f <- suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(),
                                                                engine_cfg("MOFA2"), out,
-                                                               all_available)), "boom")
+                                                               available)), "boom")
     expect_match(status_of(f)$reason, "Error creating MOFA object: boom")
 })
 
 test_that("the status summary is written and stops when an engine failed", {
     out <- withr::local_tempdir()
     files <- unlist(lapply(c("SNF", "DIABLO"), function(e) {
-        mod_multiomics_engine(e, engine_mae(), engine_cfg(e, methods = "MOFA2"), out, all_available)
+        mod_multiomics_engine(e, engine_mae(), engine_cfg(e, methods = "MOFA2"), out, available)
     }))
-    tab <- summarize_engine_status(files, out)
-    expect_identical(tab$engine, c("SNF", "DIABLO"))
-    expect_true(file.exists(file.path(out, "engine_status.csv")))
+    path <- summarize_engine_status(files, out)
+    expect_identical(path, file.path(out, "engine_status.csv"))
+    expect_identical(utils::read.csv(path)$engine, c("SNF", "DIABLO"))
 
     stub("run_snf_integration", function(...) stop("fusion exploded"))
     f <- suppressWarnings(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
-                                                all_available))
+                                                available))
     expect_error(summarize_engine_status(c(f, files[grepl("diablo", files)]), out),
                  "SNF \\(fusion exploded\\)")
 })

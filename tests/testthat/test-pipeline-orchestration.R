@@ -653,6 +653,8 @@ test_that("bundle mode builds inputs and engines, from a file target over every 
                             "multiomics_out_dir", "multiomics_feature_selection",
                             "multiomics_mae_selected", "multiomics_engine_cfg_mofa",
                             "multiomics_engine_cfg_diablo", "multiomics_engine_cfg_snf",
+                            "multiomics_engine_sw_mofa", "multiomics_engine_sw_diablo",
+                            "multiomics_engine_sw_snf",
                             engines, "multiomics_engine_status"))
     expect_identical(by_name$multiomics_bundle_files$settings$format, "file")
     target_deps <- function(tgt) {
@@ -676,14 +678,18 @@ test_that("bundle mode builds inputs and engines, from a file target over every 
     slice <- c(multiomics_mofa = "multiomics_engine_cfg_mofa",
                multiomics_diablo = "multiomics_engine_cfg_diablo",
                multiomics_snf = "multiomics_engine_cfg_snf")
+    sw <- sub("_cfg_", "_sw_", slice)
+    names(sw) <- names(slice)
     for (e in engines) {
         d <- target_deps(by_name[[e]])
         expect_false("config" %in% d, info = e)
-        expect_true(slice[[e]] %in% d, info = e)
-        expect_false(any(setdiff(slice, slice[[e]]) %in% d), info = e)
+        expect_true(all(c(slice[[e]], sw[[e]]) %in% d), info = e)
+        expect_false(any(c(setdiff(slice, slice[[e]]), setdiff(sw, sw[[e]])) %in% d), info = e)
         expect_identical(by_name[[e]]$settings$format, "file", info = e)
+        expect_identical(by_name[[sw[[e]]]]$cue$mode, "always", info = e)
     }
     expect_identical(by_name$multiomics_engine_status$settings$error, "continue")
+    expect_identical(by_name$multiomics_engine_status$settings$format, "file")
 })
 
 # Target names of the real _targets.R plan for a given config.

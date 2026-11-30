@@ -177,10 +177,17 @@ select_bundle_features <- function(mae, config) {
 #' One engine's slice of the config
 #'
 #' The config without the other engines' blocks, \code{integration$methods},
-#' feature selection (applied upstream) and the WP3 input keys, so editing one
-#' engine's parameters -- or toggling another engine -- leaves this slice, and
-#' so this engine's target, unchanged. Adds
-#' \code{modes$multiomics$engine}: name, requested, explicit.
+#' feature selection (applied upstream), the WP3 input keys and the loader's
+#' own metadata (\code{.config_path}, \code{.config_mtime}, which change with
+#' every edit of the file), so editing one engine's parameters -- or toggling
+#' another engine -- leaves this slice, and so this engine's target,
+#' unchanged. Adds \code{modes$multiomics$engine}: name, requested, explicit
+#' and seed.
+#'
+#' The seed is resolved here once: \code{integration$mofa2$seed}, else
+#' \code{params$seed}, else 42 for MOFA2 (written back into its block, which
+#' is what its Python trainer reads); \code{params$seed}, else 42, for DIABLO
+#' and SNF. The engine runs under it and records it.
 #'
 #' @param config Validated config.
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
@@ -189,15 +196,43 @@ multiomics_engine_config <- function(config, engine) {
     key <- c(MOFA2 = "mofa2", DIABLO = "diablo", SNF = "snf")[[engine]]
     integ <- config$modes$multiomics$integration %||% list()
     methods <- integ$methods
+    config[startsWith(names(config), ".")] <- NULL
     mo <- config$modes$multiomics
     mo[c("integration", "feature_selection", "bundles", "samples", "contrasts",
          "organism")] <- NULL
-    if (!is.null(integ[[key]])) mo$integration <- stats::setNames(list(integ[[key]]), key)
+    block <- integ[[key]]
+    seed <- config$params$seed %||% 42
+    if (engine == "MOFA2") {
+        seed <- block$seed %||% seed
+        block$seed <- seed
+    }
+    if (!is.null(block)) mo$integration <- stats::setNames(list(block), key)
     mo$engine <- list(name = engine,
                       requested = is.null(methods) || engine %in% methods,
-                      explicit = !is.null(methods) && engine %in% methods)
+                      explicit = !is.null(methods) && engine %in% methods,
+                      seed = seed)
     config$modes$multiomics <- mo
     config
+}
+
+
+#' Whether an engine's software is available now, and which version
+#'
+#' Its own target, re-checked on every run (\code{tar_cue("always")}): when a
+#' missing package or backend is installed, or a version changes, the value
+#' changes and the engine reruns instead of keeping its cached skip.
+#'
+#' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
+#' @param pkg_available Function(package) -> TRUE/FALSE.
+#' @return List: \code{problem} (NULL when available, else the reason) and
+#'   \code{version} (the engine package's version, or NA).
+engine_software <- function(engine, pkg_available = .engine_pkg_available) {
+    problem <- engine_dependency_problem(engine, pkg_available)
+    version <- if (is.null(problem)) {
+        tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
+                 error = function(e) NA_character_)
+    } else NA_character_
+    list(problem = problem, version = version)
 }
 
 
@@ -221,16 +256,16 @@ multiomics_engine_config <- function(config, engine) {
 #' @param config Output of \code{multiomics_engine_config()}.
 #' @param out_dir The integration directory; the engine writes to its
 #'   subdirectory (mofa, diablo, snf).
-#' @param pkg_available Function(package) -> TRUE/FALSE (replaceable in tests).
+#' @param software Output of \code{engine_software()}.
 #' @return Paths of every file the engine wrote, engine_status.csv included.
 mod_multiomics_engine <- function(engine, mae, config, out_dir,
-                                  pkg_available = .engine_pkg_available) {
+                                  software = engine_software(engine)) {
     dir <- file.path(out_dir, .ENGINE_DIR[[engine]])
     dir.create(dir, recursive = TRUE, showWarnings = FALSE)
     clear_engine_outputs(dir)
 
     req <- config$modes$multiomics$engine
-    seed <- config$params$seed %||% 42
+    seed <- req$seed %||% config$params$seed %||% 42
     status <- list(engine = engine, status = NA_character_, reason = "",
                    requested = if (isTRUE(req$explicit)) "explicit" else
                        if (isTRUE(req$requested)) "default" else "no",
@@ -248,10 +283,10 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     }
 
     if (!isTRUE(req$requested)) return(finish("skipped", "not requested in integration$methods"))
-    dep <- engine_dependency_problem(engine, pkg_available)
-    if (!is.null(dep)) return(finish(if (isTRUE(req$explicit)) "failed" else "skipped", dep))
-    status$package_version <- tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
-                                       error = function(e) NA_character_)
+    if (!is.null(software$problem)) {
+        return(finish(if (isTRUE(req$explicit)) "failed" else "skipped", software$problem))
+    }
+    status$package_version <- software$version
 
     aligned <- align_mae_samples(mae, status$sample_rule)
     al <- S4Vectors::metadata(aligned)$alignment
@@ -346,17 +381,18 @@ write_engine_status <- function(status, dir) {
 #' @param files The engine targets' file paths (each includes its
 #'   engine_status.csv).
 #' @param out_dir The integration directory.
-#' @return The combined status data frame.
+#' @return The path of integration/engine_status.csv (a file target, so a
+#'   deleted or edited copy is rewritten).
 summarize_engine_status <- function(files, out_dir) {
     st <- files[basename(files) == "engine_status.csv"]
     tab <- do.call(rbind, lapply(st, utils::read.csv, stringsAsFactors = FALSE))
-    utils::write.csv(tab, file.path(out_dir, "engine_status.csv"), row.names = FALSE)
+    path <- file.path(out_dir, "engine_status.csv")
+    utils::write.csv(tab, path, row.names = FALSE)
     failed <- tab[tab$status == "failed", , drop = FALSE]
     if (nrow(failed) > 0) {
         stop("Integration engine(s) failed: ",
              paste(sprintf("%s (%s)", failed$engine, failed$reason), collapse = "; "),
-             ". The other engines' results are written; see ",
-             file.path(out_dir, "engine_status.csv"), ".", call. = FALSE)
+             ". The other engines' results are written; see ", path, ".", call. = FALSE)
     }
-    tab
+    path
 }

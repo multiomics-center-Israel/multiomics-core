@@ -486,7 +486,7 @@ test_that("editing one engine's parameters reruns that engine alone", {
     withr::with_dir(proj, {
         make()
         expect_identical(rebuilt(), engines)
-        status <- targets::tar_read(multiomics_engine_status)
+        status <- utils::read.csv(targets::tar_read(multiomics_engine_status))
         expect_identical(status$status, rep("ok", 3))
 
         cfg$modes$multiomics$integration <- list(snf = list(K = 5))
@@ -521,6 +521,18 @@ test_that("editing one engine's parameters reruns that engine alone", {
                      "SNF \\(package 'SNFtool' is not installed\\)")
         expect_true(file.exists(file.path("run", "multiomics", "integration", "diablo",
                                           "seen.txt")))
+
+        # Installing the missing package reruns that engine alone (its software
+        # check runs every time), and the failure clears.
+        options(stub_missing = NULL); make()
+        expect_identical(rebuilt(), "multiomics_snf")
+        expect_false("multiomics_engine_status" %in% targets::tar_errored())
+
+        # The combined status file is tracked too.
+        combined <- file.path("run", "multiomics", "integration", "engine_status.csv")
+        file.remove(combined)
+        make()
+        expect_true(file.exists(combined))
     })
 })
 
