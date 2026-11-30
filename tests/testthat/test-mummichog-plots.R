@@ -131,6 +131,54 @@ test_that("save_mummichog_exports writes the table as TSV + CSV", {
   expect_equal(nrow(back), nrow(tb))
 })
 
+test_that("every TSV and CSV export round-trips a newline, a tab and a quote (#305)", {
+  # Synthetic annotations of the kind a model or a user's annotation column can
+  # carry. Rows 3 and 4 are duplicates on purpose: a reader must get both back.
+  input <- data.frame(
+    id    = c("EC1", "EC2", "EC3", "EC3"),
+    note  = c("line one\nline two", "col a\tcol b", "the \"best\" hit", "plain"),
+    score = c(0.5, 0.25, 0.125, 0.125),
+    stringsAsFactors = FALSE
+  )
+  out <- withr::local_tempdir()
+
+  # Every table the export helper writes, so the convention is pinned for all
+  # of them and not only the one the defect was first seen in.
+  written <- save_mummichog_exports(
+    NULL, input, out, contrast_label = "A_vs_B",
+    gsea = list(table = input), summary = input,
+    evidence = list(pathway_summary = input, ec_table = input,
+                    feature_table = input))
+
+  stems <- c("mummichog_pathway_table", "mummichog_summary",
+             "mummichog_gsea_table", "mummichog_evidence_pathways",
+             "mummichog_evidence_empirical_compounds",
+             "mummichog_evidence_features")
+  files <- file.path(out, "mummichog_pinned",
+                     c(outer(paste0(stems, "_A_vs_B"), c(".tsv", ".csv"), paste0)))
+  expect_setequal(written, files)
+
+  # Strict: declared types, no whitespace trimming, nothing read as NA, and
+  # zero parse problems -- a split record cannot pass as a near miss.
+  spec <- readr::cols(id = readr::col_character(),
+                      note = readr::col_character(),
+                      score = readr::col_double())
+  for (f in files) {
+    reader <- if (endsWith(f, ".tsv")) readr::read_tsv else readr::read_csv
+    back <- reader(f, col_types = spec, na = character(), trim_ws = FALSE,
+                   progress = FALSE)
+    expect_identical(nrow(readr::problems(back)), 0L, label = basename(f))
+    expect_identical(names(back), names(input), label = basename(f))
+    expect_identical(nrow(back), nrow(input), label = basename(f))
+    # Column by column, in order: together that is every row's full content,
+    # duplicates included, without the reader's spec attributes getting in.
+    for (col in names(input)) {
+      expect_identical(back[[col]], input[[col]],
+                       label = paste0(basename(f), "$", col))
+    }
+  }
+})
+
 test_that("save_mummichog_exports writes the plot as PNG + PDF (when a device exists)", {
   skip_if_not(isTRUE(capabilities("png")), "no PNG graphics device")
   tmp <- withr::local_tempdir()
