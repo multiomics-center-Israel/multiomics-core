@@ -283,6 +283,29 @@ test_that("a stale export whose slug ends in a live slug stays unattributed", {
   expect_false(grepl("[scientific]", out, fixed = TRUE))
 })
 
+# ---- the contrast map is required -----------------------------------------------
+
+test_that("a missing contrasts.tsv, or a missing row in it, FAILS", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  # Label "B" equals its dir "B", so the fallback to the dir name would hide
+  # the lost row: only the map check can see it.
+  cases <- list(
+    gone = list(edit = function(map) unlink(map),
+                msg = "contrasts.tsv missing, or without its dir and contrast columns"),
+    row  = list(edit = function(map) writeLines("dir\tcontrast", map),
+                msg = "contrasts.tsv has no single, non-empty row for 'B'"))
+  for (nm in names(cases)) {
+    r <- make_run(file.path(root, nm), contrasts = c(B = "B"))
+    cases[[nm]]$edit(file.path(r$run, "metabolomics", "mummichog_pinned", "contrasts.tsv"))
+    snap <- file.path(root, paste0(nm, ".rds"))
+    snapshot_run(r, snap)
+    cmp <- run_compare_script("compare", "--before", snap, "--after", snap)
+    expect_script_fail(cmp)
+    expect_match(paste(cmp$output, collapse = "\n"), cases[[nm]]$msg, fixed = TRUE)
+  }
+})
+
 # ---- every export format is required --------------------------------------------
 
 test_that("a missing CSV twin or plot file FAILS, though the TSVs match", {

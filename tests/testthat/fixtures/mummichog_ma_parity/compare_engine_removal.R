@@ -37,6 +37,7 @@
 #     and .pdf when the section holds that plot;
 #   * a non-empty entry in the Shiny payload and in the report sections;
 #   * a row in the workbook's per-contrast input table;
+#   * exactly one non-empty row in contrasts.tsv (dir -> contrast label);
 # and for the run: at least one contrast, the workbook with its sheets and the
 # input table in its README sheet, the HTML report with its Mummichog section,
 # the Shiny payload with a `mummichog` key, and the sections target. With
@@ -302,6 +303,21 @@ snapshot_problems <- function(snap, expect = NULL) {
                    format(snap$format %||% "none"), SNAPSHOT_FORMAT))
   }
   if (length(snap$engine) == 0L) p <- c(p, "no contrast has R-engine results under mummichog_pinned/")
+  # contrasts.tsv is a stage output, and the only record of the original
+  # labels: label_of() falls back to the dir name, so check the map itself.
+  m <- snap$contrast_map
+  if (length(snap$engine) > 0L) {
+    if (!is.data.frame(m) || !all(c("dir", "contrast") %in% names(m))) {
+      p <- c(p, "contrasts.tsv missing, or without its dir and contrast columns")
+    } else {
+      for (d in names(snap$engine)) {
+        rows <- which(m$dir == d)
+        if (length(rows) != 1L || !nzchar(m$contrast[rows[1]])) {
+          p <- c(p, sprintf("contrasts.tsv has no single, non-empty row for '%s'", d))
+        }
+      }
+    }
+  }
   labels <- vapply(names(snap$engine), function(d) label_of(snap, d), character(1))
   if (!is.null(expect)) {
     miss <- setdiff(expect, labels)
