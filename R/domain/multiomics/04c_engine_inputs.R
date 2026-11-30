@@ -81,6 +81,11 @@ align_mae_samples <- function(mae, samples = c("union", "complete")) {
 #' Unusable features and views are dropped and counted, then samples observed
 #' in no remaining view. Missing values stay NA.
 #'
+#' The usable views must also be connected through shared samples: two views
+#' are linked when at least \code{min_obs} samples are observed in both, and
+#' every view must be reachable from every other. Views that share no samples
+#' put nothing in common for a factor to explain, so MOFA2 is not run on them.
+#'
 #' @param mae Union-aligned MAE (from \code{align_mae_samples(, "union")}).
 #' @param min_obs Fewest observed values per feature and observed samples per
 #'   view.
@@ -128,7 +133,41 @@ prepare_mofa_views <- function(mae, min_obs = .ENGINE_MIN_SAMPLES) {
         problems <- c(problems, sprintf("%d samples observed in the usable views (need >= %d)",
                                         sum(seen), min_obs))
     }
+    observed <- lapply(stats::setNames(names(usable), names(usable)), function(a) {
+        x <- SummarizedExperiment::assay(out[[a]], "expr")
+        colnames(x)[colSums(!is.na(x)) > 0]
+    })
+    groups <- .connected_views(observed, min_obs)
+    if (length(groups) > 1) {
+        problems <- c(problems, sprintf(
+            "the usable views are not connected through shared samples (views are linked when >= %d samples are observed in both): %s",
+            min_obs, paste(vapply(groups, paste, character(1), collapse = "+"), collapse = " | ")))
+    }
     list(mae = out, views = views, problems = problems)
+}
+
+
+#' Group views that are connected through shared observed samples
+#'
+#' @param observed Named list: view -> IDs of its observed samples.
+#' @param min_shared Fewest shared samples that link two views.
+#' @return List of character vectors, one per connected group of views.
+.connected_views <- function(observed, min_shared) {
+    linked <- function(a, b) length(intersect(observed[[a]], observed[[b]])) >= min_shared
+    left <- names(observed)
+    groups <- list()
+    while (length(left) > 0) {
+        grp <- left[1]
+        repeat {
+            add <- Filter(function(b) any(vapply(grp, linked, logical(1), b = b)),
+                          setdiff(left, grp))
+            if (length(add) == 0) break
+            grp <- c(grp, add)
+        }
+        groups[[length(groups) + 1]] <- grp
+        left <- setdiff(left, grp)
+    }
+    groups
 }
 
 

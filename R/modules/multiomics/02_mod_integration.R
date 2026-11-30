@@ -328,10 +328,19 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
                                        paste(utils::tail(msgs, 3), collapse = " | "))))
     }
 
-    switch(engine,
-        MOFA2  = write_mofa_results(res, dir),
-        DIABLO = write_diablo_results(res, dir),
-        SNF    = write_snf_results(res, dir))
+    # A failed write would leave a partial result set; clear it and record the
+    # failure so the other engines go on and nothing partial is read as done.
+    written <- tryCatch({
+        switch(engine,
+            MOFA2  = write_mofa_results(res, dir),
+            DIABLO = write_diablo_results(res, dir),
+            SNF    = write_snf_results(res, dir))
+        TRUE
+    }, error = function(e) conditionMessage(e))
+    if (!isTRUE(written)) {
+        clear_engine_outputs(dir)
+        return(finish("failed", paste0("writing results failed: ", written)))
+    }
     if (engine == "DIABLO") {
         tryCatch(plot_diablo_feature_heatmap(aligned, dir, config),
                  error = function(e) warning("DIABLO feature heatmap failed: ", e$message))
@@ -376,7 +385,9 @@ write_engine_status <- function(status, dir) {
 #' Writes integration/engine_status.csv (one row per engine). An engine that
 #' failed does not stop the others; this summary stops instead, naming each
 #' failed engine and why, so the run ends with an errored target rather than
-#' "Pipeline complete.".
+#' "Pipeline complete.". It also stops when no engine produced a result (every
+#' one skipped), saying that no integration was performed, so a run with
+#' nothing integrated is never reported as a successful integration.
 #'
 #' @param files The engine targets' file paths (each includes its
 #'   engine_status.csv).
@@ -393,6 +404,11 @@ summarize_engine_status <- function(files, out_dir) {
         stop("Integration engine(s) failed: ",
              paste(sprintf("%s (%s)", failed$engine, failed$reason), collapse = "; "),
              ". The other engines' results are written; see ", path, ".", call. = FALSE)
+    }
+    if (!any(tab$status == "ok")) {
+        stop("No integration was performed: every engine was skipped (",
+             paste(sprintf("%s: %s", tab$engine, tab$reason), collapse = "; "),
+             "). See ", path, ".", call. = FALSE)
     }
     path
 }

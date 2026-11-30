@@ -5,9 +5,11 @@
 # single-omics runs, then a bundle-only multi-omics config selects them and
 # tar_make() builds the inputs -- sample links, contrasts, the union MAE and
 # the standardized DE tables -- and runs the data-driven engines (WP4a), each
-# recording its status. Which engines run depends on the machine's packages
-# (MOFA2 also on its Python backend); none may fail when not explicitly
-# requested.
+# recording its status. This is an integration test, not an orchestration
+# one: at least one engine must actually integrate the real bundles, every
+# engine whose software is installed must run or name a data reason for not
+# running, and the run must not be reported as an integration when none ran.
+# Each engine's status is printed (synthetic shipped data only).
 #
 # Heavy + opt-in: set RUN_E2E_OMICS=1. Kept in its own file so it can be run
 # alone, e.g. on Windows. It also reports the longest bundle file path, for
@@ -68,19 +70,29 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
   # Engines: one status record each; skipped ones say why; MOFA2, when it ran,
   # kept every canonical sample and wrote its model file.
   n_canonical <- nrow(MultiAssayExperiment::colData(mae))
-  for (e in c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")) {
+  engine_of <- c(multiomics_mofa = "MOFA2", multiomics_diablo = "DIABLO", multiomics_snf = "SNF")
+  n_ok <- 0L
+  for (e in names(engine_of)) {
     files <- res$values[[e]]
     st <- utils::read.csv(files[basename(files) == "engine_status.csv"], stringsAsFactors = FALSE)
     has_reason <- !is.na(st$reason) && nzchar(st$reason)
     message(e, ": ", st$status, if (has_reason) paste0(" (", st$reason, ")"))
     expect_true(st$status %in% c("ok", "skipped"), info = e)
     if (st$status == "skipped") expect_true(has_reason, info = e)
+    # Installed software is never the reason an engine did not run.
+    if (is.null(engine_software(engine_of[[e]])$problem)) {
+      expect_false(st$status == "skipped" && grepl("not installed|backend is unavailable",
+                                                   st$reason), info = e)
+    }
+    n_ok <- n_ok + (st$status == "ok")
     if (st$status == "ok") expect_identical(st$n_samples_union, n_canonical, info = e)
     if (e == "multiomics_mofa" && st$status == "ok") {
       expect_identical(st$n_samples_used, n_canonical)
       expect_true("mofa_model.hdf5" %in% basename(files))
     }
   }
+
+  expect_gt(n_ok, 0L)   # a run where every engine skipped is not WP4a working
 
   longest <- max(nchar(unlist(lapply(unname(paths), omics_bundle_files))))
   message("Longest bundle file path in this run: ", longest, " characters.")

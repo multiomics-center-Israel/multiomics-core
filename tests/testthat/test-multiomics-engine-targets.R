@@ -1,9 +1,11 @@
 # tests/testthat/test-multiomics-engine-targets.R
 #
-# MVP WP4a: per-engine targets in bundle mode -- sample alignment on canonical
-# IDs, MOFA2 view safeguards, applicability checks, config slices, status
-# records. The engines themselves (mixOmics, SNFtool, MOFA2) are replaced by
-# stubs: these tests check the orchestration around them, not their numbers.
+# MVP WP4a: per-engine targets in bundle mode. Two kinds of test, kept apart:
+#  - orchestration (most of this file): sample alignment on canonical IDs,
+#    MOFA2 view safeguards, applicability checks, config slices, status
+#    records -- with the engines replaced by stubs;
+#  - real engines (the "real ..." tests): DIABLO and SNF run for real on
+#    synthetic complete data and must succeed; MOFA2 training is opt-in.
 # All data below is synthetic.
 
 skip_if_not_installed("MultiAssayExperiment")
@@ -117,6 +119,41 @@ test_that("MOFA views drop unusable features and views, never filling values", {
     p2 <- prepare_mofa_views(u)
     expect_match(p2$problems, "fewer than 2 usable views")
     expect_identical(p2$views$used, c(TRUE, FALSE))
+})
+
+
+# Union-aligned MAE whose views observe the given canonical samples.
+views_mae <- function(sets) {
+    ids <- sort(unique(unlist(sets)))
+    se <- lapply(seq_along(sets), function(i) {
+        x <- withr::with_seed(i, matrix(stats::rnorm(4 * length(sets[[i]])), 4,
+                                        dimnames = list(paste0("v", i, "f", 1:4), sets[[i]])))
+        SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    })
+    names(se) <- names(sets)
+    mae <- MultiAssayExperiment::MultiAssayExperiment(
+        experiments = MultiAssayExperiment::ExperimentList(se),
+        colData = S4Vectors::DataFrame(condition = rep("A", length(ids)), row.names = ids))
+    align_mae_samples(mae, "union")
+}
+
+test_that("MOFA2 views must be connected through shared observed samples", {
+    s <- function(i) sprintf("S%02d", i)
+    # No shared sample: two islands.
+    p <- prepare_mofa_views(views_mae(list(A = s(1:5), B = s(6:10))))
+    expect_match(p$problems, "not connected through shared samples.*A \\| B")
+    # Two shared samples are not enough to link them (minimum 3).
+    p <- prepare_mofa_views(views_mae(list(A = s(1:5), B = s(4:9))))
+    expect_match(p$problems, "not connected")
+    # Three shared samples link them.
+    expect_identical(prepare_mofa_views(views_mae(list(A = s(1:5), B = s(3:9))))$problems,
+                     character(0))
+    # Linked through a third view (A-B, B-C) is connected; an isolated view is not.
+    expect_identical(prepare_mofa_views(views_mae(list(A = s(1:5), B = s(3:9),
+                                                       C = s(7:12))))$problems,
+                     character(0))
+    p <- prepare_mofa_views(views_mae(list(A = s(1:5), B = s(3:9), C = s(20:25))))
+    expect_match(p$problems, "A\\+B \\| C")
 })
 
 
@@ -283,26 +320,119 @@ test_that("an engine error or empty result is recorded as failed", {
     expect_match(status_of(f)$reason, "Error creating MOFA object: boom")
 })
 
-test_that("the status summary is written and stops when an engine failed", {
+test_that("the summary is written, and stops when an engine failed or none ran", {
     out <- withr::local_tempdir()
-    files <- unlist(lapply(c("SNF", "DIABLO"), function(e) {
+    skipped <- unlist(lapply(c("SNF", "DIABLO"), function(e) {
         mod_multiomics_engine(e, engine_mae(), engine_cfg(e, methods = "MOFA2"), out, available)
     }))
-    path <- summarize_engine_status(files, out)
+    # Every engine skipped: no integration was performed, and the run says so.
+    expect_error(summarize_engine_status(skipped, out), "No integration was performed")
+    expect_identical(utils::read.csv(file.path(out, "engine_status.csv"))$engine,
+                     c("SNF", "DIABLO"))
+
+    stub("run_snf_integration", function(...) list(ok = TRUE))
+    stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
+    ok <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available)
+    path <- summarize_engine_status(c(ok, skipped[grepl("diablo", skipped)]), out)
     expect_identical(path, file.path(out, "engine_status.csv"))
-    expect_identical(utils::read.csv(path)$engine, c("SNF", "DIABLO"))
+    expect_identical(utils::read.csv(path)$status, c("ok", "skipped"))
 
     stub("run_snf_integration", function(...) stop("fusion exploded"))
     f <- suppressWarnings(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
                                                 available))
-    expect_error(summarize_engine_status(c(f, files[grepl("diablo", files)]), out),
+    expect_error(summarize_engine_status(c(f, skipped[grepl("diablo", skipped)]), out),
                  "SNF \\(fusion exploded\\)")
 })
 
+test_that("a failed write is recorded, its partial files removed, other engines unaffected", {
+    out <- withr::local_tempdir()
+    stub("run_snf_integration", function(...) list(ok = TRUE))
+    stub("write_snf_results", function(res, dir) {
+        writeLines("partial", file.path(dir, "snf_clusters.csv"))
+        stop("disk full")
+    })
+    expect_warning(f <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out,
+                                              available), "writing results failed: disk full")
+    expect_identical(basename(f), "engine_status.csv")
+    expect_identical(status_of(f)$status, "failed")
+
+    stub("run_diablo_integration", function(...) list(ok = TRUE))
+    stub("write_diablo_results", function(res, dir) writeLines("x", file.path(dir, "d.csv")))
+    stub("plot_diablo_feature_heatmap", function(...) NULL)
+    g <- mod_multiomics_engine("DIABLO", engine_mae(), engine_cfg("DIABLO"), out, available)
+    expect_identical(status_of(g)$status, "ok")
+})
 test_that("legacy config readers used by the engines find nothing in bundle mode", {
     cfg <- engine_cfg("MOFA2")
     expect_identical(build_gene_symbol_map_from_de(cfg), character(0))
     expect_null(recover_metabolomics_hmdb_ids(cfg))
+})
+
+
+# --- real engines (not stubs): mixOmics and SNFtool -----------------------------------
+# These run the actual DIABLO and SNF code on synthetic complete data whose
+# proteomics columns carry their own IDs, so a pass shows a successful
+# integration end to end -- alignment, the engine, its writer, the status --
+# not only the orchestration around a stub.
+
+real_mae <- function() {
+    ids <- sprintf("S%02d", 1:12)
+    grp <- rep(c("A", "B"), each = 6)
+    shift <- ifelse(grp == "B", 2, 0)
+    make <- function(seed, n, prefix) withr::with_seed(seed, {
+        m <- matrix(stats::rnorm(n * 12), n, 12)
+        m[1:5, ] <- sweep(m[1:5, ], 2, shift, `+`)   # a condition signal in 5 features
+        dimnames(m) <- list(paste0(prefix, 1:n), ids)
+        m
+    })
+    x1 <- make(11, 20, "g")
+    x2 <- make(12, 15, "p")
+    colnames(x2) <- paste0("P_", ids)
+    sm <- S4Vectors::DataFrame(
+        assay = factor(rep(c("transcriptomics", "proteomics"), each = 12),
+                       levels = c("transcriptomics", "proteomics")),
+        primary = c(ids, ids), colname = c(ids, colnames(x2)))
+    MultiAssayExperiment::MultiAssayExperiment(
+        experiments = MultiAssayExperiment::ExperimentList(list(
+            transcriptomics = SummarizedExperiment::SummarizedExperiment(list(expr = x1)),
+            proteomics = SummarizedExperiment::SummarizedExperiment(list(expr = x2)))),
+        colData = S4Vectors::DataFrame(condition = grp, row.names = ids), sampleMap = sm)
+}
+
+test_that("real DIABLO (mixOmics) integrates bundle-shaped input on canonical samples", {
+    skip_if_not_installed("mixOmics")
+    out <- withr::local_tempdir()
+    f <- suppressWarnings(suppressMessages(mod_multiomics_engine(
+        "DIABLO", real_mae(), engine_cfg("DIABLO", methods = "DIABLO"), out)))
+    st <- status_of(f)
+    expect_identical(st$status, "ok", info = st$reason)
+    expect_identical(c(st$n_samples_used, st$n_samples_excluded), c(12L, 0L))
+    expect_true(all(c("diablo_scores_transcriptomics.csv", "diablo_scores_proteomics.csv",
+                      "diablo_top_features_proteomics.csv") %in% basename(f)))
+    sc <- utils::read.csv(file.path(out, "diablo", "diablo_scores_proteomics.csv"), row.names = 1)
+    expect_identical(rownames(sc), sprintf("S%02d", 1:12))     # canonical, not P_S..
+    expect_false(anyNA(as.matrix(sc)))
+})
+
+test_that("real SNF (SNFtool) integrates bundle-shaped input on canonical samples", {
+    skip_if_not_installed("SNFtool")
+    out <- withr::local_tempdir()
+    f <- suppressMessages(mod_multiomics_engine("SNF", real_mae(),
+                                                engine_cfg("SNF", methods = "SNF",
+                                                           snf = list(K = 5, n_clusters = 2)),
+                                                out))
+    st <- status_of(f)
+    expect_identical(st$status, "ok", info = st$reason)
+    cl <- utils::read.csv(file.path(out, "snf", "snf_clusters.csv"), stringsAsFactors = FALSE)
+    expect_identical(cl$sample_id, sprintf("S%02d", 1:12))
+    expect_setequal(unique(cl$cluster), 1:2)
+    # Seeded: the same run gives the same clusters.
+    suppressMessages(mod_multiomics_engine("SNF", real_mae(),
+                                           engine_cfg("SNF", methods = "SNF",
+                                                      snf = list(K = 5, n_clusters = 2)), out))
+    expect_identical(utils::read.csv(file.path(out, "snf", "snf_clusters.csv"))$cluster,
+                     cl$cluster)
+    expect_identical(summarize_engine_status(f, out), file.path(out, "engine_status.csv"))
 })
 
 
