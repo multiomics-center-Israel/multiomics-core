@@ -192,6 +192,8 @@ test_that("a missing package or MOFA2 backend is a dependency problem", {
     # The backend is part of MOFA2's software fingerprint, so changing it reruns MOFA2.
     sw <- engine_software("MOFA2", pkg_available = function(p) p %in% c("MOFA2", "basilisk"))
     expect_match(sw$version, "; basilisk ")
+    expect_match(mofa_backend(function(p) p == "basilisk"), "^basilisk ")
+    expect_null(mofa_backend(function(p) FALSE))
 })
 
 
@@ -343,7 +345,17 @@ test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     st <- status_of(f)
     expect_identical(c(st$status, st$sample_rule), c("ok", "union"))
     expect_identical(st$n_samples_used, 8L)
-    expect_match(st$notes, "loading plots deferred")
+    expect_match(st$notes, "trained with reticulate \\(mofapy2\\).*loading plots deferred")
+
+    # A model trained by the basilisk fallback is recorded as such.
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
+        message("  Retrying with basilisk environment...")
+        writeLines("model", hdf5_path)
+        list(factors = data.frame())
+    })
+    f <- suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out,
+                                                available))
+    expect_match(status_of(f)$notes, "trained with basilisk \\(fallback")
     expect_match(st$views, "proteomics:4/4 features,6 observed,2 missing samples")
 })
 

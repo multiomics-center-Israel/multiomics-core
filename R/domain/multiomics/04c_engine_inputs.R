@@ -267,28 +267,31 @@ engine_dependency_problem <- function(engine, pkg_available) {
 }
 
 
-#' Which Python backend MOFA2 would train with, and its version
+#' Which Python backends MOFA2 can train with, and their versions
 #'
-#' The one \code{run_mofa2_integration()} tries first: mofapy2 through
-#' reticulate (with its version and Python), else basilisk (with its
-#' version). Part of the engine's software fingerprint, so a different
-#' backend, Python or mofapy2 version reruns MOFA2.
+#' \code{run_mofa2_integration()} tries mofapy2 through reticulate first and
+#' falls back to basilisk when that attempt fails, so either may train the
+#' model: both are described (mofapy2 version and Python; basilisk version).
+#' Part of the engine's software fingerprint, so a change to either reruns
+#' MOFA2. Which one trained a given model is recorded in its status.
 #'
 #' @param pkg_available Function(package name) -> TRUE/FALSE.
 #' @return A description, or NULL when neither is available.
 mofa_backend <- function(pkg_available) {
+    parts <- character(0)
     if (pkg_available("reticulate") && isTRUE(reticulate::py_module_available("mofapy2"))) {
         v <- tryCatch(as.character(reticulate::import("mofapy2")$`__version__`),
                       error = function(e) "version unknown")
         py <- tryCatch(reticulate::py_config()$python, error = function(e) "python unknown")
-        return(paste0("mofapy2 ", v, " via reticulate (", py, ")"))
+        parts <- c(parts, paste0("mofapy2 ", v, " via reticulate (", py, ")"))
     }
     if (pkg_available("basilisk")) {
         v <- tryCatch(as.character(utils::packageVersion("basilisk")),
                       error = function(e) "version unknown")
-        return(paste0("basilisk ", v))
+        parts <- c(parts, paste0("basilisk ", v))
     }
-    NULL
+    if (length(parts) == 0) return(NULL)
+    paste(parts, collapse = " + ")
 }
 
 .engine_pkg_available <- function(pkg) requireNamespace(pkg, quietly = TRUE)

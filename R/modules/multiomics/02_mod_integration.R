@@ -375,9 +375,17 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
         tryCatch(plot_diablo_feature_heatmap(aligned, dir, config),
                  error = function(e) warning("DIABLO feature heatmap failed: ", e$message))
     }
-    if (engine %in% c("MOFA2", "DIABLO")) {
-        status$notes <- "log2FC loading plots deferred: they read the legacy per-omics DE objects, not the bundle DE tables"
+    notes <- character(0)
+    if (engine == "MOFA2") {
+        # run_mofa2_integration() announces its basilisk fallback; record which
+        # backend actually trained this model.
+        notes <- c(notes, paste0("trained with ", if (any(grepl("Retrying with basilisk", msgs)))
+            "basilisk (fallback after reticulate failed)" else "reticulate (mofapy2)"))
     }
+    if (engine %in% c("MOFA2", "DIABLO")) {
+        notes <- c(notes, "log2FC loading plots deferred: they read the legacy per-omics DE objects, not the bundle DE tables")
+    }
+    status$notes <- paste(notes, collapse = "; ")
     finish("ok")
 }
 
