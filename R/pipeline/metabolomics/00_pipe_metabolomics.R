@@ -88,7 +88,19 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         sm_path <- cfg$files[["sample_map"]]
         if (!is.null(sm_path) && nzchar(sm_path))
           paths <- c(paths, resolve_raw_path(config, sm_path))
-        paths
+        # The contrasts file (read by load_omics_inputs(), under paths.raw) and
+        # the pre-computed DE tables (read by load_precomputed_metabolomics_de()
+        # through resolve_input_path(), so an absolute path is taken as given).
+        # Untracked, editing either would leave metab_de_res -- and everything
+        # built from it, the bundle included -- looking up to date.
+        ctr_path <- cfg$files[["contrasts"]]
+        if (is.character(ctr_path) && length(ctr_path) == 1 && nzchar(ctr_path))
+          paths <- c(paths, resolve_raw_path(config, ctr_path))
+        de_tables <- unlist(cfg$files[["de_table"]])
+        de_tables <- de_tables[is.character(de_tables) & nzchar(de_tables)]
+        if (length(de_tables) > 0)
+          paths <- c(paths, resolve_input_path(config, de_tables))
+        unique(paths)
       },
       format = "file"
     ),
@@ -533,6 +545,38 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   }
   
   analysis_outputs <- list(
+    # Omics bundle: this run's finished scientific objects (preprocessing, DE,
+    # enrichment, mummichog results), packaged for later integration
+    # (R/core/20_omics_bundle.R). Written next to the Results_<name>_<round>
+    # folder, as <paths.out>/bundles/metabolomics/<id>/, where a rerun of the
+    # round does not overwrite it. A leaf: nothing reads it, so it cannot
+    # change any analysis, report or output.
+    #
+    # Same contract as rna_bundle and prot_bundle: complete when its scientific
+    # inputs are available and its own integrity checks pass. It does not wait
+    # for the reporting targets and does not certify them. error = "continue":
+    # a failed bundle write is recorded as an errored target without stopping
+    # reporting, nothing is published (staged write, checksums last), the
+    # target is retried on the next tar_make(), and run.R reports it. The two
+    # mummichog targets are NULL when mummichog is disabled.
+    tar_target(
+      metab_bundle,
+      write_omics_bundle(
+        parts      = build_metabolomics_bundle_parts(
+          pre                = metab_pre,
+          de_res             = metab_de_res,
+          enrichment_res     = metab_enrichment_res,
+          mummichog_pathways = metab_mummichog_report_pathways,
+          mummichog_sections = metab_mummichog_sections,
+          config             = config
+        ),
+        info       = omics_bundle_info(config, "metabolomics"),
+        root       = dirname(get_run_out_dir(config)),
+        provenance = bundle_provenance()
+      ),
+      format = "file",
+      error  = "continue"
+    ),
     tar_target(
       metab_qc_pre_obj,
       mod_metabolomics_qc_pre(

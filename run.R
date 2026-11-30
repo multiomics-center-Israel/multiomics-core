@@ -2534,7 +2534,8 @@ pipeline_completion_lines <- function(errored, store) {
   errored <- sort(unique(as.character(errored)))
   if (length(errored) == 0) return("  Pipeline complete.")
   # Each omics bundle target, with the name its warning uses.
-  bundle_targets <- c(rna_bundle = "RNA", prot_bundle = "proteomics")
+  bundle_targets <- c(rna_bundle = "RNA", prot_bundle = "proteomics",
+                      metab_bundle = "metabolomics")
   lines <- character(0)
   for (tgt in intersect(names(bundle_targets), errored)) {
     omics <- bundle_targets[[tgt]]

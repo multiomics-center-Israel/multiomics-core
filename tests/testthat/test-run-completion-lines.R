@@ -56,6 +56,16 @@ test_that("a failed proteomics bundle gets the same warning, and both are report
   expect_match(both, "proteomics bundle export failed", fixed = TRUE)
 })
 
+test_that("a failed metabolomics bundle gets the same warning", {
+  lines <- run_r_function("pipeline_completion_lines")
+  out <- paste(lines("metab_bundle", store), collapse = "\n")
+  expect_match(out, "WARNING: metabolomics bundle export failed (target metab_bundle)",
+               fixed = TRUE)
+  expect_match(out, "No new metabolomics bundle", fixed = TRUE)
+  expect_match(out, "predates this run", fixed = TRUE)
+  expect_false(grepl("Pipeline complete.", out, fixed = TRUE))
+})
+
 test_that("other errored targets are listed without the bundle warning", {
   lines <- run_r_function("pipeline_completion_lines")
   out <- paste(lines(c("b_target", "a_target", "a_target"), store), collapse = "\n")
