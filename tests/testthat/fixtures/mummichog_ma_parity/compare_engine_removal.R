@@ -58,7 +58,8 @@
 #               bytes), every data sheet of the
 #               workbook and the input table in its README sheet (compared as
 #               README_input), every table of the payload's mummichog entries and of
-#               the report sections, and the data behind each plot;
+#               the report sections, and the data behind each plot (its own
+#               data and each layer's built data);
 #   provenance  the run record (ma_run_info.json), the section's run record, and
 #               the GSEA result's own fields (method, label, settings,
 #               deviations, ties, log2err);
@@ -92,7 +93,7 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
-SNAPSHOT_FORMAT <- 4L
+SNAPSHOT_FORMAT <- 5L
 ENGINE_FILES <- c("ma_pathway_results.tsv", "mummichog_pathway_enrichment_mummichog.csv",
                   "ma_matched_features.tsv", "ma_input.tsv", "ma_run_info.json")
 WORKBOOK_SHEETS <- c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
@@ -139,7 +140,13 @@ strip_plot <- function(x) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     stop("ggplot2 is needed to read the plots stored in the run (the pipeline's own library has it)")
   }
+  # Each layer's built data as well: a layer can bring its own data or mapping
+  # (the bubble plot labels its top pathways through a geom_text_repel layer
+  # with data = lab_df), which the plot-level data alone does not show.
+  layers <- lapply(seq_along(x$layers), function(i)
+    as.data.frame(suppressWarnings(ggplot2::layer_data(x, i))))
   list(plot_data = if (is.data.frame(x$data)) as.data.frame(x$data) else NULL,
+       plot_layers = stats::setNames(layers, paste0("layer", seq_along(layers))),
        plot_labels = x$labels)
 }
 strip_plots <- function(entry) lapply(entry, strip_plot)
@@ -429,7 +436,8 @@ snapshot_problems <- function(snap, expect = NULL) {
 as_text <- function(v) {
   if (is.list(v)) return(vapply(v, function(x) paste(as.character(unlist(x)),
                                                       collapse = "|"), character(1)))
-  if (is.numeric(v)) return(formatC(v, digits = 15, format = "g"))
+  # unclass(): built plot data carries classed numerics (mapped_discrete).
+  if (is.numeric(v)) return(formatC(as.vector(unclass(v)), digits = 15, format = "g"))
   as.character(v)
 }
 
@@ -572,6 +580,7 @@ compare <- function(before, after, expect = NULL, diff_file = NULL) {
         } else if (is.list(ea[[k]]) && !is.data.frame(ea[[k]]) &&
                    all(c("plot_data", "plot_labels") %in% names(ea[[k]]))) {
           walk(ea[[k]]$plot_data, eb[[k]]$plot_data, paste0(path, "$plot_data"), "scientific")
+          walk(ea[[k]]$plot_layers, eb[[k]]$plot_layers, paste0(path, "$plot_layers"), "scientific")
           walk(ea[[k]]$plot_labels, eb[[k]]$plot_labels, paste0(path, "$plot_labels"), "metadata")
         } else {
           walk(ea[[k]], eb[[k]], path, field_category(k))

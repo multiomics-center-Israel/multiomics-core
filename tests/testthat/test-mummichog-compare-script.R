@@ -48,13 +48,15 @@ run_compare_script <- function(...) {
 #   python_v2  also leave a python v2/ tree beside each metaboanalyst/
 #   plot       give each section a real ggplot bubble plot (and its PNG/PDF)
 #   drop       export file names to leave out
+#   label_rows the ORA rows the plot labels, through a layer with its own data
+#              (as plot_mummichog_bubble() labels its top pathways)
 #   annotation an `Original annotation` column for the pathway-table export,
 #              written as the pipeline writes it (TSV unquoted, CSV quoted)
 make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL,
                      run_info = '{"gsea": {"ran": false}}', failed = NULL,
                      stray = list(), input_rows = names(contrasts), n_input = 2L,
                      python_v2 = FALSE, plot = FALSE, drop = character(0),
-                     annotation = NULL) {
+                     annotation = NULL, label_rows = 1L) {
   run <- file.path(root, "run")
   mm <- file.path(run, "metabolomics", "mummichog_pinned")
   dir.create(mm, recursive = TRUE)
@@ -66,7 +68,9 @@ make_run <- function(root, contrasts = c("A vs B" = "A_vs_B"), null_entry = NULL
   # A real ggplot (S7 in ggplot2 >= 4), as the pipeline stores: reading its
   # data needs ggplot2's methods in the script's own R process.
   bubble <- if (plot) ggplot2::ggplot(ora, ggplot2::aes(x = hits, y = pathway)) +
-    ggplot2::geom_point()
+    ggplot2::geom_point() +
+    ggplot2::geom_text(data = ora[label_rows, , drop = FALSE],
+                       ggplot2::aes(label = pathway))
   entry <- function(slug) list(slug = slug, title = "Synthetic pathways",
                                table = ora, plot = bubble, evidence = NULL,
                                gsea = NULL)
@@ -201,7 +205,10 @@ test_that("two complete, identical runs PASS", {
   expect_false("What entered Mummichog, per contrast" %in% sn$workbook[["README"]][[1]])
   # The stored ggplot was read in the script's own R process, down to its data.
   for (src in c("sections", "payload")) {
-    expect_s3_class(sn[[src]][["A vs B"]]$plot$plot_data, "data.frame")
+    p <- sn[[src]][["A vs B"]]$plot
+    expect_s3_class(p$plot_data, "data.frame")
+    expect_named(p$plot_layers, c("layer1", "layer2"))   # points, labels
+    expect_identical(nrow(p$plot_layers$layer2), 1L)
   }
 
   cmp <- run_compare_script("compare", "--before", snap, "--after", snap,
@@ -313,6 +320,24 @@ test_that("a missing contrasts.tsv, or a missing row in it, FAILS", {
     expect_script_fail(cmp)
     expect_match(paste(cmp$output, collapse = "\n"), cases[[nm]]$msg, fixed = TRUE)
   }
+})
+
+# ---- plots: each layer's data ---------------------------------------------------
+
+test_that("a plot differing only in a layer's own data FAILS", {
+  skip_unless_compare_script_can_run()
+  root <- withr::local_tempdir()
+  # Same plot-level data, a different labelled pathway: only the label layer
+  # (data = its own subset) differs.
+  sb <- file.path(root, "before.rds")
+  sa <- file.path(root, "after.rds")
+  snapshot_run(make_run(file.path(root, "before"), plot = TRUE, label_rows = 1L), sb)
+  snapshot_run(make_run(file.path(root, "after"), plot = TRUE, label_rows = 2L), sa)
+  cmp <- run_compare_script("compare", "--before", sb, "--after", sa)
+  out <- paste(cmp$output, collapse = "\n")
+  expect_script_fail(cmp)
+  expect_match(out, "[scientific] sections[A vs B]$plot$plot_layers$layer2:", fixed = TRUE)
+  expect_false(grepl("$plot$plot_data", out, fixed = TRUE))
 })
 
 # ---- malformed tables (#305) ----------------------------------------------------
