@@ -374,6 +374,48 @@ test_that("mapped samples keep their own column names; no shared sample is not a
     expect_identical(colnames(MultiAssayExperiment::experiments(mae2)$proteomics), sprintf("P_S%d", 1:6))
 })
 
+test_that("an edited mapping file rebuilds the links and the MAE downstream", {
+    skip_if_not_installed("MultiAssayExperiment")
+    skip_if_not_installed("targets")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(ids = sprintf("P_S%d", 1:6)))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p), samples = list(file = "map.tsv"))
+    proj <- cfg$project$dir
+    dir.create(file.path(proj, "data"))
+    map <- file.path(proj, "data", "map.tsv")
+    write_map <- function(prefix) {
+        utils::write.table(data.frame(omics = rep(c("rnaseq", "proteomics"), each = 6),
+                                      sample_id = c(sprintf("S%d", 1:6), sprintf("P_S%d", 1:6)),
+                                      canonical_id = rep(sprintf("%s%d", prefix, 1:6), 2)),
+                           map, sep = "\t", quote = FALSE, row.names = FALSE)
+    }
+    write_map("X")
+    saveRDS(cfg, file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
+        "c(list(tar_target(config, readRDS('cfg.rds'))), pipe_multiomics_bundle_inputs())"
+    ), file.path(proj, "_targets.R"))
+    withr::defer(targets::tar_option_reset())
+
+    primary <- function() {
+        sm <- as.data.frame(MultiAssayExperiment::sampleMap(
+            targets::tar_read(multiomics_mae, store = file.path(proj, "_targets"))))
+        sort(unique(sm$primary))
+    }
+    withr::with_dir(proj, {
+        suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
+        expect_identical(primary(), sprintf("X%d", 1:6))
+
+        # Only the mapping changes; the bundles are untouched.
+        write_map("Y")
+        suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
+        expect_identical(primary(), sprintf("Y%d", 1:6))
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+    })
+})
+
 
 # --- contrasts -------------------------------------------------------------------------
 
@@ -447,6 +489,38 @@ test_that("unmatched contrasts stop unless an explicit map selects them", {
     expect_message(out <- resolve_bundle_contrasts(x$loaded, x$linked, cfg), "leaves out 1")
     expect_identical(attr(out, "excluded")$label, "C_vs_A")
     expect_identical(unique(out$canonical_key), "BvA")
+    expect_true(all(out$cross_omics))
+    expect_null(attr(out, "absent"))
+})
+
+test_that("a contrast mapped for only some omics is kept, recorded and not cross-omics", {
+    two <- data.frame(Contrast_name = c("B_vs_A", "C_vs_A"), Factor = "condition",
+                      Numerator = c("B", "C"), Denominator = "A")
+    cond <- c("A", "A", "B", "B", "C", "C")
+    r <- write_bundle("rnaseq", rna_parts(cond = cond, contrasts = two))
+    p <- write_bundle("proteomics", prot_parts(cond = cond))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p),
+                         contrasts = list(BvA = list(rnaseq = "B_vs_A", proteomics = "B_vs_A"),
+                                          CvA = list(rnaseq = "C_vs_A")))
+    x <- loaded_and_linked(cfg)
+    msgs <- character(0)
+    out <- withCallingHandlers(resolve_bundle_contrasts(x$loaded, x$linked, cfg),
+                               message = function(m) {
+                                   msgs <<- c(msgs, conditionMessage(m))
+                                   invokeRestart("muffleMessage")
+                               })
+    expect_true(any(grepl("CvA lacks proteomics", msgs, fixed = TRUE)))
+    expect_identical(attr(out, "absent"),
+                     data.frame(canonical_key = "CvA", omics = "proteomics",
+                                stringsAsFactors = FALSE))
+    expect_null(attr(out, "excluded"))
+    expect_identical(out$n_omics[out$canonical_key == "CvA"], 1L)
+    expect_false(out$cross_omics[out$canonical_key == "CvA"])
+    expect_true(all(out$cross_omics[out$canonical_key == "BvA"]))
+
+    de <- standardize_bundle_de(x$loaded, out)
+    expect_identical(names(de$CvA), "transcriptomics")
+    expect_identical(attr(de, "cross_omics"), c(BvA = TRUE, CvA = FALSE))
 })
 
 test_that("different condition columns must be declared one variable", {
@@ -490,6 +564,17 @@ test_that("bundle mode reads proteomics log2FC.imputs, never the rounded linear 
     # The exact column name: a doubled "imputs." once let this pass for the wrong reason.
     expect_error(standardize_bundle_de(x2$loaded, ct2), "no 'log2FC.imputs.B_vs_A' or",
                  fixed = TRUE)
+})
+
+test_that("the legacy proteomics extractor still reads linearFC by default", {
+    sdf <- prot_parts()$de$summary_df       # real build_de_summary() column names
+    legacy <- extract_proteomics_de_tables(list(summary_df = sdf), harmonization_res = NULL)
+    lin <- sdf$linearFC.imputs.B_vs_A
+    expect_length(legacy, 1L)
+    expect_identical(legacy[[1]]$feature_id, sdf$FeatureID)
+    expect_equal(legacy[[1]]$log2fc, ifelse(lin >= 0, log2(abs(lin)), -log2(abs(lin))))
+    # Rounded, so it differs from the unrounded column bundle mode reads.
+    expect_false(isTRUE(all.equal(legacy[[1]]$log2fc, sdf$log2FC.imputs.B_vs_A)))
 })
 
 test_that("an unreadable proteomics summary stops instead of re-running limma", {

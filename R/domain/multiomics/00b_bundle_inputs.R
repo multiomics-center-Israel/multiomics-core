@@ -580,10 +580,18 @@ bundle_recorded_contrasts <- function(b, om) {
 #' @param loaded Output of \code{load_selected_bundles()}.
 #' @param linked Output of \code{link_bundle_samples()} (biological variables).
 #' @param config Validated config.
+#' A map entry may name only some of the selected omics (the approved plan
+#' allows a contrast that exists in some layers only). Such a contrast is kept
+#' but marked: \code{cross_omics} is FALSE when it has a single layer, so it is
+#' never presented as cross-omics evidence, and its missing layers are
+#' recorded in the attribute \code{absent}.
+#'
 #' @return Data frame, one row per canonical contrast and omics: canonical_key,
 #'   omics, assay, label, std_name, numerator, denominator, factor,
-#'   direction_source ("recorded" / "declared"); attribute \code{excluded}
-#'   lists the contrasts a map left out.
+#'   direction_source ("recorded" / "declared"), n_omics (layers holding the
+#'   canonical contrast) and cross_omics (n_omics >= 2). With a map, attribute
+#'   \code{excluded} lists the recorded contrasts it left out and \code{absent}
+#'   (canonical_key, omics) the selected omics a canonical contrast lacks.
 resolve_bundle_contrasts <- function(loaded, linked, config) {
     rec <- lapply(names(loaded$bundles), function(om) bundle_recorded_contrasts(loaded$bundles[[om]], om))
     names(rec) <- names(loaded$bundles)
@@ -710,9 +718,25 @@ resolve_bundle_contrasts <- function(loaded, linked, config) {
         }
     }
     out$assay <- unname(.BUNDLE_ASSAY[out$omics])
+    out$n_omics <- as.integer(table(out$canonical_key)[out$canonical_key])
+    out$cross_omics <- out$n_omics >= 2L
     out <- out[, c("canonical_key", "omics", "assay", "label", "std_name", "numerator",
-                   "denominator", "factor", "direction_source")]
-    if (!is.null(map)) attr(out, "excluded") <- excluded
+                   "denominator", "factor", "direction_source", "n_omics", "cross_omics")]
+    if (!is.null(map)) {
+        absent <- do.call(rbind, lapply(unique(out$canonical_key), function(k) {
+            miss <- setdiff(names(loaded$bundles), out$omics[out$canonical_key == k])
+            if (length(miss) == 0) return(NULL)
+            data.frame(canonical_key = k, omics = miss, stringsAsFactors = FALSE)
+        }))
+        if (!is.null(absent)) {
+            message("modes$multiomics$contrasts declares ", length(unique(absent$canonical_key)),
+                    " contrast(s) for only some omics (",
+                    paste(sprintf("%s lacks %s", absent$canonical_key, absent$omics),
+                          collapse = "; "), "); single-layer ones are marked cross_omics = FALSE.")
+        }
+        attr(out, "excluded") <- excluded
+        attr(out, "absent") <- absent
+    }
     out
 }
 
@@ -789,8 +813,10 @@ bundle_protein_id_map <- function(b) {
 #' @param loaded Output of \code{load_selected_bundles()}.
 #' @param contrasts Output of \code{resolve_bundle_contrasts()}.
 #' @return Named list canonical_key -> assay -> data frame (feature_id, log2fc,
-#'   pvalue, padj, and statistic for metabolomics); attribute
-#'   \code{unmatched_features} (omics, n) for pre-computed proteomics.
+#'   pvalue, padj, and statistic for metabolomics); attributes
+#'   \code{unmatched_features} (omics, n) for pre-computed proteomics and
+#'   \code{cross_omics} (named logical per canonical key; FALSE for a contrast
+#'   held by a single layer).
 standardize_bundle_de <- function(loaded, contrasts) {
     tabs <- list()
     unmatched <- list()
@@ -826,5 +852,10 @@ standardize_bundle_de <- function(loaded, contrasts) {
     attr(out, "unmatched_features") <- data.frame(omics = names(unmatched),
                                                   n = unlist(unmatched, use.names = FALSE),
                                                   stringsAsFactors = FALSE)
+    # Carried with the tables so a single-layer contrast cannot be read as
+    # cross-omics evidence downstream.
+    attr(out, "cross_omics") <- vapply(names(out), function(k) {
+        any(contrasts$cross_omics[contrasts$canonical_key == k])
+    }, logical(1))
     out
 }
