@@ -637,3 +637,130 @@ test_that("target names are unique within each pipe", {
         )
     }
 })
+
+
+# =============================================================================
+# Tests: multi-omics bundle mode (MVP WP3)
+# =============================================================================
+
+test_that("bundle mode builds inputs only, from a file target over every bundle file", {
+    result  <- pipe_multiomics_bundle_inputs()
+    by_name <- setNames(result, get_target_names(result))
+    expect_named(by_name, c("multiomics_bundle_files", "multiomics_bundles",
+                            "multiomics_sample_links", "multiomics_contrasts",
+                            "multiomics_mae", "multiomics_de_std"))
+    expect_identical(by_name$multiomics_bundle_files$settings$format, "file")
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    # The loader reruns whenever any tracked bundle file changes; the linker
+    # reads the mapping file itself, so it depends on the file target directly
+    # (an edited mapping can leave the loader's value unchanged).
+    expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_bundles))
+    expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_sample_links))
+    # No single-omics target and no engine is read.
+    all_deps <- unique(unlist(lapply(by_name, target_deps)))
+    expect_false(any(grepl("^(rna|prot|metab)_", all_deps)))
+    expect_false(any(c("multiomics_harmonization", "multiomics_integration") %in% all_deps))
+})
+
+# Target names of the real _targets.R plan for a given config.
+plan_names <- function(cfg_yaml) {
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    withr::defer(targets::tar_option_reset())
+    withr::with_dir(repo, withr::with_envvar(c(MULTIOMICS_CONFIG = cfg_yaml), {
+        targets::tar_manifest(script = file.path(repo, "_targets.R"),
+                              callr_function = NULL)$name
+    }))
+}
+
+test_that("a bundle-only config plans the bundle inputs and nothing else", {
+    skip_if_not_installed("withr")
+    dir <- withr::local_tempdir()
+    cfg <- list(project = list(dir = dir, name = "Integ", analysis_round = "R1"),
+                paths = list(raw = "data", out = "outputs"), params = list(seed = 1),
+                modes = list(multiomics = list(bundles = list(rnaseq = "/b/r",
+                                                              proteomics = "/b/p"))))
+    bundle_yaml <- file.path(dir, "bundle.yaml")
+    yaml::write_yaml(cfg, bundle_yaml)
+    nm <- plan_names(bundle_yaml)
+    expect_true(all(get_target_names(pipe_multiomics_bundle_inputs()) %in% nm))
+    expect_false(any(grepl("^(rna|prot|metab)_", nm)))
+    expect_false(any(c("multiomics_harmonization", "multiomics_integration") %in% nm))
+
+    # The two input routes are not mixed.
+    cfg$modes$rna <- list(files = list())
+    mixed_yaml <- file.path(dir, "mixed.yaml")
+    yaml::write_yaml(cfg, mixed_yaml)
+    expect_error(plan_names(mixed_yaml), "cannot be combined with single-omics modes")
+
+    # Without `bundles`, the legacy route is planned as before.
+    legacy <- cfg
+    legacy$modes$multiomics <- list(integration = list(methods = "SNF"))
+    legacy$modes$proteomics <- list(files = list())
+    legacy_yaml <- file.path(dir, "legacy.yaml")
+    yaml::write_yaml(legacy, legacy_yaml)
+    nm_legacy <- plan_names(legacy_yaml)
+    expect_true(all(c("multiomics_harmonization", "multiomics_integration", "rna_pre",
+                      "prot_pre") %in% nm_legacy))
+    expect_false(any(get_target_names(pipe_multiomics_bundle_inputs()) %in% nm_legacy))
+})
+
+test_that("a changed bundle part or mapping file reruns the loader, which then refuses it", {
+    skip_if_not_installed("withr")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    prov <- list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc",
+                 git_dirty = FALSE, r_version = "4.5.1", renv_lock_sha256 = "x",
+                 packages = list(base = "4.5.1"))
+    org <- function(key) setNames(list(list(annotation = list(organism = "Homo sapiens"))), key)
+    paths <- c(
+        rnaseq = write_omics_bundle(list(pre = list(a = 1), de = list(b = 2),
+                                         config = list(modes = org("rna"))),
+                                    list(omics = "rnaseq", project = "D", analysis_round = "R"),
+                                    file.path(proj, "r"), prov),
+        proteomics = write_omics_bundle(list(pre = list(a = 3), de = list(b = 4),
+                                             config = list(modes = org("proteomics"))),
+                                        list(omics = "proteomics", project = "D",
+                                             analysis_round = "R"),
+                                        file.path(proj, "p"), prov))
+    dir.create(file.path(proj, "data"))
+    map <- file.path(proj, "data", "map.tsv")
+    writeLines(c("omics\tsample_id\tcanonical_id", "rnaseq\tS1\tX1"), map)
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data", out = "outputs"),
+                 modes = list(multiomics = list(bundles = as.list(paths),
+                                                samples = list(file = "map.tsv")))),
+            file.path(proj, "cfg.rds"))
+    src <- file.path(repo, c("R/core/00_paths.R", "R/core/02_validation.R",
+                             "R/core/20_omics_bundle.R",
+                             "R/domain/multiomics/00b_bundle_inputs.R",
+                             "R/pipeline/multiomics/00_pipe_multiomics.R"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", vapply(src, deparse, character(1))),
+        "tgts <- pipe_multiomics_bundle_inputs()",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$multiomics_bundle_files, tgts$multiomics_bundles)"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        writeLines(c("omics\tsample_id\tcanonical_id", "rnaseq\tS1\tX2"), map)
+        expect_true(all(c("multiomics_bundle_files", "multiomics_bundles")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+
+        part <- file.path(paths[["proteomics"]], "parts", "de.rds")
+        Sys.chmod(part, "644")
+        saveRDS(list(b = 99), part)
+        expect_true(all(c("multiomics_bundle_files", "multiomics_bundles")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        expect_error(targets::tar_make(callr_function = NULL, reporter = "silent"),
+                     "checksum")
+    })
+})

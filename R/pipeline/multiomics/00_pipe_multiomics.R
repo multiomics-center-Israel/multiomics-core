@@ -379,3 +379,55 @@ pipe_multiomics <- function() {
         )
     )
 }
+
+
+#' Multi-omics input from omics bundles (bundle mode)
+#'
+#' Used instead of \code{pipe_multiomics()} when \code{modes.multiomics.bundles}
+#' selects finished bundles (MVP WP3). Builds the inputs only -- loaded and
+#' validated bundles, sample links, contrast correspondence, a union-sample
+#' MultiAssayExperiment and standardized DE tables; no integration engine runs
+#' (connected in WP4). Domain logic: \code{R/domain/multiomics/00b_bundle_inputs.R}.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_inputs <- function() {
+    list(
+        # Every file of every selected bundle -- manifest, checksums and each
+        # part -- plus the sample mapping file, so any change reruns the
+        # loader, whose checksum check then refuses a changed part.
+        tar_target(
+            multiomics_bundle_files,
+            bundle_input_files(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_bundles,
+            {
+                multiomics_bundle_files
+                load_selected_bundles(config)
+            }
+        ),
+        # Reads the sample mapping file itself, so it depends on the file
+        # target directly: an edited mapping can leave multiomics_bundles
+        # unchanged, and the links must still be rebuilt.
+        tar_target(
+            multiomics_sample_links,
+            {
+                multiomics_bundle_files
+                link_bundle_samples(multiomics_bundles, config)
+            }
+        ),
+        tar_target(
+            multiomics_contrasts,
+            resolve_bundle_contrasts(multiomics_bundles, multiomics_sample_links, config)
+        ),
+        tar_target(
+            multiomics_mae,
+            build_mae_from_bundles(multiomics_sample_links, multiomics_bundles)
+        ),
+        tar_target(
+            multiomics_de_std,
+            standardize_bundle_de(multiomics_bundles, multiomics_contrasts)
+        )
+    )
+}

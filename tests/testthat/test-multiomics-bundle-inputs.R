@@ -1,0 +1,630 @@
+# Multi-omics input from omics bundles (MVP WP3):
+# R/domain/multiomics/00b_bundle_inputs.R, the bundle-mode config keys and the
+# proteomics extractor's bundle-mode arguments.
+#
+# Bundles are synthetic and written with write_omics_bundle() into temporary
+# directories. All data are synthetic.
+
+mo_prov <- function() {
+    list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc", git_dirty = FALSE,
+         r_version = "4.5.1", renv_lock_sha256 = "x", packages = list(base = "4.5.1"))
+}
+
+mo_matrix <- function(features, ids, seed) {
+    m <- withr::with_seed(seed, matrix(stats::rnorm(length(features) * length(ids), 10),
+                                       nrow = length(features)))
+    dimnames(m) <- list(features, ids)
+    m
+}
+
+# --- per-omics parts ---------------------------------------------------------
+
+rna_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
+                      contrasts = data.frame(Contrast_name = "B_vs_A", Factor = "condition",
+                                             Numerator = "B", Denominator = "A"),
+                      organism = "Homo sapiens") {
+    genes <- sprintf("G%02d", 1:8)
+    tables <- lapply(stats::setNames(contrasts$Contrast_name, contrasts$Contrast_name),
+                     function(cn) data.frame(FeatureID = genes, log2FoldChange = seq(-1, 1, length.out = 8),
+                                             pvalue = seq(0.01, 0.8, length.out = 8),
+                                             padj = seq(0.02, 0.9, length.out = 8)))
+    list(pre = list(expr_work = mo_matrix(genes, ids, 1),
+                    meta = data.frame(SampleID = ids, condition = cond,
+                                      batch = rep("b1", length(ids))),
+                    row_data = data.frame(gene_id = genes, row.names = genes)),
+         de = list(tables = tables, contrasts = contrasts),
+         config = list(project = list(name = "R"), modes = list(rna = list(
+             effects = list(samples = "SampleID"),
+             annotation = list(organism = organism)))))
+}
+
+prot_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
+                       label = "B_vs_A", num = "B", den = "A", organism = "Homo sapiens",
+                       contrasts = TRUE, numeric_ids = FALSE, annot = TRUE,
+                       with_log2 = TRUE, method = "limma") {
+    prots <- sprintf("P%02d", 1:8)
+    sfx <- normalize_contrast_name(label)
+    sdf <- data.frame(FeatureID = if (numeric_ids) rev(seq_along(prots)) else prots)
+    if (annot) sdf$Genes <- paste0("gene", if (numeric_ids) rev(seq_along(prots)) else seq_along(prots))
+    sdf[[paste0("padj.imputs.", sfx)]] <- seq(0.02, 0.9, length.out = 8)
+    sdf[[paste0("pvalue.imputs.", sfx)]] <- seq(0.01, 0.8, length.out = 8)
+    lfc <- seq(-1.23456, 1.23456, length.out = 8)
+    if (with_log2) sdf[[paste0("log2FC.imputs.", sfx)]] <- lfc
+    # Rounded like build_de_summary(); bundle mode must not read it.
+    sdf[[paste0("linearFC.imputs.", sfx)]] <- signif(ifelse(lfc >= 0, 2^lfc, -(2^abs(lfc))), 3)
+    rows <- stats::setNames(list(data.frame(FeatureID = prots)), label)
+    list(pre = list(expr_work = mo_matrix(prots, ids, 2),
+                    meta = data.frame(SampleName = ids, Group = cond,
+                                      batch = rep("b2", length(ids))),
+                    row_data = data.frame(Protein.Group = prots, Genes = paste0("gene", seq_along(prots)),
+                                          row.names = prots)),
+         de = list(method = method, summary_df = sdf, runs_de_tables = list(rows),
+                   contrasts = if (contrasts) data.frame(Contrast_name = label, Factor = "Group",
+                                                         Numerator = num, Denominator = den)),
+         config = list(project = list(name = "P"), modes = list(proteomics = list(
+             effects = list(samples = "SampleName"),
+             annotation = list(organism = organism)))))
+}
+
+metab_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
+                        expression = "B - A", label = "B_vs_A", organism = "Homo sapiens",
+                        de_input = TRUE) {
+    all_ids <- c(ids, "QC1", "QC2")
+    feats <- sprintf("M%02d", 1:8)
+    list(pre = list(expr_work = mo_matrix(feats, all_ids, 3),
+                    meta = data.frame(sample_id = all_ids, condition = c(cond, "QC", "QC")),
+                    row_data = data.frame(feature_id = feats, row.names = feats)),
+         de = list(method = "limma",
+                   de_tables = stats::setNames(list(data.frame(
+                       feature_id = feats, logFC = seq(-1, 1, length.out = 8),
+                       P.Value = seq(0.01, 0.8, length.out = 8),
+                       adj.P.Val = seq(0.02, 0.9, length.out = 8),
+                       statistic = seq(-2, 2, length.out = 8))), label),
+                   contrasts = data.frame(label = label, expression = expression,
+                                          condition_column = "condition"),
+                   de_input = if (de_input) list(matrix = "expr_unscaled", samples = ids,
+                                                 fold_change_from = "expr_unscaled")),
+         config = list(project = list(name = "M"), modes = list(metabolomics = list(
+             effects = list(samples = "sample_id", color = "condition"),
+             de = list(condition_column = "condition"),
+             organism = organism))))
+}
+
+# Writes one bundle into its own temporary root; returns its directory.
+write_bundle <- function(omics, parts, env = parent.frame()) {
+    root <- withr::local_tempdir(.local_envir = env)
+    write_omics_bundle(parts, list(omics = omics, project = "Demo",
+                                   analysis_round = paste0("R_", omics), run_name = "Demo"),
+                       root, mo_prov())
+}
+
+bundle_config <- function(bundles, ..., env = parent.frame()) {
+    proj <- withr::local_tempdir(.local_envir = env)
+    list(project = list(dir = proj, name = "Integ", analysis_round = "R1"),
+         paths = list(raw = "data", out = "outputs"), params = list(seed = 1),
+         modes = list(multiomics = c(list(bundles = as.list(bundles)), list(...))))
+}
+
+loaded_and_linked <- function(cfg) {
+    loaded <- suppressMessages(load_selected_bundles(cfg))
+    list(loaded = loaded, linked = suppressMessages(link_bundle_samples(loaded, cfg)))
+}
+
+err_msg <- function(expr) tryCatch({ expr; NA_character_ }, error = conditionMessage)
+
+
+# --- configuration -------------------------------------------------------------
+
+test_that("a bundle-only config validates without single-omics modes or integration", {
+    cfg <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"))
+    expect_error(validate_config(cfg), NA)
+    cfg$modes$multiomics$integration <- list(methods = "SNF")
+    expect_error(validate_config(cfg), NA)
+
+    legacy <- cfg
+    legacy$modes$multiomics <- list(foundational = list())
+    expect_error(validate_config(legacy), "integration is required")
+})
+
+test_that("bundle-mode keys are checked for shape", {
+    bad <- function(mo) {
+        cfg <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"))
+        cfg$modes$multiomics[names(mo)] <- mo          # replace, not merge
+        expect_error(validate_config(cfg))
+    }
+    bad(list(bundles = list(rnaseq = "/b/r")))                          # one bundle
+    bad(list(bundles = list(rnaseq = "/b/r", lipids = "/b/l")))         # unknown omics
+    bad(list(bundles = list(rnaseq = "/b/r", proteomics = c("/a", "/b"))))
+    bad(list(contrasts = list(B_vs_A = list(proteomics = list(label = "x", numerator = "B")))))
+    bad(list(samples = list(biological = list(condition = list(lipids = "c")))))
+    bad(list(samples = list(biological = list(condition = list(rnaseq = "c")))))  # not every omics
+    bad(list(organism = c("a", "b")))
+})
+
+
+# --- loading and validating bundles -----------------------------------------
+
+test_that("explicitly selected bundles load; a wrong, missing or tampered one stops", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts())
+    loaded <- load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p)))
+    expect_named(loaded$bundles, c("rnaseq", "proteomics"))
+    expect_identical(loaded$provenance$bundle_id, basename(c(r, p)))
+    expect_named(loaded$bundles$rnaseq, c("manifest", "path", "pre", "de", "config"))
+
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = p, proteomics = r))),
+                 "points to a proteomics bundle")
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = file.path(p, "x")))),
+                 "does not exist")
+
+    part <- file.path(p, "parts", "pre.rds")
+    Sys.chmod(part, "644")
+    saveRDS(list(changed = TRUE), part)
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p))),
+                 "does not match its checksum")
+})
+
+test_that("every bundle file is tracked, including each part", {
+    r <- write_bundle("rnaseq", rna_parts())
+    files <- omics_bundle_files(r)
+    expect_true(all(c("manifest.json", "checksums.sha256") %in% basename(files)))
+    expect_true(all(file.path(r, "parts", c("config.rds", "de.rds", "pre.rds")) %in% files))
+    p <- write_bundle("proteomics", prot_parts())
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p))
+    expect_setequal(bundle_input_files(cfg), c(files, omics_bundle_files(p)))
+})
+
+test_that("organisms must agree, and an unknown one must be declared", {
+    r <- write_bundle("rnaseq", rna_parts(organism = "Homo sapiens"))
+    p_mouse <- write_bundle("proteomics", prot_parts(organism = "Mus musculus"))
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p_mouse))),
+                 "different organisms")
+
+    p_auto <- write_bundle("proteomics", prot_parts(organism = "auto"))
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p_auto))),
+                 "No organism is recorded")
+    ok <- load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p_auto),
+                                              organism = "homo  Sapiens"))
+    expect_identical(ok$organism$organism, "homo sapiens")
+    expect_identical(ok$organism$per_omics$source, c("recorded", "declared"))
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, proteomics = p_auto),
+                                                     organism = "Mus musculus")),
+                 "contradicts")
+})
+
+
+# --- samples ---------------------------------------------------------------------
+
+test_that("identical IDs link without a map; different IDs only through one", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(ids = sprintf("P_S%d", 1:6)))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p))
+    l <- loaded_and_linked(cfg)$linked
+    expect_length(intersect(l$links$canonical_id[l$links$omics == "rnaseq"],
+                            l$links$canonical_id[l$links$omics == "proteomics"]), 0L)
+
+    map <- file.path(cfg$project$dir, "data", "map.tsv")
+    dir.create(dirname(map), recursive = TRUE)
+    utils::write.table(data.frame(omics = rep(c("rnaseq", "proteomics"), each = 6),
+                                  sample_id = c(sprintf("S%d", 1:6), sprintf("P_S%d", 1:6)),
+                                  canonical_id = rep(sprintf("X%d", 1:6), 2)),
+                       map, sep = "\t", quote = FALSE, row.names = FALSE, eol = "\r\n")
+    cfg$modes$multiomics$samples <- list(file = "map.tsv")
+    cfg$paths$raw <- "data"
+    l2 <- loaded_and_linked(cfg)$linked
+    expect_setequal(unique(l2$links$canonical_id), sprintf("X%d", 1:6))
+    expect_identical(l2$links$sample_id[l2$links$omics == "proteomics"], sprintf("P_S%d", 1:6))
+    expect_true(map %in% bundle_input_files(cfg))
+})
+
+test_that("a mapping that is not one-to-one stops with counts, not IDs", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts())
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p), samples = list(file = "map.tsv"))
+    map <- file.path(cfg$project$dir, "data", "map.tsv")
+    dir.create(dirname(map), recursive = TRUE)
+    good <- data.frame(omics = rep(c("rnaseq", "proteomics"), each = 6),
+                       sample_id = rep(sprintf("S%d", 1:6), 2),
+                       canonical_id = rep(sprintf("X%d", 1:6), 2))
+    try_map <- function(m) {
+        utils::write.table(m, map, sep = "\t", quote = FALSE, row.names = FALSE)
+        err_msg(loaded_and_linked(cfg))
+    }
+    msgs <- c(
+        dup_sample    = try_map(rbind(good, good[1, ])),
+        dup_canonical = try_map(within(good, canonical_id[2] <- "X1")),
+        unmapped      = try_map(good[-1, ]),
+        not_in_bundle = try_map(rbind(good, data.frame(omics = "rnaseq", sample_id = "S99",
+                                                       canonical_id = "X99"))))
+    expect_match(msgs[["dup_sample"]], "duplicated_sample = 1")
+    expect_match(msgs[["dup_canonical"]], "duplicated_canonical = 1")
+    expect_match(msgs[["unmapped"]], "unmapped = 1")
+    expect_match(msgs[["not_in_bundle"]], "not_in_bundle = 1")
+    for (m in msgs) expect_false(grepl("S[0-9]|X[0-9]", m))
+})
+
+test_that("pre-computed metabolomics DE without a condition column stops, not keeps QC", {
+    mp <- metab_parts(de_input = FALSE)
+    mp$config$modes$metabolomics$de$condition_column <- NULL
+    mp$config$modes$metabolomics$effects$color <- NULL      # falls back to 'sample_type'
+    bio <- list(condition = list(rnaseq = "condition", metabolomics = "condition"))
+    cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                           metabolomics = write_bundle("metabolomics", mp)),
+                         samples = list(biological = bio))
+    expect_error(loaded_and_linked(cfg), "lacks the condition column 'sample_type'")
+})
+
+test_that("metabolomics QC samples are not analysis samples", {
+    r <- write_bundle("rnaseq", rna_parts())
+    m <- write_bundle("metabolomics", metab_parts())
+    l <- loaded_and_linked(bundle_config(c(rnaseq = r, metabolomics = m)))$linked
+    expect_identical(l$links$sample_id[l$links$omics == "metabolomics"], sprintf("S%d", 1:6))
+    expect_identical(l$omics$metabolomics$rule, "de_tested")
+
+    m2 <- write_bundle("metabolomics", metab_parts(de_input = FALSE))
+    l2 <- suppressMessages(loaded_and_linked(bundle_config(c(rnaseq = r, metabolomics = m2))))$linked
+    expect_identical(l2$links$sample_id[l2$links$omics == "metabolomics"], sprintf("S%d", 1:6))
+    expect_identical(l2$omics$metabolomics$rule, "filter_to_biological")
+})
+
+
+test_that("each bundle's sample column is resolved as its own pipeline resolved it", {
+    # Metabolomics without effects.samples: its pipeline default is sample_id.
+    mp <- metab_parts()
+    mp$config$modes$metabolomics$effects$samples <- NULL
+    # RNA reads id_columns.sample_col, not effects.samples.
+    rp <- rna_parts()
+    names(rp$pre$meta)[names(rp$pre$meta) == "SampleID"] <- "lib_id"
+    rp$pre$meta$display <- paste0("D", seq_len(nrow(rp$pre$meta)))
+    rp$config$modes$rna$id_columns <- list(sample_col = "lib_id")
+    rp$config$modes$rna$effects$samples <- "display"
+    l <- loaded_and_linked(bundle_config(c(rnaseq = write_bundle("rnaseq", rp),
+                                           metabolomics = write_bundle("metabolomics", mp))))$linked
+    expect_identical(l$omics$metabolomics$sample_col, "sample_id")
+    expect_identical(l$omics$rnaseq$sample_col, "lib_id")
+    expect_setequal(l$links$canonical_id[l$links$omics == "metabolomics"],
+                    l$links$canonical_id[l$links$omics == "rnaseq"])
+})
+
+
+# --- biological metadata -------------------------------------------------------------
+
+test_that("a condition conflict on a shared sample stops; technical variables do not", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p_bad <- write_bundle("proteomics", prot_parts(cond = c("A", "A", "B", "B", "B", "B")))
+    expect_error(loaded_and_linked(bundle_config(c(rnaseq = r, proteomics = p_bad))),
+                 "'condition' disagrees across omics for 1 canonical sample")
+
+    # Batch differs between the fixtures (b1 / b2) and is never compared.
+    p <- write_bundle("proteomics", prot_parts())
+    l <- loaded_and_linked(bundle_config(c(rnaseq = r, proteomics = p)))$linked
+    expect_identical(l$metadata_check$n_missing_in_one_omics, 0L)
+})
+
+test_that("a declared timepoint is checked, and a value missing in one omics is counted", {
+    rp <- rna_parts()
+    rp$pre$meta$day <- c("d1", "d1", "d2", "d2", NA, "d2")
+    pp <- prot_parts()
+    pp$pre$meta$Day <- c("d1", "d1", "d2", "d2", "d2", "d2")
+    bio <- list(condition = list(rnaseq = "condition", proteomics = "Group"),
+                timepoint = list(rnaseq = "day", proteomics = "Day"))
+    cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rp),
+                           proteomics = write_bundle("proteomics", pp)),
+                         samples = list(biological = bio))
+    l <- loaded_and_linked(cfg)$linked
+    expect_identical(l$metadata_check$n_missing_in_one_omics[l$metadata_check$variable == "timepoint"], 1L)
+
+    pp$pre$meta$Day[1] <- "d9"
+    cfg$modes$multiomics$bundles$proteomics <- write_bundle("proteomics", pp)
+    expect_error(loaded_and_linked(cfg), "'timepoint' disagrees")
+})
+
+
+# --- union MAE -------------------------------------------------------------------------
+
+test_that("partially overlapping samples give the union, linked by sampleMap, unpadded", {
+    skip_if_not_installed("MultiAssayExperiment")
+    r <- write_bundle("rnaseq", rna_parts(ids = sprintf("S%d", 1:6)))
+    # S4-S6 are shared and must agree with RNA (B); S7-S9 are proteomics only.
+    p <- write_bundle("proteomics", prot_parts(ids = sprintf("S%d", 4:9),
+                                               cond = c("B", "B", "B", "A", "A", "B")))
+    x <- loaded_and_linked(bundle_config(c(rnaseq = r, proteomics = p)))
+    mae <- build_mae_from_bundles(x$linked, x$loaded)
+
+    expect_setequal(rownames(MultiAssayExperiment::colData(mae)), sprintf("S%d", 1:9))
+    ex <- MultiAssayExperiment::experiments(mae)
+    expect_identical(colnames(ex$transcriptomics), sprintf("S%d", 1:6))
+    expect_identical(colnames(ex$proteomics), sprintf("S%d", 4:9))
+    expect_false(anyNA(SummarizedExperiment::assay(ex$proteomics)))
+    sm <- as.data.frame(MultiAssayExperiment::sampleMap(mae))
+    expect_identical(nrow(sm), 12L)
+    expect_true(all(sm$primary == sm$colname))
+    md <- S4Vectors::metadata(mae)
+    expect_identical(unname(md$matrix), c("expr_work", "expr_work"))
+    expect_identical(md$overlap$n_samples[md$overlap$pattern == "transcriptomics+proteomics"], 3L)
+    expect_identical(md$overlap$n_samples[md$overlap$pattern == "proteomics"], 3L)
+    cd <- as.data.frame(MultiAssayExperiment::colData(mae))
+    expect_identical(cd[sprintf("S%d", 1:9), "condition"],
+                     c("A", "A", "A", "B", "B", "B", "A", "A", "B"))
+    # Technical columns stay per omics, NA where the omics has no sample.
+    expect_identical(cd[sprintf("S%d", 1:9), "proteomics_batch"], c(NA, NA, NA, rep("b2", 6)))
+})
+
+test_that("mapped samples keep their own column names; no shared sample is not an error", {
+    skip_if_not_installed("MultiAssayExperiment")
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(ids = sprintf("P_S%d", 1:6)))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p))
+    x <- loaded_and_linked(cfg)
+    mae <- build_mae_from_bundles(x$linked, x$loaded)
+    expect_identical(S4Vectors::metadata(mae)$overlap$n_samples, c(6L, 6L))
+
+    map <- file.path(cfg$project$dir, "data", "map.tsv")
+    dir.create(dirname(map), recursive = TRUE)
+    utils::write.table(data.frame(omics = rep(c("rnaseq", "proteomics"), each = 6),
+                                  sample_id = c(sprintf("S%d", 1:6), sprintf("P_S%d", 1:6)),
+                                  canonical_id = rep(sprintf("X%d", 1:6), 2)),
+                       map, sep = "\t", quote = FALSE, row.names = FALSE)
+    cfg$modes$multiomics$samples <- list(file = "map.tsv")
+    x2 <- loaded_and_linked(cfg)
+    mae2 <- build_mae_from_bundles(x2$linked, x2$loaded)
+    sm <- as.data.frame(MultiAssayExperiment::sampleMap(mae2))
+    prot <- sm[sm$assay == "proteomics", ]
+    expect_identical(prot$primary[match(sprintf("P_S%d", 1:6), prot$colname)], sprintf("X%d", 1:6))
+    expect_identical(colnames(MultiAssayExperiment::experiments(mae2)$proteomics), sprintf("P_S%d", 1:6))
+})
+
+test_that("an edited mapping file rebuilds the links and the MAE downstream", {
+    skip_if_not_installed("MultiAssayExperiment")
+    skip_if_not_installed("targets")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(ids = sprintf("P_S%d", 1:6)))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p), samples = list(file = "map.tsv"))
+    proj <- cfg$project$dir
+    dir.create(file.path(proj, "data"))
+    map <- file.path(proj, "data", "map.tsv")
+    write_map <- function(prefix) {
+        utils::write.table(data.frame(omics = rep(c("rnaseq", "proteomics"), each = 6),
+                                      sample_id = c(sprintf("S%d", 1:6), sprintf("P_S%d", 1:6)),
+                                      canonical_id = rep(sprintf("%s%d", prefix, 1:6), 2)),
+                           map, sep = "\t", quote = FALSE, row.names = FALSE)
+    }
+    write_map("X")
+    saveRDS(cfg, file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
+        "c(list(tar_target(config, readRDS('cfg.rds'))), pipe_multiomics_bundle_inputs())"
+    ), file.path(proj, "_targets.R"))
+    withr::defer(targets::tar_option_reset())
+
+    primary <- function() {
+        sm <- as.data.frame(MultiAssayExperiment::sampleMap(
+            targets::tar_read(multiomics_mae, store = file.path(proj, "_targets"))))
+        sort(unique(sm$primary))
+    }
+    withr::with_dir(proj, {
+        suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
+        expect_identical(primary(), sprintf("X%d", 1:6))
+
+        # Only the mapping changes; the bundles are untouched.
+        write_map("Y")
+        suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
+        expect_identical(primary(), sprintf("Y%d", 1:6))
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+    })
+})
+
+
+# --- contrasts -------------------------------------------------------------------------
+
+resolved <- function(cfg) {
+    x <- loaded_and_linked(cfg)
+    suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+}
+
+test_that("contrasts pair by key in the recorded direction, whatever their order", {
+    two <- data.frame(Contrast_name = c("B_vs_A", "C_vs_A"), Factor = "condition",
+                      Numerator = c("B", "C"), Denominator = "A")
+    cond <- c("A", "A", "B", "B", "C", "C")
+    rp <- rna_parts(cond = cond, contrasts = two)
+    m <- metab_parts(cond = cond)
+    m$de$de_tables <- m$de$de_tables[c(1, 1)]
+    names(m$de$de_tables) <- c("C_vs_A", "B_vs_A")
+    m$de$contrasts <- data.frame(label = c("C_vs_A", "B_vs_A"), expression = c("C - A", "B - A"),
+                                 condition_column = "condition")
+    out <- resolved(bundle_config(c(rnaseq = write_bundle("rnaseq", rp),
+                                    metabolomics = write_bundle("metabolomics", m))))
+    for (k in unique(out$canonical_key)) {
+        r <- out[out$canonical_key == k, ]
+        expect_length(unique(r$numerator), 1L)
+        expect_identical(r$direction_source, c("recorded", "recorded"))
+    }
+    expect_setequal(out$label[out$omics == "metabolomics"], c("B_vs_A", "C_vs_A"))
+})
+
+test_that("a reversed direction stops and is never flipped", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(label = "A_vs_B", num = "A", den = "B"))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p),
+                         contrasts = list(B_vs_A = list(rnaseq = "B_vs_A", proteomics = "A_vs_B")))
+    expect_error(resolved(cfg), "opposite directions")
+})
+
+test_that("an unknown direction must be declared, and a declaration must match a record", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts(contrasts = FALSE, method = "precomputed"))
+    # No recorded contrasts means no recorded condition column either.
+    bio <- list(condition = list(rnaseq = "condition", proteomics = "Group"))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p), samples = list(biological = bio))
+    expect_error(resolved(cfg), "direction of contrast 'B_vs_A' of the proteomics bundle is unknown")
+
+    cfg$modes$multiomics$contrasts <- list(B_vs_A = list(
+        rnaseq = "B_vs_A", proteomics = list(label = "B_vs_A", numerator = "B", denominator = "A")))
+    out <- resolved(cfg)
+    expect_identical(out$direction_source[out$omics == "proteomics"], "declared")
+
+    cfg$modes$multiomics$contrasts$B_vs_A$rnaseq <- list(label = "B_vs_A", numerator = "A",
+                                                          denominator = "B")
+    expect_error(resolved(cfg), "contradicts the one it recorded")
+})
+
+test_that("a metabolomics expression that is not a simple difference has unknown direction", {
+    r <- write_bundle("rnaseq", rna_parts())
+    m <- write_bundle("metabolomics", metab_parts(expression = "(B + C)/2 - A"))
+    expect_error(resolved(bundle_config(c(rnaseq = r, metabolomics = m))), "is unknown")
+})
+
+test_that("unmatched contrasts stop unless an explicit map selects them", {
+    two <- data.frame(Contrast_name = c("B_vs_A", "C_vs_A"), Factor = "condition",
+                      Numerator = c("B", "C"), Denominator = "A")
+    r <- write_bundle("rnaseq", rna_parts(cond = c("A", "A", "B", "B", "C", "C"), contrasts = two))
+    p <- write_bundle("proteomics", prot_parts(cond = c("A", "A", "B", "B", "C", "C")))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p))
+    expect_error(resolved(cfg), "do not hold the same contrasts")
+
+    cfg$modes$multiomics$contrasts <- list(BvA = list(rnaseq = "B_vs_A", proteomics = "B_vs_A"))
+    x <- loaded_and_linked(cfg)
+    expect_message(out <- resolve_bundle_contrasts(x$loaded, x$linked, cfg), "leaves out 1")
+    expect_identical(attr(out, "excluded")$label, "C_vs_A")
+    expect_identical(unique(out$canonical_key), "BvA")
+    expect_true(all(out$cross_omics))
+    expect_null(attr(out, "absent"))
+})
+
+test_that("a contrast mapped for only some omics is kept, recorded and not cross-omics", {
+    two <- data.frame(Contrast_name = c("B_vs_A", "C_vs_A"), Factor = "condition",
+                      Numerator = c("B", "C"), Denominator = "A")
+    cond <- c("A", "A", "B", "B", "C", "C")
+    r <- write_bundle("rnaseq", rna_parts(cond = cond, contrasts = two))
+    p <- write_bundle("proteomics", prot_parts(cond = cond))
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p),
+                         contrasts = list(BvA = list(rnaseq = "B_vs_A", proteomics = "B_vs_A"),
+                                          CvA = list(rnaseq = "C_vs_A")))
+    x <- loaded_and_linked(cfg)
+    msgs <- character(0)
+    out <- withCallingHandlers(resolve_bundle_contrasts(x$loaded, x$linked, cfg),
+                               message = function(m) {
+                                   msgs <<- c(msgs, conditionMessage(m))
+                                   invokeRestart("muffleMessage")
+                               })
+    expect_true(any(grepl("CvA lacks proteomics", msgs, fixed = TRUE)))
+    expect_identical(attr(out, "absent"),
+                     data.frame(canonical_key = "CvA", omics = "proteomics",
+                                stringsAsFactors = FALSE))
+    expect_null(attr(out, "excluded"))
+    expect_identical(out$n_omics[out$canonical_key == "CvA"], 1L)
+    expect_false(out$cross_omics[out$canonical_key == "CvA"])
+    expect_true(all(out$cross_omics[out$canonical_key == "BvA"]))
+
+    de <- standardize_bundle_de(x$loaded, out)
+    expect_identical(names(de$CvA), "transcriptomics")
+    expect_identical(attr(de, "cross_omics"), c(BvA = TRUE, CvA = FALSE))
+})
+
+test_that("different condition columns must be declared one variable", {
+    r <- write_bundle("rnaseq", rna_parts())
+    p <- write_bundle("proteomics", prot_parts())
+    # Default: each omics' own DE column is 'condition' -> comparable.
+    expect_error(resolved(bundle_config(c(rnaseq = r, proteomics = p))), NA)
+    # A declared variable must cover every selected omics.
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p),
+                         samples = list(biological = list(cond = list(rnaseq = "condition"))))
+    expect_error(resolved(cfg), "must name a column for every selected omics")
+    # Declared variables that agree but do not link condition and Group.
+    pp <- prot_parts()
+    pp$pre$meta$grp2 <- pp$pre$meta$Group
+    cfg <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)),
+                         samples = list(biological = list(
+                             cond = list(rnaseq = "condition", proteomics = "grp2"))))
+    expect_error(resolved(cfg), "Declare them as one variable")
+})
+
+
+# --- standardized DE -----------------------------------------------------------------
+
+test_that("bundle mode reads proteomics log2FC.imputs, never the rounded linear ratio", {
+    r <- write_bundle("rnaseq", rna_parts())
+    pp <- prot_parts()
+    p <- write_bundle("proteomics", pp)
+    cfg <- bundle_config(c(rnaseq = r, proteomics = p))
+    x <- loaded_and_linked(cfg)
+    ct <- suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+    de <- standardize_bundle_de(x$loaded, ct)
+    expect_named(de, normalize_contrast_key("B_vs_A"))
+    expect_identical(de[[1]]$proteomics$log2fc, pp$de$summary_df$log2FC.imputs.B_vs_A)
+    expect_identical(de[[1]]$transcriptomics,
+                     extract_de_tables(x$loaded$bundles$rnaseq$de, "transcriptomics")[["B_vs_A"]])
+
+    p_nolog <- write_bundle("proteomics", prot_parts(with_log2 = FALSE))
+    cfg2 <- bundle_config(c(rnaseq = r, proteomics = p_nolog))
+    x2 <- loaded_and_linked(cfg2)
+    ct2 <- suppressMessages(resolve_bundle_contrasts(x2$loaded, x2$linked, cfg2))
+    # The exact column name: a doubled "imputs." once let this pass for the wrong reason.
+    expect_error(standardize_bundle_de(x2$loaded, ct2), "no 'log2FC.imputs.B_vs_A' or",
+                 fixed = TRUE)
+})
+
+test_that("the legacy proteomics extractor still reads linearFC by default", {
+    sdf <- prot_parts()$de$summary_df       # real build_de_summary() column names
+    legacy <- extract_proteomics_de_tables(list(summary_df = sdf), harmonization_res = NULL)
+    lin <- sdf$linearFC.imputs.B_vs_A
+    expect_length(legacy, 1L)
+    expect_identical(legacy[[1]]$feature_id, sdf$FeatureID)
+    expect_equal(legacy[[1]]$log2fc, ifelse(lin >= 0, log2(abs(lin)), -log2(abs(lin))))
+    # Rounded, so it differs from the unrounded column bundle mode reads.
+    expect_false(isTRUE(all.equal(legacy[[1]]$log2fc, sdf$log2FC.imputs.B_vs_A)))
+})
+
+test_that("an unreadable proteomics summary stops instead of re-running limma", {
+    sdf <- data.frame(FeatureID = "P01", other = 1)
+    expect_error(extract_proteomics_de_tables(list(summary_df = sdf), NULL,
+                                              fold_change = "log2FC.imputs", allow_recompute = FALSE),
+                 "recomputing it is not allowed")
+})
+
+test_that("the legacy extractor still converts the rounded linear ratio", {
+    pp <- prot_parts()
+    t <- extract_proteomics_de_tables(pp$de, NULL)[[1]]
+    lin <- pp$de$summary_df$linearFC.imputs.B_vs_A
+    expect_identical(t$log2fc, ifelse(lin >= 0, log2(abs(lin)), -log2(abs(lin))))
+    expect_identical(names(extract_proteomics_de_tables(pp$de, NULL)), "B_vs_A")
+})
+
+test_that("the proteomics ID column is the run's de_table.id_col", {
+    r <- write_bundle("rnaseq", rna_parts())
+    pp <- prot_parts()
+    names(pp$de$summary_df)[names(pp$de$summary_df) == "FeatureID"] <- "Protein.Group"
+    pp$config$modes$proteomics$de_table <- list(id_col = "Protein.Group")
+    cfg <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)))
+    x <- loaded_and_linked(cfg)
+    ct <- suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+    de <- standardize_bundle_de(x$loaded, ct)
+    expect_identical(de[[1]]$proteomics$feature_id, pp$de$summary_df$Protein.Group)
+
+    pp$config$modes$proteomics$de_table <- list(id_col = "Nope")
+    cfg2 <- bundle_config(c(rnaseq = r, proteomics = write_bundle("proteomics", pp)))
+    x2 <- loaded_and_linked(cfg2)
+    ct2 <- suppressMessages(resolve_bundle_contrasts(x2$loaded, x2$linked, cfg2))
+    expect_error(standardize_bundle_de(x2$loaded, ct2), "no feature-ID column 'Nope'")
+})
+
+test_that("numeric proteomics IDs map by position only when annotations confirm it", {
+    b <- list(manifest = list(bundle_id = "x"))
+    pp <- prot_parts(numeric_ids = TRUE)
+    b$pre <- pp$pre
+    b$de <- pp$de
+    map <- bundle_protein_id_map(b)
+    expect_identical(unname(map[as.character(pp$de$summary_df$FeatureID)]),
+                     rownames(pp$pre$expr_work)[pp$de$summary_df$FeatureID])
+
+    b$de$summary_df$Genes[1] <- "other"
+    expect_error(bundle_protein_id_map(b), "differs; the positional mapping is not valid")
+
+    b$de <- prot_parts(numeric_ids = TRUE, annot = FALSE)$de
+    expect_error(bundle_protein_id_map(b), "no annotation column")
+
+    b$de$summary_df$FeatureID[1] <- 99
+    expect_error(bundle_protein_id_map(b), "not a permutation")
+})

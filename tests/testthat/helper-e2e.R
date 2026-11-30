@@ -170,8 +170,10 @@ e2e_stage_rna <- function(seed = 1L) {
 #' @param config_fixture Basename of a YAML fixture under tests/testthat/fixtures/.
 #' @param stage_fn Function `(raw_dir, repo_root)` that populates the raw data dir.
 #' @param target_names Character vector of target names to build and read back.
+#' @param config_edit Optional function(config) -> config, applied after
+#'   project$dir is set, for values only known at run time.
 #' @return list(values = named list of target values, proj, out_dir, config_path).
-run_omic_e2e <- function(config_fixture, stage_fn, target_names) {
+run_omic_e2e <- function(config_fixture, stage_fn, target_names, config_edit = NULL) {
   testthat::skip_if_not_installed("targets")
   testthat::skip_if_not_installed("yaml")
   testthat::skip_if_not_installed("withr")
@@ -201,6 +203,8 @@ run_omic_e2e <- function(config_fixture, stage_fn, target_names) {
 
   cfg <- yaml::read_yaml(fixture_path)
   cfg$project$dir <- proj
+  # Values only known at run time (e.g. paths of bundles built earlier).
+  if (!is.null(config_edit)) cfg <- config_edit(cfg)
   cfg_path <- file.path(proj, "config.yaml")
   yaml::write_yaml(cfg, cfg_path)
 

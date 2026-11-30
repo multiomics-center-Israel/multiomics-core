@@ -477,3 +477,38 @@ list_omics_bundles <- function(root, omics = NULL) {
     rownames(out) <- NULL
     out
 }
+
+
+#' Every file a bundle consists of
+#'
+#' The manifest, its checksum file and each part file the manifest lists, for
+#' a reader that has to track them -- a \code{format = "file"} target, so that
+#' a changed part reruns what reads the bundle and is then caught by
+#' \code{validate_omics_bundle()}. Nothing is verified here.
+#'
+#' @param path Bundle directory.
+#' @return Character vector of file paths, in a fixed order.
+omics_bundle_files <- function(path) {
+    assert_scalar_chr(path, "path")
+    m <- .read_bundle_manifest(path)
+    if (is.null(m)) {
+        stop("'", path, "' has no manifest.json: it is incomplete or not a bundle.",
+             call. = FALSE)
+    }
+    nms <- names(m$parts)
+    # Paths are built only from valid part names, as validate_omics_bundle()
+    # requires, so a manifest cannot name a file outside the bundle.
+    bad <- nms[is.na(nms) | !grepl(.BUNDLE_NAME_PATTERN, nms)]
+    if (length(nms) == 0 || length(bad) > 0) {
+        stop("Bundle '", path, "': the manifest has no parts or invalid part name(s) (",
+             paste(bad, collapse = ", "), ").", call. = FALSE)
+    }
+    files <- file.path(path, c("manifest.json", "checksums.sha256",
+                               file.path("parts", paste0(sort(nms), ".rds"))))
+    missing <- files[!file.exists(files)]
+    if (length(missing) > 0) {
+        stop("Bundle '", path, "' is missing file(s): ",
+             paste(basename(missing), collapse = ", "), ".", call. = FALSE)
+    }
+    files
+}
