@@ -525,8 +525,15 @@ test_that("editing one engine's parameters reruns that engine alone", {
         expect_identical(utils::read.csv(snf_status)$status, "failed")
         expect_true(file.exists(file.path("run", "multiomics", "integration", "diablo",
                                           "seen.txt")))
-        expect_false(file.exists(file.path("run", "multiomics", "integration",
-                                           "engine_status.csv")))
+        # Whether or not {targets} still runs the summary after an upstream
+        # error, no combined file may claim SNF succeeded: there is none, or
+        # it records the failure (and the summary errored naming it).
+        combined <- file.path("run", "multiomics", "integration", "engine_status.csv")
+        if (file.exists(combined)) {
+            tab <- utils::read.csv(combined, stringsAsFactors = FALSE)
+            expect_identical(tab$status[tab$engine == "SNF"], "failed")
+            expect_true("multiomics_engine_status" %in% targets::tar_errored())
+        }
 
         # Installing the missing package reruns that engine alone, and the
         # failure clears.

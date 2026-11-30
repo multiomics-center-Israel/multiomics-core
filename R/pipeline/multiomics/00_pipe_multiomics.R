@@ -504,9 +504,8 @@ pipe_multiomics_bundle_engines <- function() {
             # and {targets} retries it on the next run.
             error = "continue"
         ),
-        # Runs when every engine target completed; errors when no engine
-        # produced a result, so the run ends saying no integration was
-        # performed instead of "Pipeline complete.".
+        # Errors when an engine failed or none produced a result, so the run
+        # ends saying so instead of "Pipeline complete.".
         tar_target(
             multiomics_engine_status,
             summarize_engine_status(c(multiomics_mofa, multiomics_diablo, multiomics_snf),

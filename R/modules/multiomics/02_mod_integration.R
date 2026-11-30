@@ -394,12 +394,13 @@ write_engine_status <- function(status, dir) {
 
 #' Collect the engines' status records, and fail visibly when none ran
 #'
-#' Writes integration/engine_status.csv (one row per engine). It runs only
-#' when no engine target errored (a failed engine stops its own target, which
-#' already ends the run by naming it). It stops when no engine produced a
-#' result (every one skipped), saying that no integration was performed, so a
-#' run with nothing integrated is never reported as a successful integration;
-#' a failed record it is handed also stops it.
+#' Writes integration/engine_status.csv (one row per engine) from the records
+#' on disk, which every engine rewrites on each run. A failed engine stops its
+#' own target, which already ends the run by naming it; if this summary still
+#' runs after that, it reads the failed record and stops too, so the combined
+#' file never shows it as done. It also stops when no engine produced a result
+#' (every one skipped), saying that no integration was performed, so a run with
+#' nothing integrated is never reported as a successful integration.
 #'
 #' @param files The engine targets' file paths (each includes its
 #'   engine_status.csv).
