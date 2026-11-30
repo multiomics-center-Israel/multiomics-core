@@ -343,24 +343,37 @@ test_that("the summary is written, and stops when an engine failed or none ran",
         mod_multiomics_engine(e, engine_mae(), engine_cfg(e, methods = "MOFA2"), out, available)
     }))
     # Every engine skipped: no integration was performed, and the run says so.
-    expect_error(summarize_engine_status(skipped, out), "No integration was performed")
+    expect_error(summarize_engine_status(skipped, out, c("SNF", "DIABLO")), "No integration was performed")
     expect_identical(utils::read.csv(file.path(out, "engine_status.csv"))$engine,
                      c("SNF", "DIABLO"))
 
     stub("run_snf_integration", function(...) list(ok = TRUE))
     stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
     ok <- mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available)
-    path <- summarize_engine_status(c(ok, skipped[grepl("diablo", skipped)]), out)
+    path <- summarize_engine_status(c(ok, skipped[grepl("diablo", skipped)]), out,
+                                    c("SNF", "DIABLO"))
     expect_identical(path, file.path(out, "engine_status.csv"))
     expect_identical(utils::read.csv(path)$status, c("ok", "skipped"))
 
-    # A failed record handed to it (normally its target never runs then) stops it.
+    # A failed engine's record stops it.
     stub("run_snf_integration", function(...) stop("fusion exploded"))
     try(mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available),
         silent = TRUE)
     expect_error(summarize_engine_status(c(file.path(out, "snf", "engine_status.csv"),
-                                           skipped[grepl("diablo", skipped)]), out),
+                                           skipped[grepl("diablo", skipped)]), out,
+                                         c("SNF", "DIABLO")),
                  "SNF \\(fusion exploded\\)")
+
+    # Handed nothing from a failed engine (as {targets} does after it errors),
+    # the summary still reads its record from disk and stops naming it.
+    expect_error(summarize_engine_status(skipped[grepl("diablo", skipped)], out,
+                                         c("SNF", "DIABLO")),
+                 "SNF \\(fusion exploded\\)")
+    tab <- utils::read.csv(file.path(out, "engine_status.csv"))
+    expect_identical(tab$status, c("failed", "skipped"))
+    # An engine with no record at all counts as failed.
+    expect_error(summarize_engine_status(character(0), out, c("SNF", "MOFA2")),
+                 "MOFA2 \\(no status record")
 })
 
 test_that("an engine run removes the combined summary until it is rebuilt", {
@@ -483,7 +496,7 @@ test_that("real SNF (SNFtool) integrates bundle-shaped input on canonical sample
                                                       snf = list(K = 5, n_clusters = 2)), out))
     expect_identical(utils::read.csv(file.path(out, "snf", "snf_clusters.csv"))$cluster,
                      cl$cluster)
-    expect_identical(summarize_engine_status(f, out), file.path(out, "engine_status.csv"))
+    expect_identical(summarize_engine_status(f, out, "SNF"), file.path(out, "engine_status.csv"))
 })
 
 

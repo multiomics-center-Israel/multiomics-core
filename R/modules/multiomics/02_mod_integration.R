@@ -394,22 +394,36 @@ write_engine_status <- function(status, dir) {
 
 #' Collect the engines' status records, and fail visibly when none ran
 #'
-#' Writes integration/engine_status.csv (one row per engine) from the records
-#' on disk, which every engine rewrites on each run. A failed engine stops its
-#' own target, which already ends the run by naming it; if this summary still
-#' runs after that, it reads the failed record and stops too, so the combined
-#' file never shows it as done. It also stops when no engine produced a result
-#' (every one skipped), saying that no integration was performed, so a run with
-#' nothing integrated is never reported as a successful integration.
+#' Writes integration/engine_status.csv, one row per engine, from each
+#' engine's own record on disk -- never only from the paths it is handed: when
+#' an engine target errors, {targets} can still run this summary but passes
+#' it nothing from that engine, and the summary would then list only the
+#' engines that worked. A missing record counts as a failure. A failed engine
+#' stops its own target too; this summary stops as well, naming it, so the
+#' combined file never shows a run with a failed engine as done. It also stops
+#' when no engine produced a result (every one skipped), saying that no
+#' integration was performed.
 #'
-#' @param files The engine targets' file paths (each includes its
-#'   engine_status.csv).
+#' @param files The engine targets' file paths (a dependency, so the summary
+#'   runs after the engines).
 #' @param out_dir The integration directory.
+#' @param engines The engines to report.
 #' @return The path of integration/engine_status.csv (a file target, so a
 #'   deleted or edited copy is rewritten).
-summarize_engine_status <- function(files, out_dir) {
-    st <- files[basename(files) == "engine_status.csv"]
-    tab <- do.call(rbind, lapply(st, utils::read.csv, stringsAsFactors = FALSE))
+summarize_engine_status <- function(files, out_dir, engines = names(.ENGINE_DIR)) {
+    force(files)
+    rows <- lapply(engines, function(e) {
+        rec <- file.path(out_dir, .ENGINE_DIR[[e]], "engine_status.csv")
+        if (file.exists(rec)) return(utils::read.csv(rec, stringsAsFactors = FALSE))
+        data.frame(engine = e, status = "failed",
+                   reason = "no status record (the engine did not complete)",
+                   stringsAsFactors = FALSE)
+    })
+    cols <- unique(unlist(lapply(rows, names)))
+    tab <- do.call(rbind, lapply(rows, function(r) {
+        r[setdiff(cols, names(r))] <- NA
+        r[cols]
+    }))
     path <- file.path(out_dir, "engine_status.csv")
     utils::write.csv(tab, path, row.names = FALSE)
     failed <- tab[tab$status == "failed", , drop = FALSE]
