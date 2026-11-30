@@ -436,9 +436,9 @@ pipe_multiomics_bundle_inputs <- function() {
 
 #' Data-driven integration engines in bundle mode (MVP WP4a)
 #'
-#' One target per engine. Each reads the label-free feature selection, only
-#' its own config slice (never \code{config} itself) and its own software
-#' check, so editing one engine's parameters reruns that engine alone, and
+#' One target per engine. Each reads the union-sample MAE (and selects its
+#' features, label-free, on the samples it analyses), only its own config
+#' slice (never \code{config} itself) and its own software check, so editing one engine's parameters reruns that engine alone, and
 #' installing an engine's missing software reruns it. Each is a file target over everything
 #' it wrote, its engine_status.csv and MOFA2's model file included, so a
 #' deleted output reruns it. A failed engine errors after recording why
@@ -454,14 +454,6 @@ pipe_multiomics_bundle_engines <- function() {
             multiomics_out_dir,
             get_mode_out_dir(run_dir, "multiomics")
         ),
-        tar_target(
-            multiomics_feature_selection,
-            select_bundle_features(multiomics_mae, config)
-        ),
-        tar_target(
-            multiomics_mae_selected,
-            subset_mae_by_features(multiomics_mae, multiomics_feature_selection$selected_features)
-        ),
         tar_target(multiomics_engine_cfg_mofa,   multiomics_engine_config(config, "MOFA2")),
         tar_target(multiomics_engine_cfg_diablo, multiomics_engine_config(config, "DIABLO")),
         tar_target(multiomics_engine_cfg_snf,    multiomics_engine_config(config, "SNF")),
@@ -476,7 +468,7 @@ pipe_multiomics_bundle_engines <- function() {
                    cue = tar_cue(mode = "always")),
         tar_target(
             multiomics_mofa,
-            mod_multiomics_engine("MOFA2", multiomics_mae_selected, multiomics_engine_cfg_mofa,
+            mod_multiomics_engine("MOFA2", multiomics_mae, multiomics_engine_cfg_mofa,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_mofa),
             format = "file",
@@ -486,7 +478,7 @@ pipe_multiomics_bundle_engines <- function() {
         ),
         tar_target(
             multiomics_diablo,
-            mod_multiomics_engine("DIABLO", multiomics_mae_selected, multiomics_engine_cfg_diablo,
+            mod_multiomics_engine("DIABLO", multiomics_mae, multiomics_engine_cfg_diablo,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_diablo),
             format = "file",
@@ -496,7 +488,7 @@ pipe_multiomics_bundle_engines <- function() {
         ),
         tar_target(
             multiomics_snf,
-            mod_multiomics_engine("SNF", multiomics_mae_selected, multiomics_engine_cfg_snf,
+            mod_multiomics_engine("SNF", multiomics_mae, multiomics_engine_cfg_snf,
                                   file.path(multiomics_out_dir, "integration"),
                                   multiomics_engine_sw_snf),
             format = "file",

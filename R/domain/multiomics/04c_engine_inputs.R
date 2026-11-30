@@ -251,9 +251,8 @@ engine_input_problems <- function(engine, mae, condition_col = "condition") {
 
 #' Whether an engine's software is available
 #'
-#' The engine's R package; for MOFA2 also its Python backend -- mofapy2
-#' reachable through reticulate, or basilisk, which provides it.
-#' \code{run_mofa2_integration()} tries both.
+#' The engine's R package; for MOFA2 also its Python backend
+#' (\code{mofa_backend()}).
 #'
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
 #' @param pkg_available Function(package name) -> TRUE/FALSE.
@@ -261,9 +260,33 @@ engine_input_problems <- function(engine, mae, condition_col = "condition") {
 engine_dependency_problem <- function(engine, pkg_available) {
     pkg <- .ENGINE_PKG[[engine]]
     if (!pkg_available(pkg)) return(paste0("package '", pkg, "' is not installed"))
-    if (engine == "MOFA2" && !pkg_available("basilisk") &&
-        !(pkg_available("reticulate") && isTRUE(reticulate::py_module_available("mofapy2")))) {
+    if (engine == "MOFA2" && is.null(mofa_backend(pkg_available))) {
         return("MOFA2's Python backend is unavailable (no mofapy2 through reticulate, no basilisk)")
+    }
+    NULL
+}
+
+
+#' Which Python backend MOFA2 would train with, and its version
+#'
+#' The one \code{run_mofa2_integration()} tries first: mofapy2 through
+#' reticulate (with its version and Python), else basilisk (with its
+#' version). Part of the engine's software fingerprint, so a different
+#' backend, Python or mofapy2 version reruns MOFA2.
+#'
+#' @param pkg_available Function(package name) -> TRUE/FALSE.
+#' @return A description, or NULL when neither is available.
+mofa_backend <- function(pkg_available) {
+    if (pkg_available("reticulate") && isTRUE(reticulate::py_module_available("mofapy2"))) {
+        v <- tryCatch(as.character(reticulate::import("mofapy2")$`__version__`),
+                      error = function(e) "version unknown")
+        py <- tryCatch(reticulate::py_config()$python, error = function(e) "python unknown")
+        return(paste0("mofapy2 ", v, " via reticulate (", py, ")"))
+    }
+    if (pkg_available("basilisk")) {
+        v <- tryCatch(as.character(utils::packageVersion("basilisk")),
+                      error = function(e) "version unknown")
+        return(paste0("basilisk ", v))
     }
     NULL
 }

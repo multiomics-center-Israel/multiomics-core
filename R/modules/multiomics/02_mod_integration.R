@@ -177,7 +177,7 @@ select_bundle_features <- function(mae, config) {
 #' One engine's slice of the config
 #'
 #' The config without the other engines' blocks, \code{integration$methods},
-#' feature selection (applied upstream), the WP3 input keys and the loader's
+#' the WP3 input keys and the loader's
 #' own metadata (\code{.config_path}, \code{.config_mtime}, which change with
 #' every edit of the file), so editing one engine's parameters -- or toggling
 #' another engine -- leaves this slice, and so this engine's target,
@@ -198,8 +198,7 @@ multiomics_engine_config <- function(config, engine) {
     methods <- integ$methods
     config[startsWith(names(config), ".")] <- NULL
     mo <- config$modes$multiomics
-    mo[c("integration", "feature_selection", "bundles", "samples", "contrasts",
-         "organism")] <- NULL
+    mo[c("integration", "bundles", "samples", "contrasts", "organism")] <- NULL
     block <- integ[[key]]
     seed <- config$params$seed %||% 42
     if (engine == "MOFA2") {
@@ -227,12 +226,16 @@ multiomics_engine_config <- function(config, engine) {
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
 #' @param pkg_available Function(package) -> TRUE/FALSE.
 #' @return List: \code{problem} (NULL when available, else the reason) and
-#'   \code{version} (the engine package's version, or NA).
+#'   \code{version} (the engine package's version -- for MOFA2 with its
+#'   Python backend -- or NA).
 engine_software <- function(engine, pkg_available = .engine_pkg_available) {
     problem <- engine_dependency_problem(engine, pkg_available)
     version <- if (is.null(problem)) {
-        tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
-                 error = function(e) NA_character_)
+        v <- tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
+                      error = function(e) NA_character_)
+        # MOFA2's trainer is Python: its backend is part of the version.
+        if (engine == "MOFA2") v <- paste0(v, "; ", mofa_backend(pkg_available))
+        v
     } else NA_character_
     list(problem = problem, version = version)
 }
@@ -259,7 +262,8 @@ engine_software <- function(engine, pkg_available = .engine_pkg_available) {
 #' objects, not the WP3 DE tables.
 #'
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
-#' @param mae The feature-selected union-sample MAE.
+#' @param mae The WP3 union-sample MAE; features are selected here, by
+#'   variance, on the samples the engine analyses.
 #' @param config Output of \code{multiomics_engine_config()}.
 #' @param out_dir The integration directory; the engine writes to its
 #'   subdirectory (mofa, diablo, snf).
@@ -281,7 +285,8 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
                        if (isTRUE(req$requested)) "default" else "no",
                    sample_rule = if (engine == "MOFA2") "union" else "complete",
                    n_samples_union = NA_integer_, n_samples_used = NA_integer_,
-                   n_samples_excluded = NA_integer_, views = "", seed = seed,
+                   n_samples_excluded = NA_integer_, feature_selection = "", views = "",
+                   seed = seed,
                    package_version = NA_character_, notes = "")
     finish <- function(state, reason = "") {
         status$status <- state
@@ -304,6 +309,17 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     aligned <- align_mae_samples(mae, status$sample_rule)
     al <- S4Vectors::metadata(aligned)$alignment
     status$n_samples_union <- al$n_union
+    # Features are ranked on the samples this engine analyses (the complete
+    # cases for DIABLO and SNF), so variance carried only by samples it drops
+    # cannot take a slot. Label-free: no DE results are passed.
+    fs <- select_bundle_features(aligned, config)
+    aligned <- subset_mae_by_features(aligned, fs$selected_features)
+    fcfg <- fs$config
+    status$feature_selection <- sprintf(
+        "variance on the %s samples (top_n=%s, min_var_percentile=%s%s)", status$sample_rule,
+        fcfg$top_n %||% 500, fcfg$min_var_percentile %||% 50,
+        if (length(fcfg$per_omics)) paste0(", per_omics: ", paste(sprintf("%s=%s",
+            names(fcfg$per_omics), unlist(fcfg$per_omics)), collapse = ",")) else "")
     if (engine == "MOFA2") {
         prep <- prepare_mofa_views(aligned)
         v <- prep$views
@@ -328,15 +344,17 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     if (length(problems) > 0) return(finish("skipped", paste(problems, collapse = "; ")))
 
     msgs <- character(0)
-    res <- withr::with_seed(seed, withCallingHandlers(
-        tryCatch(switch(engine,
+    # The seed is set inside the error handler, so an invalid seed is recorded
+    # as this engine's failure like any other error.
+    res <- tryCatch(withr::with_seed(seed, withCallingHandlers(
+        switch(engine,
             MOFA2  = run_mofa2_integration(aligned, config, dir, keep_missing = TRUE,
                                            hdf5_path = file.path(dir, "mofa_model.hdf5")),
             DIABLO = run_diablo_integration(aligned, config, dir),
             SNF    = run_snf_integration(aligned, config, dir)),
-            error = function(e) structure(list(message = conditionMessage(e)),
-                                          class = "engine_error")),
-        message = function(m) msgs <<- c(msgs, trimws(conditionMessage(m)))))
+        message = function(m) msgs <<- c(msgs, trimws(conditionMessage(m))))),
+        error = function(e) structure(list(message = conditionMessage(e)),
+                                      class = "engine_error"))
     if (inherits(res, "engine_error")) return(finish("failed", res$message))
     if (is.null(res)) {
         return(finish("failed", paste0("no result; last messages: ",

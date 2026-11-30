@@ -42,9 +42,13 @@ stub <- function(name, fn, env = parent.frame()) {
     withr::defer(assign(name, old, envir = globalenv()), envir = env)
 }
 
-engine_cfg <- function(engine, methods = NULL, ...) {
+# min_var_percentile = 0 keeps every feature, so the tests see their whole
+# fixture unless they set the selection themselves.
+engine_cfg <- function(engine, methods = NULL, ...,
+                       feature_selection = list(min_var_percentile = 0)) {
     cfg <- list(params = list(seed = 7),
                 modes = list(multiomics = list(bundles = list(rnaseq = "/r", proteomics = "/p"),
+                                               feature_selection = feature_selection,
                                                integration = c(list(methods = methods), list(...)))))
     multiomics_engine_config(cfg, engine)
 }
@@ -185,6 +189,9 @@ test_that("a missing package or MOFA2 backend is a dependency problem", {
     expect_null(engine_dependency_problem("MOFA2", function(p) p %in% c("MOFA2", "basilisk")))
     expect_match(engine_dependency_problem("MOFA2", function(p) p == "MOFA2"),
                  "Python backend is unavailable")
+    # The backend is part of MOFA2's software fingerprint, so changing it reruns MOFA2.
+    sw <- engine_software("MOFA2", pkg_available = function(p) p %in% c("MOFA2", "basilisk"))
+    expect_match(sw$version, "; basilisk ")
 })
 
 
@@ -277,6 +284,35 @@ test_that("SNF runs seeded on complete cases, and stale files are cleared", {
     first <- readLines(file.path(out, "snf", "draw.txt"))
     mod_multiomics_engine("SNF", engine_mae(), engine_cfg("SNF"), out, available)
     expect_identical(readLines(file.path(out, "snf", "draw.txt")), first)
+})
+
+test_that("DIABLO and SNF rank features on the complete cases they analyse", {
+    # p1 varies only in S7/S8, which proteomics alone measured; within the
+    # complete cases (S3-S6) it is constant. p2 varies there.
+    mae <- engine_mae()
+    x <- SummarizedExperiment::assay(mae[["proteomics"]], "expr")
+    x["p1", ] <- c(0, 0, 0, 0, 50, -50)
+    x["p2", ] <- c(1, 2, 3, 4, 2, 2)
+    x[c("p3", "p4"), ] <- 0
+    mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
+    out <- withr::local_tempdir()
+    seen <- NULL
+    stub("run_snf_integration", function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) })
+    stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
+    fs <- list(min_var_percentile = 0, per_omics = list(proteomics = 1))
+    f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF", feature_selection = fs), out, available)
+    expect_identical(rownames(expr_of(seen, "proteomics")), "p2")
+    expect_match(status_of(f)$feature_selection, "variance on the complete samples")
+})
+
+test_that("an invalid seed is recorded as the engine's failure", {
+    out <- withr::local_tempdir()
+    stub("run_snf_integration", function(...) list(ok = TRUE))
+    cfg <- engine_cfg("SNF")
+    cfg$modes$multiomics$engine$seed <- "not a seed"
+    expect_error(suppressWarnings(mod_multiomics_engine("SNF", engine_mae(), cfg, out, available)),
+                 "SNF integration failed")
+    expect_identical(status_in(out, "snf")$status, "failed")
 })
 
 test_that("DIABLO with a missing value is skipped, and nothing is imputed", {
