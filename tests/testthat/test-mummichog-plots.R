@@ -133,13 +133,17 @@ test_that("save_mummichog_exports writes the table as TSV + CSV", {
 
 test_that("every TSV and CSV export round-trips a newline, a tab and a quote (#305)", {
   # Synthetic annotations of the kind a model or a user's annotation column can
-  # carry. Rows 3 and 4 are duplicates on purpose: a reader must get both back.
+  # carry. Row 5 repeats row 1 exactly, on purpose: a reader must get both
+  # copies back, and the duplicate is the row whose newline splits a raw TSV.
   input <- data.frame(
-    id    = c("EC1", "EC2", "EC3", "EC3"),
-    note  = c("line one\nline two", "col a\tcol b", "the \"best\" hit", "plain"),
-    score = c(0.5, 0.25, 0.125, 0.125),
+    id    = c("EC1", "EC2", "EC3", "EC4", "EC1"),
+    note  = c("line one\nline two", "col a\tcol b", "the \"best\" hit", "plain",
+              "line one\nline two"),
+    score = c(0.5, 0.25, 0.125, 0.0625, 0.5),
     stringsAsFactors = FALSE
   )
+  # Guard the fixture itself, so a later edit cannot silently drop the case.
+  expect_identical(sum(duplicated(input)), 1L)
   out <- withr::local_tempdir()
 
   # Every table the export helper writes, so the convention is pinned for all
