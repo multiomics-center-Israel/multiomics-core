@@ -468,7 +468,9 @@ test_that("bundle mode reads proteomics log2FC.imputs, never the rounded linear 
     cfg2 <- bundle_config(c(rnaseq = r, proteomics = p_nolog))
     x2 <- loaded_and_linked(cfg2)
     ct2 <- suppressMessages(resolve_bundle_contrasts(x2$loaded, x2$linked, cfg2))
-    expect_error(standardize_bundle_de(x2$loaded, ct2), "no 'log2FC.imputs")
+    # The exact column name: a doubled "imputs." once let this pass for the wrong reason.
+    expect_error(standardize_bundle_de(x2$loaded, ct2), "no 'log2FC.imputs.B_vs_A' or",
+                 fixed = TRUE)
 })
 
 test_that("an unreadable proteomics summary stops instead of re-running limma", {

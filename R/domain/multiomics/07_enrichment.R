@@ -476,7 +476,9 @@ extract_proteomics_de_tables <- function(de_data, harmonization_res,
         contrast_name <- sub("vs\\.", " vs. ", contrast_key)
 
         pval_col <- sub("^padj\\.", "pvalue.", padj_col)
-        fc_col <- sub("^padj\\.", paste0(fold_change, "."), padj_col)
+        # padj.imputs.<c> -> linearFC.imputs.<c> or log2FC.imputs.<c>
+        fc_col <- sub("^padj\\.", if (identical(fold_change, "log2FC.imputs")) "log2FC."
+                                  else "linearFC.", padj_col)
 
         if (!pval_col %in% colnames(sdf) || !fc_col %in% colnames(sdf)) {
             # The unrounded column is asked for explicitly; its absence is not
