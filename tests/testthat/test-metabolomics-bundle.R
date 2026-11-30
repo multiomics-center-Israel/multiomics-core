@@ -215,29 +215,29 @@ test_that("enrichment loses its plots and paths, and keeps results and provenanc
     expect_identical(attr(e, "note"), "kept")
 })
 
-test_that("mummichog sections keep polarity, evidence, engine and notes, not plots", {
+test_that("mummichog sections keep evidence, run record and notes, not plots", {
     skip_if_not_installed("limma")
     fx  <- metab_bundle_fixture()
     cfg <- metab_bundle_config("limma")
     de  <- run_metab_de(fx, cfg)
-    section <- function(polarity) {
-        s <- list(title = "B vs A", plot = gg_stub(), table = data.frame(pathway = "PW1"),
-                  gsea = list(table = data.frame(pathway = "PW1", NES = 1.2)),
-                  gsea_plot = gg_stub(),
-                  evidence = list(pathway_summary = data.frame(pathway = "PW1"),
-                                  ec_table = data.frame(ec = "E1"),
-                                  feature_table = data.frame(feature_id = "F01", ec = "E1")),
-                  evidence_note = "No KEGG ids for 3 features.",
-                  input_counts = list(n_features = 30), polarity = polarity,
-                  engine = "python", ma_info = NULL)
-        attr(s, "slug") <- paste0("b_vs_a_", polarity)
-        s
-    }
-    sections <- list(`B_vs_A, positive ions` = section("positive"),
-                     `B_vs_A, negative ions` = section("negative"))
-    pathways <- list(`B_vs_A, positive ions` = data.frame(pathway = "PW1", `p-value` = 0.01,
-                                                          check.names = FALSE))
-    attr(pathways[[1]], "ma_info") <- list(model = "human_mfn", version = "1")
+    # One section per DE contrast, as the single R engine writes them: keyed by
+    # the contrast label, one joint analysis of both polarities in mixed mode,
+    # and no engine or polarity field.
+    ma_info <- list(engine = "metaboanalyst", model = list(id = "synthetic_model",
+                                                           version = "1"))
+    sections <- list(`B vs A` = list(
+        title = "B vs A", slug = "B_vs_A", plot = gg_stub(),
+        table = data.frame(pathway = "PW1"),
+        gsea = list(table = data.frame(pathway = "PW1", NES = 1.2)),
+        gsea_plot = gg_stub(),
+        evidence = list(pathway_summary = data.frame(pathway = "PW1"),
+                        ec_table = data.frame(ec = "E1"),
+                        feature_table = data.frame(feature_id = "F01", ec = "E1")),
+        evidence_note = "No KEGG ids for 3 features.",
+        input_counts = list(n_features = 30), de_contrast = "B vs A",
+        ma_info = ma_info))
+    pathways <- list(`B vs A` = data.frame(pathway = "PW1", FET = 0.01))
+    attr(pathways[[1]], "ma_info") <- ma_info
     attr(pathways[[1]], "ma_gsea") <- list(table = data.frame(pathway = "PW1"))
 
     parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de,
@@ -245,16 +245,11 @@ test_that("mummichog sections keep polarity, evidence, engine and notes, not plo
                                              mummichog_sections = sections, config = cfg)
 
     expect_named(parts$mummichog_sections, names(sections))
-    for (nm in names(sections)) {
-        s <- parts$mummichog_sections[[nm]]
-        expect_false(any(c("plot", "gsea_plot") %in% names(s)), info = nm)
-        expect_identical(s[setdiff(names(s), "ma_info")],
-                         sections[[nm]][setdiff(names(sections[[nm]]),
-                                                c("plot", "gsea_plot", "ma_info"))],
-                         info = nm)
-        expect_identical(attr(s, "slug"), attr(sections[[nm]], "slug"), info = nm)
-    }
-    expect_identical(parts$mummichog_sections$`B_vs_A, negative ions`$polarity, "negative")
+    s <- parts$mummichog_sections$`B vs A`
+    expect_false(any(c("plot", "gsea_plot") %in% names(s)))
+    expect_false(any(c("engine", "polarity") %in% names(s)))
+    expect_identical(s, sections$`B vs A`[setdiff(names(sections$`B vs A`),
+                                                  c("plot", "gsea_plot"))])
     expect_identical(parts$mummichog_pathways, pathways)
 })
 
@@ -289,7 +284,7 @@ test_that("a metabolomics bundle reads back unchanged, attributes included", {
     cfg  <- metab_bundle_config("limma")
     de   <- run_metab_de(fx, cfg)
     pathways <- list(B_vs_A = data.frame(pathway = "PW1"))
-    attr(pathways$B_vs_A, "ma_info") <- list(model = "human_mfn", commit = "abc123")
+    attr(pathways$B_vs_A, "ma_info") <- list(model = "synthetic_model", commit = "abc123")
     attr(pathways$B_vs_A, "ma_gsea") <- list(table = data.frame(pathway = "PW1"))
     parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de,
                                              mummichog_pathways = pathways, config = cfg)
@@ -305,7 +300,7 @@ test_that("a metabolomics bundle reads back unchanged, attributes included", {
     b <- read_omics_bundle(path)
     expect_identical(b$parts, parts)
     expect_identical(attr(b$parts$mummichog_pathways$B_vs_A, "ma_info"),
-                     list(model = "human_mfn", commit = "abc123"))
+                     list(model = "synthetic_model", commit = "abc123"))
     expect_identical(b$manifest$omics, "metabolomics")
     expect_identical(b$manifest$info$run_name, "Demo_R1")
 })

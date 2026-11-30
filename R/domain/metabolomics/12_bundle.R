@@ -49,20 +49,20 @@
 #'   \item \code{mummichog_pathways}: the per-contrast pathway tables, with the
 #'     MetaboAnalyst engine's \code{ma_info} (model, parameters, versions) and
 #'     \code{ma_gsea} attributes.
-#'   \item \code{mummichog_sections}: per contrast (and per polarity for the
-#'     python engine in mixed mode), the ORA table, GSEA, pathway evidence,
-#'     input counts, engine, polarity, \code{ma_info} and the notes explaining
+#'   \item \code{mummichog_sections}: per DE contrast (one joint analysis of
+#'     both polarities in mixed mode), the ORA table, GSEA, pathway evidence,
+#'     input counts, \code{slug}, \code{ma_info} and the notes explaining
 #'     missing evidence. Dropped: \code{plot} and \code{gsea_plot}.
 #' }
 #' The evidence's feature-to-EmpiricalCompound mapping covers the pathways the
 #' evidence layer describes. It is not the complete feature-to-EC mapping of
 #' the run.
 #'
-#' Not preserved: mummichog's raw outputs, which exist only as files. These
-#' are the EmpiricalCompound lists and candidates, the input id maps, the
-#' module tables, the run manifests (which hold absolute paths) and the
-#' python engine's \code{runner.log}. That log is the only record of the
-#' python engine's parameters, model path and seed.
+#' Not preserved: the engine's own result files under
+#' \code{mummichog_pinned/<contrast>/metaboanalyst/}, which exist only as
+#' files: the input peak list, the matched features, MetaboAnalyst's own CSV
+#' and the run record. The run record's model, parameters and versions are
+#' kept as \code{ma_info}.
 #'
 #' @param pre Preprocessed metabolomics object (\code{metab_pre}).
 #' @param de_res DE result (\code{metab_de_res}); at least one table in
