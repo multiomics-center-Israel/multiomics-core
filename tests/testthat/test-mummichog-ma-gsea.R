@@ -198,14 +198,17 @@ test_that("a tested pathway without a p-value is counted and kept, with NA", {
   expect_identical(res$log2err_summary$n_unavailable, 1L)
 })
 
-test_that("readr writes and reads back doubles exactly, as the EC score columns need", {
+test_that("write_tsv's doubles read back exactly as text through as.numeric()", {
   x <- c(1/3, -2/3, 0.1 + 0.2, pi * 1e10, -exp(1) * 1e-300, 1e300 / 7,
          5e-324, .Machine$double.xmax, -.Machine$double.eps, 123456789.123456789)
   f <- tempfile(fileext = ".tsv")
   readr::write_tsv(data.frame(ec_score = x, determines_ec_score = x > 0), f,
                    na = "NA")
-  back <- readr::read_tsv(f, col_types = "dl", progress = FALSE)
-  expect_identical(back$ec_score, x)
+  # readr's own double parser is not exact (wrong exponents for the smallest
+  # values, last-digit differences elsewhere); base as.numeric() is, so a
+  # reader that needs the exact score reads the text and converts it.
+  back <- readr::read_tsv(f, col_types = "cl", progress = FALSE)
+  expect_identical(as.numeric(back$ec_score), x)
   expect_identical(back$determines_ec_score, x > 0)
 })
 
@@ -227,11 +230,12 @@ test_that("ma_matched_features.tsv carries the EC score provenance, exactly", {
   files <- write_mummichog_ma_results(run, pk, tempfile("ma_prov_io_"),
                                       info = list(), pathway_ids = NULL)
   f <- files[basename(files) == "ma_matched_features.tsv"]
+  # ec_score as text, then as.numeric(): readr's double parser is not exact.
   got <- readr::read_tsv(f, progress = FALSE, col_types = readr::cols(
-    ec_score = readr::col_double(), determines_ec_score = readr::col_logical(),
+    determines_ec_score = readr::col_logical(),
     .default = readr::col_character()))
   prov <- run$ecs$ec_score_by_match
-  expect_identical(got$ec_score, prov$ec_score)
+  expect_identical(as.numeric(got$ec_score), prov$ec_score)
   expect_identical(got$determines_ec_score, prov$determines_ec_score)
 
   # The original columns are exactly what the writer wrote before: the two

@@ -136,6 +136,8 @@ An EC's score, the one GSEA ranks, is the signed maximum of its members' statist
 
 Both are taken from the computation itself, only over the features the engine kept (after its m/z range and duplicate filters, in mixed mode over both polarities), and checked before they are written; the run stops rather than write inconsistent provenance. They say which feature set an EC's score. They do not say which ECs are in a pathway's leading edge, which is per pathway and is the GSEA result's `Leading-edge EmpiricalCompounds`.
 
+The file holds each double in a form that converts back exactly, but readr's own double parser does not always reproduce it (it can get the exponent of very small values wrong and the last digit of others). A reader that needs the exact `ec_score`, or the exact `statistic` from `ma_input.tsv`, as a future GSEA evidence reader will, must read the column as text and convert it with base R `as.numeric()`, not with `readr::col_double()`.
+
 Results written before these columns existed do not have them. A reader must treat that as provenance unavailable, and never reconstruct it from exported statistics. The ORA evidence does not read them.
 
 GSEA is optional: if it fails, the stage warns, the contrast's ORA is still written, and `ma_run_info.json` records the GSEA error. If a whole contrast fails, the stage warns and its earlier result files are replaced by `ma_failed.json`, which holds the error. That contrast gets no report section, and all of its earlier exports are cleared. If every contrast fails, the stage first clears every contrast's earlier exports and then stops.
