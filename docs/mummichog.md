@@ -122,10 +122,21 @@ Outputs, per contrast, in `mummichog_pinned/<contrast>/metaboanalyst/`:
 
 - `ma_pathway_results.tsv`: the pathway table.
 - `mummichog_pathway_enrichment_mummichog.csv`: MetaboAnalyst's own result table, verbatim.
-- `ma_matched_features.tsv`: every match with its EC, feature id and polarity.
+- `ma_matched_features.tsv`: every match with its EC, feature id and polarity, then two provenance columns for the EC score (see [EC score provenance](#ec-score-provenance)).
 - `ma_input.tsv`: the peak list the analysis was given.
 - `ma_gsea_results.tsv`: the GSEA table ordered by p-value (raw p, BH `padj`, NES, leading edge, each pathway's ECs). The default method writes NES, p and `padj` unrounded; the legacy method writes them at MetaboAnalyst's 4 significant digits.
 - `ma_run_info.json`: parameters, model, Gamma fit, GSEA settings and provenance, and counts. Its `gsea` block names the `method` that produced the table, how its p-values were estimated (`reference.method`, and `params.nperm_simple` or `params.n_perm`) and, for the default method, the tie summary (`ties`), the number of tested pathways without a p-value, fgsea's error estimate for every tested pathway (`log2err_by_pathway`) and its summary (`log2err`). A record with no `method` was written before the method was recorded and is read as `metaboanalyst_legacy`. A record is always described by what it stores, never by the current default (see [Earlier results](#earlier-results)).
+
+#### EC score provenance
+
+An EC's score, the one GSEA ranks, is the signed maximum of its members' statistics (see [GSEA method](#gsea-method)). `ma_matched_features.tsv` records, for every match, where that score came from:
+
+- `ec_score`: the EC's score, exactly as the engine computed it. It is the same on every match of an EC.
+- `determines_ec_score`: TRUE when this feature's statistic equals that score exactly. Every tied maximum is TRUE; none is chosen over another. The flag belongs to the (EC, feature) pair: a feature in several ECs is judged against each EC's own score, and its several matches within one EC carry the same flag. An EC whose score is not finite is not ranked by GSEA, and none of its members is TRUE.
+
+Both are taken from the computation itself, only over the features the engine kept (after its m/z range and duplicate filters, in mixed mode over both polarities), and checked before they are written; the run stops rather than write inconsistent provenance. They say which feature set an EC's score. They do not say which ECs are in a pathway's leading edge, which is per pathway and is the GSEA result's `Leading-edge EmpiricalCompounds`.
+
+Results written before these columns existed do not have them. A reader must treat that as provenance unavailable, and never reconstruct it from exported statistics. The ORA evidence does not read them.
 
 GSEA is optional: if it fails, the stage warns, the contrast's ORA is still written, and `ma_run_info.json` records the GSEA error. If a whole contrast fails, the stage warns and its earlier result files are replaced by `ma_failed.json`, which holds the error. That contrast gets no report section, and all of its earlier exports are cleared. If every contrast fails, the stage first clears every contrast's earlier exports and then stops.
 
