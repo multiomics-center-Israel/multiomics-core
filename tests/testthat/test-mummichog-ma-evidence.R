@@ -196,7 +196,8 @@ rewrite <- function(fx, file, edit) {
 test_that("the EC score provenance columns change no ORA evidence; files without them still work", {
   # Both versions pass through the same rewrite, so they differ only in the
   # two columns. Results written before #458 have no such columns.
-  fx <- rewrite(ma_evidence_fixture(), "ma_matched_features.tsv", identity)
+  fx <- rewrite(ma_evidence_fixture(provenance = FALSE), "ma_matched_features.tsv",
+                identity)
   without <- ma_ev(fx)
   inputs_without <- read_mummichog_ma_evidence_inputs(fx$files, fx$de)
   rewrite(fx, "ma_matched_features.tsv", function(d) {
@@ -396,6 +397,10 @@ test_that("no evidence or report-section function is reachable from the engine s
   changed <- c(".mmc_assemble_evidence",
                "build_mummichog_ma_pathway_evidence",
                "read_mummichog_ma_evidence_inputs", "mmc_ma_section_evidence",
+               ".mmc_ma_check_evidence_model",
+               "build_mummichog_ma_gsea_evidence",
+               "read_mummichog_ma_ec_score_provenance",
+               "mmc_ma_section_gsea_evidence",
                "mmc_load_model_pathways", "build_mummichog_report_sections")
   expect_identical(intersect(changed, seen), character(0))
 })

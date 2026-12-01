@@ -170,6 +170,42 @@ Feature ids come from the engine's own m/z-key join, written into `ma_matched_fe
 
 Limits: a feature dropped as a duplicate m/z, one outside the m/z range, one matched to no library compound and one whose only matches were removed (currency compounds, the primary-ion rule) were never part of an EC, so they appear in no evidence row; for the first two the engine records how many, not which. Evidence re-reads the model, so it is built only when the configured model's sha256 equals the one in the contrast's `ma_run_info.json`. Otherwise, or when anything above is refused, the stage's ORA and GSEA are untouched, the run warns, and the contrast's Pathway Evidence tab shows the reason instead of disappearing.
 
+### GSEA Evidence
+
+GSEA Evidence is separate from the ORA evidence above, which it does not change. For every pathway the default GSEA (`fgsea`) tested, it lists every **ranked EC** of the pathway (its `EmpiricalCompounds` in `ma_gsea_results.tsv`: the pathway's ECs with a finite score) and every measured feature in them. It is written as `mummichog_gsea_evidence_{pathways,empirical_compounds,features}_<contrast>.{tsv,csv}` (`build_mummichog_ma_gsea_evidence()`, `R/domain/metabolomics/06w_mummichog_ma_gsea_evidence.R`). The report and the workbook do not show it yet.
+
+The candidate rule, the annotation agreement, the model sha256 check and the feature traceability checks are the ORA evidence's own (the same assembler and reader). Three facts are kept apart, and none is inferred from another:
+
+- **Ranked membership**: every EC row is a ranked EC of the pathway.
+- **Leading-edge membership**: `In leading edge` (EC and feature tables), read from the pathway's `Leading-edge EmpiricalCompounds`. An empty leading edge reads as none; it is never inferred from a rounded ES of zero.
+- **Score determination**: `EC score` and `Determines EC score` are the [EC score provenance](#ec-score-provenance) the engine wrote, read as text and converted exactly. A feature can determine the score of an EC outside the leading edge.
+
+The pathway table has no ORA columns (overlap, enrichment ratio, `Supporting ECs`/`features`). It carries:
+
+- `ES`, `NES`, `GSEA raw p`, `GSEA BH FDR` and `GSEA p-value available`. A pathway without a p-value is kept and listed last.
+- `Tested size`.
+- `Leading edge tie-sensitive`: TRUE when the run recorded that the pathway's enrichment score, and so its leading edge, can depend on the order of tied ECs. NA when the run recorded no tie summary.
+- Counts at separate grains: ranked ECs, distinct ranked features and ranked feature-EC links; leading-edge ECs, distinct leading-edge features and leading-edge feature-EC links; and distinct score-determining leading-edge features.
+- The annotation agreement of the ranked ECs and of their feature-EC links.
+
+It is not built, the ORA and GSEA results and the ORA evidence are kept, and the reason is recorded in the section's `gsea_evidence_note`, when:
+
+- **the GSEA used the legacy method**, whose leading edge is read back through the wrong names. This is a configured choice, so there is no warning.
+- **the results predate the EC score provenance.** The note says to re-run the mummichog stage; nothing is reconstructed from the exported statistics. The run warns.
+- **the provenance is malformed or inconsistent**, a different refusal with its own message. The run warns.
+- **the GSEA table disagrees with the matched features.** This covers:
+  - a pathway's ECs not numbering its `Tested size`;
+  - an EC listed twice;
+  - a leading edge outside the pathway;
+  - a pathway EC without a finite score;
+  - a ranked universe other than the one `ma_run_info.json` records;
+  - a matched feature without provenance;
+  - an EC with no candidate in the pathway.
+
+  The run warns.
+
+Its six exports are cleared by name before each write, with the GSEA exports of a contrast that has no section, and with every export of a failed contrast.
+
 ## Choosing a metabolic model
 
 The model is selected from the `mummichog` config block with this precedence:
@@ -195,9 +231,9 @@ modes:
 
 Under `<metab_out_dir>/mummichog_pinned/`, one subdirectory per contrast (`<contrast>/`, the contrast name sanitised to `A-Za-z0-9_`), holding the engine's result files in `<contrast>/metaboanalyst/` ([listed above](#the-engine)).
 
-Directly under `mummichog_pinned/` are the presentation exports per contrast: `mummichog_pathway_bubble_<contrast>.{png,pdf}` (the bubble plot) and `mummichog_pathway_table_<contrast>.{tsv,csv}` (the sorted pathway table), the GSEA exports described below, the `mummichog_evidence_*_<contrast>.{tsv,csv}` supporting-evidence tables, `mummichog_summary_<contrast>.{tsv,csv}` (the Summary table, described below), `mummichog_results_all_contrasts.xlsx` (every contrast in one workbook, described below), and `contrasts.tsv`, which maps each sanitised subdirectory name back to its original DE contrast label (so the report can show real contrast names).
+Directly under `mummichog_pinned/` are the presentation exports per contrast: `mummichog_pathway_bubble_<contrast>.{png,pdf}` (the bubble plot) and `mummichog_pathway_table_<contrast>.{tsv,csv}` (the sorted pathway table), the GSEA exports described below, the `mummichog_evidence_*_<contrast>.{tsv,csv}` supporting-evidence tables, the `mummichog_gsea_evidence_*_<contrast>.{tsv,csv}` [GSEA Evidence](#gsea-evidence) tables, `mummichog_summary_<contrast>.{tsv,csv}` (the Summary table, described below), `mummichog_results_all_contrasts.xlsx` (every contrast in one workbook, described below), and `contrasts.tsv`, which maps each sanitised subdirectory name back to its original DE contrast label (so the report can show real contrast names).
 
-**How the table exports are quoted.** Every `{tsv,csv}` pair above (pathway table, Summary, GSEA table, the three evidence tables) holds the same data frame, written by `readr::write_tsv()` / `readr::write_csv()` with `quote = "needed"`: readr encloses a field in double quotes only where it needs them — any field that contains the delimiter (a tab in the `.tsv`, a comma in the `.csv`), a double quote or a line break — and doubles a double quote inside a field (`""`). Every other field is written bare. Read either file with a quote-aware parser — `readr::read_tsv()` / `readr::read_csv()`, or `pandas.read_csv()` (with `sep="\t"` for the `.tsv`) — and both give back the same rows, including an annotation that holds a line break, a tab or a quote. A line-based tool (`cut`, `awk`, `wc -l`) counts physical lines, not records, so it miscounts such a table.
+**How the table exports are quoted.** Every `{tsv,csv}` pair above (pathway table, Summary, GSEA table, the three ORA evidence tables and the three GSEA Evidence tables) holds the same data frame, written by `readr::write_tsv()` / `readr::write_csv()` with `quote = "needed"`: readr encloses a field in double quotes only where it needs them — any field that contains the delimiter (a tab in the `.tsv`, a comma in the `.csv`), a double quote or a line break — and doubles a double quote inside a field (`""`). Every other field is written bare. Read either file with a quote-aware parser — `readr::read_tsv()` / `readr::read_csv()`, or `pandas.read_csv()` (with `sep="\t"` for the `.tsv`) — and both give back the same rows, including an annotation that holds a line break, a tab or a quote. A line-based tool (`cut`, `awk`, `wc -l`) counts physical lines, not records, so it miscounts such a table.
 
 **Known limitation: missing values, empty strings and the text `NA`.** The exports write a missing value as `NA` and an empty string as an empty field. Read back with readr's defaults (`na = c("", "NA")`), a missing value, an empty string and a text value that is literally `NA` all come back as missing, in both the `.tsv` and the `.csv`. The fix for #305 does not change this (it was already so before), and the exports do not keep these three apart: a consumer must not treat an empty or `NA` cell as evidence of which one the pipeline held.
 

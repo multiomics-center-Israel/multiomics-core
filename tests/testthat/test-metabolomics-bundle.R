@@ -215,6 +215,23 @@ test_that("enrichment loses its plots and paths, and keeps results and provenanc
     expect_identical(attr(e, "note"), "kept")
 })
 
+# A GSEA Evidence object in the shape build_mummichog_ma_gsea_evidence()
+# returns: logical, numeric (one score with no short decimal form) and NA cells.
+metab_bundle_gsea_evidence <- function() {
+    list(
+        pathway_summary = data.frame(
+            check.names = FALSE, Pathway = c("PW1", "PW2"),
+            "GSEA raw p" = c(0.01, NA), "GSEA p-value available" = c(TRUE, FALSE),
+            "Leading edge tie-sensitive" = c(NA, FALSE), "Ranked ECs" = c(2, 1)),
+        ec_table = data.frame(
+            check.names = FALSE, Pathway = "PW1", EmpiricalCompound = c("E1", "E2"),
+            "In leading edge" = c(TRUE, FALSE), "EC score" = c(1 / 3, -2)),
+        feature_table = data.frame(
+            check.names = FALSE, Pathway = "PW1", EmpiricalCompound = "E1",
+            Feature = c("F01", "0012"), "In leading edge" = TRUE,
+            "EC score" = 1 / 3, "Determines EC score" = c(TRUE, FALSE)))
+}
+
 test_that("mummichog sections keep evidence, run record and notes, not plots", {
     skip_if_not_installed("limma")
     fx  <- metab_bundle_fixture()
@@ -234,6 +251,9 @@ test_that("mummichog sections keep evidence, run record and notes, not plots", {
                         ec_table = data.frame(ec = "E1"),
                         feature_table = data.frame(feature_id = "F01", ec = "E1")),
         evidence_note = "No KEGG ids for 3 features.",
+        gsea_evidence = metab_bundle_gsea_evidence(),
+        gsea_evidence_note = NULL,
+        gsea_evidence_log2fc_note = "No DE table for 1 feature.",
         input_counts = list(n_features = 30), de_contrast = "B vs A",
         ma_info = ma_info))
     pathways <- list(`B vs A` = data.frame(pathway = "PW1", FET = 0.01))
@@ -251,6 +271,46 @@ test_that("mummichog sections keep evidence, run record and notes, not plots", {
     expect_identical(s, sections$`B vs A`[setdiff(names(sections$`B vs A`),
                                                   c("plot", "gsea_plot"))])
     expect_identical(parts$mummichog_pathways, pathways)
+    expect_identical(s$gsea_evidence, metab_bundle_gsea_evidence())
+})
+
+test_that("the GSEA Evidence fields survive bundle serialization unchanged", {
+    skip_if_not_installed("limma")
+    fx  <- metab_bundle_fixture()
+    cfg <- metab_bundle_config("limma")
+    de  <- run_metab_de(fx, cfg)
+    section <- list(title = "B vs A", slug = "B_vs_A",
+                    table = data.frame(pathway = "PW1"),
+                    evidence = list(pathway_summary = data.frame(Pathway = "PW1")),
+                    evidence_note = NULL,
+                    gsea_evidence = metab_bundle_gsea_evidence(),
+                    gsea_evidence_note = NULL,
+                    gsea_evidence_log2fc_note = NULL)
+    without <- section[setdiff(names(section), c("gsea_evidence",
+                                                 "gsea_evidence_note",
+                                                 "gsea_evidence_log2fc_note"))]
+    prov <- list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc",
+                 git_dirty = FALSE, r_version = "4.5.1", renv_lock_sha256 = "x",
+                 packages = list(base = "4.5.1"))
+    round_trip <- function(sec, root) {
+        parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de,
+                                                 mummichog_sections = list(B_vs_A = sec),
+                                                 config = cfg)
+        path <- write_omics_bundle(parts, omics_bundle_info(cfg, "metabolomics"),
+                                   root, prov)
+        list(parts = parts, back = read_omics_bundle(path)$parts)
+    }
+    with_gev <- round_trip(section, withr::local_tempdir())
+    expect_identical(with_gev$back, with_gev$parts)
+    expect_identical(with_gev$back$mummichog_sections$B_vs_A$gsea_evidence,
+                     metab_bundle_gsea_evidence())
+    # The existing content is the same with or without the added fields.
+    plain <- round_trip(without, withr::local_tempdir())
+    keep <- names(without)
+    expect_identical(with_gev$back$mummichog_sections$B_vs_A[keep],
+                     plain$back$mummichog_sections$B_vs_A[keep])
+    expect_identical(with_gev$back[setdiff(names(with_gev$back), "mummichog_sections")],
+                     plain$back[setdiff(names(plain$back), "mummichog_sections")])
 })
 
 test_that("optional parts are included only when their targets returned a result", {
