@@ -11,6 +11,9 @@
 > docker-run.bat Rscript run.R --config /app/data/user/my_run/config.yaml
 > ```
 >
+> An image built before this change still contains the working wizard. Rebuild
+> it once (`docker build -t multiomics-core:latest .`) to get the current code.
+>
 > This route has not been run end to end yet.
 
 The Docker image bundles **R 4.5.2**, **Bioconductor 3.22**, all

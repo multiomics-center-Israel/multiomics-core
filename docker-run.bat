@@ -97,11 +97,17 @@ echo.
 echo The configuration wizard is discontinued. Without a command this prints
 echo the run.R usage and exits. To run a config, see DOCKER.md.
 echo.
+:: An image built before the wizard was discontinued still has the wizard as
+:: its default command, and this script reuses a local image without
+:: rebuilding it. Name the usage command here so a launch without arguments
+:: never starts that wizard.
+set "DEFAULT_CMD="
+if "%~1"=="" set "DEFAULT_CMD=Rscript run.R --help"
 docker run --rm -it ^
     -p 8080:8080 ^
     -v "%USER_DATA_DIR%:/app/data/user" ^
     -v "%OUTPUTS_DIR%:/app/outputs" ^
     --name multiomics-core-wizard ^
-    multiomics-core:latest %*
+    multiomics-core:latest %DEFAULT_CMD% %*
 
 endlocal
