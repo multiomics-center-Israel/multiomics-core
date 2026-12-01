@@ -12,7 +12,7 @@ Open these when you need them; you don't have to read them up front.
 
 | Document | What it covers |
 |---|---|
-| [DOCKER.md](../DOCKER.md) | Running the pipeline and the config wizard in Docker |
+| [DOCKER.md](../DOCKER.md) | Running the pipeline in Docker (the config wizard is discontinued) |
 | [mummichog.md](mummichog.md) | Optional mummichog pathway analysis for metabolomics: models, outputs, and migrating from the removed python engine |
 | [R/domain/multiomics/README.md](../R/domain/multiomics/README.md) | Multi-omics integration: config, data flow, troubleshooting (some output paths and file names are out of date) |
 | [R/domain/metabolomics/README.md](../R/domain/metabolomics/README.md) | Metabolomics mode: preprocessing flow, `chosen_norm`, main targets, where the code lives |

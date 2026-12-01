@@ -30,7 +30,7 @@ a real project into commit messages, issues or pull requests.
 
 Choose one installation route:
 
-- **Windows native wizard:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. Then go to section 2.
+- **Windows native installer:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. Its wizard steps no longer apply (see section 2); after `install.bat`, go to section 3.
 - **Docker:** see [DOCKER.md](../DOCKER.md).
 - **Manual setup (Windows/macOS/Linux):** install Git, R **4.5.1** (the lockfile version; [Windows archive](https://cran.r-project.org/bin/windows/base/old/4.5.1/)), and optionally RStudio. Bioconductor 3.22 is locked. On Windows install matching [Rtools 4.5](https://cran.r-project.org/bin/windows/Rtools/rtools45/rtools.html) and restart R/RStudio. On macOS/Linux, a compiler and system libraries (libxml2, curl, openssl) may be needed. Ensure pandoc is available for HTML reports (RStudio normally provides it).
 
@@ -58,33 +58,18 @@ Check the restore completed successfully and pandoc is available. The first rest
 
 ## 2. First run: the bundled example data
 
-The quickest way to see the whole pipeline work is the browser wizard, which can
-load a synthetic example dataset for you.
+> **The configuration wizards are discontinued.** This section used to start
+> the browser wizard and its "Load Example" buttons. `Rscript run.R --wizard`,
+> `Rscript run.R --new` and `wizard.html` now stop with a notice instead.
 
-From a terminal in the repo root:
+There is currently no one-command example run. The synthetic example tables
+still ship under `data/example_proteomics/`, `data/example_metabolomics/` and
+`data/example_lipidomics/`, but no ready-made config for them does. To try the
+pipeline, copy a template from `config/templates/` and point it at your own
+tables or at one of those folders, as described in section 3. Lipidomics is in
+development and is not wired into the main `_targets.R` plan.
 
-``` bash
-Rscript run.R --wizard
-```
-
-Your browser opens on the wizard (at `http://localhost:8080`, or the next free
-port up to 8099). Then:
-
-1.  Click **Load Example (Proteomics)**.
-2.  Scroll down and click **Run Pipeline**.
-3.  When the run finishes, click **Open Report** to see the HTML report.
-
-The wizard saves the config it built under `config/` and writes results under
-`outputs/` in the repo; both are git-ignored. That is fine for the example. Real
-projects keep their data and results outside the repo (section 3).
-
-> **Use only the proteomics example for now.**
-> - **"Load Example (Metabolomics)"** is not the recommended first run: earlier wizard configs failed validation. The wizard has changed; a clean end-to-end example run must still be verified.
-> - **"Load Example (Lipidomics)"** won't build the lipidomics analysis either:
->   lipidomics is in development, and its code is not currently wired into the
->   main `_targets.R` plan.
-
-Other entry points of `run.R`: `Rscript run.R --help`.
+Entry points of `run.R`: `Rscript run.R --help`.
 
 ------------------------------------------------------------------------
 
@@ -249,7 +234,7 @@ The recommended CLI (`Rscript run.R --config path/to/config.yaml`) runs the same
   (`Targets store: _targets_…`). To inspect that run afterwards, pass it
   explicitly, e.g. `tar_read(prot_de_res, store = "_targets_…")`.
 - **Config copy:** it copies your config to `<project.dir>/config.yaml`. When
-  `project.dir` is the repo (as in the wizard example), that copy becomes the
+  `project.dir` is the repo, that copy becomes the
   `config.yaml` fallback used whenever `MULTIOMICS_CONFIG` is unset.
 
 > **Careful:** `tar_destroy()` and `Rscript run.R --fresh` delete the cache, and
@@ -276,7 +261,7 @@ results, but treat it as a helpful record rather than proof of what ran:
 - **It may be missing.** It is not built by every partial run, e.g.
   `tar_make(names = starts_with("prot_"))`.
 - **A fresh run is reliable.** It is current after the first run in a new store,
-  or after `Rscript run.R --fresh`; the wizard always runs fresh.
+  or after `Rscript run.R --fresh`.
 
 To share results, zip the relevant `Results_*` folder.
 
