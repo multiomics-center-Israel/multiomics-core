@@ -76,12 +76,7 @@ read_mummichog_ma_ec_score_provenance <- function(files) {
   have <- cols %in% names(m)
   if (!any(have)) return(NULL)
 
-  bad <- function(what) {
-    .mmc_stop("the EC score provenance in '", .MMC_MA_FEATURES_FILE, "' is ",
-              "malformed or inconsistent (", what, "), so GSEA Evidence is not ",
-              "built. Re-run the mummichog stage to rewrite it; the ORA and ",
-              "GSEA results are unaffected.")
-  }
+  bad <- .mmc_ma_provenance_bad
   if (!all(have)) bad(paste0("only '", cols[have], "' is present"))
   ec  <- m$Empirical.Compound
   fid <- m$feature_id
@@ -122,6 +117,67 @@ read_mummichog_ma_ec_score_provenance <- function(files) {
              stringsAsFactors = FALSE)
 }
 
+#' Refuse EC score provenance that is malformed or inconsistent
+#'
+#' The one wording of every such refusal, so a reader can tell it from
+#' provenance that is simply absent.
+#'
+#' @param what What is wrong, in a few words.
+#' @return Does not return; stops.
+#' @noRd
+.mmc_ma_provenance_bad <- function(what) {
+  .mmc_stop("the EC score provenance in '", .MMC_MA_FEATURES_FILE, "' is ",
+            "malformed or inconsistent (", what, "), so GSEA Evidence is not ",
+            "built. It is never repaired or reconstructed: re-run the mummichog ",
+            "stage to rewrite it. The ORA and GSEA results are unaffected.")
+}
+
+#' Check the EC score provenance against the engine's own input statistics
+#'
+#' Validates, never repairs: every matched (EC, feature) has provenance; each
+#' EC's score is exactly the signed maximum of its retained features'
+#' statistics; and each feature's flag is exactly
+#' `is.finite(ec_score) & statistic == ec_score`. The statistics are the ones
+#' the engine was given (`ma_input.tsv`, read as text and converted with base
+#' `as.numeric()` by `read_mummichog_ma_evidence_inputs()`), compared without
+#' rounding or tolerance. The features in `feat` are the ones the engine kept
+#' (after its m/z range and duplicate filters, over both polarities in mixed
+#' mode), since only they are in `ma_matched_features.tsv`.
+#'
+#' @param prov Output of `read_mummichog_ma_ec_score_provenance()`.
+#' @param feat The `feat` frame of `read_mummichog_ma_evidence_inputs()`.
+#' @return `invisible(TRUE)`; stops through `.mmc_ma_provenance_bad()`.
+#' @noRd
+.mmc_ma_check_provenance_inputs <- function(prov, feat) {
+  pkey <- paste(prov$EID, prov$feature_id, sep = "\u001f")
+  fkey <- paste(feat$EID, feat$feature_id, sep = "\u001f")
+  if (!setequal(pkey, fkey)) {
+    .mmc_ma_provenance_bad("a matched feature has no EC score provenance")
+  }
+  stat <- feat$statistic[match(pkey, fkey)]
+  if (!all(is.finite(stat))) {
+    .mmc_ma_provenance_bad("a matched feature's input statistic is not a finite number")
+  }
+  ec_max <- vapply(split(stat, prov$EID), max, numeric(1))
+  score  <- prov$ec_score[match(names(ec_max), prov$EID)]
+  # A missing or NaN score compares as NA and is refused with the rest.
+  off <- names(ec_max)[!((score == unname(ec_max)) %in% TRUE)]
+  if (length(off) > 0L) {
+    .mmc_ma_provenance_bad(sprintf(
+      "the ec_score of %s is not the largest statistic of its features", off[[1]]))
+  }
+  want <- is.finite(prov$ec_score) & stat == prov$ec_score
+  wrong <- which(prov$determines_ec_score != want)
+  if (length(wrong) > 0L) {
+    k <- wrong[[1]]
+    .mmc_ma_provenance_bad(sprintf(
+      "%s in %s is flagged %s, but its input statistic %s its EC score",
+      prov$feature_id[[k]], prov$EID[[k]], prov$determines_ec_score[[k]],
+      if (want[[k]]) "equals" else "differs from"))
+  }
+  invisible(TRUE)
+}
+
 #' Trace the evidence behind a MetaboAnalyst-compatible GSEA result
 #'
 #' For every pathway the default GSEA (fgsea) tested, including pathways without
@@ -140,16 +196,21 @@ read_mummichog_ma_ec_score_provenance <- function(files) {
 #'     through the wrong names (xia-lab/MetaboAnalystR#381);
 #'   \item results without the provenance columns (written before they
 #'     existed): the mummichog stage must be re-run. Nothing is reconstructed;
-#'   \item malformed or inconsistent provenance;
+#'   \item malformed or inconsistent provenance, including provenance that
+#'     disagrees with the engine's input statistics: an EC score that is not
+#'     exactly the signed maximum of its retained features' statistics, or a
+#'     flag that is not exactly `statistic == EC score`
+#'     (`.mmc_ma_check_provenance_inputs()`). Nothing is repaired;
 #'   \item the model checks of the ORA evidence (no model, or not the one the
 #'     contrast was analysed with), and an untraceable feature
 #'     (`read_mummichog_ma_evidence_inputs()`);
 #'   \item a GSEA table that disagrees with the provenance: a pathway listed
 #'     twice, an EC listed twice in one pathway, a leading edge outside its
 #'     pathway's ECs, a pathway whose ECs do not number its `Tested size`, a
-#'     pathway EC without a finite score, a ranked universe that is not the one
-#'     the run recorded, a matched feature without provenance, or ECs the
-#'     assembler cannot trace (an EC with no candidate in the pathway).
+#'     pathway EC that is not ranked (no finite score), a ranked universe or
+#'     matched-EC count that is not the one the run recorded (or a run record
+#'     that lacks either count), or ECs the assembler cannot trace (an EC with
+#'     no candidate in the pathway).
 #' }
 #'
 #' @param pathways One contrast's pathway table from
@@ -210,6 +271,7 @@ build_mummichog_ma_gsea_evidence <- function(pathways, files, model, annot,
   }
   .mmc_ma_check_evidence_model(pathways, model, model_sha256)
   inp <- read_mummichog_ma_evidence_inputs(files, de_table = de_table)
+  .mmc_ma_check_provenance_inputs(prov, inp$feat)
 
   tab  <- g$table
   fail <- function(what) {
@@ -248,20 +310,25 @@ build_mummichog_ma_gsea_evidence <- function(pathways, files, model, annot,
                    off[[1]]))
     }
   }
-  recorded <- function(x) length(x) == 1L && !is.na(suppressWarnings(as.numeric(x)))
-  if (recorded(g$n_positions) && length(ranked) != as.numeric(g$n_positions)) {
-    fail(sprintf("%d EC(s) have a finite score but the run recorded %s ranked",
-                 length(ranked), format(g$n_positions)))
+  # Every run record with EC score provenance also records both counts (they
+  # predate it), so a missing or malformed one is refused, not skipped.
+  count <- function(key) {
+    x <- g[[key]]
+    if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 0 ||
+        x != round(x)) {
+      fail(sprintf("the run record's GSEA %s is missing or not a count", key))
+    }
+    as.numeric(x)
   }
-  if (recorded(g$n_ec) && length(unique(prov$EID)) != as.numeric(g$n_ec)) {
+  if (length(ranked) != count("n_positions")) {
+    fail(sprintf("%d EC(s) have a finite score but the run recorded %s ranked",
+                 length(ranked), format(g[["n_positions"]])))
+  }
+  if (length(unique(prov$EID)) != count("n_ec")) {
     fail(sprintf("%d EC(s) were matched but the run recorded %s",
-                 length(unique(prov$EID)), format(g$n_ec)))
+                 length(unique(prov$EID)), format(g[["n_ec"]])))
   }
   pkey <- paste(prov$EID, prov$feature_id, sep = "\u001f")
-  fkey <- paste(inp$feat$EID, inp$feat$feature_id, sep = "\u001f")
-  if (!setequal(pkey, fkey)) {
-    fail("a matched feature has no EC score provenance")
-  }
 
   # The assembler's interface, unchanged: each tested pathway with its ranked
   # ECs and its GSEA p-value. Its ORA-only columns are replaced below.

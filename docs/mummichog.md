@@ -192,13 +192,13 @@ It is not built, the ORA and GSEA results and the ORA evidence are kept, and the
 
 - **the GSEA used the legacy method**, whose leading edge is read back through the wrong names. This is a configured choice, so there is no warning.
 - **the results predate the EC score provenance.** The note says to re-run the mummichog stage; nothing is reconstructed from the exported statistics. The run warns.
-- **the provenance is malformed or inconsistent**, a different refusal with its own message. The run warns.
+- **the provenance is malformed or inconsistent**, a different refusal with its own message. This includes provenance that disagrees with the engine's input statistics (`ma_input.tsv`, compared exactly, without rounding or tolerance): an EC score that is not the signed maximum of its retained features' statistics, or a flag that is not `statistic == EC score`. Nothing is repaired. The run warns.
 - **the GSEA table disagrees with the matched features.** This covers:
   - a pathway's ECs not numbering its `Tested size`;
   - an EC listed twice;
   - a leading edge outside the pathway;
   - a pathway EC without a finite score;
-  - a ranked universe other than the one `ma_run_info.json` records;
+  - a ranked universe or matched-EC count other than the one `ma_run_info.json` records (`n_positions`, `n_ec`), or a record that lacks either count;
   - a matched feature without provenance;
   - an EC with no candidate in the pathway.
 

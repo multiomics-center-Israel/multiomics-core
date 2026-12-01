@@ -151,18 +151,93 @@ test_that("EC score and determination are the persisted provenance, per (EC, fea
   expect_identical(r[["EC score"]], 4)
 })
 
-test_that("the flag is read from the file, not recomputed from the statistics", {
-  # A tie the file records (F02 also flagged in EC0001, at the same EC score)
-  # is reported as recorded, although F02's exported statistic differs.
-  fx <- gev_rewrite(ma_evidence_fixture(), "ma_matched_features.tsv", function(d) {
+test_that("tied maxima are all flagged, and accepted", {
+  # F02's input statistic ties F01's at EC0001's score, and both are flagged:
+  # consistent provenance, so both are reported as determining it.
+  fx <- gev_rewrite(ma_evidence_fixture(), "ma_input.tsv", function(d) {
+    d$statistic[d$feature_id == "F02"] <- "4"
+    d
+  })
+  fx <- gev_rewrite(fx, "ma_matched_features.tsv", function(d) {
     d$determines_ec_score[d$feature_id == "F02"] <- "TRUE"
     d
   })
   gev <- ma_gev(fx)
+  expect_true(ft_row(gev, "Glycolysis", "EC0001", "F01")[["Determines EC score"]])
   expect_true(ft_row(gev, "Glycolysis", "EC0001", "F02")[["Determines EC score"]])
   et <- gev$ec_table
   expect_identical(et[["Score-determining features"]][
     et$Pathway == "Glycolysis" & et$EmpiricalCompound == "EC0001"], 2)
+})
+
+test_that("the EC score is the signed maximum, not the largest magnitude", {
+  # "0012" at -5 outweighs F06 (3.2) in magnitude; EC0002's score stays 3.2.
+  fx <- gev_rewrite(ma_evidence_fixture(), "ma_input.tsv", function(d) {
+    d$statistic[d$feature_id == "0012"] <- "-5"
+    d
+  })
+  gev <- ma_gev(fx)
+  expect_true(ft_row(gev, "Glycolysis", "EC0002", "F06")[["Determines EC score"]])
+  expect_false(ft_row(gev, "Glycolysis", "EC0002", "0012")[["Determines EC score"]])
+})
+
+test_that("provenance that contradicts the input statistics is refused, never repaired", {
+  fx0 <- function() ma_evidence_fixture()
+  matched <- function(fx, edit) gev_rewrite(fx, "ma_matched_features.tsv", edit)
+  inputs  <- function(fx, edit) gev_rewrite(fx, "ma_input.tsv", edit)
+  refused <- function(fx, what) {
+    msg <- error_message(ma_gev(fx))
+    expect_match(msg, "malformed or inconsistent")
+    expect_match(msg, "never repaired or reconstructed")
+    expect_match(msg, what)
+  }
+  # A flag on a feature whose statistic is not the score.
+  refused(matched(fx0(), function(d) {
+    d$determines_ec_score[d$feature_id == "F02"] <- "TRUE"; d
+  }), "F02 in EC0001 is flagged TRUE, but its input statistic differs from its EC score")
+  # A tied maximum left unflagged.
+  refused(inputs(fx0(), function(d) {
+    d$statistic[d$feature_id == "F02"] <- "4"; d
+  }), "F02 in EC0001 is flagged FALSE, but its input statistic equals its EC score")
+  # A score below the maximum, even when internally consistent with its flag.
+  refused(matched(fx0(), function(d) {
+    k <- d$Empirical.Compound == "EC0001"
+    d$ec_score[k] <- "2.5"
+    d$determines_ec_score[k] <- ifelse(d$feature_id[k] == "F02", "TRUE", "FALSE")
+    d
+  }), "the ec_score of EC0001 is not the largest statistic of its features")
+  # The largest magnitude instead of the signed maximum.
+  refused(matched(inputs(fx0(), function(d) {
+    d$statistic[d$feature_id == "0012"] <- "-5"; d
+  }), function(d) {
+    k <- d$Empirical.Compound == "EC0002"
+    d$ec_score[k] <- "-5"
+    d$determines_ec_score[k] <- ifelse(d$feature_id[k] == "0012", "TRUE", "FALSE")
+    d
+  }), "the ec_score of EC0002 is not the largest")
+  # A score one double away from its maximum: no tolerance.
+  refused(matched(fx0(), function(d) {
+    d$ec_score[d$Empirical.Compound == "EC0002"] <- "3.2000000000000006"; d
+  }), "the ec_score of EC0002 is not the largest")
+  # A non-finite score for an EC whose features have finite statistics.
+  refused(matched(fx0(), function(d) {
+    k <- d$Empirical.Compound == "EC0003"
+    d$ec_score[k] <- "NaN"
+    d$determines_ec_score[k] <- "FALSE"
+    d
+  }), "the ec_score of EC0003 is not the largest")
+
+  # Fail-soft: the section keeps ORA, GSEA and the ORA evidence, and says why.
+  fx <- matched(fx0(), function(d) {
+    d$determines_ec_score[d$feature_id == "F02"] <- "TRUE"; d
+  })
+  r <- with_warnings(gev_sections(fx)[["HL_vs_LL"]])
+  s <- r$value
+  expect_true(any(grepl("no GSEA Evidence built .*flagged TRUE", r$warnings)))
+  expect_null(s$gsea_evidence)
+  expect_match(s$gsea_evidence_note, "never repaired or reconstructed")
+  expect_false(is.null(s$evidence))
+  expect_identical(s$gsea, attr(fx$pathways, "ma_gsea"))
 })
 
 test_that("EC scores survive the file exactly (base as.numeric, not readr's parser)", {
@@ -171,11 +246,18 @@ test_that("EC scores survive the file exactly (base as.numeric, not readr's pars
   tmp <- tempfile(fileext = ".tsv")
   readr::write_tsv(data.frame(v = x), tmp)
   txt <- readLines(tmp)[[2]]
+  # F06 keeps the largest statistic of EC0002 (with "0012" at -3), so its
+  # statistic and the score are the same text, compared exactly.
   fx <- gev_rewrite(ma_evidence_fixture(), "ma_matched_features.tsv", function(d) {
     d$ec_score[d$Empirical.Compound == "EC0002"] <- txt
     d
   })
+  fx <- gev_rewrite(fx, "ma_input.tsv", function(d) {
+    d$statistic[d$feature_id == "F06"] <- txt
+    d
+  })
   gev <- ma_gev(fx)
+  expect_true(ft_row(gev, "Glycolysis", "EC0002", "F06")[["Determines EC score"]])
   expect_identical(unique(gev$ec_table[["EC score"]][
     gev$ec_table$EmpiricalCompound == "EC0002"]), x)
   prov <- read_mummichog_ma_ec_score_provenance(fx$files)
@@ -273,20 +355,22 @@ test_that("a GSEA table that disagrees with the provenance is refused", {
     d[["Tested size"]][2] <- "2"
     d
   }), "are not its ranked ECs")
-  # A pathway EC without a finite score is not ranked.
-  no_score <- gev_rewrite(ma_evidence_fixture(), "ma_matched_features.tsv",
-                          function(d) {
-    k <- d$Empirical.Compound == "EC0003"
-    d$ec_score[k] <- "NaN"
-    d$determines_ec_score[k] <- "FALSE"
-    d
-  })
-  refused(no_score, "EC0003, which has no finite EC score")
+  # A pathway EC that is not a ranked EC (here, matched to nothing).
+  refused(gsea_edit(function(d) {
+    d$EmpiricalCompounds[1] <- "EC0001; EC0002; EC0009"; d
+  }), "EC0009, which has no finite EC score")
   # The ranked universe must be the one the run recorded.
   refused(gev_info(ma_evidence_fixture(), function(i) { i$gsea$n_positions <- 4; i }),
           "the run recorded 4 ranked")
   refused(gev_info(ma_evidence_fixture(), function(i) { i$gsea$n_ec <- 5; i }),
           "the run recorded 5")
+  # Missing or malformed counts are refused, not skipped.
+  refused(gev_info(ma_evidence_fixture(), function(i) { i$gsea$n_positions <- NULL; i }),
+          "GSEA n_positions is missing or not a count")
+  refused(gev_info(ma_evidence_fixture(), function(i) { i$gsea$n_positions <- 2.5; i }),
+          "GSEA n_positions is missing or not a count")
+  refused(gev_info(ma_evidence_fixture(), function(i) { i$gsea$n_ec <- "three"; i }),
+          "GSEA n_ec is missing or not a count")
 })
 
 test_that("a legacy GSEA result gets no GSEA Evidence, with the reason and no warning", {
