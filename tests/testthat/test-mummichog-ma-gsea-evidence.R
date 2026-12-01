@@ -291,8 +291,14 @@ test_that("a GSEA table that disagrees with the provenance is refused", {
 
 test_that("a legacy GSEA result gets no GSEA Evidence, with the reason and no warning", {
   for (edit in list(function(i) { i$gsea$method <- "metaboanalyst_legacy"; i },
-                    # A record without a method is the legacy one (06n).
-                    function(i) { i$gsea$method <- NULL; i })) {
+                    # A record without a method is the legacy one (06n). Such a
+                    # record predates both fields (#456), so it has no label
+                    # either.
+                    function(i) {
+                      i$gsea$method <- NULL
+                      i$gsea$method_label <- NULL
+                      i
+                    })) {
     fx <- gev_info(ma_evidence_fixture(), edit)
     expect_identical(attr(fx$pathways, "ma_gsea")$method, "metaboanalyst_legacy")
     expect_error(ma_gev(fx), "only for the default GSEA method")
