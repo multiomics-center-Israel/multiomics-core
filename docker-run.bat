@@ -5,7 +5,8 @@
 :: What this does:
 ::   1. Checks Docker Desktop is running
 ::   2. Pulls / builds the multiomics-core image if not present
-::   3. Starts the wizard on http://localhost:8080
+::   3. Runs the command you pass (default: prints the run.R usage; the
+::      wizard is discontinued)
 ::   4. Mounts your data + outputs folders so reports persist on Windows
 ::
 :: Prerequisites:
@@ -93,14 +94,14 @@ echo.
 :: -p 8080:8080: forward wizard port to host
 :: -v          : bind-mount data + outputs so reports persist on Windows
 :: --name      : friendly name so re-runs don't pile up containers
-echo Starting wizard at http://localhost:8080
-echo Open that URL in your browser. Press Ctrl+C in this window to stop.
+echo The configuration wizard is discontinued. Without a command this prints
+echo the run.R usage and exits. To run a config, see DOCKER.md.
 echo.
 docker run --rm -it ^
     -p 8080:8080 ^
     -v "%USER_DATA_DIR%:/app/data/user" ^
     -v "%OUTPUTS_DIR%:/app/outputs" ^
     --name multiomics-core-wizard ^
-    multiomics-core:latest
+    multiomics-core:latest %*
 
 endlocal

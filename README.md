@@ -19,13 +19,7 @@ Recommended native environment: **R 4.5.1** (recorded in [renv.lock](renv.lock))
 | macOS/Linux or manual RStudio setup | [Onboarding: installation](docs/onboarding.md#1-get-the-code-and-the-r-environment) |
 | Docker | [Docker guide](DOCKER.md) |
 
-From a terminal in the repository root, open the wizard:
-
-```bash
-Rscript run.R --wizard
-```
-
-Select **Load Example (Proteomics)** → **Run Pipeline** → **Open Report**. This is the recommended first run; see onboarding for limitations of the other examples.
+> **The configuration wizards are discontinued.** `Rscript run.R --wizard`, `Rscript run.R --new`, `wizard.html` and the Windows wizard launchers now stop with a notice. Configure every run from a YAML template in [`config/templates/`](config/templates/), as described under [Run your own project](#run-your-own-project). Configs already written by a wizard still run with `--config`.
 
 ## Supported analyses
 

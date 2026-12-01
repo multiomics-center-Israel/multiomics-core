@@ -1,5 +1,18 @@
 # Running multiomics-core in Docker
 
+> **The configuration wizards are discontinued.** The image no longer starts
+> the wizard: its default command, and `docker-run.bat` without arguments,
+> print the `run.R` usage and exit. Every mention of the wizard below is out of
+> date. To run an analysis, copy a template from `config/templates/`, edit it
+> with in-container paths (your data folder is mounted at `/app/data/user`),
+> save it in that data folder and pass the command to the launcher:
+>
+> ```cmd
+> docker-run.bat Rscript run.R --config /app/data/user/my_run/config.yaml
+> ```
+>
+> This route has not been run end to end yet.
+
 The Docker image bundles **R 4.5.2**, **Bioconductor 3.22**, all
 `renv.lock` packages, the wizard, the three example datasets
 (proteomics / metabolomics / lipidomics) and pandoc. Once the image is
