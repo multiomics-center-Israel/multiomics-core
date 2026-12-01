@@ -221,23 +221,30 @@ multiomics_engine_config <- function(config, engine) {
 #' missing package or backend is installed, or a version changes, the value
 #' changes and the engine reruns instead of keeping its cached skip. (A failed
 #' engine needs no such cue: its target errors, and {targets} reruns errored
-#' targets.)
+#' targets.) MOFA2's Python is never started when MOFA2 is not requested.
 #'
 #' @param engine \code{"MOFA2"}, \code{"DIABLO"} or \code{"SNF"}.
+#' @param requested Whether the engine is requested; when FALSE nothing is
+#'   checked.
 #' @param pkg_available Function(package) -> TRUE/FALSE.
 #' @return List: \code{problem} (NULL when available, else the reason) and
 #'   \code{version} (the engine package's version -- for MOFA2 with its
-#'   Python backend -- or NA).
-engine_software <- function(engine, pkg_available = .engine_pkg_available) {
-    problem <- engine_dependency_problem(engine, pkg_available)
-    version <- if (is.null(problem)) {
-        v <- tryCatch(as.character(utils::packageVersion(.ENGINE_PKG[[engine]])),
-                      error = function(e) NA_character_)
-        # MOFA2's trainer is Python: its backend is part of the version.
-        if (engine == "MOFA2") v <- paste0(v, "; ", mofa_backend(pkg_available))
-        v
-    } else NA_character_
-    list(problem = problem, version = version)
+#'   Python and mofapy2 versions -- or NA).
+engine_software <- function(engine, requested = TRUE, pkg_available = .engine_pkg_available) {
+    if (!isTRUE(requested)) return(list(problem = NULL, version = NA_character_))
+    pkg <- .ENGINE_PKG[[engine]]
+    if (!pkg_available(pkg)) {
+        return(list(problem = paste0("package '", pkg, "' is not installed"),
+                    version = NA_character_))
+    }
+    v <- tryCatch(as.character(utils::packageVersion(pkg)), error = function(e) NA_character_)
+    if (engine == "MOFA2") {
+        # The trainer is Python: its versions are part of the fingerprint.
+        b <- mofa_backend(pkg_available)
+        if (!is.null(b$problem)) return(list(problem = b$problem, version = NA_character_))
+        v <- paste0(v, "; ", b$description)
+    }
+    list(problem = NULL, version = v)
 }
 
 
@@ -386,7 +393,8 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     res <- tryCatch(withr::with_seed(seed, withCallingHandlers(
         switch(engine,
             MOFA2  = run_mofa2_integration(aligned, config, dir, keep_missing = TRUE,
-                                           hdf5_path = file.path(dir, "mofa_model.hdf5")),
+                                           hdf5_path = file.path(dir, "mofa_model.hdf5"),
+                                           allow_basilisk = FALSE),
             DIABLO = run_diablo_integration(aligned, config, dir),
             SNF    = run_snf_integration(aligned, config, dir)),
         message = function(m) msgs <<- c(msgs, trimws(conditionMessage(m))))),
@@ -414,10 +422,7 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     }
     notes <- character(0)
     if (engine == "MOFA2") {
-        # run_mofa2_integration() announces its basilisk fallback; record which
-        # backend actually trained this model.
-        notes <- c(notes, paste0("trained with ", if (any(grepl("Retrying with basilisk", msgs)))
-            "basilisk (fallback after reticulate failed)" else "reticulate (mofapy2)"))
+        notes <- c(notes, "trained through reticulate; basilisk fallback disabled in bundle mode")
     }
     if (engine %in% c("MOFA2", "DIABLO")) {
         notes <- c(notes, "log2FC loading plots deferred: they read the legacy per-omics DE objects, not the bundle DE tables")

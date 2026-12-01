@@ -182,18 +182,78 @@ test_that("DIABLO and SNF refuse missing values and DIABLO needs an outcome", {
     expect_match(engine_input_problems("DIABLO", one), "fewer than 2 classes")
 })
 
-test_that("a missing package or MOFA2 backend is a dependency problem", {
+test_that("a missing package is a dependency problem", {
     expect_null(engine_dependency_problem("SNF", all_available))
     expect_match(engine_dependency_problem("SNF", function(p) p != "SNFtool"),
                  "'SNFtool' is not installed")
-    expect_null(engine_dependency_problem("MOFA2", function(p) p %in% c("MOFA2", "basilisk")))
-    expect_match(engine_dependency_problem("MOFA2", function(p) p == "MOFA2"),
-                 "Python backend is unavailable")
-    # The backend is part of MOFA2's software fingerprint, so changing it reruns MOFA2.
-    sw <- engine_software("MOFA2", pkg_available = function(p) p %in% c("MOFA2", "basilisk"))
-    expect_match(sw$version, "; basilisk ")
-    expect_match(mofa_backend(function(p) p == "basilisk"), "^basilisk ")
-    expect_null(mofa_backend(function(p) FALSE))
+    expect_match(engine_dependency_problem("MOFA2", function(p) p != "MOFA2"),
+                 "'MOFA2' is not installed")
+})
+
+# The Python side of MOFA2, with the interpreter lookup and the start of Python
+# replaced: these tests never start Python.
+mofa_py <- function(configured = TRUE, exists = TRUE, mofapy2 = "0.7.5",
+                    env = parent.frame()) {
+    stub(".mofa_configured_python", function() {
+        if (configured) list(variable = "RETICULATE_PYTHON", exists = exists) else NULL
+    }, env = env)
+    stub(".mofa_python_info", function() list(python = "3.12.16", mofapy2 = mofapy2), env = env)
+}
+
+test_that("bundle MOFA2 needs an explicitly configured Python with mofapy2 >= 0.7.5", {
+    mofa_py(configured = FALSE)
+    stub(".mofa_python_info", function() stop("Python must not be started"))
+    expect_match(mofa_backend(all_available)$problem, "no Python configured for MOFA2")
+    # basilisk being installed changes nothing: it is never a backend here.
+    expect_match(engine_dependency_problem("MOFA2", all_available), "no Python configured")
+
+    mofa_py(exists = FALSE)
+    expect_match(mofa_backend(all_available)$problem, "points to a path that does not exist")
+
+    mofa_py(mofapy2 = NA_character_)
+    expect_match(mofa_backend(all_available)$problem, "mofapy2 is not installed")
+    mofa_py(mofapy2 = "0.7.3")
+    expect_match(mofa_backend(all_available)$problem,
+                 "mofapy2 0.7.3 found; >= 0.7.5 required .*HDF5")
+    mofa_py(mofapy2 = "0.7.5")
+    expect_null(mofa_backend(all_available)$problem)
+    mofa_py(mofapy2 = "0.8.0")
+    b <- mofa_backend(all_available)
+    expect_null(b$problem)
+    expect_identical(b$description, "Python 3.12.16, mofapy2 0.8.0 via reticulate")
+
+    # Versions are part of MOFA2's fingerprint; no interpreter path is recorded.
+    sw <- engine_software("MOFA2", pkg_available = all_available)
+    expect_match(sw$version, "; Python 3.12.16, mofapy2 0.8.0 via reticulate$")
+    expect_false(grepl("/|\\\\", sub("^[^;]*; ", "", sw$version)))
+    expect_match(engine_dependency_problem("MOFA2", function(p) p != "reticulate"),
+                 "'reticulate' is not installed")
+})
+
+test_that("Python is never started when MOFA2 is not requested", {
+    stub(".mofa_configured_python", function() stop("must not look for Python"))
+    stub(".mofa_python_info", function() stop("Python must not be started"))
+    sw <- engine_software("MOFA2", requested = FALSE, pkg_available = all_available)
+    expect_null(sw$problem)
+    out <- withr::local_tempdir()
+    f <- mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2", methods = "SNF"),
+                               out, sw)
+    expect_identical(status_of(f)$status, "skipped")
+})
+
+test_that("bundle MOFA2 training never falls back to basilisk; legacy still does", {
+    skip_if_not_installed("MOFA2")
+    calls <- character(0)
+    testthat::local_mocked_bindings(
+        run_mofa = function(object, outfile, use_basilisk, ...) {
+            calls <<- c(calls, if (use_basilisk) "basilisk" else "reticulate")
+            stop("reticulate training failed")
+        }, .package = "MOFA2")
+    expect_null(suppressMessages(.mofa_train("obj", tempfile(), allow_basilisk = FALSE)))
+    expect_identical(calls, "reticulate")
+    calls <- character(0)
+    expect_null(suppressMessages(.mofa_train("obj", tempfile(), allow_basilisk = TRUE)))
+    expect_identical(calls, c("reticulate", "basilisk"))
 })
 
 
@@ -316,7 +376,7 @@ test_that("MOFA2 ranks only features it can use: a sparse feature cannot take a 
     mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
     out <- withr::local_tempdir()
     seen <- NULL
-    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path, ...) {
         seen <<- mae
         writeLines("model", hdf5_path)
         list(factors = data.frame())
@@ -398,8 +458,9 @@ test_that("DIABLO and SNF skip, not fail, when filtering leaves a view empty", {
 test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     out <- withr::local_tempdir()
     args <- NULL
-    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
-        args <<- list(mae = mae, keep_missing = keep_missing, hdf5_path = hdf5_path)
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path, ...) {
+        args <<- list(mae = mae, keep_missing = keep_missing, hdf5_path = hdf5_path,
+                      allow_basilisk = list(...)$allow_basilisk)
         writeLines("model", hdf5_path)
         list(factors = data.frame())
     })
@@ -407,23 +468,14 @@ test_that("MOFA2 trains on the union with NA kept and writes its model file", {
     stub("plot_mofa_loadings_log2fc", function(...) stop("must not be drawn in bundle mode"))
     f <- mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out, available)
     expect_true(args$keep_missing)
+    expect_false(args$allow_basilisk)
     expect_identical(colnames(expr_of(args$mae, "proteomics")), sprintf("S%d", 1:8))
     expect_true(all(is.na(expr_of(args$mae, "proteomics")[, c("S1", "S2")])))
     expect_true("mofa_model.hdf5" %in% basename(f))
     st <- status_of(f)
     expect_identical(c(st$status, st$sample_rule), c("ok", "union"))
     expect_identical(st$n_samples_used, 8L)
-    expect_match(st$notes, "trained with reticulate \\(mofapy2\\).*loading plots deferred")
-
-    # A model trained by the basilisk fallback is recorded as such.
-    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
-        message("  Retrying with basilisk environment...")
-        writeLines("model", hdf5_path)
-        list(factors = data.frame())
-    })
-    f <- suppressMessages(mod_multiomics_engine("MOFA2", engine_mae(), engine_cfg("MOFA2"), out,
-                                                available))
-    expect_match(status_of(f)$notes, "trained with basilisk \\(fallback")
+    expect_match(st$notes, "trained through reticulate; basilisk fallback disabled.*loading plots deferred")
     expect_match(st$views, "proteomics:4 selected of 4 usable/4 features,6 observed,2 missing samples")
 })
 
@@ -436,7 +488,7 @@ test_that("an engine error or empty result is recorded as failed, then stops", {
 
     # A run that wrote files (e.g. the model, a plot) before failing leaves
     # only its failed record behind.
-    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path) {
+    stub("run_mofa2_integration", function(mae, config, out_dir, keep_missing, hdf5_path, ...) {
         writeLines("model", hdf5_path)
         writeLines("plot", file.path(out_dir, "mofa_variance_heatmap.png"))
         message("Error creating MOFA object: boom")
@@ -622,7 +674,8 @@ test_that("real SNF (SNFtool) integrates bundle-shaped input on canonical sample
 
 test_that("MOFA2 trains on partially overlapping samples, one factor row each (opt-in)", {
     if (!identical(Sys.getenv("RUN_MOFA_TESTS"), "1")) {
-        skip("Set RUN_MOFA_TESTS=1 to train MOFA2 (needs MOFA2 and its Python backend).")
+        skip(paste0("Set RUN_MOFA_TESTS=1 to train MOFA2 (needs MOFA2, and RETICULATE_PYTHON ",
+                    "pointing at Python with mofapy2 >= 0.7.5; see R/domain/multiomics/README.md)."))
     }
     dep <- engine_dependency_problem("MOFA2", .engine_pkg_available)
     if (!is.null(dep)) skip(dep)
@@ -648,5 +701,20 @@ test_that("MOFA2 trains on partially overlapping samples, one factor row each (o
     expect_identical(c(st$n_samples_union, st$n_samples_used), c(14L, 14L))
     fac <- utils::read.csv(file.path(out, "mofa", "mofa_factors.csv"), stringsAsFactors = FALSE)
     expect_setequal(fac$sample_id, ids)
-    expect_true(file.exists(file.path(out, "mofa", "mofa_model.hdf5")))
+    hdf5 <- file.path(out, "mofa", "mofa_model.hdf5")
+    expect_true(file.exists(hdf5))
+    expect_match(st$package_version, "mofapy2 .* via reticulate")
+
+    # HDF5 round trip: the saved model reloads with one factor row per union
+    # sample, the factors written to CSV, and unmeasured samples still missing.
+    model <- MOFA2::load_model(hdf5)
+    z <- MOFA2::get_factors(model)[[1]]
+    expect_setequal(rownames(z), ids)
+    expect_identical(sort(colnames(z)), sort(setdiff(names(fac), c("sample_id", "condition"))))
+    rownames(fac) <- fac$sample_id
+    expect_equal(unname(as.matrix(fac[rownames(z), colnames(z)])), unname(z), tolerance = 1e-6)
+    d <- MOFA2::get_data(model)
+    expect_true(all(is.na(d$viewA[[1]][, sprintf("S%d", 11:14)])))   # viewA: S1-S10 only
+    expect_true(all(is.na(d$viewB[[1]][, sprintf("S%d", 1:4)])))    # viewB: S5-S14 only
+    expect_false(anyNA(d$viewA[[1]][, sprintf("S%d", 1:10)]))
 })

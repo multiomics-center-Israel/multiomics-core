@@ -147,6 +147,39 @@ See `config/templates/multiomics_config.yaml` as a reference only; it is not run
 - **Integration**: `mixOmics` (DIABLO), `SNFtool` (SNF)
 - **Utilities**: `dplyr`, `ggplot2`, `pheatmap`, `cluster`
 
+### MOFA2 Python environment (bundle mode)
+
+In bundle mode, MOFA2 trains through **reticulate only**, using a Python you have configured explicitly. The pipeline never installs or provisions Python, and never falls back to basilisk. Without a configured Python, MOFA2 is recorded as `skipped`, or as `failed` when `integration.methods` names it, with the reason in `integration/mofa/engine_status.csv`. Python is not started at all unless MOFA2 is requested.
+
+Requirements: the R package `MOFA2` (from `renv.lock`), and a Python 3.12 environment with **mofapy2 >= 0.7.5** (0.7.3 fails to save the HDF5 model). Set up once per machine; neither `uv` nor conda is needed.
+
+1. Install Python 3.12 (python.org installer, or your package manager), then create a dedicated environment.
+
+   macOS / Linux (Terminal):
+   ```sh
+   python3.12 -m venv ~/.venvs/mofa
+   ~/.venvs/mofa/bin/python -m pip install "mofapy2==0.7.5"
+   ```
+   Windows (PowerShell; `py` is the launcher the python.org installer adds):
+   ```powershell
+   py -3.12 -m venv $env:USERPROFILE\.venvs\mofa
+   & "$env:USERPROFILE\.venvs\mofa\Scripts\python.exe" -m pip install "mofapy2==0.7.5"
+   ```
+2. Point R at it by adding one line to your user `~/.Renviron`, then restart R. The pipeline never edits this file.
+   ```
+   RETICULATE_PYTHON=/Users/<you>/.venvs/mofa/bin/python              # macOS
+   RETICULATE_PYTHON=C:/Users/<you>/.venvs/mofa/Scripts/python.exe     # Windows
+   ```
+   `RETICULATE_PYTHON_ENV` (the environment directory) works too.
+3. Check it from R, in the project directory (this starts the configured Python):
+   ```r
+   source("tests/testthat/helper.R")        # loads R/
+   mofa_backend(function(p) requireNamespace(p, quietly = TRUE))
+   # $problem NULL and $description "Python 3.12.x, mofapy2 0.7.5 via reticulate" = ready
+   ```
+
+**Interactive smoke tests only:** `reticulate::py_require("mofapy2==0.7.5")` builds a temporary, reticulate-managed Python environment (it downloads uv, Python and packages into reticulate's cache when needed). It is handy for a quick check in a console session, but bundle-mode pipeline runs do not use it. It provisions on demand, depends on a cache path that can change, and needs the network when the cache is empty. Calling it does not enable bundle-mode MOFA2: without `RETICULATE_PYTHON` (or `RETICULATE_PYTHON_ENV`), MOFA2 is still skipped.
+
 ### Prerequisites
 - At least 2 single-omics modes configured (`rna`, `proteomics`, `metabolomics`)
 - Configure the individual omics in the same plan; targets builds their required dependencies.
@@ -199,7 +232,7 @@ multiomics/
 
 ## Future Enhancements
 
-- **MOFA2 integration**: Deferred due to complex Python/reticulate setup
+- **MOFA2 on the legacy route**: still zero-fills missing values (issue #477) and may fall back to basilisk; bundle mode does neither (see "MOFA2 Python environment")
 - **Advanced report template**: R Markdown with detailed method descriptions
 - **Stability analysis**: Bootstrap validation of integration results
 - **Network analysis**: Cross-omics regulatory networks

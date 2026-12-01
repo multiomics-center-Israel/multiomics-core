@@ -461,7 +461,8 @@ test_that("editing one engine's parameters reruns that engine alone", {
     # The script defines them in the global environment, so they are restored.
     stubbed <- c("run_mofa2_integration", "run_diablo_integration", "run_snf_integration",
                  "write_mofa_results", "write_diablo_results", "write_snf_results",
-                 "plot_diablo_feature_heatmap", ".engine_pkg_available")
+                 "plot_diablo_feature_heatmap", ".engine_pkg_available",
+                 ".mofa_configured_python", ".mofa_python_info")
     saved <- mget(stubbed, envir = globalenv())
     withr::defer(list2env(saved, envir = globalenv()))
     withr::defer(targets::tar_option_reset())
@@ -469,6 +470,9 @@ test_that("editing one engine's parameters reruns that engine alone", {
         "library(targets)",
         sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
         ".engine_pkg_available <- function(pkg) !identical(getOption('stub_missing'), pkg)",
+        # MOFA2's Python: a configured interpreter with a verified mofapy2.
+        ".mofa_configured_python <- function() list(variable = 'RETICULATE_PYTHON', exists = TRUE)",
+        ".mofa_python_info <- function() list(python = '3.12.16', mofapy2 = '0.7.5')",
         "stub_run <- function(key) function(mae, config, out_dir, ...) {",
         "    if (identical(getOption('stub_fail'), key)) stop('transient failure')",
         "    a <- list(...)",

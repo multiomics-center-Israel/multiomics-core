@@ -17,9 +17,12 @@ NULL
 #'   an omics did not measure one.
 #' @param hdf5_path Where the trained model is written; NULL (legacy) writes a
 #'   temporary file.
+#' @param allow_basilisk TRUE (legacy): when training through reticulate fails,
+#'   retry through basilisk, which may build a Python environment. FALSE
+#'   (bundle mode): the reticulate error stands; nothing is provisioned.
 #' @return List with: model, factors, weights, variance_explained, top_features, plots, config
 run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FALSE,
-                                  hdf5_path = NULL) {
+                                  hdf5_path = NULL, allow_basilisk = TRUE) {
 
     if (!requireNamespace("MOFA2", quietly = TRUE)) {
         stop(
@@ -130,18 +133,7 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FA
     message("  Max iterations: ", train_opts$iter)
     message("  Random seed: ", seed)
 
-    mofa_trained <- tryCatch({
-        MOFA2::run_mofa(mofa_obj, outfile = mofa_hdf5, use_basilisk = FALSE)
-    }, error = function(e) {
-        message("Error training MOFA model without basilisk: ", e$message)
-        message("  Retrying with basilisk environment...")
-        tryCatch({
-            MOFA2::run_mofa(mofa_obj, outfile = mofa_hdf5, use_basilisk = TRUE)
-        }, error = function(e2) {
-            message("MOFA training failed with basilisk: ", e2$message)
-            return(NULL)
-        })
-    })
+    mofa_trained <- .mofa_train(mofa_obj, mofa_hdf5, allow_basilisk)
 
     if (is.null(mofa_trained)) return(NULL)
 
@@ -186,6 +178,33 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FA
         plots = plots,
         config = mofa_config
     )
+}
+
+
+#' Train a prepared MOFA2 object
+#'
+#' Through reticulate (\code{use_basilisk = FALSE}). The legacy route, when
+#' that fails, retries through basilisk; bundle mode does not, so an
+#' unattended run never builds a Python environment.
+#'
+#' @param mofa_obj Prepared MOFA object.
+#' @param outfile HDF5 path for the trained model.
+#' @param allow_basilisk Retry through basilisk when reticulate fails.
+#' @return The trained model, or NULL with the error in a message.
+.mofa_train <- function(mofa_obj, outfile, allow_basilisk = TRUE) {
+    tryCatch({
+        MOFA2::run_mofa(mofa_obj, outfile = outfile, use_basilisk = FALSE)
+    }, error = function(e) {
+        message("Error training MOFA model without basilisk: ", e$message)
+        if (!allow_basilisk) return(NULL)
+        message("  Retrying with basilisk environment...")
+        tryCatch({
+            MOFA2::run_mofa(mofa_obj, outfile = outfile, use_basilisk = TRUE)
+        }, error = function(e2) {
+            message("MOFA training failed with basilisk: ", e2$message)
+            return(NULL)
+        })
+    })
 }
 
 

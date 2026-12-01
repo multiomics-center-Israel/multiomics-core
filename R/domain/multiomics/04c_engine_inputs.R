@@ -284,38 +284,71 @@ engine_input_problems <- function(engine, mae, condition_col = "condition") {
 engine_dependency_problem <- function(engine, pkg_available) {
     pkg <- .ENGINE_PKG[[engine]]
     if (!pkg_available(pkg)) return(paste0("package '", pkg, "' is not installed"))
-    if (engine == "MOFA2" && is.null(mofa_backend(pkg_available))) {
-        return("MOFA2's Python backend is unavailable (no mofapy2 through reticulate, no basilisk)")
-    }
+    if (engine == "MOFA2") return(mofa_backend(pkg_available)$problem)
     NULL
 }
 
 
-#' Which Python backends MOFA2 can train with, and their versions
+# Oldest mofapy2 verified to train and save the HDF5 model (0.7.3 failed
+# writing it).
+.MOFAPY2_MIN <- "0.7.5"
+
+#' MOFA2's Python backend for bundle mode
 #'
-#' \code{run_mofa2_integration()} tries mofapy2 through reticulate first and
-#' falls back to basilisk when that attempt fails, so either may train the
-#' model: both are described (mofapy2 version and Python; basilisk version).
-#' Part of the engine's software fingerprint, so a change to either reruns
-#' MOFA2. Which one trained a given model is recorded in its status.
+#' Bundle mode trains through reticulate only, with an explicitly configured
+#' Python (\code{RETICULATE_PYTHON}, or \code{RETICULATE_PYTHON_ENV}) holding
+#' mofapy2 >= 0.7.5. Without one, Python is never started -- so reticulate
+#' cannot provision a managed environment -- and basilisk is never used.
+#' Setup: \code{R/domain/multiomics/README.md}.
 #'
 #' @param pkg_available Function(package name) -> TRUE/FALSE.
-#' @return A description, or NULL when neither is available.
+#' @return List: \code{problem} (NULL when usable, else the reason) and
+#'   \code{description} (Python and mofapy2 versions).
 mofa_backend <- function(pkg_available) {
-    parts <- character(0)
-    if (pkg_available("reticulate") && isTRUE(reticulate::py_module_available("mofapy2"))) {
-        v <- tryCatch(as.character(reticulate::import("mofapy2")$`__version__`),
-                      error = function(e) "version unknown")
-        py <- tryCatch(reticulate::py_config()$python, error = function(e) "python unknown")
-        parts <- c(parts, paste0("mofapy2 ", v, " via reticulate (", py, ")"))
+    if (!pkg_available("reticulate")) {
+        return(list(problem = "package 'reticulate' is not installed"))
     }
-    if (pkg_available("basilisk")) {
-        v <- tryCatch(as.character(utils::packageVersion("basilisk")),
-                      error = function(e) "version unknown")
-        parts <- c(parts, paste0("basilisk ", v))
+    cfg <- .mofa_configured_python()
+    if (is.null(cfg)) {
+        return(list(problem = paste0(
+            "no Python configured for MOFA2: set RETICULATE_PYTHON to an environment with ",
+            "mofapy2 >= ", .MOFAPY2_MIN, " (bundle mode never provisions Python or falls back ",
+            "to basilisk)")))
     }
-    if (length(parts) == 0) return(NULL)
-    paste(parts, collapse = " + ")
+    if (!cfg$exists) {
+        return(list(problem = paste0(cfg$variable, " points to a path that does not exist")))
+    }
+    info <- tryCatch(.mofa_python_info(), error = function(e) conditionMessage(e))
+    if (is.character(info)) {
+        return(list(problem = paste0("the configured Python could not be started: ", info)))
+    }
+    if (is.na(info$mofapy2)) {
+        return(list(problem = "mofapy2 is not installed in the configured Python"))
+    }
+    if (utils::compareVersion(info$mofapy2, .MOFAPY2_MIN) < 0) {
+        return(list(problem = paste0("mofapy2 ", info$mofapy2, " found; >= ", .MOFAPY2_MIN,
+                                     " required (earlier versions fail to save the HDF5 model)")))
+    }
+    list(problem = NULL,
+         description = paste0("Python ", info$python, ", mofapy2 ", info$mofapy2, " via reticulate"))
+}
+
+# Which interpreter the user configured, without starting Python.
+.mofa_configured_python <- function() {
+    py <- Sys.getenv("RETICULATE_PYTHON", "")
+    if (nzchar(py)) return(list(variable = "RETICULATE_PYTHON", exists = file.exists(py)))
+    env <- Sys.getenv("RETICULATE_PYTHON_ENV", "")
+    if (nzchar(env)) return(list(variable = "RETICULATE_PYTHON_ENV", exists = dir.exists(env)))
+    NULL
+}
+
+# Starts the configured Python; mofapy2's installed version, or NA.
+.mofa_python_info <- function() {
+    has <- isTRUE(reticulate::py_module_available("mofapy2"))
+    list(python = as.character(reticulate::py_config()$version),
+         mofapy2 = if (has) {
+             as.character(reticulate::import("importlib.metadata")$version("mofapy2"))
+         } else NA_character_)
 }
 
 .engine_pkg_available <- function(pkg) requireNamespace(pkg, quietly = TRUE)

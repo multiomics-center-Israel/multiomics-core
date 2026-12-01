@@ -460,7 +460,10 @@ pipe_multiomics_bundle_engines <- function() {
         # Re-checked every run: installing a missing package or backend (or a
         # new version) changes the value, so the engine reruns rather than
         # keeping a cached skip.
-        tar_target(multiomics_engine_sw_mofa, engine_software("MOFA2"),
+        # MOFA2's check starts Python, so it runs only when MOFA2 is requested.
+        tar_target(multiomics_engine_sw_mofa,
+                   engine_software("MOFA2",
+                                   multiomics_engine_cfg_mofa$modes$multiomics$engine$requested),
                    cue = tar_cue(mode = "always")),
         tar_target(multiomics_engine_sw_diablo, engine_software("DIABLO"),
                    cue = tar_cue(mode = "always")),
