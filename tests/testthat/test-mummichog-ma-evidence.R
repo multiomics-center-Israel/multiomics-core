@@ -193,6 +193,24 @@ rewrite <- function(fx, file, edit) {
   fx
 }
 
+test_that("the EC score provenance columns change no ORA evidence; files without them still work", {
+  # Both versions pass through the same rewrite, so they differ only in the
+  # two columns. Results written before #458 have no such columns.
+  fx <- rewrite(ma_evidence_fixture(), "ma_matched_features.tsv", identity)
+  without <- ma_ev(fx)
+  inputs_without <- read_mummichog_ma_evidence_inputs(fx$files, fx$de)
+  rewrite(fx, "ma_matched_features.tsv", function(d) {
+    d$ec_score <- "1.5"
+    d$determines_ec_score <- c("TRUE", rep("FALSE", nrow(d) - 1L))
+    d
+  })
+  f <- file.path(fx$ma_dir, "ma_matched_features.tsv")
+  expect_true(all(c("ec_score", "determines_ec_score") %in%
+                    names(utils::read.delim(f, check.names = FALSE))))
+  expect_identical(ma_ev(fx), without)
+  expect_identical(read_mummichog_ma_evidence_inputs(fx$files, fx$de), inputs_without)
+})
+
 test_that("a different model than the one analysed refuses the evidence", {
   fx <- ma_evidence_fixture()
   attr(fx$model, "sha256") <- strrep("0", 64)

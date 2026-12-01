@@ -249,7 +249,12 @@ mmc_ma_run_contrast <- function(peaks, lib, mode, ppm, cutoff, n_perm = 100,
 #'   \item{mummichog_pathway_enrichment_mummichog.csv}{The table MetaboAnalystR
 #'     writes under that name, verbatim (`stats$restable`).}
 #'   \item{ma_matched_features.tsv}{Every kept (feature, compound, ion form)
-#'     match with its EC, feature id and polarity.}
+#'     match with its EC, feature id and polarity, then `ec_score` (its EC's
+#'     score, the one GSEA ranks) and `determines_ec_score` (whether this
+#'     feature's statistic equals that finite score exactly; every tied
+#'     maximum is TRUE). Results written before these two columns existed lack
+#'     them: a reader must treat that as provenance unavailable, never
+#'     reconstruct it from exported statistics.}
 #'   \item{ma_input.tsv}{The peak list the analysis was given.}
 #'   \item{ma_run_info.json}{Engine, reference, parameters, model, Gamma fit
 #'     and counts; when the default GSEA ran, also fgsea's `log2err` for every
@@ -273,6 +278,9 @@ mmc_ma_run_contrast <- function(peaks, lib, mode, ppm, cutoff, n_perm = 100,
 #'                            info = list(), pathway_ids = c())
 #' }
 write_mummichog_ma_results <- function(run, peaks, dir, info, pathway_ids) {
+  # Before anything is cleared or written: inconsistent EC score provenance
+  # stops here, so it is never written and no result set is left half-written.
+  .mmc_ma_check_ec_score_provenance(run$ecs, run$prep)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   paths <- file.path(dir, c(.MMC_MA_RESULTS_FILE, .MMC_MA_UPSTREAM_CSV,
                             .MMC_MA_FEATURES_FILE, .MMC_MA_INPUT_FILE,
@@ -298,6 +306,9 @@ write_mummichog_ma_results <- function(run, peaks, dir, info, pathway_ids) {
   feats <- data.frame(feature_id = key$feature_id[hit],
                       polarity = ifelse(key$positive[hit], "positive", "negative"),
                       m, stringsAsFactors = FALSE, check.names = FALSE)
+  # EC score provenance, appended after the original columns (checked above).
+  feats$ec_score            <- run$ecs$ec_score_by_match$ec_score
+  feats$determines_ec_score <- run$ecs$ec_score_by_match$determines_ec_score
   readr::write_tsv(feats, paths[3], na = "NA")
   readr::write_tsv(peaks, paths[4], na = "NA")
 
