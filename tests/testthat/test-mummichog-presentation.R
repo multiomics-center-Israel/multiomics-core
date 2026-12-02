@@ -55,7 +55,7 @@ test_that("ORA evidence is shown only for ORA-nominal pathways, never for GSEA-o
   g <- ov_row(a, "Glycolysis")
   expect_equal(g[["ORA overlap ECs (Sig.EC)"]], 3)            # the engine's Sig.EC
   expect_equal(g[["Features in overlap ECs"]], 5)
-  expect_identical(g[["ORA evidence"]], "See Pathway Evidence")
+  expect_identical(g[["ORA evidence"]], "See ORA Evidence")
   expect_identical(g[["Annotation agreement (ECs)"]], "1 Match · 1 Conflict · 1 Mixed")
   tca <- ov_row(a, "TCA cycle")
   expect_true(is.na(tca[["ORA overlap ECs (Sig.EC)"]]))
@@ -241,7 +241,8 @@ test_that("the Shiny entry, Summary and ORA table are unchanged by the presentat
   entry <- metab_shiny_mummichog_entry(s)
   # The presentation objects are appended after the ten original fields.
   expect_named(entry, c(.METAB_SHINY_MUMMICHOG_KEYS, .METAB_SHINY_MUMMICHOG_ADDED_KEYS,
-                        .METAB_SHINY_MUMMICHOG_REPORT_KEYS))
+                        .METAB_SHINY_MUMMICHOG_REPORT_KEYS,
+                        .METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS))
   expect_identical(entry$summary_table, flatten_list_columns(base))
   expect_identical(entry$ora_table, flatten_list_columns(s$table))
   expect_identical(entry$overview_table, s$overview)

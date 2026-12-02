@@ -210,7 +210,7 @@ if (rerun_mm) {
 }
 check("GSEA results written for every contrast",
       length(files[basename(files) == "ma_gsea_results.tsv"]) == length(de_res$de_tables))
-# Every engine result file, by content: building the sections (Pathway Evidence
+# Every engine result file, by content: building the sections (ORA Evidence
 # included), exports, report and Shiny payload must leave them all as they are.
 engine_files <- function() {
   f <- list.files(file.path(out_dir, "mummichog_pinned"), recursive = TRUE,
@@ -249,7 +249,7 @@ check("Shiny payload written", shiny_ok)
 check("engine result files (ORA, GSEA, matched features, run record) unchanged by sections, evidence, exports, report and Shiny payload",
       length(engine_before) > 0 && identical(engine_before, engine_files()))
 ev_notes <- Filter(Negate(is.null), lapply(sections, `[[`, "evidence_note"))
-check("Pathway Evidence built for every contrast",
+check("ORA Evidence built for every contrast",
       length(ev_notes) == 0 && all(vapply(sections, function(s) !is.null(s$evidence), logical(1))),
       paste(sprintf("%s: %s", names(ev_notes), unlist(ev_notes)), collapse = " | "))
 
@@ -269,7 +269,7 @@ note <- c(
   "- `adj.p Holm *` columns are **Holm** (family-wise) adjustments over the reported pathways, as MetaboAnalyst computes them — **not** Benjamini–Hochberg FDR.",
   "- A pathway nominal by FET is a pathway-level hypothesis, **not** a result that is significant after multiple-testing correction.",
   "- GSEA (MetaboAnalyst's peaks GSEA) runs on the same joint-polarity empirical compounds and pathway sets as the ORA, over the complete ranked list; `P.Value` is its raw permutation p-value and `padj` its **Benjamini–Hochberg FDR** (ORA: Holm; GSEA: BH — as in MetaboAnalyst). NES sign is not a biological direction.",
-  "- Pathway Evidence is read from this engine's own results: each pathway's significant ECs (as many as its Sig.EC), every feature the engine grouped into them (both polarities in mixed mode), and annotation agreement, which compares each feature's annotation only with the pathway candidates that feature itself matched.", "",
+  "- ORA Evidence is read from this engine's own results: each pathway's significant ECs (as many as its Sig.EC), every feature the engine grouped into them (both polarities in mixed mode), and annotation agreement, which compares each feature's annotation only with the pathway candidates that feature itself matched.", "",
   "## Provenance", "",
   sprintf("- multiomics-core commit: %s", core_sha),
   sprintf("- MetaboAnalystR reference: %s @ %s", info1$reference$repo, info1$reference$commit),
