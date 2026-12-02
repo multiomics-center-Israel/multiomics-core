@@ -64,14 +64,20 @@ exists <- file.exists(config_template)
 status <- if (exists) "✓" else "✗"
 cat(sprintf("  %s Config template exists\n", status))
 
-# Check test config exists
-test_config <- "config/multiomics_test.yaml"
-exists <- file.exists(test_config)
-status <- if (exists) "✓" else "✗"
-cat(sprintf("  %s Test config exists\n", status))
+# Check test config exists. Project configs are gitignored, so a clean checkout
+# has none: take the path as the first argument and fall back to the
+# conventional local name.
+cli_args <- commandArgs(trailingOnly = TRUE)
+test_config <- if (length(cli_args) >= 1) cli_args[[1]] else "config/multiomics_test.yaml"
+test_config_exists <- file.exists(test_config)
+status <- if (test_config_exists) "✓" else "✗"
+cat(sprintf("  %s Test config exists (%s)\n", status, test_config))
 
-# Syntax check (if yaml package available)
-if (requireNamespace("yaml", quietly = TRUE)) {
+if (!test_config_exists) {
+  cat("\n✗ Config validation skipped: no config at ", test_config, ".\n",
+      "  Pass one explicitly: Rscript validate_multiomics.R path/to/config.yaml\n",
+      sep = "")
+} else if (requireNamespace("yaml", quietly = TRUE)) {
   cat("\n✓ Config validation:\n")
   tryCatch({
     cfg <- yaml::read_yaml(test_config)
@@ -98,6 +104,6 @@ cat("✓ Pipeline structure is correct\n")
 cat("\n")
 cat("Next steps:\n")
 cat("  1. Install required packages: renv::restore()\n")
-cat("  2. Review config: config/multiomics_test.yaml\n")
+cat("  2. Review config:", test_config, "\n")
 cat("  3. Run pipeline: tar_make()\n")
 cat("\nSee R/domain/multiomics/README.md for detailed instructions.\n\n")
