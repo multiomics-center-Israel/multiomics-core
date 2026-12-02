@@ -7,6 +7,11 @@ Set WshShell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
 
+' The wizard is discontinued: show where to go instead and stop. The launch
+' code below is kept for now and is not reached.
+WshShell.Popup "The configuration wizard is discontinued." & vbCrLf & vbCrLf & "Copy the template for your analysis from config\templates\ to your project folder, edit it, and run from this folder:" & vbCrLf & vbCrLf & "Rscript run.R --config C:\path\to\config.yaml" & vbCrLf & vbCrLf & "See README.md and docs\onboarding.md (section 3).", 0, "Multiomics Pipeline", 48
+WScript.Quit 1
+
 ' Show a brief notification so user knows it's loading
 WshShell.Popup "Starting multiomics-core wizard..." & vbCrLf & vbCrLf & "Your browser will open shortly." & vbCrLf & "If it doesn't open within ~30s, open wizard_launch.log in this folder for details.", 20, "Multiomics Pipeline", 64
 

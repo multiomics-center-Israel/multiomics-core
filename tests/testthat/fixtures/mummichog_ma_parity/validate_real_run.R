@@ -112,11 +112,10 @@ check("DE results have per-contrast tables", length(de_tables) > 0,
 check("every DE table has feature_id, P.Value and logFC",
       length(de_tables) > 0 && all(vapply(de_tables, function(t)
         all(c("feature_id", "P.Value", "logFC") %in% names(t)), logical(1))))
-model <- tryCatch(mmc_select_model(mm, organism = cfg_ma$modes$metabolomics$organism,
-                                   cache_dir = "envs/mummichog-models"),
+model <- tryCatch(mmc_select_model(mm, cache_dir = "envs/mummichog-models"),
                   error = function(e) e)
 check("the configured model resolves to a readable JSON",
-      !inherits(model, "error") && !identical(model, "human_mfn") && file.exists(model),
+      !inherits(model, "error") && file.exists(model),
       if (inherits(model, "error")) conditionMessage(model) else basename(model))
 check("fitdistrplus 1.2.6 installed (the parity fixtures' version)",
       requireNamespace("fitdistrplus", quietly = TRUE) &&
@@ -169,7 +168,7 @@ check("every DE contrast produced a pathway table",
 for (ct in names(pathways)) {
   tb <- sections[[ct]]$table
   check(sprintf("[%s] section built with the metaboanalyst engine", ct),
-        identical(sections[[ct]]$engine, "metaboanalyst"))
+        identical(sections[[ct]]$ma_info$engine, "metaboanalyst"))
   check(sprintf("[%s] table has FET p.value and the Holm columns", ct),
         !is.null(tb) && all(c("p.value", "p.value EASE", "p.value Gamma",
                               "p.value empirical", "adj.p Holm FET",

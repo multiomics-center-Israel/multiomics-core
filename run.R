@@ -3,13 +3,15 @@
 # multiomics-core Pipeline Runner
 #
 # Usage:
-#   Rscript run.R --new              # Interactive wizard for new project
 #   Rscript run.R --config path.yaml # Run with existing config
 #   Rscript run.R                    # Re-run last config (with caching)
 #   Rscript run.R --fresh            # Full re-run (invalidate cache)
 #   Rscript run.R --help             # Show this help message
 #
 # In RStudio: source("run.R") runs interactively
+#
+# The configuration wizards (--wizard, --new) are discontinued: both stop with
+# a message pointing to config/templates/. Their code is kept for now.
 # =============================================================================
 # --- Fast-start: if launched with --vanilla, add renv library path manually ---
 # Also propagate the library path + disable renv's autoloader in any child
@@ -52,6 +54,21 @@ check_dependencies <- function(mode = "cli") {
         paste0('"', missing, '"', collapse = ", "), "))\n\n")
     stop("Missing dependencies. See above.", call. = FALSE)
   }
+}
+# --- Wizard deprecation ------------------------------------------------------
+# Called first at every wizard entry point in main(), so no wizard code runs.
+# To re-enable a wizard, remove its call.
+stop_wizard_deprecated <- function() {
+  cat("\n")
+  cat("  The configuration wizards (--wizard, --new) are discontinued.\n\n")
+  cat("  To set up a project:\n")
+  cat("    1. Copy the template for your analysis from config/templates/\n")
+  cat("       to your project folder and edit it.\n")
+  cat("    2. Run it:  Rscript run.R --config /path/to/config.yaml\n\n")
+  cat("  See README.md and docs/onboarding.md (section 3).\n\n")
+  stop("The configuration wizards are discontinued. Copy a template from ",
+       "config/templates/ and run it with: Rscript run.R --config <path>",
+       call. = FALSE)
 }
 # --- Helpers ------------------------------------------------------------------
 cli_header <- function() {
@@ -1211,6 +1228,90 @@ metab_preprocessing_yaml <- function(sample_norm, transform, scaling,
   paste(lines, collapse = "\n")
 }
 
+#' Ask for the mummichog settings and return their YAML block
+#'
+#' The MetaboAnalyst-compatible engine needs an ionization mode (and, for mixed
+#' data, the column giving each feature's polarity) and a metabolic model: a
+#' local model JSON (`model_json`) or a published one (`model_ref`, URL +
+#' sha256). An answer that cannot be used is asked again; mummichog is turned
+#' off only when the user chooses that, never because a model is missing.
+#'
+#' @param data_cols Column names of the data file, or `character(0)` when they
+#'   are not known (the polarity column is then not checked).
+#' @return A single string, indented for `modes.metabolomics.enrichment`
+#'   (starting with a newline), or `""` when the user turned mummichog off.
+wizard_mummichog_yaml <- function(data_cols = character(0)) {
+  # A YAML double-quoted scalar: backslash, double quote and line breaks are
+  # escaped, so a column name or path that holds them still reads back exactly.
+  # Character by character, as gsub() replacement strings treat "\\" specially.
+  yq <- function(x) {
+    ch <- strsplit(x, "", fixed = TRUE)[[1]]
+    esc <- c("\\" = "\\\\", "\"" = "\\\"", "\n" = "\\n", "\r" = "\\r", "\t" = "\\t")
+    hit <- ch %in% names(esc)
+    ch[hit] <- esc[ch[hit]]
+    paste0("\"", paste(ch, collapse = ""), "\"")
+  }
+  mode <- c("positive", "negative", "mixed")[ask_choice(
+    "Ionization mode of the features:",
+    c("positive (every feature is a positive ion)",
+      "negative (every feature is a negative ion)",
+      "mixed (both; one joint analysis, polarity read per feature)"),
+    default = 1)]
+  pol_yaml <- ""
+  if (mode == "mixed") {
+    default_col <- if ("Reference Ion" %in% data_cols) "Reference Ion" else NULL
+    repeat {
+      pol_col <- ask("Column giving each feature's polarity (e.g. an ion label such as [M+H]+1)",
+                     default_col)
+      if (length(data_cols) == 0 || pol_col %in% data_cols) break
+      cat(sprintf("  '%s' is not a column of the data file. Columns: %s\n",
+                  pol_col, paste(data_cols, collapse = ", ")))
+    }
+    pol_yaml <- paste0("\n        polarity_column: ", yq(pol_col))
+  }
+
+  cat("Mummichog needs a metabolic model for your organism (its compounds and pathways).\n")
+  model_yaml <- NULL
+  while (is.null(model_yaml)) {
+    src <- ask_choice("Metabolic model:",
+                      c("a model JSON file on this machine (model_json)",
+                        "a published model: URL + sha256 (model_ref)",
+                        "turn Mummichog off"),
+                      default = 1)
+    if (src == 3) {
+      cat("  Mummichog turned off, as chosen. Enable it later in the config (see docs/mummichog.md).\n")
+      return("")
+    }
+    if (src == 1) {
+      path <- validate_file(ask("Path to the model JSON"), "Metabolic model")
+      if (is.null(path)) {
+        cat("  Mummichog needs a readable model file. Choose again.\n")
+      } else {
+        # Forward slashes, as R reads them on every platform; yq() escapes the rest.
+        model_yaml <- paste0("\n        model_json: ", yq(gsub("\\\\", "/", path)))
+      }
+    } else {
+      url <- trimws(ask("Model URL (https://...)"))
+      sha <- tolower(trimws(ask("Model sha256 (64 hexadecimal characters)")))
+      if (!grepl("^https?://", url)) {
+        cat("  The URL must start with http:// or https://. Choose again.\n")
+      } else if (!grepl("^[0-9a-f]{64}$", sha)) {
+        cat("  The sha256 must be 64 hexadecimal characters. Choose again.\n")
+      } else {
+        model_yaml <- paste0("\n        model_ref:\n          url: ", yq(url),
+                             "\n          sha256: ", yq(sha))
+      }
+    }
+  }
+  paste0('
+      mummichog:
+        enabled: true
+        p_cutoff: 0.05
+        tolerance_ppm: 10
+        n_permutations: 100
+        ionization_mode: ', mode, pol_yaml, model_yaml)
+}
+
 wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   # Data input mode: single table vs multi-level directory
   cat("\n--- [METAB] Input Mode ---\n")
@@ -1281,6 +1382,7 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   rt_col <- "RT [min]"
   # For multi-level, use the first file in the directory for column detection
   detect_path <- data_path
+  data_cols <- character(0)
   if (is_multi_level && !is.null(data_dir_path) && dir.exists(data_dir_path)) {
     lf <- list.files(data_dir_path, pattern = level_pattern, full.names = TRUE)
     if (length(lf) > 0) {
@@ -1388,7 +1490,7 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   selected_organism <- "Homo sapiens"
   run_enrichment <- FALSE
   gmt_file <- "null"
-  run_mummichog <- FALSE
+  mummichog_yaml <- ""
   commentary_enabled <- FALSE
   commentary_backend <- "none"
   generate_pptx <- FALSE
@@ -1429,22 +1531,14 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
     cat("\n--- [METAB] Pathway Enrichment ---\n")
     run_enrichment <- ask_yn("Enable pathway enrichment analysis?", FALSE)
     gmt_file <- "null"
-    run_mummichog <- FALSE
     if (run_enrichment) {
       gmt_ans <- ask("Path to GMT file for pathway analysis (or 'none')", "none")
       if (tolower(gmt_ans) != "none") {
         gmt_path <- validate_file(gmt_ans, "GMT file")
         if (!is.null(gmt_path)) gmt_file <- paste0('"', gmt_path, '"')
       }
-      run_mummichog <- ask_yn("Enable mummichog pathway analysis? (m/z-based, pinned engine)", FALSE)
-      if (run_mummichog &&
-          !grepl("homo sapiens|human", tolower(selected_organism))) {
-        cat(sprintf(
-          paste0("  WARNING: the pinned mummichog engine currently ships only the built-in\n",
-                 "  HUMAN model. With organism '%s' the run will stop with a clear error\n",
-                 "  until a custom model is supplied (model_ref, coming soon). Enable\n",
-                 "  mummichog only for human data for now.\n"),
-          selected_organism))
+      if (ask_yn("Enable mummichog pathway analysis? (m/z-based)", FALSE)) {
+        mummichog_yaml <- wizard_mummichog_yaml(data_cols)
       }
     }
     # AI Commentary
@@ -1606,20 +1700,6 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
                           data_dest, meta_dest)
     input_yaml <- sprintf('    input:\n      format: "%s"\n      sheet: null',
                           input_format)
-  }
-  # Build mummichog section (pinned engine; built-in human_mfn model by default).
-  # The wizard sets up the python engine — the one that ships the built-in
-  # human model — so it is named: the default engine is now metaboanalyst.
-  mummichog_yaml <- ""
-  if (run_mummichog) {
-    mummichog_yaml <- '
-      mummichog:
-        enabled: true
-        engine: python
-        p_cutoff: 0.05
-        tolerance_ppm: 10
-        n_permutations: 100
-        ionization_mode: pos_default'
   }
   # Build preprocessing section (with relaxed thresholds for multi-level)
   preproc_yaml <- metab_preprocessing_yaml(sample_norm, transform, scaling,
@@ -2657,15 +2737,16 @@ main <- function() {
   if ("--help" %in% args || "-h" %in% args) {
     cli_header()
     cat("Usage:\n")
-    cat("  Rscript run.R --wizard           # Open HTML wizard in browser (GUI)\n")
-    cat("  Rscript run.R --new              # Interactive wizard for new project (CLI)\n")
     cat("  Rscript run.R --config path.yaml # Run with existing config\n")
     cat("  Rscript run.R                    # Re-run last config (with caching)\n")
     cat("  Rscript run.R --fresh            # Full re-run (invalidate cache)\n")
     cat("  Rscript run.R --help             # Show this help message\n\n")
+    cat("To set up a project, copy a template from config/templates/, edit it,\n")
+    cat("and run it with --config. The wizards (--wizard, --new) are discontinued.\n\n")
     return(invisible())
   }
   if ("--wizard" %in% args) {
+    stop_wizard_deprecated()
     check_dependencies("wizard")
     # Serve HTML wizard via httpuv with API backend
     wizard_path <- file.path(project_dir, "wizard.html")
@@ -3162,6 +3243,7 @@ main <- function() {
     }
     return(invisible(NULL))
   } else if ("--new" %in% args) {
+    stop_wizard_deprecated()
     check_dependencies("cli")
     # Interactive wizard
     config_path <- wizard_new_project(project_dir)
@@ -3189,7 +3271,7 @@ main <- function() {
       configs <- list.files(file.path(project_dir, "config"),
                             pattern = "\\.yaml$", full.names = TRUE)
       configs <- configs[!grepl("templates", configs)]
-      if (length(configs) == 0) stop("No config files found. Run with --new first.")
+      if (length(configs) == 0) stop("No config files found. Copy a template from config/templates/ and run it with --config.")
       config_path <- configs[which.max(file.mtime(configs))]
       cat(sprintf("  Using most recent config: %s\n", basename(config_path)))
     }
@@ -3200,12 +3282,13 @@ main <- function() {
       cli_header()
       cat("What would you like to do?\n")
       choice <- ask_choice("",
-                           c("Set up a new project (interactive wizard)",
+                           c("Set up a new project (wizard, discontinued)",
                              "Run with an existing config file",
                              "Re-run last project (with caching)",
                              "Re-run last project (fresh, no cache)"),
-                           default = 1)
+                           default = 2)
       if (choice == 1) {
+        stop_wizard_deprecated()
         config_path <- wizard_new_project(project_dir)
         run_now <- ask_yn("\nRun the pipeline now?", TRUE)
         if (run_now) run_pipeline(config_path, fresh = TRUE)
@@ -3214,7 +3297,7 @@ main <- function() {
                               pattern = "\\.yaml$", full.names = TRUE)
         configs <- configs[!grepl("templates", configs)]
         if (length(configs) == 0) {
-          cat("No config files found. Run with option 1 first.\n")
+          cat("No config files found. Copy a template from config/templates/ into config/ first.\n")
           return(invisible())
         }
         cat("\nAvailable configs:\n")
@@ -3249,7 +3332,7 @@ main <- function() {
         configs <- list.files(file.path(project_dir, "config"),
                               pattern = "\\.yaml$", full.names = TRUE)
         configs <- configs[!grepl("templates", configs)]
-        if (length(configs) == 0) stop("No config files found. Run with --new first.")
+        if (length(configs) == 0) stop("No config files found. Copy a template from config/templates/ and run it with --config.")
         config_path <- configs[which.max(file.mtime(configs))]
       }
       run_pipeline(config_path, fresh = FALSE)

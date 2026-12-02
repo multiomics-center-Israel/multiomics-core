@@ -1,15 +1,15 @@
 # R/domain/metabolomics/06e_mummichog_plots.R
 #
-# Presentation layer for the pinned mummichog v2 stage (06c/05b): a
-# MetaboAnalyst-style pathway bubble plot and a clean results table for the
-# metabolomics HTML report. These consume the single-run pathway table the stage
-# already produces (mcg_pathwayanalysis_*.tsv, read via read_mummichog_pathways);
-# they run NO analysis of their own.
+# Presentation layer for the mummichog stage (05d): a MetaboAnalyst-style
+# pathway bubble plot and a clean results table for the metabolomics HTML
+# report, and the per-contrast report sections and their exports. These consume
+# the pathway table the stage already produces (ma_pathway_results.tsv, read via
+# read_mummichog_ma_pathways(), which adds `overlap_size`, `pathway_size` and the
+# plotted `p-value`); they run NO analysis of their own.
 #
-# All builders are PURE — they return objects (a ggplot / a data.frame / a list)
-# and never touch disk. The report module (06_mod_report) calls them and passes
-# the results into the Rmd. Columns arrive verbatim from mummichog 2.7.0, so the
-# p-value column is the literal `p-value` (hyphenated) — located tolerantly via
+# The plot and table builders are PURE — they return objects (a ggplot / a
+# data.frame / a list) and never touch disk; save_mummichog_exports() writes
+# the standalone exports. The p-value column is located tolerantly via
 # .mmc_find_col() (06c).
 #
 # Dependencies (R): ggplot2, RColorBrewer (YlOrRd), optionally ggrepel (guarded).
@@ -24,7 +24,7 @@
 #' most significant pathways are labelled.
 #'
 #' @param pathways  A data.frame of mummichog pathway results (from
-#'   `read_mummichog_pathways()`): columns `pathway`, `overlap_size`,
+#'   `read_mummichog_ma_pathways()`): columns `pathway`, `overlap_size`,
 #'   `pathway_size`, and a p-value column (literal `p-value`).
 #' @param title     Plot title.
 #' @param subtitle  Plot subtitle (e.g. the contrast). Optional.
@@ -98,16 +98,22 @@ plot_mummichog_bubble <- function(pathways, title, subtitle = NULL,
 
 #' Build a clean, sorted mummichog pathway results table
 #'
-#' Reshapes the raw mummichog pathway table into a compact, report-ready frame:
-#' friendly column names, an added enrichment ratio, sorted by ascending
-#' p-value. Intended for the report's `make_dt()`.
+#' Reshapes the engine's pathway table into a compact, report-ready frame:
+#' friendly column names and an added enrichment ratio, in MetaboAnalyst's own
+#' row order (`ma_rank`). Intended for the report's `make_dt()`.
 #'
-#' @param pathways A data.frame of mummichog pathway results (see
-#'   `plot_mummichog_bubble()`).
+#' `p.value` is FET, MetaboAnalyst's plotted p-value; the engine's other
+#' statistics follow, and the adjusted columns are HOLM (MetaboAnalyst's
+#' p.adjust default), named so that no reader can take them for BH/FDR.
+#'
+#' @param pathways A data.frame of mummichog pathway results from
+#'   `read_mummichog_ma_pathways()`.
 #' @return A data.frame with columns `Pathway`, `Overlap`, `Pathway size`,
-#'   `Enrichment ratio`, `p.value`, sorted by `p.value`; or `NULL` when empty.
-#'   The p-value column is named `p.value` (dot, not hyphen) so the report's
-#'   `make_dt()` formatter renders it in scientific notation rather than rounding.
+#'   `Enrichment ratio`, `p.value`, `p.value EASE`, `p.value Gamma`,
+#'   `p.value empirical`, `adj.p Holm FET`, `adj.p Holm EASE`,
+#'   `adj.p Holm Gamma`; or `NULL` when empty. The p-value column is named
+#'   `p.value` (dot, not hyphen) so the report's `make_dt()` formatter renders it
+#'   in scientific notation rather than rounding.
 build_mummichog_pathway_table <- function(pathways) {
   if (is.null(pathways) || !is.data.frame(pathways) || nrow(pathways) == 0) {
     return(NULL)
@@ -132,21 +138,18 @@ build_mummichog_pathway_table <- function(pathways) {
     "Enrichment ratio" = round(overlap / pathway_size, 3),
     "p.value"          = pval
   )
-  if (.mmc_is_ma_table(pathways)) {
-    # MetaboAnalyst-compatible engine (06n): p.value is FET, MetaboAnalyst's
-    # plotted p-value; its other statistics follow, and the adjusted columns
-    # are HOLM (MetaboAnalyst's p.adjust default), named so that no reader can
-    # take them for BH/FDR. Rows stay in MetaboAnalyst's own order.
-    num <- function(col) suppressWarnings(as.numeric(pathways[[col]]))
-    out[["p.value EASE"]]      <- num("EASE")
-    out[["p.value Gamma"]]     <- num("Gamma")
-    out[["p.value empirical"]] <- num("Empirical")
-    out[["adj.p Holm FET"]]    <- num("Holm_adj_FET")
-    out[["adj.p Holm EASE"]]   <- num("Holm_adj_EASE")
-    out[["adj.p Holm Gamma"]]  <- num("Holm_adj_Gamma")
-    return(out[order(num("ma_rank")), , drop = FALSE])
+  if (!.mmc_is_ma_table(pathways)) {
+    .mmc_stop("not a pathway table of the mummichog stage (it lacks the ",
+              "engine's ma_rank / FET / EASE / Gamma / Holm columns).")
   }
-  out[order(out[["p.value"]]), , drop = FALSE]
+  num <- function(col) suppressWarnings(as.numeric(pathways[[col]]))
+  out[["p.value EASE"]]      <- num("EASE")
+  out[["p.value Gamma"]]     <- num("Gamma")
+  out[["p.value empirical"]] <- num("Empirical")
+  out[["adj.p Holm FET"]]    <- num("Holm_adj_FET")
+  out[["adj.p Holm EASE"]]   <- num("Holm_adj_EASE")
+  out[["adj.p Holm Gamma"]]  <- num("Holm_adj_Gamma")
+  out[order(num("ma_rank")), , drop = FALSE]
 }
 
 #' Compose the mummichog report plot title and subtitle
@@ -155,9 +158,9 @@ build_mummichog_pathway_table <- function(pathways) {
 #' results: `"Mummichog pathway analysis — <organism> (<model> model)"` with a
 #' `"<contrast>, all features"` subtitle. The model tag is a heuristic short name
 #' taken from the configured model (the leading token of a `model_ref` URL
-#' basename, e.g. `cre_kegg_20260711.json` -> `cre`; a `model_json` basename;
-#' else the built-in `human_mfn`). The contrast is the first DE table's name
-#' (the pinned engine runs on a single contrast), prettified `A_vs_B` -> `A vs B`.
+#' basename, e.g. `cre_kegg_20260711.json` -> `cre`; else a `model_json`
+#' basename); with neither, the title names no model. The contrast defaults to
+#' the first DE table's name, prettified `A_vs_B` -> `A vs B`.
 #'
 #' @param config Full pipeline config.
 #' @param de_res Optional DE results; when `contrast` is not given, the subtitle
@@ -180,13 +183,14 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
   } else if (!is.null(mummi_cfg$model_json) && nzchar(mummi_cfg$model_json)) {
     sub("\\.json$", "", basename(mummi_cfg$model_json), ignore.case = TRUE)
   } else {
-    "human_mfn"
+    NULL
   }
+  model_part <- if (is.null(model_tag)) "" else sprintf(" (%s model)", model_tag)
 
   title <- if (nzchar(organism)) {
-    sprintf("Mummichog pathway analysis — %s (%s model)", organism, model_tag)
+    sprintf("Mummichog pathway analysis — %s%s", organism, model_part)
   } else {
-    sprintf("Mummichog pathway analysis (%s model)", model_tag)
+    sprintf("Mummichog pathway analysis%s", model_part)
   }
 
   if (is.null(contrast) && !is.null(de_res$de_tables) &&
@@ -194,11 +198,7 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
     contrast <- names(de_res$de_tables)[1]
   }
   subtitle <- if (!is.null(contrast) && nzchar(contrast)) {
-    # A mixed-mode run label names its polarity; say which features it covers.
-    lab   <- mmc_run_label_parts(contrast, config)
-    scope <- if (is.na(lab$polarity)) "all features" else
-      paste0(lab$polarity, "-ion features only")
-    paste0(gsub("_vs_", " vs ", lab$contrast, fixed = TRUE), ", ", scope)
+    paste0(gsub("_vs_", " vs ", contrast, fixed = TRUE), ", all features")
   } else {
     NULL
   }
@@ -252,45 +252,47 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
 #' @param config Full pipeline config (for titles + the p-value cutoff line).
 #' @param files  Flat character vector of every mummichog output file across all
 #'   contrasts (the `format = "file"` target's value). The evidence layer reads
-#'   the EmpiricalCompound tables from it; omit it and every section's
-#'   `evidence` is `NULL`.
+#'   the matched-feature tables from it; omit it and every section's
+#'   `evidence` is `NULL`, with the reason in `evidence_note`.
 #' @param row_data Feature annotations (`pre$row_data`), normalised to the
 #'   generic contract for the agreement comparison. Omit it and every feature
 #'   reads "Not assessed".
-#' @param de_res DE result list (`metab_de_res`). Supplies both the per-contrast
-#'   ranking statistic and `de_res$method`, which decides WHICH column that is —
-#'   see `mmc_gsea_rank_metric()`. Omit it and GSEA is skipped for every
-#'   contrast; the ORA and evidence outputs are unaffected.
+#' @param de_res DE result list (`metab_de_res`). Supplies the log2FC of the
+#'   evidence's features and the input counts. Omit it and those are empty, with
+#'   the reason in `evidence_log2fc_note`.
 #' @param model  Metabolic model index from `mmc_load_model_pathways()`; when
-#'   `NULL` it is resolved from `config` once for all contrasts. mummichog
-#'   exports no pathway -> compound membership, so without a readable model
-#'   there is no evidence to build.
+#'   `NULL` it is resolved from `config` once for all contrasts. Without a
+#'   readable model there is no evidence to build.
 #' @param enrichment_res Identified-metabolite enrichment results
 #'   (`mod_metabolomics_enrichment()`), read by the Summary to say whether a
 #'   mummichog pathway is also supported there. Omit it and every comparable
 #'   pathway reads "Not tested".
 #' @return A named list keyed by contrast, each `list(title, subtitle, plot,
-#'   table, gsea, gsea_plot, evidence, summary, polarity, slug)`. `summary` is
-#'   the table from `build_mummichog_summary()`. `polarity` is `"positive"` or
-#'   `"negative"` for a mixed-mode run and `NA` otherwise. `slug` is a filesystem-safe,
+#'   table, gsea, gsea_plot, evidence, summary, slug, ...)`. `summary` is the
+#'   table from `build_mummichog_summary()`. `slug` is a filesystem-safe,
 #'   de-duplicated token for the contrast (mirrors the engine's per-contrast
 #'   directory naming) so the standalone exports never collide. `plot` remains
-#'   the ORA bubble and keeps its meaning; `gsea` is the result list from
-#'   `run_mummichog_gsea()` and `gsea_plot` its scatter, both `NULL` when GSEA
-#'   did not run. `evidence` is the three-frame list from
-#'   `build_mummichog_pathway_evidence()` (python engine) or
-#'   `build_mummichog_ma_pathway_evidence()` (MetaboAnalyst-compatible engine),
-#'   or `NULL`. `evidence_note` is, for the MetaboAnalyst-compatible engine, the
-#'   reason evidence was not built (NULL when it was, and always NULL for the
-#'   python engine); `evidence_log2fc_note` likewise says why its
-#'   `Feature log2FC (DE)` column is empty or incomplete. The presentation
-#'   fields (06t), which the Shiny payload does not carry: `overview` (every
-#'   pathway, `build_mummichog_overview()`; its first rows are `summary`'s),
+#'   the ORA bubble and keeps its meaning; `gsea` is the engine's GSEA result
+#'   (`attr(, "ma_gsea")` of the pathway table, `read_mummichog_ma_pathways()`)
+#'   and `gsea_plot` its scatter, both `NULL` when GSEA did not run.
+#'   `evidence` is the three-frame list from
+#'   `build_mummichog_ma_pathway_evidence()`, or `NULL`; `evidence_note` is the
+#'   reason evidence was not built (NULL when it was), and
+#'   `evidence_log2fc_note` likewise says why its `Feature log2FC (DE)` column
+#'   is empty or incomplete. `gsea_evidence`, `gsea_evidence_note` and
+#'   `gsea_evidence_log2fc_note` are the same three for the GSEA Evidence
+#'   (`build_mummichog_ma_gsea_evidence()`, 06w), which is separate from the
+#'   ORA evidence; all three are NULL when GSEA did not run, and the note says
+#'   why the evidence was not built otherwise (legacy method, results without
+#'   EC score provenance, a refusal). The presentation fields (06t), which the Shiny
+#'   payload does not carry: `overview` (every pathway,
+#'   `build_mummichog_overview()`; its first rows are `summary`'s),
 #'   `ora_detail` (`build_mummichog_ora_detail()`), `input_counts`
-#'   (`mmc_input_counts()`), `p_cutoff`, and `candidate_names` (model names of
-#'   the candidates the features matched, `mmc_candidate_name_map()`; NULL for
-#'   the python engine), read by the workbook only. Empty list when there is
-#'   nothing to show.
+#'   (`mmc_input_counts()`), `p_cutoff`, `de_contrast` (the DE contrast the
+#'   section belongs to), `ma_info` (the run record) and `candidate_names`
+#'   (model names of the candidates the features matched,
+#'   `mmc_candidate_name_map()`), read by the workbook only. Empty list when
+#'   there is nothing to show.
 build_mummichog_report_sections <- function(pathways_by_contrast, config,
                                             files = NULL, row_data = NULL,
                                             de_res = NULL, model = NULL,
@@ -306,10 +308,6 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
   # keep working and gain it. The stage's own `enabled` still gates everything:
   # without it there are no files to read.
   gsea_enabled <- isTRUE(mummi_cfg$gsea_enabled %||% TRUE)
-  # Resolved once, outside the per-contrast tryCatch below: an invalid
-  # gsea_method is a config error and must stop, not turn into "GSEA failed"
-  # for every contrast.
-  gsea_method <- mmc_gsea_method(mummi_cfg)
 
   nms <- names(pathways_by_contrast)
   if (is.null(nms)) nms <- paste0("contrast_", seq_along(pathways_by_contrast))
@@ -336,11 +334,6 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
   sections <- list()
   for (i in seq_along(pathways_by_contrast)) {
     contrast <- nms[[i]]
-    # In mixed mode the section is one polarity of a DE contrast. The DE table
-    # and the identified-metabolite results belong to the contrast, so they are
-    # looked up by its name; single-polarity labels are the contrast itself.
-    lab         <- mmc_run_label_parts(contrast, config)
-    de_contrast <- lab$contrast
     pw       <- pathways_by_contrast[[i]]
     if (is.null(pw) || !is.data.frame(pw) || nrow(pw) == 0) next
     ttl  <- mummichog_report_titles(config, contrast = contrast)
@@ -348,97 +341,24 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
                                   subtitle = ttl$subtitle, p_cutoff = p_cut)
     tbl  <- build_mummichog_pathway_table(pw)
     if (is.null(plot)) next            # nothing plottable -> skip this contrast
+    de_tbl <- .mmc_de_table_for_contrast(de_res, contrast)
 
     # -- supporting evidence (additive, fail-soft) ---------------------------
-    # Needs this contrast's own output files AND a readable model; without
-    # either there is nothing to trace, and a failure here must not cost the
-    # contrast its ORA plot and table.
-    cfiles   <- files_by_contrast[[contrast]]
-    # Each engine's evidence is read from its own result files: the python
-    # engine's EC tables (06f), or the MetaboAnalyst-compatible engine's
-    # matched-feature table (06s). For the latter a missing piece is not
-    # silent: the reason travels with the section and the report shows it.
-    is_ma <- .mmc_is_ma_table(pw)
-    evidence_note <- NULL
-    evidence_log2fc_note <- NULL
-    if (is_ma) {
-      ma_ev <- mmc_ma_section_evidence(
-        pw, cfiles, model, annot,
-        de_table = .mmc_de_table_for_contrast(de_res, de_contrast),
-        contrast = contrast)
-      evidence      <- ma_ev$evidence
-      evidence_note <- ma_ev$note
-      evidence_log2fc_note <- ma_ev$log2fc_note
-    } else {
-      evidence <- if (is.null(cfiles) || is.null(model)) NULL else tryCatch(
-        build_mummichog_pathway_evidence(pw, cfiles, model, annot),
-        error = function(e) {
-          warning("mummichog evidence: contrast '", contrast, "' failed: ",
-                  conditionMessage(e), call. = FALSE)
-          NULL
-        }
-      )
-    }
+    # Read from the engine's matched-feature table (06s). A missing piece is
+    # not silent: the reason travels with the section and the report shows it,
+    # and a failure here never costs the contrast its ORA plot and table.
+    ev <- mmc_ma_section_evidence(pw, files_by_contrast[[contrast]], model,
+                                  annot, de_table = de_tbl, contrast = contrast)
+    evidence <- ev$evidence
 
-    # -- complementary GSEA (additive, fail-soft) ----------------------------
-    # Same preconditions as the evidence layer, plus a DE table for the ranking
-    # statistic. Three outcomes are kept apart deliberately: a MISSING input is
-    # silent or named (nothing ran, nothing to report), a VALID EMPTY result is
-    # the engine's own message (it ran and found nothing), and an EXECUTION
-    # ERROR warns. Conflating them would let an environment failure read as a
-    # finding about the data.
-    # Python GSEA reads the python EC tables, so it never runs for the
-    # MetaboAnalyst-compatible engine, whose own GSEA is attached below.
-    gsea <- NULL
-    if (!is_ma && gsea_enabled && !is.null(cfiles) && !is.null(model)) {
-      de_tbl <- .mmc_de_table_for_contrast(de_res, de_contrast)
-      if (is.null(de_tbl)) {
-        # Not silent: the stage ran this contrast, so losing GSEA here is a
-        # mapping failure the reader should see, not "GSEA not applicable".
-        message("mummichog GSEA: contrast '", contrast, "' has no matching DE ",
-                "table — skipping GSEA for it (ORA and evidence are unaffected)")
-      } else {
-        gsea <- tryCatch(
-          do.call(run_mummichog_gsea, c(list(
-            files     = cfiles,
-            de_table  = de_tbl,
-            model     = model,
-            contrast  = contrast,
-            # THE critical argument: without it the engine will not trust the
-            # generic `statistic` column and every limma run silently ranks on
-            # logFC. See mmc_gsea_rank_metric().
-            #
-            # Guarded on the shape: in the bare-data.frame fallback above,
-            # `de_res$method` would be a COLUMN if one happened to be named
-            # `method`, and the engine would take its first value as the DE
-            # method. A legacy table carries no method, so NULL is both the
-            # honest answer and the safe one -- the engine then ranks on logFC
-            # and says why.
-            de_method = if (is.data.frame(de_res)) NULL else de_res$method,
-            # Default settings unless the config overrides them; for the
-            # legacy method run_mummichog_gsea() records that as a deviation.
-            seed     = mummi_cfg$gsea_seed         %||% .MMC_GSEA_DEFAULTS$seed,
-            min_size = mummi_cfg$gsea_min_size     %||% .MMC_GSEA_DEFAULTS$min_size,
-            max_size = mummi_cfg$gsea_max_size     %||% .MMC_GSEA_DEFAULTS$max_size,
-            method   = gsea_method),
-            # The permutation count is the legacy method's setting only; the
-            # default method has none (mmc_gsea_method() refuses the key).
-            if (identical(gsea_method, "metaboanalyst_legacy")) list(
-              n_perm = mummi_cfg$gsea_permutations %||% .MMC_GSEA_DEFAULTS$n_perm)
-          )),
-          error = function(e) {
-            warning("mummichog GSEA: contrast '", contrast, "' failed: ",
-                    conditionMessage(e), call. = FALSE)
-            NULL
-          }
-        )
-      }
-    }
-    # The MetaboAnalyst-compatible engine ran its GSEA in the stage, on its
-    # own joint-polarity ECs (06o); its result travels with the pathway table.
-    # The python GSEA above never runs for it, so the two engines' results
-    # cannot be mixed in one section.
-    if (is_ma && gsea_enabled) gsea <- attr(pw, "ma_gsea")
+    # The engine ran its GSEA in the stage, on the same ECs and pathway sets as
+    # the ORA (06o); its result travels with the pathway table.
+    gsea <- if (gsea_enabled) attr(pw, "ma_gsea") else NULL
+    # GSEA Evidence (06w): separate from the ORA evidence above and built the
+    # same fail-soft way; none without a GSEA result.
+    gev <- if (is.null(gsea)) list(evidence = NULL, note = NULL, log2fc_note = NULL) else
+      mmc_ma_section_gsea_evidence(pw, files_by_contrast[[contrast]], model,
+                                   annot, de_table = de_tbl, contrast = contrast)
     # Same cutoff the ORA plot and the report's figure legends use: the legend
     # states the value from config, so a scatter drawn at the function default
     # would put its dashed line somewhere the caption does not claim.
@@ -446,7 +366,7 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
       plot_mummichog_gsea_scatter(gsea$table, title = ttl$title,
                                   subtitle = ttl$subtitle, p_cutoff = p_cut)
 
-    identified <- mmc_identified_support(enrichment_res, de_contrast)
+    identified <- mmc_identified_support(enrichment_res, contrast)
     summary <- build_mummichog_summary(
       tbl, gsea_table = gsea$table, evidence = evidence,
       pathway_ids = model$pathway_ids,
@@ -460,29 +380,27 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
       tbl, gsea_table = gsea$table, evidence = evidence,
       pathway_ids = model$pathway_ids, identified = identified,
       library_ids = library_ids, p_cutoff = p_cut,
-      engine = if (is_ma) "metaboanalyst" else "python",
-      evidence_note = evidence_note)
+      evidence_note = ev$note)
 
     sections[[contrast]] <- list(title = ttl$title, subtitle = ttl$subtitle,
                                  plot = plot, table = tbl,
                                  gsea = gsea, gsea_plot = gsea_plot,
                                  evidence = evidence, summary = summary,
-                                 evidence_note = evidence_note,
-                                 evidence_log2fc_note = evidence_log2fc_note,
+                                 evidence_note = ev$note,
+                                 evidence_log2fc_note = ev$log2fc_note,
+                                 gsea_evidence = gev$evidence,
+                                 gsea_evidence_note = gev$note,
+                                 gsea_evidence_log2fc_note = gev$log2fc_note,
                                  # Model names of the candidates the features
                                  # matched, for the workbook (06v) only.
-                                 candidate_names = if (is_ma && !is.null(evidence))
+                                 candidate_names = if (!is.null(evidence))
                                    mmc_candidate_name_map(evidence$feature_table, model),
                                  overview = overview,
                                  ora_detail = build_mummichog_ora_detail(pw, tbl),
-                                 input_counts = mmc_input_counts(
-                                   pw, .mmc_de_table_for_contrast(de_res, de_contrast),
-                                   de_res),
+                                 input_counts = mmc_input_counts(pw, de_tbl, de_res),
                                  p_cutoff = p_cut,
-                                 de_contrast = de_contrast,
-                                 polarity = lab$polarity,
-                                 engine = if (is_ma) "metaboanalyst" else "python",
-                                 ma_info = if (is_ma) attr(pw, "ma_info") else NULL)
+                                 de_contrast = contrast,
+                                 ma_info = attr(pw, "ma_info"))
   }
 
   # Assign a de-duplicated, filesystem-safe slug per section (same sanitise +
@@ -503,14 +421,16 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
 #'
 #' @param dest_dir The `mummichog_pinned/` directory.
 #' @param slug     The contrast's export slug.
-#' @param all      FALSE for the GSEA and Summary exports only; TRUE adds the
-#'   ORA bubble and pathway table and the evidence tables.
+#' @param all      FALSE for the GSEA exports (table, scatter and the GSEA
+#'   Evidence tables) and the Summary only; TRUE adds the ORA bubble and pathway
+#'   table and the ORA evidence tables.
 #' @return Character vector of paths (whether or not they exist).
 #' @noRd
 .mmc_contrast_export_paths <- function(dest_dir, slug, all = FALSE) {
   stem <- function(s, ext) file.path(dest_dir, paste0(s, slug, ext))
   c(stem("mummichog_gsea_table_", c(".tsv", ".csv")),
     stem("mummichog_gsea_scatter_", c(".png", ".pdf")),
+    stem(rep(paste0(.MMC_GSEA_EVIDENCE_STEMS, "_"), each = 2), c(".tsv", ".csv")),
     stem("mummichog_summary_", c(".tsv", ".csv")),
     if (all) c(
       stem("mummichog_pathway_bubble_", c(".png", ".pdf")),
@@ -529,9 +449,9 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
 #' section, so nothing clears those exports and a previous run's tables survive
 #' on disk reading as current.
 #'
-#' Deliberately narrow: it removes only the four GSEA files and the two Summary
-#' files, only for contrasts with no live section, and never a slug a live
-#' section owns. Whether such a
+#' Deliberately narrow: it removes only the four GSEA files, the six GSEA
+#' Evidence files and the two Summary files, only for contrasts with no live
+#' section, and never a slug a live section owns. Whether such a
 #' contrast should get a GSEA analysis at all is a separate question about the
 #' section contract, tracked rather than decided here.
 #'
@@ -584,11 +504,11 @@ clear_orphan_mummichog_gsea_exports <- function(files, sections, out_dir) {
 
 #' Save the mummichog report plot and table as standalone files
 #'
-#' Writes the presentation exports for the pinned mummichog stage into the
-#' `mummichog_pinned/` folder, next to the engine's result tree: the bubble plot
-#' as PNG + PDF and the sorted pathway table as TSV + CSV. These are report
-#' artefacts derived from the pinned results — the engine's own result files
-#' (mcg_*.tsv) are left untouched.
+#' Writes the presentation exports for the mummichog stage into the
+#' `mummichog_pinned/` folder, next to the engine's per-contrast result
+#' directories: the bubble plot as PNG + PDF and the sorted pathway table as
+#' TSV + CSV. These are report artefacts derived from the results — the
+#' engine's own result files (ma_*) are left untouched.
 #'
 #' Each ggsave is guarded (matching the DE/enrichment modules): a device
 #' failure warns and skips that file rather than aborting report generation, so
@@ -601,13 +521,13 @@ clear_orphan_mummichog_gsea_exports <- function(files, sections, out_dir) {
 #' @param contrast_label Optional contrast tag woven into the filenames
 #'   (e.g. `"LL_vs_HL"`); sanitised to a safe token.
 #' @param evidence Optional three-frame list from
-#'   `build_mummichog_pathway_evidence()`. Each frame is written as TSV + CSV
+#'   `build_mummichog_ma_pathway_evidence()`. Each frame is written as TSV + CSV
 #'   beside the pathway table; the HTML report caps its drill-down, so these are
 #'   the complete tables. This contrast's six evidence files are removed first,
 #'   by name, so a run that comes back without evidence (or without one frame)
 #'   cannot leave the previous run's tables behind. Exports of other kinds, of
 #'   other contrasts, and anything else in the directory are left alone.
-#' @param gsea Optional GSEA result from `run_mummichog_gsea()`; its table is
+#' @param gsea Optional GSEA result (a section's `gsea`); its table is
 #'   written as `mummichog_gsea_table_<contrast>.{tsv,csv}`.
 #' @param gsea_plot Optional scatter from `plot_mummichog_gsea_scatter()`;
 #'   written as `mummichog_gsea_scatter_<contrast>.{png,pdf}`. This contrast's
@@ -617,13 +537,20 @@ clear_orphan_mummichog_gsea_exports <- function(files, sections, out_dir) {
 #'   written as `mummichog_summary_<contrast>.{tsv,csv}` (a zero-row table is
 #'   still written: "nothing reached nominal p" is a result). Cleared by name
 #'   first, like the others.
+#' @param gsea_evidence Optional three-frame list from
+#'   `build_mummichog_ma_gsea_evidence()`, written as
+#'   `mummichog_gsea_evidence_{pathways,empirical_compounds,features}_<contrast>.{tsv,csv}`:
+#'   every tested pathway, including those without a p-value. This contrast's
+#'   six GSEA Evidence files are cleared by name first, like the ORA evidence
+#'   ones.
 #' @return Character vector of the files written (may be empty).
 save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
                                    gsea = NULL, gsea_plot = NULL,
-                                   evidence = NULL, summary = NULL) {
-  # Write next to the engine's result tree (same dir as mod_mummichog_pinned()),
-  # so every mummichog artefact sits together under mummichog_pinned/. The stage
-  # runs first and only wipes its v2/ subdir, so these top-level files persist.
+                                   evidence = NULL, summary = NULL,
+                                   gsea_evidence = NULL) {
+  # Write next to the engine's per-contrast result directories, so every
+  # mummichog artefact sits together under mummichog_pinned/. The stage runs
+  # first and clears only its own result files, so these top-level files persist.
   dest_dir <- file.path(out_dir, "mummichog_pinned")
   suffix <- if (!is.null(contrast_label) && nzchar(contrast_label)) {
     paste0("_", gsub("[^A-Za-z0-9]+", "_", contrast_label))
@@ -633,21 +560,23 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
 
   # Clear this contrast's evidence exports before writing whatever this run
   # produced. A rerun can legitimately come back without evidence -- no readable
-  # model, a partial mummichog run salvaged by .mmc_check_run_outputs(), or the
-  # fail-soft branch in build_mummichog_report_sections() -- and a single frame
+  # model, a model that is not the one the run used, or the fail-soft branch in
+  # build_mummichog_report_sections() -- and a single frame
   # can be missing from an otherwise good set. {targets} stops tracking paths a
   # later run omits but never deletes them, so without this the report correctly
   # omits the tab while last run's tables stay on disk reading as current.
   #
   # Ahead of the nothing-to-save return, so a contrast that comes back empty is
-  # covered too, and unconditional, so the per-frame case is. Only these six
-  # names, never a pattern: the pathway and plot exports, other contrasts, and
-  # anything else in the directory are untouched.
+  # covered too, and unconditional, so the per-frame case is. Only these
+  # twelve names (the ORA evidence's six and the GSEA Evidence's six), never a
+  # pattern: the pathway and plot exports, other contrasts, and anything else
+  # in the directory are untouched.
   evidence_exports <- file.path(
     dest_dir,
     paste0(rep(c("mummichog_evidence_pathways",
                  "mummichog_evidence_empirical_compounds",
-                 "mummichog_evidence_features"), each = 2),
+                 "mummichog_evidence_features",
+                 .MMC_GSEA_EVIDENCE_STEMS), each = 2),
            suffix, c(".tsv", ".csv")))
   unlink(evidence_exports[file.exists(evidence_exports)])
 
@@ -667,7 +596,8 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
   unlink(summary_exports[file.exists(summary_exports)])
 
   if (is.null(plot) && is.null(table) && is.null(evidence) &&
-      is.null(gsea) && is.null(gsea_plot) && is.null(summary)) {
+      is.null(gsea) && is.null(gsea_plot) && is.null(summary) &&
+      is.null(gsea_evidence)) {
     return(character(0))
   }
 
@@ -698,11 +628,14 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
 
   # NULL only: a zero-row frame is still a result, and the pathway table's
   # existing behaviour (written whenever it is not NULL) must not change.
+  # quote = "needed" on the TSV too: write_tsv() defaults to "none", which
+  # writes a field holding a newline, tab or double quote raw and splits or
+  # shifts its record. Both files now parse back to the same frame (#305).
   save_tsv_csv <- function(df, stem) {
     if (is.null(df) || !is.data.frame(df)) return(character(0))
     tsv <- file.path(dest_dir, paste0(stem, suffix, ".tsv"))
     csv <- file.path(dest_dir, paste0(stem, suffix, ".csv"))
-    readr::write_tsv(df, tsv)
+    readr::write_tsv(df, tsv, quote = "needed")
     readr::write_csv(df, csv)
     c(tsv, csv)
   }
@@ -725,6 +658,14 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
       save_tsv_csv(evidence$pathway_summary, "mummichog_evidence_pathways"),
       save_tsv_csv(evidence$ec_table, "mummichog_evidence_empirical_compounds"),
       save_tsv_csv(evidence$feature_table, "mummichog_evidence_features")
+    )
+  }
+  if (!is.null(gsea_evidence)) {
+    written <- c(
+      written,
+      save_tsv_csv(gsea_evidence$pathway_summary, .MMC_GSEA_EVIDENCE_STEMS[[1]]),
+      save_tsv_csv(gsea_evidence$ec_table, .MMC_GSEA_EVIDENCE_STEMS[[2]]),
+      save_tsv_csv(gsea_evidence$feature_table, .MMC_GSEA_EVIDENCE_STEMS[[3]])
     )
   }
 

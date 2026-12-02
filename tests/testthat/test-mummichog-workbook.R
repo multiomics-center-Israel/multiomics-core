@@ -138,7 +138,7 @@ test_that("candidate names: first model synonym, and a missing name keeps its sl
                                  "Candidate metabolite name(s) (putative)", "Agreement"))
   expect_identical(out[["Candidate metabolite name(s) (putative)"]],
                    c("Alpha; (no name in model)", "(no name in model)", NA))
-  # Without a candidate column (python engine) the sheet is left as it is.
+  # Without a candidate column (no evidence anywhere) the sheet is left as it is.
   py <- data.frame(Contrast = "X", Feature = "f1", stringsAsFactors = FALSE)
   expect_identical(.mmc_add_candidate_names(py, list()), py)
   expect_null(mmc_candidate_name_map(py, list(compound_names = character(0))))
@@ -165,7 +165,7 @@ test_that("the Feature Evidence layout only relabels and moves the candidate col
   for (cl in setdiff(names(fe), "Pathway candidate(s) matched by feature")) {
     expect_identical(out[[cl]], fe[[cl]], label = cl)
   }
-  # No candidate column (python engine): left exactly as it is.
+  # No candidate column (no evidence anywhere): left exactly as it is.
   py <- fe[, c("Contrast", "Feature", "Original annotation", "Agreement")]
   expect_identical(.mmc_feature_sheet_layout(py), py)
 })

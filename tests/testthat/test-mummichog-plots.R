@@ -2,21 +2,34 @@
 #
 # Unit tests for the mummichog report presentation builders (06e):
 # plot_mummichog_bubble(), build_mummichog_pathway_table(), and
-# mummichog_report_titles(). Object-introspection style (no vdiffr / ggsave),
-# matching test-plot-volcano.R; fixture carries the literal hyphenated `p-value`
-# column that read_mummichog_pathways() produces.
+# mummichog_report_titles(), the report sections, their exports and the
+# export cleanup. Object-introspection style (no vdiffr / ggsave), matching
+# test-plot-volcano.R; the fixture carries the columns
+# read_mummichog_ma_pathways() produces, including the literal hyphenated
+# `p-value` (the FET).
 
-# A small pathway table shaped like read_mummichog_pathways() output.
+# A small pathway table shaped like read_mummichog_ma_pathways() output. Its
+# MetaboAnalyst row order (ma_rank) is not the p-value order, so a builder that
+# re-sorted by p would be caught.
 make_pw <- function() {
   data.frame(
     check.names      = FALSE,
     stringsAsFactors = FALSE,
+    ma_rank        = c(2, 1, 3),
+    pathway_id     = c("map00380", "map00565", "map00970"),
     pathway        = c("Tryptophan metabolism", "Ether lipid metabolism",
                        "Aminoacyl-tRNA biosynthesis"),
     overlap_size   = c(5, 3, 8),
     pathway_size   = c(10, 6, 12),
     "p-value"      = c(0.02, 0.20, 0.60),
-    "overlap_EmpiricalCompounds (id)" = c("E1", "E2", "E3")
+    FET            = c(0.02, 0.20, 0.60),
+    EASE           = c(0.03, 0.25, 0.70),
+    Gamma          = c(0.04, 0.30, 0.80),
+    Empirical      = c(0.05, 0.35, 0.90),
+    Holm_adj_FET   = c(0.06, 0.40, 0.60),
+    Holm_adj_EASE  = c(0.09, 0.50, 0.70),
+    Holm_adj_Gamma = c(0.12, 0.60, 0.80),
+    ec_hits        = c("EC1", "EC2", "EC3")
   )
 }
 
@@ -48,16 +61,21 @@ test_that("plot_mummichog_bubble returns NULL on empty / unusable input", {
                                                check.names = FALSE), title = "T"))
 })
 
-test_that("build_mummichog_pathway_table sorts by p and adds enrichment ratio", {
+test_that("build_mummichog_pathway_table keeps MetaboAnalyst's order and names Holm", {
   pw <- make_pw()
   tb <- build_mummichog_pathway_table(pw)
 
   expect_s3_class(tb, "data.frame")
   expect_identical(colnames(tb),
                    c("Pathway", "Overlap", "Pathway size",
-                     "Enrichment ratio", "p.value"))
-  expect_equal(tb[["p.value"]], sort(pw[["p-value"]]))         # ascending by p
-  expect_equal(tb[["Enrichment ratio"]][1], round(5 / 10, 3)) # smallest-p row first
+                     "Enrichment ratio", "p.value", "p.value EASE",
+                     "p.value Gamma", "p.value empirical", "adj.p Holm FET",
+                     "adj.p Holm EASE", "adj.p Holm Gamma"))
+  # rows in MetaboAnalyst's own order (ma_rank), not re-sorted by p
+  expect_identical(tb$Pathway, pw$pathway[order(pw$ma_rank)])
+  expect_equal(tb[["p.value"]], pw$FET[order(pw$ma_rank)])
+  expect_equal(tb[["Enrichment ratio"]][1], round(3 / 6, 3))
+  expect_equal(tb[["adj.p Holm FET"]], pw$Holm_adj_FET[order(pw$ma_rank)])
   expect_equal(nrow(tb), nrow(pw))
 })
 
@@ -87,14 +105,14 @@ test_that("mummichog_report_titles composes title/subtitle by model precedence",
   expect_match(t2$title, "Mus musculus")
   expect_match(t2$title, "\\(mmu_model model\\)")
 
-  # no organism, no custom model -> built-in human_mfn, no "— organism"
-  cfg_builtin <- list(modes = list(metabolomics = list(
+  # no organism and no model -> neither is named (there is no built-in model)
+  cfg_none <- list(modes = list(metabolomics = list(
     enrichment = list(mummichog = list(enabled = TRUE)))))
-  t3 <- mummichog_report_titles(cfg_builtin, de)
-  expect_identical(t3$title, "Mummichog pathway analysis (human_mfn model)")
+  t3 <- mummichog_report_titles(cfg_none, de)
+  expect_identical(t3$title, "Mummichog pathway analysis")
 
   # no contrast -> NULL subtitle
-  expect_null(mummichog_report_titles(cfg_builtin, list())$subtitle)
+  expect_null(mummichog_report_titles(cfg_none, list())$subtitle)
 })
 
 test_that("save_mummichog_exports writes the table as TSV + CSV", {
@@ -111,6 +129,58 @@ test_that("save_mummichog_exports writes the table as TSV + CSV", {
   # round-trips with the same rows
   back <- readr::read_tsv(tsv, show_col_types = FALSE)
   expect_equal(nrow(back), nrow(tb))
+})
+
+test_that("every TSV and CSV export round-trips a newline, a tab and a quote (#305)", {
+  # Synthetic annotations of the kind a model or a user's annotation column can
+  # carry. Row 5 repeats row 1 exactly, on purpose: a reader must get both
+  # copies back, and the duplicate is the row whose newline splits a raw TSV.
+  input <- data.frame(
+    id    = c("EC1", "EC2", "EC3", "EC4", "EC1"),
+    note  = c("line one\nline two", "col a\tcol b", "the \"best\" hit", "plain",
+              "line one\nline two"),
+    score = c(0.5, 0.25, 0.125, 0.0625, 0.5),
+    stringsAsFactors = FALSE
+  )
+  # Guard the fixture itself, so a later edit cannot silently drop the case.
+  expect_identical(sum(duplicated(input)), 1L)
+  out <- withr::local_tempdir()
+
+  # Every table the export helper writes, so the convention is pinned for all
+  # of them and not only the one the defect was first seen in.
+  written <- save_mummichog_exports(
+    NULL, input, out, contrast_label = "A_vs_B",
+    gsea = list(table = input), summary = input,
+    evidence = list(pathway_summary = input, ec_table = input,
+                    feature_table = input))
+
+  stems <- c("mummichog_pathway_table", "mummichog_summary",
+             "mummichog_gsea_table", "mummichog_evidence_pathways",
+             "mummichog_evidence_empirical_compounds",
+             "mummichog_evidence_features")
+  files <- file.path(out, "mummichog_pinned",
+                     c(outer(paste0(stems, "_A_vs_B"), c(".tsv", ".csv"), paste0)))
+  expect_setequal(written, files)
+
+  # Strict: declared types, no whitespace trimming, nothing read as NA, and
+  # zero parse problems -- a split record cannot pass as a near miss.
+  spec <- readr::cols(id = readr::col_character(),
+                      note = readr::col_character(),
+                      score = readr::col_double())
+  for (f in files) {
+    reader <- if (endsWith(f, ".tsv")) readr::read_tsv else readr::read_csv
+    back <- reader(f, col_types = spec, na = character(), trim_ws = FALSE,
+                   progress = FALSE)
+    expect_identical(nrow(readr::problems(back)), 0L, label = basename(f))
+    expect_identical(names(back), names(input), label = basename(f))
+    expect_identical(nrow(back), nrow(input), label = basename(f))
+    # Column by column, in order: together that is every row's full content,
+    # duplicates included, without the reader's spec attributes getting in.
+    for (col in names(input)) {
+      expect_identical(back[[col]], input[[col]],
+                       label = paste0(basename(f), "$", col))
+    }
+  }
 })
 
 test_that("save_mummichog_exports writes the plot as PNG + PDF (when a device exists)", {
@@ -149,7 +219,8 @@ test_that("build_mummichog_report_sections builds one section per usable contras
     "HL_48h_vs_LL_48h" = make_pw(),
     "empty_contrast"   = NULL             # no result -> dropped
   )
-  secs <- build_mummichog_report_sections(by_contrast, cfg)
+  # No result files here, so each section says why it has no evidence.
+  secs <- suppressWarnings(build_mummichog_report_sections(by_contrast, cfg))
 
   expect_named(secs, c("HL_24h_vs_LL_24h", "HL_48h_vs_LL_48h"))
   for (nm in names(secs)) {
@@ -159,6 +230,8 @@ test_that("build_mummichog_report_sections builds one section per usable contras
     expect_true(nzchar(secs[[nm]]$slug))
   }
   expect_match(secs[["HL_24h_vs_LL_24h"]]$subtitle, "HL_24h vs LL_24h")
+  expect_null(secs[["HL_24h_vs_LL_24h"]]$evidence)
+  expect_match(secs[["HL_24h_vs_LL_24h"]]$evidence_note, "no MetaboAnalyst-compatible")
 })
 
 test_that("build_mummichog_report_sections gives colliding labels distinct slugs", {
@@ -166,8 +239,8 @@ test_that("build_mummichog_report_sections gives colliding labels distinct slugs
     enrichment = list(mummichog = list(p_cutoff = 0.05)))))
   # two distinct labels that sanitise to the same token must not share a slug,
   # else their standalone exports would overwrite each other
-  secs  <- build_mummichog_report_sections(
-    list("A-B" = make_pw(), "A_B" = make_pw()), cfg)
+  secs  <- suppressWarnings(build_mummichog_report_sections(
+    list("A-B" = make_pw(), "A_B" = make_pw()), cfg))
   slugs <- vapply(secs, `[[`, character(1), "slug")
 
   expect_named(secs, c("A-B", "A_B"))                    # display keys keep originals
@@ -184,193 +257,59 @@ test_that("build_mummichog_report_sections returns empty list on NULL/empty inpu
 })
 
 
-# ---- GSEA integration (06g wired into the 06e section/export machinery) ----
+# ---- GSEA wiring: the engine's GSEA travels on the section ------------------------
 #
-# These exercise the wiring, not the statistics: that the engine is called with
-# the right arguments, that its results travel on the section without changing
-# what was already there, and that each way of not running it is distinguishable
-# from the others. The engine's own behaviour is covered by test-mummichog-gsea.R.
+# These exercise the wiring, not the statistics: the engine ran its GSEA in the
+# stage (06o) and the pathway table carries it; the section must attach it
+# without changing what was already there. The GSEA itself is covered by
+# test-mummichog-ma-gsea.R.
 
-# The shared fixture builds a faithful v2 result tree plus a matching model and
-# DE table; read the pathway tables back the way the pipeline does.
-gsea_wiring_fixture <- function(root, method = "limma") {
-  f <- build_gsea_fixture(root)
-  list(
-    pathways = read_mummichog_pathways_by_contrast(f$files),
-    files    = f$files,
-    model    = f$model,
-    de_res   = list(de_tables = list(HL_vs_LL = f$de_table), method = method),
-    config   = list(modes = list(metabolomics = list(
-      enrichment = list(mummichog = list(enabled = TRUE, p_cutoff = 0.05)))))
-  )
-}
-
-skip_unless_gsea_deps <- function() {
-  for (pkg in c("fgsea", "fastmatch", "data.table", "BiocParallel")) {
-    skip_if_not_installed(pkg)
-  }
+# Sections of the hand-written R-engine fixture (helper-mummichog-ma.R).
+ma_sections_of <- function(fx, cfg = fx$config) {
+  suppressMessages(build_mummichog_report_sections(
+    list(HL_vs_LL = fx$pathways), cfg, files = fx$files, row_data = fx$row_data,
+    de_res = fx$de_res, model = fx$model))
 }
 
 test_that("GSEA is attached per contrast without disturbing the ORA fields", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-
-  secs <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)
-
-  s <- secs[["HL_vs_LL"]]
-  expect_false(is.null(s$gsea))
-  expect_false(is.null(s$gsea_plot))
+  fx <- ma_evidence_fixture()
+  s  <- ma_sections_of(fx)[["HL_vs_LL"]]
+  expect_identical(s$gsea, attr(fx$pathways, "ma_gsea"))
   expect_s3_class(s$gsea_plot, "ggplot")
 
   # `plot` is still the ORA bubble, not the GSEA scatter: the Shiny payload
   # carries this field and its meaning must not change.
   expect_s3_class(s$plot, "ggplot")
-  bubble <- plot_mummichog_bubble(fx$pathways[["HL_vs_LL"]], title = s$title,
+  bubble <- plot_mummichog_bubble(fx$pathways, title = s$title,
                                   subtitle = s$subtitle, p_cutoff = 0.05)
   expect_identical(s$plot$labels, bubble$labels)
   expect_false(identical(s$plot$labels, s$gsea_plot$labels))
 
-  # And the ORA table is untouched by GSEA running.
-  expect_identical(s$table, build_mummichog_pathway_table(fx$pathways[["HL_vs_LL"]]))
-
-  # fgsea's error estimate for every tested pathway is kept in the section,
-  # named by the GSEA table's Pathway. This object (the sections target) is
-  # where the python engine's GSEA result lives; it has no run record on disk.
-  expect_true(is.numeric(s$gsea$log2err))
-  expect_setequal(names(s$gsea$log2err), s$gsea$table$Pathway)
-  expect_false("log2err" %in% names(s$gsea$table))
+  # And the ORA table is untouched by GSEA being there.
+  expect_identical(s$table, build_mummichog_pathway_table(fx$pathways))
 })
 
-test_that("gsea_permutations reaches the legacy method only, and stops the default one", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-  with_key <- function(...) {
-    cfg <- fx$config
-    cfg$modes$metabolomics$enrichment$mummichog <- utils::modifyList(
-      cfg$modes$metabolomics$enrichment$mummichog, list(...))
-    cfg
-  }
-  build <- function(cfg) build_mummichog_report_sections(
-    fx$pathways, cfg, files = fx$files, de_res = fx$de_res, model = fx$model)
-
-  # Default method: a config error that stops, not a per-contrast "GSEA failed"
-  # and not a value that is ignored or read as nPermSimple.
-  expect_error(build(with_key(gsea_permutations = 200)), "gsea_permutations")
-
-  # ... unless GSEA is switched off: nothing reads the key then, and the ORA
-  # sections are built as usual, without a GSEA result.
-  off <- build(with_key(gsea_enabled = FALSE, gsea_permutations = 200))
-  expect_null(off[["HL_vs_LL"]]$gsea)
-  expect_s3_class(off[["HL_vs_LL"]]$plot, "ggplot")
-
-  # Legacy method: the key is its number of permutations, as before.
-  old <- suppressWarnings(build(with_key(
-    gsea_method = "metaboanalyst_legacy", gsea_permutations = 200)))
-  g <- old[["HL_vs_LL"]]$gsea
-  expect_identical(g$method, "metaboanalyst_legacy")
-  expect_equal(g$params[["n_perm"]], 200)
-  expect_true(any(grepl("n_perm = 200", g$deviations, fixed = TRUE)))
-
-  # No key: the default method runs with no permutation count recorded.
-  std <- suppressWarnings(build(fx$config))[["HL_vs_LL"]]$gsea
-  expect_identical(std$method, "fgsea")
-  expect_null(std$params[["n_perm"]])
-  expect_identical(std$params[["nperm_simple"]], 10000L)
-})
-
-test_that("the DE method decides the ranking statistic, not the column name", {
-  skip_unless_gsea_deps()
-  root <- withr::local_tempdir()
-
-  # limma puts a SIGNED moderated t in `statistic`, so GSEA ranks on it.
-  lim <- gsea_wiring_fixture(file.path(root, "limma"), method = "limma")
-  s_lim <- build_mummichog_report_sections(
-    lim$pathways, lim$config, files = lim$files, de_res = lim$de_res,
-    model = lim$model)[["HL_vs_LL"]]
-  expect_identical(s_lim$gsea$metric, "t_statistic")
-  expect_identical(s_lim$gsea$de_method, "limma")
-
-  # wilcoxon puts an UNSIGNED rank-sum W in the SAME column, so ranking on it
-  # would order by magnitude with no direction while claiming a t statistic.
-  wil <- gsea_wiring_fixture(file.path(root, "wilcox"), method = "wilcoxon")
-  s_wil <- build_mummichog_report_sections(
-    wil$pathways, wil$config, files = wil$files, de_res = wil$de_res,
-    model = wil$model)[["HL_vs_LL"]]
-  expect_identical(s_wil$gsea$metric, "logFC")
-  expect_match(s_wil$gsea$metric_label, "unsigned rank-sum")
-
-  # The fixtures differ only in de_res$method, so this is the method deciding.
-  expect_false(identical(s_lim$gsea$metric, s_wil$gsea$metric))
-})
-
-test_that("omitting de_res skips GSEA but keeps ORA and evidence", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-
-  # The unwired default: no DE table at all means no trustworthy ranking.
-  s <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, model = fx$model)[["HL_vs_LL"]]
-
+test_that("gsea_enabled = FALSE shows the ORA alone", {
+  fx  <- ma_evidence_fixture()
+  cfg <- fx$config
+  cfg$modes$metabolomics$enrichment$mummichog$gsea_enabled <- FALSE
+  s <- ma_sections_of(fx, cfg)[["HL_vs_LL"]]
   expect_null(s$gsea)
   expect_null(s$gsea_plot)
   expect_s3_class(s$plot, "ggplot")
-  expect_false(is.null(s$table))
-})
-
-test_that("gsea_enabled = FALSE runs the ORA alone", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-  fx$config$modes$metabolomics$enrichment$mummichog$gsea_enabled <- FALSE
-
-  s <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)[["HL_vs_LL"]]
-
-  expect_null(s$gsea)
-  expect_s3_class(s$plot, "ggplot")
 
   # Absent key means ON, so configs written before GSEA existed keep working.
-  fx$config$modes$metabolomics$enrichment$mummichog$gsea_enabled <- NULL
-  on <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)[["HL_vs_LL"]]
-  expect_false(is.null(on$gsea))
-})
-
-test_that("a contrast with no matching DE table is named, not silently skipped", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-  # Two tables, neither named for this contrast: picking one would rank the
-  # contrast on another contrast's statistics, so the engine is not called.
-  fx$de_res$de_tables <- list(OTHER_A = fx$de_res$de_tables[[1]],
-                              OTHER_B = fx$de_res$de_tables[[1]])
-
-  expect_message(
-    secs <- build_mummichog_report_sections(
-      fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-      model = fx$model),
-    "HL_vs_LL")
-
-  s <- secs[["HL_vs_LL"]]
-  expect_null(s$gsea)
-  expect_s3_class(s$plot, "ggplot")   # ORA unaffected
-  expect_false(is.null(s$table))
+  cfg$modes$metabolomics$enrichment$mummichog$gsea_enabled <- NULL
+  expect_false(is.null(ma_sections_of(fx, cfg)[["HL_vs_LL"]]$gsea))
 })
 
 test_that("save_mummichog_exports writes and then clears the GSEA files", {
-  skip_unless_gsea_deps()
-  root <- withr::local_tempdir()
-  fx   <- gsea_wiring_fixture(root)
-  out  <- withr::local_tempdir()
+  fx  <- ma_evidence_fixture()
+  out <- withr::local_tempdir()
+  s   <- ma_sections_of(fx)[["HL_vs_LL"]]
 
-  s <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)[["HL_vs_LL"]]
-
-  written <- save_mummichog_exports(s$plot, s$table, out, contrast_label = s$slug,
-                                    gsea = s$gsea, gsea_plot = s$gsea_plot)
+  written <- save_mummichog_exports(NULL, s$table, out, contrast_label = s$slug,
+                                    gsea = s$gsea)
   gsea_tsv <- file.path(out, "mummichog_pinned",
                         "mummichog_gsea_table_HL_vs_LL.tsv")
   expect_true(file.exists(gsea_tsv))
@@ -381,19 +320,16 @@ test_that("save_mummichog_exports writes and then clears the GSEA files", {
   pathway_tsv <- file.path(out, "mummichog_pinned",
                            "mummichog_pathway_table_HL_vs_LL.tsv")
   expect_true(file.exists(pathway_tsv))
-  save_mummichog_exports(s$plot, s$table, out, contrast_label = s$slug)
+  save_mummichog_exports(NULL, s$table, out, contrast_label = s$slug)
   expect_false(file.exists(gsea_tsv))
   expect_true(file.exists(pathway_tsv))
 })
 
 test_that("the GSEA scatter is drawn at the configured p cutoff", {
-  skip_unless_gsea_deps()
-  fx <- gsea_wiring_fixture(withr::local_tempdir())
-  fx$config$modes$metabolomics$enrichment$mummichog$p_cutoff <- 0.2
-
-  s <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)[["HL_vs_LL"]]
+  fx  <- ma_evidence_fixture()
+  cfg <- fx$config
+  cfg$modes$metabolomics$enrichment$mummichog$p_cutoff <- 0.2
+  s <- ma_sections_of(fx, cfg)[["HL_vs_LL"]]
 
   # The report's figure legend quotes the cutoff from config, so a scatter
   # drawn at the function default would caption a line it did not draw.
@@ -442,7 +378,7 @@ test_that("a contrast with no section still loses its stale GSEA exports", {
   dest <- file.path(out, "mummichog_pinned")
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
 
-  f <- build_gsea_fixture(root)          # one contrast: HL_vs_LL
+  f <- ma_evidence_fixture(root)         # one contrast: HL_vs_LL
 
   # A previous run's GSEA exports for that contrast, left behind because this
   # run produced no section for it (no plottable ORA table, so the section
@@ -471,7 +407,7 @@ test_that("a contrast with no section also loses its stale Summary exports", {
   dest <- file.path(out, "mummichog_pinned")
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
 
-  f <- build_gsea_fixture(root)          # one contrast: HL_vs_LL
+  f <- ma_evidence_fixture(root)         # one contrast: HL_vs_LL
 
   stale <- file.path(dest, c("mummichog_summary_HL_vs_LL.tsv",
                              "mummichog_summary_HL_vs_LL.csv"))
@@ -498,7 +434,7 @@ test_that("a live section's GSEA exports are never cleared as orphans", {
   dest <- file.path(out, "mummichog_pinned")
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
 
-  f <- build_gsea_fixture(root)
+  f <- ma_evidence_fixture(root)
   live <- file.path(dest, "mummichog_gsea_table_HL_vs_LL.tsv")
   file.create(live)
 
@@ -522,10 +458,9 @@ test_that("orphan cleanup follows the de-duplicated slug, not the bare sanitise"
   # wrote exports under both slugs.
   mp <- file.path(root, "mummichog_pinned")
   for (d in c("A_B", "A_B_1")) {
-    dir.create(file.path(mp, d, "v2", "1.run", "tables"), recursive = TRUE,
+    dir.create(file.path(mp, d, "metaboanalyst"), recursive = TRUE,
                showWarnings = FALSE)
-    file.create(file.path(mp, d, "v2", "1.run", "tables",
-                          sprintf("mcg_pathwayanalysis_%s.tsv", d)))
+    file.create(file.path(mp, d, "metaboanalyst", "ma_pathway_results.tsv"))
   }
   readr::write_tsv(
     data.frame(dir = c("A_B", "A_B_1"), contrast = c("A-B", "A_B"),
@@ -556,11 +491,8 @@ test_that("orphan cleanup follows the de-duplicated slug, not the bare sanitise"
 # =============================================================================
 
 test_that("mod_mummichog_exports writes exactly what save_mummichog_exports writes", {
-  skip_unless_gsea_deps()
-  fx   <- gsea_wiring_fixture(withr::local_tempdir())
-  secs <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)
+  fx   <- ma_evidence_fixture()
+  secs <- ma_sections_of(fx)
 
   via_wrapper <- withr::local_tempdir()
   direct      <- withr::local_tempdir()
@@ -573,7 +505,8 @@ test_that("mod_mummichog_exports writes exactly what save_mummichog_exports writ
                                      gsea      = s$gsea,
                                      gsea_plot = s$gsea_plot,
                                      evidence  = s$evidence,
-                                     summary   = s$summary)
+                                     summary   = s$summary,
+                                     gsea_evidence = s$gsea_evidence)
 
   # Same file set, same names -- the move must not rename or drop an export.
   # The one addition is the all-contrast mummichog workbook (06v).
@@ -587,7 +520,7 @@ test_that("mod_mummichog_exports writes exactly what save_mummichog_exports writ
 })
 
 test_that("mod_mummichog_exports is a no-op when there are no sections", {
-  f   <- build_gsea_fixture(withr::local_tempdir())
+  f   <- ma_evidence_fixture()
   out <- withr::local_tempdir()
 
   expect_length(mod_mummichog_exports(NULL,   f$files, out), 0L)
@@ -596,7 +529,7 @@ test_that("mod_mummichog_exports is a no-op when there are no sections", {
 })
 
 test_that("mod_mummichog_exports still sweeps a section-less contrast's stale GSEA", {
-  f    <- build_gsea_fixture(withr::local_tempdir())
+  f    <- ma_evidence_fixture()
   out  <- withr::local_tempdir()
   dest <- file.path(out, "mummichog_pinned")
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
@@ -613,16 +546,13 @@ test_that("mod_mummichog_exports still sweeps a section-less contrast's stale GS
 })
 
 test_that("mod_mummichog_exports consumes the sections and never rebuilds them", {
-  skip_unless_gsea_deps()
-  fx   <- gsea_wiring_fixture(withr::local_tempdir())
+  fx   <- ma_evidence_fixture()
   out  <- withr::local_tempdir()
-  secs <- build_mummichog_report_sections(
-    fx$pathways, fx$config, files = fx$files, de_res = fx$de_res,
-    model = fx$model)
+  secs <- ma_sections_of(fx)
 
   # Booby-trap the builder AFTER the sections exist: a writer that recomputed
-  # them would re-run the GSEA permutations on every deleted export, and could
-  # produce a PNG that disagrees with the one the report embedded.
+  # them would rebuild the evidence on every deleted export, and could produce
+  # a PNG that disagrees with the one the report embedded.
   target <- environment(mod_mummichog_exports)
   orig   <- get("build_mummichog_report_sections", envir = target)
   assign("build_mummichog_report_sections",
@@ -665,8 +595,7 @@ test_that("mod_mummichog_sections forwards row_data and the whole DE result", {
   expect_identical(seen$enrichment_res, enr)
   expect_identical(seen$files, "a.tsv")
   expect_identical(seen$row_data, pre$row_data)
-  # The WHOLE de_res, not just its tables: mmc_gsea_rank_metric() reads
-  # de_res$method to decide which column holds a signed statistic, so passing
-  # the tables alone would silently rank wilcoxon's unsigned W as if it were t.
+  # The WHOLE de_res, not just its tables: the input counts read
+  # de_res$summary_df (pass_any_contrast) beside the contrast's own table.
   expect_identical(seen$de_res, de_res)
 })

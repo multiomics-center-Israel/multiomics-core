@@ -60,7 +60,7 @@ Run `targets::tar_visnetwork()` to see any mode's full graph.
 Whenever `modes.multiomics` is present (legacy route), the RNA-seq, proteomics and metabolomics
 factories run with `skip_outputs = TRUE`: they skip QC, reports and exports, but still
 build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog. So a multi-omics run can still need the mummichog
-venv and the enrichment runtime. This happens even when
+model and the enrichment runtime. This happens even when
 fewer than two single-omics modes are configured, in which case the integration
 pipeline itself is not added either.
 
@@ -149,11 +149,11 @@ Metabolomics specifics that are easy to get wrong:
 |---|---|
 | `targets::tar_make()` | Runs the plan in `_targets.R` for the config in `MULTIOMICS_CONFIG`, in the default store `_targets/` (or whatever a local `_targets.yaml` names) |
 | `Rscript run.R --config <file>` | Same pipeline, with a pre-flight check of RNA-seq and proteomics input files and its own store (`_targets_<name>_<round>_<hash>/`). The store is keyed on `project.name` + `analysis_round` only, so projects sharing both share a store; set a unique `project.targets_store` to avoid that |
-| `Rscript run.R --wizard` | Browser wizard: build a config, load an example dataset, run |
-| `Rscript run.R --new` / `--fresh` / `--help` | Terminal wizard / full rerun that clears that project's cache, using `MULTIOMICS_CONFIG` or else the newest `config/*.yaml` / usage |
-| `docker-run.bat`, `Dockerfile` | The wizard in Docker; see `DOCKER.md` |
-| `install.bat`, `launch_wizard.*`, `configure_wizard.*`, `create_shortcut.vbs` | Windows install and launcher helpers |
-| `make setup` | Builds the pinned mummichog venv (see `docs/mummichog.md`) |
+| `Rscript run.R --wizard`, `Rscript run.R --new` | **Discontinued.** The browser and terminal wizards; both stop with a notice pointing to `config/templates/`. Their code is kept for now |
+| `Rscript run.R --fresh` / `--help` | Full rerun that clears that project's cache, using `MULTIOMICS_CONFIG` or else the newest `config/*.yaml` / usage |
+| `docker-run.bat`, `Dockerfile` | The pipeline in Docker; see `DOCKER.md` |
+| `install.bat` | Windows installer |
+| `wizard.html`, `launch_wizard.*`, `configure_wizard.*`, `create_shortcut.vbs` | **Discontinued** wizard page and its Windows launchers; they show a deprecation notice |
 | `tests/testthat/` | Unit tests. The end-to-end `test-e2e-*.R` files are opt-in (`RUN_E2E_OMICS=1`). CI: `.github/workflows/ci.yml` |
 
 ---
@@ -182,7 +182,7 @@ the main keys with their defaults (not necessarily every key the code reads).
 | `data/HMDB2kegg_cpd.*.txt` | HMDB → KEGG compound mapping used by the pipeline | yes |
 | other files directly under `data/` | Older tracked files; whether they belong in the repo is under review | yes, for now |
 | `<project.dir>/<paths.out>/Results_<name>_<round>/<mode>/` | Results, plus `execution_info/` next to the mode folders | no |
-| `outputs/` | Where the wizard writes results when `project.dir` is the repo | no |
+| `outputs/` | Where results are written when `project.dir` is the repo | no |
 | `_targets/`, `_targets_*/` | `{targets}` caches | no, never edit |
 
 ---

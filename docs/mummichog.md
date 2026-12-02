@@ -1,52 +1,56 @@
-# Mummichog pathway analysis (MetaboAnalyst-compatible R and pinned Python engines)
+# Mummichog pathway analysis (MetaboAnalyst-compatible R engine)
 
-> Moved here from the top-level README; the stochasticity caveat has since been corrected to match the code. Back to the [docs index](README.md).
+Back to the [docs index](README.md).
 
-> **Engine.** `engine: metaboanalyst` (the MetaboAnalyst-compatible engine, ORA + GSEA with joint mixed polarity; [below](#metaboanalyst-compatible-engine-joint-mixed-polarity)) is the **default**: an enabled config that names no engine runs it, and the stage says so in its log. `engine: python` selects the pinned python mummichog engine described in the next sections, and must be named to be used. The default is not a fallback: if the MetaboAnalyst-compatible engine's prerequisites are missing (a model JSON, a supported `ionization_mode`, `fitdistrplus`), the stage stops; it never switches to python. A disabled config selects no engine. The engine selected for the last enabled run is recorded in `mummichog_pinned/mummichog_engine.json`. Each stage also checks the selection itself: the python stage stops unless the config selects `python`. **Re-running an older config that has no `engine` may not reproduce it** — see [Backward compatibility](#backward-compatibility-configs-without-engine).
+The metabolomics mode runs mummichog m/z-based pathway analysis (ORA and GSEA) with a native R reimplementation of MetaboAnalyst's MS Peaks-to-Pathways module (`R/domain/metabolomics/06j`–`06o`, run by `R/modules/metabolomics/05d_mod_mummichog_ma.R`). It needs no Python. The reference is MetaboAnalystR at commit `398476ae2a0c996e390925fa62adc46b5ecde334`; each step was ported from that commit's source and checked against that commit's own output on synthetic fixtures (`tests/testthat/fixtures/mummichog_ma_parity/`):
 
-**Which setup do I need?** For the default R engine, skip the Python setup and go to [MetaboAnalyst-compatible engine](#metaboanalyst-compatible-engine-joint-mixed-polarity). Use the Python instructions only if explicitly selecting `engine: python`.
+- the compound library built from our model JSON;
+- peak preparation and per-polarity m/z matching;
+- empirical compounds;
+- permutations and pathway statistics.
 
-The optional Python engine runs [mummichog](http://mummichog.org) for m/z-based pathway/network enrichment via a **version-pinned, isolated engine** (`R/domain/metabolomics/06c_mummichog_pinned.R`): `mummichog==2.7.0` invoked as a `{processx}` subprocess in a dedicated venv, depending only on light R packages (`readr`, `processx`, `jsonlite`) — no Bioconductor. It runs on mummichog's built-in `human_mfn` model by default.
+## The python engine was removed
 
-## One-time setup (Python engine only)
+Earlier versions of this pipeline could also run the pinned python mummichog 2.7.0 engine (`engine: python`), in its own venv. It was removed. **The last commit that has it is `ca64945e90cd40499f2bbf0c8ae9788ca9d7c158`.**
 
-The pinned engine calls Python in a dedicated venv, kept out of git (`envs/` is `.gitignore`d). Once per machine (or checkout):
+**Configs.** A config with mummichog enabled and `engine: python` now **stops** before any target runs, with a message that says how to migrate; it is never run with the other engine. `engine: metaboanalyst`, or no `engine` key, runs the R engine. A disabled config is not checked.
 
-``` bash
-make setup
-```
+**Configs that name no engine.** What an enabled config with no `engine` key ran has changed over time, so **the absence of the key does not tell you which engine an older analysis used**:
 
-That builds the venv (`envs/mummichog`) and **prints the exact `MUMMICHOG_PYTHON=<path>` line for this checkout**. Add just that line to your `.Renviron` (create the file in the project root if you don't have one — it's `.gitignore`d):
+| Code | Enabled config with no `engine` |
+|---|---|
+| Before the `engine` key existed | ran the python engine (the only one) |
+| Development commits of the MetaboAnalyst-compatible engine, before it was merged to `main` | first ran **python** (the key was opt-in), then ran **metaboanalyst** (stopping only if the config had `ionization_mode: pos_default` or `positive_mode`), then stopped |
+| `main`, from the merge of the MetaboAnalyst-compatible engine until the engine became the default | stopped and asked for the key; nothing ran |
+| From then until the python engine was removed | ran **metaboanalyst**, recorded `engine_source: "default"` in `mummichog_pinned/mummichog_engine.json`, and said so in its log |
+| Now | runs **metaboanalyst**, the only engine |
 
-``` bash
-# append the line make setup printed, e.g.:
-echo 'MUMMICHOG_PYTHON=/abs/path/to/envs/mummichog/bin/python' >> .Renviron
-```
+So rerunning such a config now gives R-engine results, whatever engine produced the original analysis. Settings that only the python engine used show what a config was written for:
 
-> If you'd rather start from the tracked template with `cp .Renviron.example .Renviron`, also **set or remove its `MULTIOMICS_CONFIG=/path/to/your/config.yaml` placeholder** — an active dummy value there overrides the `config.yaml` default and makes `tar_make()` fail before it reaches mummichog.
+- `ionization_mode: pos_default` (a python ion list) stops the stage with an explanation;
+- `positive_mode` is ignored, with a warning: it does not change any result;
+- a config without `model_ref` / `model_json` stops: the python engine's built-in human model (`human_mfn`) is gone, and the R engine needs a model.
 
-After that, R reads `.Renviron` on start and `targets::tar_make()` just works — no manual `export` each session. **`.Renviron` is machine-specific and `.gitignore`d — never commit it** (that's why `make setup` prints the line for you to add rather than writing the file itself). A relative path works if you always start R from the project root, but the absolute path `make setup` prints is more robust.
+**To migrate a config to the R engine:** remove `engine` (or set `engine: metaboanalyst`); set `ionization_mode` to `positive`, `negative` or `mixed` (mixed also needs `polarity_column`, see [Mixed-polarity data](#mixed-polarity-data)); remove `positive_mode`; and give a model with `model_ref` or `model_json` ([Choosing a metabolic model](#choosing-a-metabolic-model)). The R engine is a different implementation: its results are not comparable pathway for pathway with the python engine's (one joint analysis of mixed data instead of one per polarity, FET as the headline p-value with Holm adjustment instead of an empirical p-value, `p <= p_cutoff` instead of `p < p_cutoff`, MetaboAnalyst's ion lists and permutation seeds).
 
-<details>
-<summary>Manual / advanced use</summary>
+**Python results already on disk.** The pipeline never deletes them, and never mixes them with R-engine results:
 
-``` bash
-make mummichog-venv                 # creates envs/mummichog, writes requirements-mummichog.lock
-# or, to reproduce the exact committed tree:
-make mummichog-lock                 # installs from requirements-mummichog.lock (USE_LOCK=1)
+- the stage stops, deleting nothing, when its output directory (`<run>/metabolomics/mummichog_pinned/`) holds python outputs: a `<contrast>/v2/` result tree, a `mummichog_engine.json` naming the python engine, or a per-polarity export (`mummichog_*_positive_ions.*`, `mummichog_*_negative_ions.*`). A `mummichog_engine.json` that names the R engine is the pipeline's own bookkeeping, which is no longer written; the stage removes it. An export of that shape is taken as the R engine's own only when it is exactly one of the engine's export names for a contrast directory holding `metaboanalyst/` results, which only the R engine writes (a contrast whose own label ends in "positive ions" or "negative ions", say). `contrasts.tsv` is not trusted for this, because the python stage wrote one too;
+- a report or section built from a file list that holds python result files stops with an explanation, rather than skipping those contrasts.
 
-# instead of .Renviron, you can export the interpreter path per shell:
-export MUMMICHOG_PYTHON="$(pwd)/envs/mummichog/bin/python"
-```
+**Known limitation (deliberate).** If a contrast's label ends in "positive ions" or "negative ions" and its `mummichog_pinned/<contrast>/metaboanalyst/` directory is deleted while its exports are kept, the next run cannot prove those exports are the R engine's own, so it stops as above, deleting nothing. Run under a new `analysis_round`, or move that contrast's `mummichog_*_<contrast>.*` exports aside, and the rerun proceeds. The guard refuses rather than guesses: accepting such exports on the evidence of `contrasts.tsv` would also accept a python run's per-polarity exports.
 
-On Windows the venv interpreter is at `envs\mummichog\Scripts\python.exe` instead (both `make setup` and the pipeline pick the right path per platform). Both `requirements-mummichog.txt` (the top-level pin) and `requirements-mummichog.lock` (the fully-resolved tree) are committed.
+**Recommended:** run the R engine under a **new `project.analysis_round`** (e.g. `A02` after `A01`). The run then writes to a new `Results_<project>_<round>/` directory, and the python analysis stays complete and untouched beside it. Moving the old `mummichog_pinned/` directory elsewhere also works.
 
-If the venv/interpreter is missing when the stage runs, the pipeline fails loudly and names the fix (`run make setup`) — it never silently builds a venv mid-run.
-</details>
+**To reproduce a python result**, check out `ca64945e90cd40499f2bbf0c8ae9788ca9d7c158` (or the commit the run was made from, in its `execution_info/git_commit.txt`), restore that commit's `renv.lock` and build its venv as its `docs/mummichog.md` describes (`make setup`). Which engine an older run used is shown by its outputs: `mummichog_pinned/<contrast>/v2/` exists only for python, `mummichog_pinned/<contrast>/metaboanalyst/ma_run_info.json` only for the R engine, and, for runs that wrote it, `mummichog_pinned/mummichog_engine.json` names the engine.
 
-## How to run (Python engine)
+The real-data validation scripts in `tests/testthat/fixtures/mummichog_ma_parity/` (`validate_real_run.R`, `build_ma_report_run.R`) were written to compare a stored python run with the R engine; they set `engine: metaboanalyst` in memory.
 
-It's wired into the metabolomics DAG (as `metab_mummichog_pinned_*` targets) and is **opt-in via config** — set `enabled: true` under `modes.metabolomics.enrichment.mummichog`. When disabled or omitted, the targets aren't added to the graph and the Python venv is never needed.
+## How to run
+
+The stage is wired into the metabolomics DAG (the `metab_mummichog_*` targets) and is **opt-in via config**: set `enabled: true` under `modes.metabolomics.enrichment.mummichog`. When disabled or omitted, its targets are not added to the graph.
+
+It needs only the locked R packages (`renv::restore()`; they include `fitdistrplus`, used for the Gamma-adjusted p-value), a metabolic model and a valid `ionization_mode`. No Python environment is needed.
 
 ``` yaml
 modes:
@@ -54,15 +58,20 @@ modes:
     enrichment:
       mummichog:
         enabled: true
-        engine: python
         p_cutoff: 0.05
         n_permutations: 100
         tolerance_ppm: 10
-        ionization_mode: pos_default   # pos_default | positive | negative | mixed (see below)
+        ionization_mode: positive      # positive | negative | mixed (see below)
         force_primary_ion: true        # require a primary ion; false allows non-primary adducts
+        model_ref:                     # or model_json; required
+          url: https://github.com/multiomics-center-Israel/multiomics-annotation-prep/releases/download/cre_kegg_20260711/cre_kegg_20260711.json
+          sha256: c403c96fbec8df9ae34b828fec01270c8ea3940acc36e4e5ff770868dc8b912b
+        # optional (MetaboAnalyst defaults): rt_frac: 0.02, min_pathway_size: 3
 ```
 
-`force_primary_ion` maps to mummichog's `-z`. mummichog 2.7.0 **requires a primary ion** (`M+H[+]` for positive, `M-H[-]` for negative) to be present before accepting a metabolite prediction — this filters out noise from irrelevant adducts and is the engine's **default**. Set `force_primary_ion: false` to relax that (emits `-z False`, keeping adduct-only predictions); omit the key to keep the default. It maps to MetaboAnalyst's `force_primary_ion` option.
+`force_primary_ion` keeps an empirical compound only when at least one of its members is a primary ion (M+H, M+Na, M-H2O+H, M-H, M-2H, M-H2O-H), MetaboAnalyst's `primary_ion = "yes"`; this filters noise from irrelevant adducts and is the default. `false` relaxes it.
+
+(The wizards are discontinued; write this block in the YAML config yourself.) The setup wizard (`run.R`) could write this block: it asks for the ionization mode, the polarity column in mixed mode, and a model (a local model JSON, or a published model's URL and sha256), and asks again when an answer cannot be used. It turns mummichog off only when you choose that.
 
 Then run as usual:
 
@@ -72,61 +81,34 @@ tar_make(names = tidyselect::starts_with("met"))
 ```
 
 > **Per-contrast:** mummichog runs **independently for each differential-abundance contrast** (each contrast's own p-values define its significant set against all features, sharing one model + params). Every contrast with a result renders as its own tab in the HTML report's mummichog section and gets its own files on disk (see below).
->
-> **Organism:** the built-in model is **human only**. A non-human `modes.metabolomics.organism` with no custom model is rejected with a clear error rather than silently run against the human network — supply an organism-specific model (see below).
 
 ## Mixed-polarity data
 
-mummichog runs **one ionization mode per run** and matches every submitted m/z against that mode's ion forms; it never reads a feature's own ion label. A single mode over a table that holds both positive- and negative-ion features therefore matches the other polarity's features against the wrong ion forms. For such data, set:
+For a table that holds both positive- and negative-ion features, set:
 
 ``` yaml
         ionization_mode: mixed
         polarity_column: "Reference Ion"   # required
-        positive_mode: positive            # required: pos_default | positive
 ```
 
-Each contrast is then run **once per polarity**: the positive-ion features in `positive_mode`, the negative-ion features in `negative`, each with **only its own polarity's features** as background and significant list. Polarity is read per feature from `polarity_column` — an ion label ending in its charge sign (`[M+H]+1`, `[M-H]-1`, `[M-2H]2-`, `[M]+`) or the word `positive`/`negative`. A missing column, or any feature whose polarity cannot be read, **stops the stage**; no polarity is assumed. A polarity with no features is skipped with a message and the other still runs.
+Polarity is read per feature from `polarity_column`: an ion label ending in its charge sign (`[M+H]+1`, `[M-H]-1`, `[M-2H]2-`, `[M]+`) or the word `positive`/`negative`. A missing column, or any feature whose polarity cannot be read, **stops the stage**; no polarity is assumed.
 
-Each run is its own unit, labelled `<contrast>, positive ions` / `<contrast>, negative ions`: its own directory (`mummichog_pinned/<contrast>_positive_ions/`), its own report tab and its own export suffix. The two runs' p-values are not combined. The identified-metabolite support shown in each tab is contrast-level (full dataset), not polarity-specific. Single-polarity modes (`pos_default`, `positive`, `negative`) behave exactly as before.
+Both polarities then form **one joint analysis** per contrast, as MetaboAnalyst runs it: one peak list, one EC grouping, one background, one permutation null. Each feature is matched only against its own polarity's ion forms (MetaboAnalyst's 25 positive and 16 negative), and a compound's positive- and negative-ion matches at similar retention time form one EC. Each contrast has one report tab and one set of files. `positive` / `negative` read every feature as that polarity.
 
-This per-polarity behaviour is the **python engine's**. For one joint analysis of both polarities, as MetaboAnalyst runs it, use the MetaboAnalyst-compatible engine below.
+## The engine
 
-## MetaboAnalyst-compatible engine (joint mixed polarity)
+What it does, in MetaboAnalyst's terms:
 
-`engine: metaboanalyst` replaces the python subprocess with a native R reimplementation of the mummichog algorithm in MetaboAnalyst's MS Peaks-to-Pathways module. The reference is MetaboAnalystR at commit `398476ae2a0c996e390925fa62adc46b5ecde334`. Each step was ported from that commit's source and checked against that commit's own output on synthetic fixtures (`tests/testthat/fixtures/mummichog_ma_parity/`):
-
-- the compound library built from our model JSON;
-- peak preparation and per-polarity m/z matching;
-- empirical compounds;
-- permutations and pathway statistics.
-
-This engine is the default when mummichog is enabled and `engine` is `metaboanalyst` or absent. The Python engine is selectable with `engine: python`. Restore the locked R packages (including `fitdistrplus`) and supply a compatible model JSON and valid ionization mode; no Python environment is needed.
-
-What only the python engine provides (lost if it is ever removed): mummichog's modular/network analysis outputs and `result.html`, the `pos_default` ion list, the built-in `human_mfn` model, and its own GSEA variant on python mummichog's m/z-merged ECs. Both engines produce the Pathway Evidence section; see [Pathway Evidence with this engine](#pathway-evidence-with-this-engine).
-
-``` yaml
-        enabled: true
-        engine: metaboanalyst
-        ionization_mode: mixed             # or positive / negative
-        polarity_column: "Reference Ion"   # required for mixed
-        model_ref: { url: ..., sha256: ... }   # or model_json; required
-        # optional (MetaboAnalyst defaults): rt_frac: 0.02, min_pathway_size: 3
-```
-
-What differs from the python engine:
-
-| | python engine | `engine: metaboanalyst` |
-|---|---|---|
-| `mixed` | one run per polarity, each with its own background | **one joint run**: one peak list, one EC grouping, one background, one permutation null. Each feature is still matched only against its own polarity's ion forms, and a compound's positive- and negative-ion matches at similar retention time form one EC |
-| ion lists | `pos_default` (8) or `positive` (25); `negative` | MetaboAnalyst's: 25 positive, 16 negative (`pos_default` refused) |
-| significant features | `p < p_cutoff` | `p <= p_cutoff` (MetaboAnalyst's rule) |
-| headline pathway p | mummichog's empirical p-value | **FET** (Fisher's exact test), MetaboAnalyst's plotted p-value |
-| other pathway statistics | — | EASE, Gamma-adjusted, empirical (from permutations) |
-| adjusted p-values | none | **Holm** (`adj.p Holm *` columns), MetaboAnalyst's `p.adjust()` default — **not BH/FDR** |
-| permutation seeds | `params.seed` | `123 + i` for permutation `i` (MetaboAnalyst's own) |
-| model | built-in `human_mfn` or a custom JSON | a custom JSON (`model_ref` / `model_json`) is required |
-| GSEA | standard fgsea on python mummichog's ECs (m/z-merged scores) | standard fgsea on the **same joint-polarity ECs and pathway sets as the ORA**; EC score = max of its features' signed DE statistic; `padj` is **BH**. Not MetaboAnalyst's GSEA unless `gsea_method: metaboanalyst_legacy` (see [GSEA method](#gsea-method)) |
-| Pathway Evidence | from python mummichog's EC tables; each feature's annotation compared with all of its EC's pathway candidates | from the engine's matched-feature table; each feature's annotation compared only with the pathway candidates it matched itself ([below](#pathway-evidence-with-this-engine)) |
+| | |
+|---|---|
+| significant features | `p <= p_cutoff` (MetaboAnalyst's `SetMummichogPval`) |
+| headline pathway p | **FET** (Fisher's exact test), MetaboAnalyst's plotted p-value |
+| other pathway statistics | EASE, Gamma-adjusted, empirical (from permutations) |
+| adjusted p-values | **Holm** (`adj.p Holm *` columns), MetaboAnalyst's `p.adjust()` default — **not BH/FDR** |
+| permutation seeds | `123 + i` for permutation `i` (MetaboAnalyst's own) |
+| model | a model JSON (`model_ref` / `model_json`) is required |
+| GSEA | standard fgsea on the **same joint-polarity ECs and pathway sets as the ORA**; EC score = max of its features' signed DE statistic; `padj` is **BH**. Not MetaboAnalyst's GSEA unless `gsea_method: metaboanalyst_legacy` (see [GSEA method](#gsea-method)) |
+| Pathway Evidence | from the engine's matched-feature table; each feature's annotation compared only with the pathway candidates it matched itself ([below](#pathway-evidence)) |
 
 Reproduced on purpose, because MetaboAnalyst does it:
 
@@ -140,14 +122,27 @@ Outputs, per contrast, in `mummichog_pinned/<contrast>/metaboanalyst/`:
 
 - `ma_pathway_results.tsv`: the pathway table.
 - `mummichog_pathway_enrichment_mummichog.csv`: MetaboAnalyst's own result table, verbatim.
-- `ma_matched_features.tsv`: every match with its EC, feature id and polarity.
+- `ma_matched_features.tsv`: every match with its EC, feature id and polarity, then two provenance columns for the EC score (see [EC score provenance](#ec-score-provenance)).
 - `ma_input.tsv`: the peak list the analysis was given.
 - `ma_gsea_results.tsv`: the GSEA table ordered by p-value (raw p, BH `padj`, NES, leading edge, each pathway's ECs). The default method writes NES, p and `padj` unrounded; the legacy method writes them at MetaboAnalyst's 4 significant digits.
 - `ma_run_info.json`: parameters, model, Gamma fit, GSEA settings and provenance, and counts. Its `gsea` block names the `method` that produced the table, how its p-values were estimated (`reference.method`, and `params.nperm_simple` or `params.n_perm`) and, for the default method, the tie summary (`ties`), the number of tested pathways without a p-value, fgsea's error estimate for every tested pathway (`log2err_by_pathway`) and its summary (`log2err`). A record with no `method` was written before the method was recorded and is read as `metaboanalyst_legacy`. A record is always described by what it stores, never by the current default (see [Earlier results](#earlier-results)).
 
+#### EC score provenance
+
+An EC's score, the one GSEA ranks, is the signed maximum of its members' statistics (see [GSEA method](#gsea-method)). `ma_matched_features.tsv` records, for every match, where that score came from:
+
+- `ec_score`: the EC's score, exactly as the engine computed it. It is the same on every match of an EC.
+- `determines_ec_score`: TRUE when this feature's statistic equals that score exactly. Every tied maximum is TRUE; none is chosen over another. The flag belongs to the (EC, feature) pair: a feature in several ECs is judged against each EC's own score, and its several matches within one EC carry the same flag. An EC whose score is not finite is not ranked by GSEA, and none of its members is TRUE.
+
+Both are taken from the computation itself, only over the features the engine kept (after its m/z range and duplicate filters, in mixed mode over both polarities), and checked before they are written; the run stops rather than write inconsistent provenance. They say which feature set an EC's score. They do not say which ECs are in a pathway's leading edge, which is per pathway and is the GSEA result's `Leading-edge EmpiricalCompounds`.
+
+The file holds each double in a form that converts back exactly, but readr's own double parser does not always reproduce it (it can get the exponent of very small values wrong and the last digit of others). A reader that needs the exact `ec_score`, or the exact `statistic` from `ma_input.tsv`, as a future GSEA evidence reader will, must read the column as text and convert it with base R `as.numeric()`, not with `readr::col_double()`.
+
+Results written before these columns existed do not have them. A reader must treat that as provenance unavailable, and never reconstruct it from exported statistics. The ORA evidence does not read them.
+
 GSEA is optional: if it fails, the stage warns, the contrast's ORA is still written, and `ma_run_info.json` records the GSEA error. If a whole contrast fails, the stage warns and its earlier result files are replaced by `ma_failed.json`, which holds the error. That contrast gets no report section, and all of its earlier exports are cleared. If every contrast fails, the stage first clears every contrast's earlier exports and then stops.
 
-The report, its exports and the Shiny payload read these through the same targets as before. The report's ORA table adds the EASE, Gamma, empirical and Holm columns; its GSEA tab, scatter and GSEA table export show this engine's GSEA. Python GSEA never runs with this engine, so the two engines' results are never mixed in one report.
+The report, its exports and the Shiny payload read these through the same targets. The report's ORA table carries the EASE, Gamma, empirical and Holm columns; its GSEA tab, scatter and GSEA table export show the engine's GSEA.
 
 By default the GSEA is standard fgsea and is **not** MetaboAnalyst's (see [GSEA method](#gsea-method)); the ORA above remains MetaboAnalyst-compatible. With `gsea_method: metaboanalyst_legacy` the GSEA reproduces `.compute.mummichog.RT.fgsea()` at the pinned commit, with two documented exceptions that change no statistic: MetaboAnalyst's result CSV attaches EC hits in library order to rows sorted by p-value (here each row carries its own pathway's ECs), and a single tested pathway stays a row. That legacy path is validated end to end against that commit on the synthetic fixtures (`generate_gsea_reference.R`).
 
@@ -158,7 +153,7 @@ Limits:
 - Pathway names must be unique in the model, because MetaboAnalyst identifies pathways by name. A model that repeats a name stops the stage.
 - MetaboAnalyst's custom-adduct and currency-customisation options are not offered. The default currency list is applied.
 
-### Pathway Evidence with this engine
+### Pathway Evidence
 
 The report's Pathway Evidence tab, the Summary's *Supporting evidence* and *Annotation agreement* columns, and the `mummichog_evidence_{pathways,empirical_compounds,features}_<contrast>` exports are built from this engine's own results (`build_mummichog_ma_pathway_evidence()`, `R/domain/metabolomics/06s_mummichog_ma_evidence.R`). Nothing is recomputed:
 
@@ -166,60 +161,64 @@ The report's Pathway Evidence tab, the Summary's *Supporting evidence* and *Anno
 - each EC's compounds, features, ion forms and polarities come from `ma_matched_features.tsv`; a feature's p-value and input statistic from `ma_input.tsv`; its `Feature log2FC (DE)` from the DE results; candidate names and pathway membership from the metabolic model;
 - a **pathway-matching candidate** is a compound matched in the EC that belongs to the pathway in the model.
 
-What differs from the python evidence:
+What a reader of the evidence should know:
 
 - **Agreement** compares a feature's annotation only with the pathway candidates **that feature itself matched**. MetaboAnalyst merges the ECs of features that match several compounds, so an EC can hold a feature matched only to compounds outside the pathway; that feature reads `Not assessed`, and `Matched via pathway candidate` is `FALSE`. EC membership and the support counts are unchanged.
-- The feature table adds `Polarity`, `Matched compound(s)`, `Pathway candidate(s) matched by feature`, `Matched via pathway candidate`, `Feature statistic (MetaboAnalyst input)` (the signed statistic the engine was given: the t statistic when the DE method reports one, else the log2FC) and `Feature log2FC (DE)`. It has no `Feature log2FC (mummichog input)` column. `Feature log2FC (DE)` is joined from the DE results by feature id; when no DE table can be matched to the contrast, the table lacks `feature_id` / `logFC`, or some evidence features have no logFC, its cells are empty, the run warns, and the Pathway Evidence tab (and the feature-level table under Advanced) says which of these happened. The EC table adds `Polarities`.
+- The feature table carries `Polarity`, `Matched compound(s)`, `Pathway candidate(s) matched by feature`, `Matched via pathway candidate`, `Feature statistic (MetaboAnalyst input)` (the signed statistic the engine was given: the t statistic when the DE method reports one, else the log2FC) and `Feature log2FC (DE)`. `Feature log2FC (DE)` is joined from the DE results by feature id; when no DE table can be matched to the contrast, the table lacks `feature_id` / `logFC`, or some evidence features have no logFC, its cells are empty, the run warns, and the Pathway Evidence tab (and the feature-level table under Advanced) says which of these happened. The EC table carries `Polarities`.
 
 Feature ids come from the engine's own m/z-key join, written into `ma_matched_features.tsv`. The evidence refuses a contrast whose matches cannot be traced to exactly one input feature (a missing id, an id absent from `ma_input.tsv`, a repeated input id, an m/z mapped to several ids or the reverse, or a polarity that differs between the two files).
 
 Limits: a feature dropped as a duplicate m/z, one outside the m/z range, one matched to no library compound and one whose only matches were removed (currency compounds, the primary-ion rule) were never part of an EC, so they appear in no evidence row; for the first two the engine records how many, not which. Evidence re-reads the model, so it is built only when the configured model's sha256 equals the one in the contrast's `ma_run_info.json`. Otherwise, or when anything above is refused, the stage's ORA and GSEA are untouched, the run warns, and the contrast's Pathway Evidence tab shows the reason instead of disappearing.
 
-## Backward compatibility: configs without `engine`
+### GSEA Evidence
 
-What an enabled config with no `engine` key does has changed more than once, so **the absence of the key does not tell you which engine an older analysis used**:
+GSEA Evidence is separate from the ORA evidence above, which it does not change. For every pathway the default GSEA (`fgsea`) tested, it lists every **ranked EC** of the pathway (its `EmpiricalCompounds` in `ma_gsea_results.tsv`: the pathway's ECs with a finite score) and every measured feature in them. It is written as `mummichog_gsea_evidence_{pathways,empirical_compounds,features}_<contrast>.{tsv,csv}` (`build_mummichog_ma_gsea_evidence()`, `R/domain/metabolomics/06w_mummichog_ma_gsea_evidence.R`). The report and the workbook do not show it yet.
 
-| Code | Enabled config with no `engine` |
-|---|---|
-| Before the `engine` key existed | ran the python engine (the only one) |
-| Development commits of the MetaboAnalyst-compatible engine, before it was merged to `main` | first ran **python** (the key was opt-in), then ran **metaboanalyst** (stopping only if the config had `ionization_mode: pos_default` or `positive_mode`), then stopped |
-| `main`, from the merge of the MetaboAnalyst-compatible engine until this change | stopped and asked for the key; nothing ran |
-| Now | runs **metaboanalyst**, and records `engine_source: "default"` |
+The candidate rule, the annotation agreement, the model sha256 check and the feature traceability checks are the ORA evidence's own (the same assembler and reader). Three facts are kept apart, and none is inferred from another:
 
-In addition, the real-data validation scripts in `tests/testthat/fixtures/mummichog_ma_parity/` (`validate_real_run.R`, `build_ma_report_run.R`) set `engine: metaboanalyst` in memory on top of a stored run, so their outputs are MetaboAnalyst-compatible while the run's config file names no engine.
+- **Ranked membership**: every EC row is a ranked EC of the pathway.
+- **Leading-edge membership**: `In leading edge` (EC and feature tables), read from the pathway's `Leading-edge EmpiricalCompounds`. An empty leading edge reads as none; it is never inferred from a rounded ES of zero.
+- **Score determination**: `EC score` and `Determines EC score` are the [EC score provenance](#ec-score-provenance) the engine wrote, read as text and converted exactly. A feature can determine the score of an EC outside the leading edge.
 
-So an older analysis whose config has no `engine` may have used either engine. **To reproduce an older analysis, set `engine` explicitly to the engine that analysis actually used.** Leaving the key out now always means `metaboanalyst`: an analysis that ran python will give different results (different statistics, headline p-value, ion lists and mixed-polarity handling — see the table above), or will stop on a MetaboAnalyst prerequisite such as the missing model JSON.
+The pathway table has no ORA columns (overlap, enrichment ratio, `Supporting ECs`/`features`). It carries:
 
-To find out which engine an older run used, read the run, not the config:
+- `ES`, `NES`, `GSEA raw p`, `GSEA BH FDR` and `GSEA p-value available`. A pathway without a p-value is kept and listed last.
+- `Tested size`.
+- `Leading edge tie-sensitive`: TRUE when the run recorded that the pathway's enrichment score, and so its leading edge, can depend on the order of tied ECs. NA when the run recorded no tie summary.
+- Counts at separate grains: ranked ECs, distinct ranked features and ranked feature-EC links; leading-edge ECs, distinct leading-edge features and leading-edge feature-EC links; and distinct score-determining leading-edge features.
+- The annotation agreement of the ranked ECs and of their feature-EC links.
 
-- **Its report.** The mummichog methodology text names the MetaboAnalyst-compatible engine (joint-polarity ORA and GSEA, FET and Holm columns) when that engine produced the results; a python run, for mixed data, has one tab per polarity. A Pathway Evidence section does not tell them apart: python reports can have one, MetaboAnalyst-compatible reports built before this change have none, and later ones can have one too.
-- **Its output tree.** `mummichog_pinned/<contrast>/metaboanalyst/ma_run_info.json` exists only for the MetaboAnalyst-compatible engine; `mummichog_pinned/<contrast>/v2/` (with `mummichog_manifest.tsv`) only for python.
-- **Its code version.** `execution_info/git_commit.txt` gives the commit the run was made from.
+It is not built, the ORA and GSEA results and the ORA evidence are kept, and the reason is recorded in the section's `gsea_evidence_note`, when:
 
-From this change on, `mummichog_pinned/mummichog_engine.json` answers the question directly:
+- **the GSEA used the legacy method**, whose leading edge is read back through the wrong names. This is a configured choice, so there is no warning.
+- **the results predate the EC score provenance.** The note says to re-run the mummichog stage; nothing is reconstructed from the exported statistics. The run warns.
+- **the provenance is malformed or inconsistent**, a different refusal with its own message. This includes provenance that disagrees with the engine's input statistics (`ma_input.tsv`, compared exactly, without rounding or tolerance): an EC score that is not the signed maximum of its retained features' statistics, or a flag that is not `statistic == EC score`. Nothing is repaired. The run warns.
+- **the GSEA table disagrees with the matched features.** This covers:
+  - a pathway's ECs not numbering its `Tested size`;
+  - an EC listed twice;
+  - a leading edge outside the pathway;
+  - a pathway EC without a finite score;
+  - a ranked universe or matched-EC count other than the one `ma_run_info.json` records (`n_positions`, `n_ec`), or a record that lacks either count;
+  - a matched feature without provenance;
+  - an EC with no candidate in the pathway.
 
-``` json
-{
-  "engine": "metaboanalyst",
-  "engine_source": "default",
-  "configured_engine": null
-}
-```
+  The run warns.
 
-`engine` is the engine selected for the run; `engine_source` is `"config"` when the config named it and `"default"` when it did not; `configured_engine` is the config value as written. The file records the engine selected for the **last run in which mummichog was enabled**. It does not say that the analysis completed — the engine's own result files show that — and it does not say whether mummichog is enabled in the current config: if mummichog is later disabled and the pipeline is rerun into the same output directory, the record stays where it is, like the earlier result trees and exports beside it, and still names the engine that produced them. Nothing under `mummichog_pinned/` is removed when mummichog is disabled. It is written by its own target (`metab_mummichog_engine_info`), only when mummichog is enabled, and before the engine stage runs, so a stage that stops still leaves the current selection on disk.
+Its six exports are cleared by name before each write, with the GSEA exports of a contrast that has no section, and with every export of a failed contrast.
 
 ## Choosing a metabolic model
 
-The `-n` model is selected from the `mummichog` config block with this precedence:
+The model is selected from the `mummichog` config block with this precedence:
 
 1.  **`model_ref`** — a published model fetched by URL and verified against its `sha256`, then cached under `envs/mummichog-models/<sha256>.json` (a gitignored dir). This is the preferred way to run organism-specific models without committing large JSON into the repo: the file is downloaded once, checked, and reused on later runs as long as its content still matches the digest. A sha256 mismatch is a hard error — an unverified model is never used.
 2.  **`model_json`** — a path to a local model JSON on the machine running the pipeline.
-3.  **built-in `human_mfn`** — mummichog's bundled human model (the default).
+
+One of the two is required: the engine needs the model's compound masses and pathway membership, and there is no built-in model. Use a model for your organism, such as the ones `multiomics-annotation-prep` publishes.
 
 ``` yaml
 modes:
   metabolomics:
-    organism: "Caenorhabditis elegans"     # non-human -> a custom model is required
+    organism: "Chlamydomonas reinhardtii"     # cre_kegg_*: its KEGG model
     enrichment:
       mummichog:
         enabled: true
@@ -228,29 +227,25 @@ modes:
           sha256: c403c96fbec8df9ae34b828fec01270c8ea3940acc36e4e5ff770868dc8b912b
 ```
 
-Supplying any custom model (`model_ref` or `model_json`) also satisfies the human-only guard, so a non-human organism runs against its own network.
-
 ## Where outputs land
 
-Under `<metab_out_dir>/mummichog_pinned/`, one subdirectory per contrast (`<contrast>/`, the contrast name sanitised to `A-Za-z0-9_`):
+Under `<metab_out_dir>/mummichog_pinned/`, one subdirectory per contrast (`<contrast>/`, the contrast name sanitised to `A-Za-z0-9_`), holding the engine's result files in `<contrast>/metaboanalyst/` ([listed above](#the-engine)).
 
--   `<contrast>/input.tsv` and `<contrast>/input.tsv.idmap.tsv` — the exact table sent to mummichog for that contrast (m/z, retention time, p-value, statistic, **feature\_id as the 5th column**) plus a provenance id-map.
--   `<contrast>/v2/<timestamp>.<project>/` — the mummichog result tree: `result.html`, `tables/` (`mcg_pathwayanalysis_*.tsv`/`.xlsx`, `mcg_modularanalysis_*.tsv`/`.xlsx`, `ListOfEmpiricalCompounds.tsv`, `userInputData.txt`, `userInput_to_EmpiricalCompounds.tsv`), `figures/` and `js/`. Result tables are **`.tsv`/`.xlsx`, never `.csv`**.
--   `<contrast>/v2/mummichog_manifest.tsv` and `<contrast>/v2/runner.log`.
+Directly under `mummichog_pinned/` are the presentation exports per contrast: `mummichog_pathway_bubble_<contrast>.{png,pdf}` (the bubble plot) and `mummichog_pathway_table_<contrast>.{tsv,csv}` (the sorted pathway table), the GSEA exports described below, the `mummichog_evidence_*_<contrast>.{tsv,csv}` supporting-evidence tables, the `mummichog_gsea_evidence_*_<contrast>.{tsv,csv}` [GSEA Evidence](#gsea-evidence) tables, `mummichog_summary_<contrast>.{tsv,csv}` (the Summary table, described below), `mummichog_results_all_contrasts.xlsx` (every contrast in one workbook, described below), and `contrasts.tsv`, which maps each sanitised subdirectory name back to its original DE contrast label (so the report can show real contrast names).
 
-Directly under `mummichog_pinned/`, `mummichog_engine.json` records the engine selected for the last enabled run (see [Backward compatibility](#backward-compatibility-configs-without-engine)).
+**How the table exports are quoted.** Every `{tsv,csv}` pair above (pathway table, Summary, GSEA table, the three ORA evidence tables and the three GSEA Evidence tables) holds the same data frame, written by `readr::write_tsv()` / `readr::write_csv()` with `quote = "needed"`: readr encloses a field in double quotes only where it needs them — any field that contains the delimiter (a tab in the `.tsv`, a comma in the `.csv`), a double quote or a line break — and doubles a double quote inside a field (`""`). Every other field is written bare. Read either file with a quote-aware parser — `readr::read_tsv()` / `readr::read_csv()`, or `pandas.read_csv()` (with `sep="\t"` for the `.tsv`) — and both give back the same rows, including an annotation that holds a line break, a tab or a quote. A line-based tool (`cut`, `awk`, `wc -l`) counts physical lines, not records, so it miscounts such a table.
 
-Plus, directly under `mummichog_pinned/`, the presentation exports per contrast: `mummichog_pathway_bubble_<contrast>.{png,pdf}` (the bubble plot) and `mummichog_pathway_table_<contrast>.{tsv,csv}` (the sorted pathway table), the GSEA exports described below, the `mummichog_evidence_*_<contrast>.{tsv,csv}` supporting-evidence tables, `mummichog_summary_<contrast>.{tsv,csv}` (the Summary table, described below), `mummichog_results_all_contrasts.xlsx` (every contrast in one workbook, described below), and `contrasts.tsv`, which maps each sanitised subdirectory name back to its original DE contrast label (so the report can show real contrast names).
+**Known limitation: missing values, empty strings and the text `NA`.** The exports write a missing value as `NA` and an empty string as an empty field. Read back with readr's defaults (`na = c("", "NA")`), a missing value, an empty string and a text value that is literally `NA` all come back as missing, in both the `.tsv` and the `.csv`. The fix for #305 does not change this (it was already so before), and the exports do not keep these three apart: a consumer must not treat an empty or `NA` cell as evidence of which one the pipeline held.
+
+Until issue #305 the `.tsv` was written with readr's TSV default, `quote = "none"`: such a field was written raw, which split or shifted its record, and only the `.csv` could be read back. The `.csv` is unchanged by the fix. A `.tsv` in which readr quoted no field is byte-identical to one written before it; any other `.tsv` now differs in bytes from an archived one (its quoted fields) though the data are the same. A byte comparison against a baseline written before the fix — such as the export TSV checksums in `tests/testthat/fixtures/mummichog_ma_parity/compare_engine_removal.R`, reported as *export TSV bytes* — therefore flags those files; that is this change, not a regression. The CSV twins, which that script parses and compares cell by cell, are the check that the content agrees.
 
 These exports are written by their own target (`metab_mummichog_exports`), not by the report. They are produced wherever the stage runs — **single-omics and multiomics alike** — and they do not need `rmarkdown`: a run without it loses the HTML report and nothing else. Before this was split out (issue #306) the supporting evidence and the GSEA were computed inside the report module, so both vanished in multiomics mode and whenever `rmarkdown` was missing.
-
-To map pathways back to your feature ids, `join_features_to_results()` uses the feature id mummichog echoes into its own tables (via the 5th input column) — not the fragile post-de-duplication row numbers.
 
 ## The report section
 
 The section opens with **Methodology**: a short description, the caveats a reader must not miss (what enters the engine, raw versus adjusted p-values, counts are not additive), a per-contrast table of what entered the engine (from each contrast's run record), and blue **ⓘ** panels — native `<details>` elements, no JavaScript — for the secondary detail: input and feature selection, ORA and significance, GSEA, empirical compounds and annotation agreement, parameters. With more than one contrast, an **Across contrasts** tab follows (see below). Then, per contrast, the tabs are:
 
-1.  **Summary** — the top 20 pathways (all of them if fewer), ranked by the smaller of the raw ORA and GSEA p-values (a missing value counts as `Inf`), with a one-line count of what entered the engine. Rows need not be significant; when none is nominal, the tab says so. Columns: Pathway; **ORA** (status, raw p — FET for the MetaboAnalyst-compatible engine — and its Holm-adjusted p; a pathway with no significant EC reads *No significant EC overlap*, never *Not tested*); **GSEA** (status, raw p and BH FDR); **ORA overlap ECs** (`Sig.EC`) and **Features in overlap ECs** (distinct features, including non-significant ones and ones without their own pathway-candidate match), both only for pathways nominal in ORA — never for a GSEA-only pathway; **Annotation agreement (ECs)**; **Identified-metabolite enrichment**; **Interpretation** (*Also supported by identified-metabolite enrichment*, *Mummichog-only hypothesis*, *Not comparable*, *No nominal Mummichog signal*). It is the first rows of the contrast's overview (`build_mummichog_overview()`, `06t_mummichog_presentation.R`), which is built on `build_mummichog_summary()` and relabels it.
+1.  **Summary** — the top 20 pathways (all of them if fewer), ranked by the smaller of the raw ORA and GSEA p-values (a missing value counts as `Inf`), with a one-line count of what entered the engine. Rows need not be significant; when none is nominal, the tab says so. Columns: Pathway; **ORA** (status, raw p (FET) and its Holm-adjusted p; a pathway with no significant EC reads *No significant EC overlap*, never *Not tested*); **GSEA** (status, raw p and BH FDR); **ORA overlap ECs** (`Sig.EC`) and **Features in overlap ECs** (distinct features, including non-significant ones and ones without their own pathway-candidate match), both only for pathways nominal in ORA — never for a GSEA-only pathway; **Annotation agreement (ECs)**; **Identified-metabolite enrichment**; **Interpretation** (*Also supported by identified-metabolite enrichment*, *Mummichog-only hypothesis*, *Not comparable*, *No nominal Mummichog signal*). It is the first rows of the contrast's overview (`build_mummichog_overview()`, `06t_mummichog_presentation.R`), which is built on `build_mummichog_summary()` and relabels it.
 2.  **ORA plot** — the bubble plot with a one-line count of nominal pathways.
 3.  **GSEA plot** — the scatter with a one-line count of nominal pathways and how many survive BH correction.
 4.  **Pathway Evidence** — Pathway → EmpiricalCompound → measured features for the Summary pathways that are nominal in ORA and have evidence (a GSEA-only pathway's ORA evidence row stays under Advanced, so it is never read as ORA support). Every EC's feature table, whatever the EC's agreement (Match, Conflict, Mixed or Not assessed), shows each feature's original annotation, its annotation confidence (when the dataset declares any) and its agreement.
@@ -264,7 +259,7 @@ A tab before the contrast tabs, and the first data sheet of the workbook (`build
 
 ### The mummichog workbook
 
-`mummichog_pinned/mummichog_results_all_contrasts.xlsx` (`06v_mummichog_workbook.R`), written by the exports target beside the CSV/TSV files, which are all still written. Sheets: **README** (guide, definitions, caveats, and per contrast what entered the engine and whether its evidence was built), **Across Contrasts**, **Pathway Overview** (every pathway of every contrast, not only the report's top 20), **ORA Results** (including the Holm columns and `Hits.*`), **GSEA Results** (raw p and BH FDR), **EC Evidence** and **Feature Evidence**. In Feature Evidence, each feature's own pathway candidates (`Pathway-matched metabolite candidate ID(s)`, the evidence's `Pathway candidate(s) matched by feature`) and their model names in the same order (`Candidate metabolite name(s) (putative)`; `(no name in model)` where the model has none) sit just before `Original annotation`, `Annotation ID`, `Annotation confidence` and `Agreement` — names of putative matches, not identifications. Every data sheet has a `Contrast` column, a frozen header and a filter; p-values are numbers and identifiers are text. Every sheet is built from the same section objects as the report. It never reads or writes the differential-abundance workbook (`Final_results_*.xlsx`). It follows the same retention rule as every other output under `mummichog_pinned/`: a later run with mummichog disabled neither rewrites nor removes it (see [Backward compatibility](#backward-compatibility-configs-without-engine)). The HTML report names the workbook only when the file is present beside it, and says it comes from the exports step: the report does not depend on that step, so a file on disk does not show that the current run wrote it.
+`mummichog_pinned/mummichog_results_all_contrasts.xlsx` (`06v_mummichog_workbook.R`), written by the exports target beside the CSV/TSV files, which are all still written. Sheets: **README** (guide, definitions, caveats, and per contrast what entered the engine and whether its evidence was built), **Across Contrasts**, **Pathway Overview** (every pathway of every contrast, not only the report's top 20), **ORA Results** (including the Holm columns and `Hits.*`), **GSEA Results** (raw p and BH FDR), **EC Evidence** and **Feature Evidence**. In Feature Evidence, each feature's own pathway candidates (`Pathway-matched metabolite candidate ID(s)`, the evidence's `Pathway candidate(s) matched by feature`) and their model names in the same order (`Candidate metabolite name(s) (putative)`; `(no name in model)` where the model has none) sit just before `Original annotation`, `Annotation ID`, `Annotation confidence` and `Agreement` — names of putative matches, not identifications. Every data sheet has a `Contrast` column, a frozen header and a filter; p-values are numbers and identifiers are text. Every sheet is built from the same section objects as the report. It never reads or writes the differential-abundance workbook (`Final_results_*.xlsx`). It follows the same retention rule as every other output under `mummichog_pinned/`: a later run with mummichog disabled neither rewrites nor removes it. The HTML report names the workbook only when the file is present beside it, and says it comes from the exports step: the report does not depend on that step, so a file on disk does not show that the current run wrote it.
 
 The Summary compares a Mummichog pathway with enrichment on identified metabolites (ORA, QEA and GSEA; not ssGSEA) through the **exact pathway id** both sides share — the model's pathway `id` and the GMT id, e.g. `mng00010`. Never by name. Three questions are kept apart:
 
@@ -282,14 +277,14 @@ Alongside the ORA above, the pipeline runs a GSEA over the same mapped Empirical
 
 ### GSEA method
 
-`gsea_method` under the `mummichog:` block chooses how the EC scores and pathway EC sets are tested. Both engines use it the same way, and both methods are given the same EC scores, the same ranking statistic and the same pathway sets.
+`gsea_method` under the `mummichog:` block chooses how the EC scores and pathway EC sets are tested. Both methods are given the same EC scores, the same ranking statistic and the same pathway sets.
 
 | `gsea_method` | What runs |
 | --- | --- |
 | unset, or `fgsea` (default) | `fgsea::fgsea()`, fgsea's adaptive multilevel method, on the named, signed EC-score vector (`mmc_gsea_fgsea()`, through the pipeline's shared `run_fgsea_core()`: the same call, with the same `nPermSimple = 10000`, as the GSEA of the other omics). The enrichment score, p-value, NES, BH adjustment and leading edge are fgsea's. |
 | `metaboanalyst_legacy` | The reproduction of MetaboAnalystR's vendored peaks GSEA (`mmc_gsea_metaboanalyst()`). Kept only to reproduce results reported with it. It warns when used, and the report says so. |
 
-Any other value stops the run, including when `gsea_enabled` is `false`: the key is validated whenever mummichog runs. `gsea_permutations` together with the default method also stops the run, but only when GSEA is enabled: with `gsea_enabled: false` the key is never read and the ORA runs as before (see [P-value estimation](#p-value-estimation)). The method that ran is recorded in the result, the report, the workbook guide and, for the MetaboAnalyst-compatible engine, `ma_run_info.json`.
+Any other value stops the run, including when `gsea_enabled` is `false`: the key is validated whenever mummichog runs. `gsea_permutations` together with the default method also stops the run, but only when GSEA is enabled: with `gsea_enabled: false` the key is never read and the ORA runs as before (see [P-value estimation](#p-value-estimation)). The method that ran is recorded in the result, the report, the workbook guide and `ma_run_info.json`.
 
 **Why the default is not MetaboAnalyst's GSEA.** MetaboAnalystR's implementation has two defects, reported upstream as [xia-lab/MetaboAnalystR#381](https://github.com/xia-lab/MetaboAnalystR/issues/381):
 
@@ -311,7 +306,7 @@ The default method estimates p-values with fgsea's adaptive multilevel scheme ra
 
 - **`gsea_permutations` is the legacy method's setting only.** With the default method the key has nothing to set. A config that carries it, with GSEA enabled, stops the run with a message, rather than having the value ignored or read as something else; remove the key to run the default GSEA. `gsea_method: metaboanalyst_legacy` still takes the key, but it is a different analysis: it does not reproduce a result the default method gave while it ran `fgsea::fgseaSimple()` (see [Earlier results](#earlier-results)).
 - **Reproducibility.** The call runs serially under `gsea_seed`, so the same inputs and seed give the same result.
-- **`log2err`.** fgsea reports the expected error of each log2 p-value. The per-pathway values are kept with the result, named by pathway (`gsea$log2err`): the MetaboAnalyst-compatible engine writes them to `ma_run_info.json` (`gsea.log2err_by_pathway`, one entry per tested pathway with its name, model pathway id and value, `null` where fgsea gave none) and restores them when the results are read; the python engine, whose GSEA has no run record on disk, keeps them in the report-section object that holds the result (the `metab_mummichog_sections` target). The report (Advanced / Downloads) and `ma_run_info.json` (`gsea.log2err`) carry their maximum and the number of pathways that have a p-value but no error estimate. A record written before the values were stored, and any legacy-method record, has none. fgsea withholds the estimate for a p-value it flags as likely overestimated, and for one below its floor of 1e-50, which it reports as 1e-50. The GSEA table itself has the same columns as before.
+- **`log2err`.** fgsea reports the expected error of each log2 p-value. The per-pathway values are kept with the result, named by pathway (`gsea$log2err`): the engine writes them to `ma_run_info.json` (`gsea.log2err_by_pathway`, one entry per tested pathway with its name, model pathway id and value, `null` where fgsea gave none) and restores them when the results are read. The report (Advanced / Downloads) and `ma_run_info.json` (`gsea.log2err`) carry their maximum and the number of pathways that have a p-value but no error estimate. A record written before the values were stored, and any legacy-method record, has none. fgsea withholds the estimate for a p-value it flags as likely overestimated, and for one below its floor of 1e-50, which it reports as 1e-50. The GSEA table itself has the same columns as before.
 
 #### Earlier results
 
@@ -337,7 +332,7 @@ A signed ranking is the premise of GSEA, and W is non-negative, so ranking on it
 
 ### Requirements and switches
 
-GSEA needs `fgsea` and a **readable** metabolic model — the built-in `human_mfn` model ships inside the Python package, so its pathway membership cannot be read and both GSEA and the supporting-evidence section are skipped with a message. Use `model_ref` or `model_json`.
+GSEA runs in the stage, on the same ECs and pathway sets as the ORA, and needs `fgsea`; without it GSEA is skipped with a message and the ORA still runs.
 
 `gsea_enabled: true` under the `mummichog:` block is the switch; it defaults to on wherever mummichog is enabled, so configs written before GSEA existed keep working. Three optional keys (`gsea_seed`, `gsea_min_size`, `gsea_max_size`) carry MetaboAnalystR's defaults, for both methods; a fourth, `gsea_permutations` (default 100), belongs to the legacy method only and stops the run if set with the default one. With `gsea_method: metaboanalyst_legacy`, overriding any of them is a deviation from the reference and the result records it as one; with the default method the three are plain settings, reported with the result. Note `gsea_seed` is **not** the project `seed:`: 123 is upstream's own value. `gsea_method` is described [above](#gsea-method).
 
@@ -361,17 +356,15 @@ Per contrast, under `mummichog_pinned/`: `mummichog_gsea_scatter_<contrast>.{png
 
 ### What is verified, and what is not
 
-**Default method (`fgsea`).** The statistic is fgsea's own: nothing in it is reimplemented here. The tests check what this pipeline adds around the call: that the result equals a direct `fgsea::fgsea(nPermSimple = 10000)` call on the same ordered scores under the same seed, that the enrichment score and leading edge equal `fgsea::calcGseaStat()` on the documented ordering of tied ECs, that a hand-calculated example with negative scores gives the expected values, that results are reproducible for a seed and independent of input order, that both engines call the same function, and that a result recorded by the earlier fixed-permutation default is read back as such. How the EC scores are built is unchanged and is covered by the point about ranked inputs below.
+**Default method (`fgsea`).** The statistic is fgsea's own: nothing in it is reimplemented here. The tests check what this pipeline adds around the call: that the result equals a direct `fgsea::fgsea(nPermSimple = 10000)` call on the same ordered scores under the same seed, that the enrichment score and leading edge equal `fgsea::calcGseaStat()` on the documented ordering of tied ECs, that a hand-calculated example with negative scores gives the expected values, that results are reproducible for a seed and independent of input order, and that a result recorded by the earlier fixed-permutation default is read back as such. The EC scores are the engine's `ec_exp`, checked against MetaboAnalystR's own by the EC parity fixture.
 
 **Legacy method (`metaboanalyst_legacy`).** It reproduces the pinned `xia-lab/MetaboAnalystR` Peaks-to-Pathways implementation at **two different strengths**, and the result says which is which:
 
 -   the **GSEA calculation given ranked EC inputs** is checked against a reference generated by running upstream's own code (`tests/testthat/fixtures/mummichog_gsea_parity/`);
--   the **construction of those ranked inputs** — notably how features sharing an m/z are merged — is matched by reading the pinned source and is covered by no fixture. Independent validation is tracked in issue #302.
+-   the **construction of those ranked inputs** — the engine's EC scores and pathway EC sets — is checked against upstream's own output by the EC and statistics parity fixtures (`tests/testthat/fixtures/mummichog_ma_parity/`).
 
 For the legacy method, NES sign is retained for parity only. The reference transforms and reorders the score vector *after* pathway positions are built, so the sign is not a biological direction. For the default method the sign is the ordinary GSEA one (see [GSEA method](#gsea-method)). The report states the note that applies to the method that ran wherever NES appears.
 
-## Stochasticity caveat
+## Reproducibility
 
-mummichog v2 estimates null distributions by random permutation, drawn from Python's `random` module. mummichog itself has no seed option, so the pipeline's launcher seeds `random` from `params.seed` (1 when unset) before mummichog starts. A rerun on the same input with the same seed therefore reproduces every pathway's p-value and overlap.
-
-What can still differ between runs is **order**: mummichog writes some sets in memory-address order, so the order of rows with tied p-values, and of the IDs within an overlap cell, can change. Compare those columns as sets, not as ordered lists, in tests. `{targets}` only re-runs the stage when its inputs change, so this does not cause spurious rebuilds.
+The ORA's permutations are seeded as MetaboAnalyst seeds them (`123 + i` for permutation `i`), and GSEA runs serially under `gsea_seed` (default 123), so a rerun on the same input and settings reproduces every statistic. Neither uses the project `params.seed`.
