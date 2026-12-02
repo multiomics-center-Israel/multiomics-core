@@ -182,6 +182,25 @@ test_that("DIABLO and SNF refuse missing values and DIABLO needs an outcome", {
     expect_match(engine_input_problems("DIABLO", one), "fewer than 2 classes")
 })
 
+test_that("SNF needs fewer clusters than complete-case samples", {
+    cc <- align_mae_samples(engine_mae(), "complete")              # 4 complete cases
+    expect_identical(engine_input_problems("SNF", cc, n_clusters = 3), character(0))
+    expect_match(engine_input_problems("SNF", cc, n_clusters = 4),
+                 "SNF n_clusters = 4 needs more than 4 samples measured in every omics \\(have 4\\)")
+    # DIABLO does not use it.
+    expect_identical(engine_input_problems("DIABLO", cc, n_clusters = 10), character(0))
+
+    # In the engine: a clear skip, before spectral clustering or silhouette run.
+    out <- withr::local_tempdir()
+    stub("run_snf_integration", function(...) stop("SNF must not run"))
+    f <- suppressMessages(mod_multiomics_engine("SNF", engine_mae(),
+                                                engine_cfg("SNF", snf = list(n_clusters = 4)),
+                                                out, available))
+    st <- status_of(f)
+    expect_identical(st$status, "skipped")
+    expect_match(st$reason, "n_clusters = 4 needs more than 4 samples")
+})
+
 test_that("a missing package is a dependency problem", {
     expect_null(engine_dependency_problem("SNF", all_available))
     expect_match(engine_dependency_problem("SNF", function(p) p != "SNFtool"),

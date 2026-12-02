@@ -229,8 +229,10 @@ drop_constant_features <- function(mae) {
 #' @param engine \code{"DIABLO"} or \code{"SNF"}.
 #' @param mae Complete-case MAE (from \code{align_mae_samples(, "complete")}).
 #' @param condition_col Outcome column (DIABLO).
+#' @param n_clusters SNF's cluster count; it must be below the number of
+#'   samples, or the clustering and silhouette cannot be computed.
 #' @return Character vector of problems; empty when the engine can run.
-engine_input_problems <- function(engine, mae, condition_col = "condition") {
+engine_input_problems <- function(engine, mae, condition_col = "condition", n_clusters = 2) {
     ex <- MultiAssayExperiment::experiments(mae)
     problems <- character(0)
     if (length(ex) < 2) problems <- c(problems, "fewer than 2 omics layers")
@@ -251,6 +253,11 @@ engine_input_problems <- function(engine, mae, condition_col = "condition") {
             "missing values in the complete-case matrices (",
             paste(sprintf("%s: %d", names(n_na)[n_na > 0], n_na[n_na > 0]), collapse = ", "),
             "); ", engine, " is run on complete data only and nothing is imputed"))
+    }
+    if (engine == "SNF" && n >= .ENGINE_MIN_SAMPLES && n_clusters >= n) {
+        problems <- c(problems, sprintf(
+            "SNF n_clusters = %s needs more than %s samples measured in every omics (have %d)",
+            n_clusters, n_clusters, n))
     }
     if (engine == "DIABLO") {
         cd <- MultiAssayExperiment::colData(mae)

@@ -382,6 +382,12 @@ validate_multiomics_bundle_config <- function(multiomics_cfg) {
         if (!is.null(conv) && !conv %in% c("fast", "medium", "slow")) {
             fail("integration$mofa2$convergence_mode must be one of: fast, medium, slow.")
         }
+        k <- integ$snf$n_clusters
+        if (!is.null(k) && !(is.numeric(k) && length(k) == 1 && !is.na(k) && k >= 2 &&
+                             k == round(k))) {
+            fail("integration$snf$n_clusters must be one whole number >= 2 (SNF needs at ",
+                 "least two clusters).")
+        }
     }
     fs <- multiomics_cfg$feature_selection
     if (!is.null(fs) && !is.list(fs)) fail("feature_selection must be a map.")

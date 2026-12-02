@@ -350,6 +350,8 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     } else {
         cond <- config$modes$multiomics$condition_column %||%
             config$design$condition_column %||% "condition"
+        # Same default as run_snf_integration().
+        k <- config$modes$multiomics$integration$snf$n_clusters %||% 2
         n_rows <- function(m) vapply(MultiAssayExperiment::experiments(m), nrow, integer(1))
         n_in <- n_rows(aligned)
         # Complete data only, nothing imputed: features with a missing value
@@ -365,12 +367,12 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
                 paste0("no usable features in: ", paste(empty, collapse = ", "),
                        " (every feature had a missing value or was constant across the ",
                        "complete-case samples)"),
-                grep("^no selected features", engine_input_problems(engine, aligned, cond),
+                grep("^no selected features", engine_input_problems(engine, aligned, cond, k),
                      value = TRUE, invert = TRUE))
         } else {
             sel <- select(dropped$mae)
             aligned <- sel$mae
-            problems <- engine_input_problems(engine, aligned, cond)
+            problems <- engine_input_problems(engine, aligned, cond, k)
         }
         status$views <- paste(sprintf(
             "%s:%d selected,%d with missing values dropped,%d constant dropped,%d features in",

@@ -143,6 +143,9 @@ test_that("bundle-mode keys are checked for shape", {
     bad(list(integration = list(methods = c("SNF", "PCA"))))
     bad(list(integration = list(methods = list())))
     bad(list(integration = list(mofa2 = list(convergence_mode = "quick"))))
+    bad(list(integration = list(snf = list(n_clusters = 1))))
+    bad(list(integration = list(snf = list(n_clusters = 2.5))))
+    bad(list(integration = list(snf = list(n_clusters = "3"))))
     bad(list(feature_selection = list(method = "de")))
     bad(list(feature_selection = list(method = "combined")))
     bad(list(feature_selection = list(top_n = 0)))
@@ -151,6 +154,9 @@ test_that("bundle-mode keys are checked for shape", {
     bad(list(feature_selection = list(per_omics = list(rnaseq = 100))))        # not an assay
     bad(list(feature_selection = list(per_omics = list(proteomics = -5))))
     bad(list(feature_selection = list(per_omics = list(transcriptomics = 2.5))))
+    expect_error(validate_config(bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"),
+                                               integration = list(snf = list(n_clusters = 3)))),
+                 NA)
     ok <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"),
                         feature_selection = list(top_n = 200, per_omics = list(
                             transcriptomics = 300, proteomics = 100)))
