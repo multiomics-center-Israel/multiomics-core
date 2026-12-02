@@ -14,8 +14,7 @@ Based on my thorough read-only investigation of the repository, here is the comp
 1. CONFIG KEY de: AND NESTED KEYS
 Location and reading:
 •	Config files (multiple instances):
-o	/home/user/multiomics-core/config/config_GT4.yaml:65-73
-o	/home/user/multiomics-core/config/config_GT15.yaml:65-73
+o	per-project configs (config/config_<project>.yaml, gitignored)
 o	/home/user/multiomics-core/config/templates/metabolomics_template.yaml:186-194
 o	/home/user/multiomics-core/config/templates/rna_config.yaml:79-105 (RNA, not metabolomics)
 o	/home/user/multiomics-core/config/templates/proteins_config.yaml:104-131 (Proteomics, not metabolomics)

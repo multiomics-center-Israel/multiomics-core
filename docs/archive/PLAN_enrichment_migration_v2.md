@@ -26,7 +26,7 @@ This document is the **authoritative, self-contained source of truth** for the e
 **Branch discipline:** work only on `feature/enrichment-migration-v2`. **No merge to main, no PR, no rebase/cherry-pick, no push** until explicitly approved.
 **Reference branch (read-only):** `claude/enrichment-migration-plan-cuduc` — never merged; consulted only to re-apply/validate code.
 **Companion docs (same branch):** `docs/SPEC_enrichment_migration.md`, `docs/HANDOVER_enrichment_migration.md`, `docs/audit-enrichment-layer.md`.
-**Legacy source of truth:** `Projects/Uri_Gat/` — `Neat_RNA-Seq_1.0.Rmd` (section "Enrichment - preparations" onward), `Functions_for_clustering_and_enrichment_1.0.R`, `Functions_for_Neat_RNA-Seq_1.0.R`, `Global_parameters_wo_samples_02_07_09.R`.
+**Legacy source of truth:** `<legacy RNA project>/` — `Neat_RNA-Seq_1.0.Rmd` (section "Enrichment - preparations" onward), `Functions_for_clustering_and_enrichment_1.0.R`, `Functions_for_Neat_RNA-Seq_1.0.R`, `Global_parameters_wo_samples_02_07_09.R`.
 
 ---
 
@@ -64,7 +64,7 @@ This document is the **authoritative, self-contained source of truth** for the e
 
 # 3. Legacy Behavioral Knowledge (what the legacy workflow actually does)
 
-Audited from `Projects/Uri_Gat/` (Rmd "Enrichment - preparations" onward + the two function files + global params).
+Audited from `<legacy RNA project>/` (Rmd "Enrichment - preparations" onward + the two function files + global params).
 
 **Offline annotation.** Annotation is read only from local tab files in `functional_annot_dir`:
 `KEGG_pathway2gene.tab`, `KEGG_pathway2name.tab`, and `GO2gene_{BP,MF,CC}.tab` / `GO2name_{BP,MF,CC}.tab`. `library(KEGGREST)` is loaded but **never called** in the enrichment body (only a KEGG hyperlink string is built for display); no biomaRt; no runtime downloads.
@@ -123,11 +123,11 @@ What functionality now exists (all local/uncommitted on `feature/enrichment-migr
 **Files touched (Phase 1):** `R/core/09_enrichment.R` (append + edits), `R/modules/rnaseq/05_mod_pathway.R` (extend), `R/pipeline/rnaseq/00_pipe_rnaseq.R` (rewire), `config/templates/rna_config.yaml` (add), `tests/testthat/test-enrichment-local.R` + fixtures (new), **`R/domain/rnaseq/10_pipeline_summary.R`** (one-line downstream-compat fix — see §4.2), and **`R/domain/multiomics/07_enrichment.R`** (one-line downstream-compat fix — see §4.3).
 
 ### 4.1 Smoke validation completed (this session)
-A reduced **smoke configuration** (`Projects/Uri_Gat/config_smoke.yaml`, `analysis_round: Smoke_01`) drove the **full RNA single-omics pipeline end-to-end**. Validated as PASS:
+A reduced **smoke configuration** (`<legacy RNA project>/config_smoke.yaml`, `analysis_round: Smoke_01`) drove the **full RNA single-omics pipeline end-to-end**. Validated as PASS:
 - Unit tests (`testthat`, filter `enrichment-local`) and `tar_manifest()` / `tar_validate()`.
 - `config_smoke.yaml` loaded; **offline local enrichment activated** (GO_CC tables loaded); **ORA** and **GSEA** completed.
 - RNA legacy outputs (`Datasets/`, `Final_results_*.xlsx`), **executive summary**, **Shiny payload**, and the **rendered HTML report** all generated.
-- Output inspection (`Projects/Uri_Gat/outputs/.../rna/Enrichment/`): all 5 ORA collections (`all_DE`, `contrasts`, `contrasts_wo_direction`, `partition`, `binary_patterns`) + GSEA per method×contrast (+`any_contrast`); correct columns; no `Simplify_*`, no per-pathway artifacts, no KEGG, no empty files — i.e. the M1/M2 fixes and config-gated behaviors are confirmed at runtime.
+- Output inspection (`<legacy RNA project>/outputs/.../rna/Enrichment/`): all 5 ORA collections (`all_DE`, `contrasts`, `contrasts_wo_direction`, `partition`, `binary_patterns`) + GSEA per method×contrast (+`any_contrast`); correct columns; no `Simplify_*`, no per-pathway artifacts, no KEGG, no empty files — i.e. the M1/M2 fixes and config-gated behaviors are confirmed at runtime.
 
 The **only** failure was the final target `rna_pipeline_summary` (see §4.2). **After the §4.2 fix the smoke pipeline was rebuilt and is now green** — verified read-only against the smoke `_targets` store: `tar_meta()` reports no errored targets, `rna_pipeline_summary` completed (0.46 s, output `Results_U_Gat_Smoke_01/rna_pipeline_summary.html`), and `tar_outdated()` returns `character(0)` (the entire DAG, incl. `rna_exec_summary` / `rna_shiny_payload` / `rna_report`, is in sync with the current source).
 
@@ -448,7 +448,7 @@ No new config option; no new dependency (`BiocParallel` is already a `fgsea`/`cl
 
 **Dependencies on completed Phase 1 work.**
 - Phase 1 is complete + validated (§4.4); the offline enrichment results these plots consume already exist and are stable.
-- The **legacy plotting source** lives only in the external legacy Rmd (`Functions_for_clustering_and_enrichment_1.0.R` in `Projects/Uri_Gat/`) — **absent** from the reference branch and current main; that script is the authoritative source and must be available before porting.
+- The **legacy plotting source** lives only in the external legacy Rmd (`Functions_for_clustering_and_enrichment_1.0.R` in `<legacy RNA project>/`) — **absent** from the reference branch and current main; that script is the authoritative source and must be available before porting.
 - Reusable infra already present: `save_gsea_per_pathway_artifacts()` (reference branch), `generate_pathway_plots()`, `generate_clustered_dotplots()` (core/09), heatmap helpers in `R/core/06_plots.R`.
 - **Ordering note:** the §12 parallel-execution task should land first (see §12 rationale).
 
@@ -481,7 +481,7 @@ No new config option; no new dependency (`BiocParallel` is already a `fgsea`/`cl
 
 **Approved scope (confirmed):** plot generation only — **(1) GSEA ridgeplots**, **(2) ORA shared-gene plots**. Deferred: expression heatmaps (Phase 2b), cluster profiles (already implemented), manual clustering, any report/UI integration. Additive · fail-soft · deterministic · worker-count-independent · zero change to enrichment results or the Phase 1 contract.
 
-**Legacy source confirmed present:** `Projects/Uri_Gat/Functions_for_clustering_and_enrichment_1.0.R` — `ridgeplot_edited()` @805, `plot_shared_genes()` @656.
+**Legacy source confirmed present:** `<legacy RNA project>/Functions_for_clustering_and_enrichment_1.0.R` — `ridgeplot_edited()` @805, `plot_shared_genes()` @656.
 
 **Dependency added:** `ggridges` 0.5.7 — the only new package; required for `ggridges::geom_density_ridges()` (no ridgeline geom exists elsewhere in the project). Added via `renv::install()` + `renv::record()` (1 lockfile record; no hand-edit, no snapshot sweep). `plot_shared_genes` needs no new package (`pheatmap` + `RColorBrewer` present; base `strsplit` instead of `stringi`; the `plotly`/`htmltools` interactive return is intentionally **not** ported — that is deferred report/UI integration).
 
@@ -578,11 +578,11 @@ Grepped all of `R/`: **no internal consumer reads the offline ORA/GSEA files fro
 
 # 15. Legacy-parity output completion (post-audit; local, uncommitted)
 
-A parity audit (comparing `Projects/Uri_Gat/outputs/Results/{GSEA_GO,Enrichment_GO}` against the current offline `Enrichment/`) found the current output at **functional parity with intentional differences**, with a handful of legacy artifact types either config-gated-off, content-reduced, or deferred. This section closes those gaps so the default configuration produces legacy-level richness, while making every expensive artifact independently switchable. **Output-only** change: no biological calculation, ORA/GSEA statistics, RNG, or parallelization architecture touched.
+A parity audit (comparing `<legacy RNA project>/outputs/Results/{GSEA_GO,Enrichment_GO}` against the current offline `Enrichment/`) found the current output at **functional parity with intentional differences**, with a handful of legacy artifact types either config-gated-off, content-reduced, or deferred. This section closes those gaps so the default configuration produces legacy-level richness, while making every expensive artifact independently switchable. **Output-only** change: no biological calculation, ORA/GSEA statistics, RNG, or parallelization architecture touched.
 
 ### 15.1 What was implemented
 
-1. **GO simplify default → `true`, offline via Wang/GO.db (no OrgDb).** Was `false` **and** wrongly gated on an explicit `orgdb`. Root-cause investigation of the legacy `Clusters_Enrichment_Test()` (`Functions_for_clustering_and_enrichment_1.0.R:603`) showed it called a **bare** `clusterProfiler::simplify(allRes, cutoff=0.7, by="p.adjust", select_fun=min)` with **no `semData`/OrgDb** — the default `measure="Wang"` derives term similarity from the GO DAG in **GO.db** (organism-agnostic, offline). The current code had reimplemented this with a mandatory `GOSemSim::godata(orgdb, …)`, so it skipped whenever no OrgDb was configured. **Fix:** build Wang semData with `GOSemSim::godata(ont=<BP|MF|CC>)` over GO.db — no OrgDb — via a new per-process, per-ontology cache `.go_semdata()` (godata is slow; cached across ORA jobs). The `orgdb` arg is retained only for possible future IC-based measures. Skips softly only if GO.db/GOSemSim are absent. **Empirically verified offline** on the real Uri_Gat `GO2gene_CC.tab` (in-process *and* inside `future` multisession workers: `GOSemSimDATA` built from GO.db, `simplify` 21→7 terms, no OrgDb). This supersedes the earlier §15.4 "OrgDb-gated" note — GO simplify now reaches **full offline parity** with the legacy run.
+1. **GO simplify default → `true`, offline via Wang/GO.db (no OrgDb).** Was `false` **and** wrongly gated on an explicit `orgdb`. Root-cause investigation of the legacy `Clusters_Enrichment_Test()` (`Functions_for_clustering_and_enrichment_1.0.R:603`) showed it called a **bare** `clusterProfiler::simplify(allRes, cutoff=0.7, by="p.adjust", select_fun=min)` with **no `semData`/OrgDb** — the default `measure="Wang"` derives term similarity from the GO DAG in **GO.db** (organism-agnostic, offline). The current code had reimplemented this with a mandatory `GOSemSim::godata(orgdb, …)`, so it skipped whenever no OrgDb was configured. **Fix:** build Wang semData with `GOSemSim::godata(ont=<BP|MF|CC>)` over GO.db — no OrgDb — via a new per-process, per-ontology cache `.go_semdata()` (godata is slow; cached across ORA jobs). The `orgdb` arg is retained only for possible future IC-based measures. Skips softly only if GO.db/GOSemSim are absent. **Empirically verified offline** on a real legacy-project `GO2gene_CC.tab` (in-process *and* inside `future` multisession workers: `GOSemSimDATA` built from GO.db, `simplify` reduced the term set, no OrgDb). This supersedes the earlier §15.4 "OrgDb-gated" note — GO simplify now reaches **full offline parity** with the legacy run.
 2. **Rich per-pathway core-gene tables restored.** The per-pathway `core_genes/<id>.csv` was a minimal `gene,rank_value`. It now left-joins a per-gene **context** table (built in the module by reusing `build_rnaseq_summary_df()` + normalized expression + per-gene z-scores), so each core gene carries all-contrast DE (`linearFC.*`/`pvalue.*`/`padj.*`/`*_pass`/`pass_any_contrast`), per-sample normalized expression, `.zscore` columns, and `rank_value` — the offline equivalent of the legacy `Excels_core_genes` (annotation columns like UniProt/GO titles are omitted; this offline project wires no gene-annotation source — see §15.4). Validated: 45-column CSVs.
 3. **Per-pathway expression heatmaps** (legacy `Heatmaps_all_genes` + `Heatmaps_core_genes`) implemented as `per_pathway/heatmaps_all_genes/<id>.png` and `per_pathway/heatmaps_core_genes/<id>.png`, reusing `plot_heatmap_core()` (row z-score, zero-variance guard) + `save_heatmap_to_file()` + `build_heatmap_annotation_col()`. All-genes uses `gseaResult@geneSets[[id]]`; core uses `core_enrichment`. **Opt-in** (`plots.pathway_heatmaps: false` default) due to volume; fail-soft.
 4. **Second "all genes" ridgeplot** (legacy `ridgeplot_edited1(core_enrichment=FALSE)`) via a `core_enrichment` arg on `plot_gsea_ridgeplot()`; writes `ridgeplot/plot_all_genes.png` + `data_all_genes.csv` beside the leading-edge `plot.png`/`data.csv`.
@@ -607,12 +607,12 @@ enrichment:
     per_pathway_artifacts: true # was false
 ```
 
-Rich-by-default; every expensive artifact independently disableable. **Backward-compatible:** the old flat key `enrichment.gsea_per_pathway_artifacts` is still honored (`%||%` chain), and an explicit `false` at any key is respected. Applied to `config/templates/rna_config.yaml` and both `Projects/Uri_Gat` configs (`config.yaml`: heatmaps off; `config_smoke.yaml`: all on, to exercise every path).
+Rich-by-default; every expensive artifact independently disableable. **Backward-compatible:** the old flat key `enrichment.gsea_per_pathway_artifacts` is still honored (`%||%` chain), and an explicit `false` at any key is respected. Applied to `config/templates/rna_config.yaml` and both `<legacy RNA project>` configs (`config.yaml`: heatmaps off; `config_smoke.yaml`: all on, to exercise every path).
 
 ### 15.3 Validation
 
 - **Unit tests:** `test-enrichment-local.R` **84 pass, 0 fail** (added: all-genes ridgeplot variant + filename, per-pathway fail-soft, `.build_gene_context` assembly, `.go_semdata` per-ontology cache, and a real offline `GOSemSimDATA` build from GO.db).
-- **GO-simplify offline fix (§15.1 item 1):** verified in-process **and** inside `future` multisession workers — `.go_semdata("CC")` builds `GOSemSimDATA` from GO.db with no OrgDb, and `clusterProfiler::simplify()` reduces a real CC `compareClusterResult` 21→7 terms in each worker. Confirms `simplify.csv` will now be produced by the parallel (workers=4) pipeline path.
+- **GO-simplify offline fix (§15.1 item 1):** verified in-process **and** inside `future` multisession workers — `.go_semdata("CC")` builds `GOSemSimDATA` from GO.db with no OrgDb, and `clusterProfiler::simplify()` reduces a real CC `compareClusterResult` term set in each worker. Confirms `simplify.csv` will now be produced by the parallel (workers=4) pipeline path.
 - **`tar_validate()`:** OK.
 - **Smoke (`config_smoke.yaml`, GO_CC, workers 1, ALL toggles on incl. heatmaps; in-process, 730 s):** every new artifact type produced — `per_pathway/{plots,core_genes,heatmaps_all_genes,heatmaps_core_genes}` (257 each), ridgeplot `{plot,plot_all_genes}.png` + `{data,data_all_genes}.csv`, rich 45-col core-gene CSVs (FeatureID + linearFC/pvalue/padj/pass ×contrasts + expression + `.zscore` + rank_value), ORA `dotplot.pdf`+`shared_genes/`. `simplify.csv` count **0** (go_simplify true but no local OrgDb → soft-skip, as designed). (Pre-reorg 2026-07-13 files coexisted only because the Smoke_01 dir was not cleaned; all new artifacts are 2026-07-16.)
 - **Full `Analysis_01` (`config.yaml`, GO_BP/MF/CC, workers 4, per_pathway on, heatmaps off; in-process, ~2.7 h): PASS.** Clean rebuild → **12,146 files**, **0** pre-dating the run, **0** stale old-layout names. Per DB: ORA results+dotplots+shared_genes for all collections; GSEA per unit has `results.csv`+`dotplot.png`+`ridgeplot/{plot,plot_all_genes}.png`+`{data,data_all_genes}.csv`; per-pathway `plots/`+`core_genes/` at scale (~5,600 significant pathways total). `simplify.csv` **0** (soft-skip, no OrgDb) and pathway-heatmaps **0** (off in `config.yaml`) — both exactly as configured. Rich core-gene CSVs = **77 columns** (all-contrast DE + per-sample expression + `.zscore` + `rank_value`). **The `workers=4` parallel path ran correctly** with the new serial-threaded `gene_context`/`expr_mat` (69 ORA + 93 GSEA jobs across 4 workers, no errors) — confirming the §12.3 globals fix and parallelization architecture are intact.
@@ -629,7 +629,7 @@ With §15 implemented, **every legacy enrichment artifact type now has a current
 
 ### 15.6 Files touched (§15)
 
-`R/core/09_enrichment.R` (`plot_gsea_ridgeplot` gains `core_enrichment`; `save_gsea_per_pathway_artifacts` gains `gene_context`/`expr_mat`/`annotation_col`/`plots`/`heatmaps` + rich CSV join + heatmap writers; `run_gsea_all` gains serial-only `dotplot`/`ridgeplot_all_genes`/`pathway_heatmaps`/`gene_context`/`expr_mat`/`annotation_col`; **GO-simplify offline fix:** new `.go_semdata()` + `.enrich_semdata_cache`, `run_cluster_ora_compute` simplify block uses Wang/GO.db with no OrgDb gate), `R/modules/rnaseq/05_mod_pathway.R` (`.run_local_enrichment` takes `pre`; resolves new toggles; `.build_gene_context()` helper; threads context/expr into `run_gsea_all`; simplify comment corrected), `config/templates/rna_config.yaml` + `Projects/Uri_Gat/{config,config_smoke}.yaml` (simplify docs corrected — no OrgDb), `tests/testthat/test-enrichment-local.R`. Compute/statistics/RNG/parallelization, `pathway_results`, report, Shiny, proteomics, multiomics — untouched. **Uncommitted.**
+`R/core/09_enrichment.R` (`plot_gsea_ridgeplot` gains `core_enrichment`; `save_gsea_per_pathway_artifacts` gains `gene_context`/`expr_mat`/`annotation_col`/`plots`/`heatmaps` + rich CSV join + heatmap writers; `run_gsea_all` gains serial-only `dotplot`/`ridgeplot_all_genes`/`pathway_heatmaps`/`gene_context`/`expr_mat`/`annotation_col`; **GO-simplify offline fix:** new `.go_semdata()` + `.enrich_semdata_cache`, `run_cluster_ora_compute` simplify block uses Wang/GO.db with no OrgDb gate), `R/modules/rnaseq/05_mod_pathway.R` (`.run_local_enrichment` takes `pre`; resolves new toggles; `.build_gene_context()` helper; threads context/expr into `run_gsea_all`; simplify comment corrected), `config/templates/rna_config.yaml` + `<legacy RNA project>/{config,config_smoke}.yaml` (simplify docs corrected — no OrgDb), `tests/testthat/test-enrichment-local.R`. Compute/statistics/RNG/parallelization, `pathway_results`, report, Shiny, proteomics, multiomics — untouched. **Uncommitted.**
 
 ---
 
@@ -639,7 +639,7 @@ With §15 implemented, **every legacy enrichment artifact type now has a current
 
 ## 16.1 What Phase 2 delivered
 
-- **Legacy audit.** The current offline enrichment output was audited artifact-by-artifact against the original Uri_Gat legacy run (`outputs/Results/{GSEA_GO,Enrichment_GO}`) and the legacy source (`Functions_for_clustering_and_enrichment_1.0.R`, `Neat_RNA-Seq_1.0.Rmd`).
+- **Legacy audit.** The current offline enrichment output was audited artifact-by-artifact against the original legacy run (`outputs/Results/{GSEA_GO,Enrichment_GO}`) and the legacy source (`Functions_for_clustering_and_enrichment_1.0.R`, `Neat_RNA-Seq_1.0.Rmd`).
 - **Output-layout reorganization (§14).** Flat, token-repeating filenames → a short, context-in-the-path hierarchy: `ORA/<db>/{contrasts/with_direction,contrasts/without_direction,all_DE/any_contrast,clustering/partition,clustering/binary_patterns}/…` and `GSEA/<db>/ranking_by_<method>/<contrast>/…`, each unit holding fixed short filenames (`results.csv`, `dotplot.{pdf,png}`, `ridgeplot/…`, `per_pathway/…`). Centralized in two pure builders `ora_unit_dir()`/`gsea_unit_dir()`.
 - **Removed the obsolete empty `GSEA_enrichment/` directory** definition (dead entry in `create_legacy_output_dirs()`, `R/core/00_paths.R`) and its `PROJECT_STRUCTURE.md` mention.
 - **ORA & GSEA coverage now matches the legacy workflow**, with documented intentional differences (§16.3).
@@ -666,7 +666,7 @@ With §15 implemented, **every legacy enrichment artifact type now has a current
 
 - The generic ORA/GSEA compute, plots, core-gene tables, ridgeplots, and heatmap paths are **database-agnostic** (`ora_unit_dir()`/`gsea_unit_dir()` do not special-case KEGG; the per-pathway/heatmap writers key on gene sets, not GO).
 - GO simplification applies **only to GO** databases (`type == "GO"` guard in `run_cluster_ora_compute()`) and is never applied to KEGG — correct by construction.
-- (The Uri_Gat legacy audit folders were GO-only, so KEGG parity is structural, not run-verified here.)
+- (The legacy audit folders were GO-only, so KEGG parity is structural, not run-verified here.)
 
 ## 16.5 Final configuration defaults & rationale
 
@@ -692,7 +692,7 @@ Rich-by-default so a default run reproduces legacy-level output; every expensive
 - **`tar_validate()`:** OK.
 - **Smoke** (`config_smoke.yaml`, GO_CC, all toggles incl. heatmaps): every new artifact type produced.
 - **Full `Analysis_01`** (`config.yaml`: GO_BP + GO_MF + GO_CC, `workers: 4`, `go_simplify: true`, `gsea.per_pathway_artifacts: true`, both ridgeplot variants, `plots.pathway_heatmaps: true`): completed successfully — **`simplify.csv` produced** in GO ORA units, both **`heatmaps_all_genes/` and `heatmaps_core_genes/`** produced, per-pathway plots + rich core-gene tables produced, clean tree, and **`tar_outdated()` → `character(0)`** with all targets (incl. `rna_pathway_res`) complete.
-- **Offline-simplify de-risk:** verified `godata()`+`simplify()` run inside `future` multisession workers (GOSemSimDATA from GO.db, 21→7 terms, no OrgDb).
+- **Offline-simplify de-risk:** verified `godata()`+`simplify()` run inside `future` multisession workers (GOSemSimDATA from GO.db, term set reduced, no OrgDb).
 
 ## 16.7 Roadmap — next planned phases
 
