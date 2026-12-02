@@ -67,6 +67,13 @@ ma_pathway_table <- function(pathway, overlap, size, p, holm = p) {
 # `contrast`, `fet`, `holm`, `gsea_p`, `gsea_fdr` vary the contrast so that
 # several fixtures in one `dir` form a multi-contrast run on one model.
 #
+# EC score provenance (#458), as the engine writes it: each EC's score is the
+# largest statistic among its features, EC0001 4.0 (F01), EC0002 3.2 (F06;
+# "0012" is -3.0), EC0003 4.0 (F01). `provenance = FALSE` writes the file as
+# results from before #458 have it. GSEA leading edges: Glycolysis EC0001 and
+# EC0002 (not EC0003), Pyruvate metabolism EC0002, TCA cycle EC0002. `ties`,
+# when given, is recorded as the run's tie summary (the default records none).
+#
 # Returns the files, the pathway table as the report reads it, the model index
 # (with the sha256 attribute mmc_load_model_pathways() attaches), row_data, the
 # DE table, the config and the paths.
@@ -75,7 +82,8 @@ ma_evidence_fixture <- function(dir = tempfile("ma_ev_"), sig_ec = c(3, 1),
                                 contrast = "HL_vs_LL",
                                 fet = c(0.01, 0.2), holm = c(0.02, 0.2),
                                 gsea_p = c(0.03, 0.6), gsea_fdr = c(0.06, 0.6),
-                                gsea_only = FALSE, run_p_cutoff = 0.05) {
+                                gsea_only = FALSE, run_p_cutoff = 0.05,
+                                provenance = TRUE, ties = NULL) {
   ma_dir <- file.path(dir, "mummichog_pinned", contrast, "metaboanalyst")
   dir.create(ma_dir, recursive = TRUE, showWarnings = FALSE)
   cpd <- data.frame(
@@ -122,6 +130,10 @@ ma_evidence_fixture <- function(dir = tempfile("ma_ev_"), sig_ec = c(3, 1),
     Mass.Diff = c("1e-04", "2e-04", "1e-04", "3e-04", "5e-04", "2e-04", "1e-04"),
     Empirical.Compound = c("EC0001", "EC0001", "EC0001", "EC0002", "EC0002",
                            "EC0002", "EC0003"))
+  if (provenance) {
+    matched$ec_score <- c("4", "4", "4", "3.2", "3.2", "3.2", "4")
+    matched$determines_ec_score <- c(TRUE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE)
+  }
   readr::write_tsv(matched, file.path(ma_dir, "ma_matched_features.tsv"), na = "NA")
 
   input <- data.frame(
@@ -162,6 +174,7 @@ ma_evidence_fixture <- function(dir = tempfile("ma_ev_"), sig_ec = c(3, 1),
       padj = gsea_fdr,
       "Leading-edge EmpiricalCompounds" = c("EC0001; EC0002", "EC0002"),
       EmpiricalCompounds = c("EC0001; EC0002; EC0003", "EC0002"),
+      "Tested size" = c(3, 1),
       "ES defaulted by reference implementation" = c(FALSE, FALSE),
       "ES fallback reason" = c(NA_character_, NA_character_))
     if (gsea_only) {
@@ -171,7 +184,7 @@ ma_evidence_fixture <- function(dir = tempfile("ma_ev_"), sig_ec = c(3, 1),
         check.names = FALSE, stringsAsFactors = FALSE,
         Pathway = "TCA cycle", ES = 0.8, NES = 1.9, P.Value = 0.005, padj = 0.03,
         "Leading-edge EmpiricalCompounds" = "EC0002",
-        EmpiricalCompounds = "EC0002",
+        EmpiricalCompounds = "EC0002", "Tested size" = 1,
         "ES defaulted by reference implementation" = FALSE,
         "ES fallback reason" = NA_character_))
     }
@@ -190,6 +203,7 @@ ma_evidence_fixture <- function(dir = tempfile("ma_ev_"), sig_ec = c(3, 1),
                                        package = "fgsea", version = "0.0.0"),
                       adjustment = "BH (p.adjust 'fdr')", n_ec = 3, n_positions = 3,
                       n_pathways = 2)
+    if (!is.null(ties)) info$gsea$ties <- ties
   } else {
     info$gsea <- list(ran = FALSE, error = NULL)
   }

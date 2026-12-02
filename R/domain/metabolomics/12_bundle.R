@@ -50,9 +50,10 @@
 #'     MetaboAnalyst engine's \code{ma_info} (model, parameters, versions) and
 #'     \code{ma_gsea} attributes.
 #'   \item \code{mummichog_sections}: per DE contrast (one joint analysis of
-#'     both polarities in mixed mode), the ORA table, GSEA, pathway evidence,
-#'     input counts, \code{slug}, \code{ma_info} and the notes explaining
-#'     missing evidence. Dropped: \code{plot} and \code{gsea_plot}.
+#'     both polarities in mixed mode), the ORA table, GSEA, the ORA pathway
+#'     evidence and the GSEA Evidence (\code{gsea_evidence}), input counts,
+#'     \code{slug}, \code{ma_info} and the notes explaining missing evidence.
+#'     Dropped: \code{plot} and \code{gsea_plot}.
 #' }
 #' The evidence's feature-to-EmpiricalCompound mapping covers the pathways the
 #' evidence layer describes. It is not the complete feature-to-EC mapping of

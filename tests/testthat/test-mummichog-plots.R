@@ -505,7 +505,8 @@ test_that("mod_mummichog_exports writes exactly what save_mummichog_exports writ
                                      gsea      = s$gsea,
                                      gsea_plot = s$gsea_plot,
                                      evidence  = s$evidence,
-                                     summary   = s$summary)
+                                     summary   = s$summary,
+                                     gsea_evidence = s$gsea_evidence)
 
   # Same file set, same names -- the move must not rename or drop an export.
   # The one addition is the all-contrast mummichog workbook (06v).
