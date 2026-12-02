@@ -270,6 +270,21 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           out_dir = rna_out_dir
         )
       ),
+      # Before/after batch-correction figures as R objects for the Shiny payload
+      # (NULL when no correction ran). Built by the functions that draw the
+      # report's figures; rna_batch_qc_files writes files only, so its objects
+      # cannot be read from it.
+      tar_target(
+        rna_batch_qc_obj,
+        mod_rnaseq_batch_qc_payload(
+          pre             = rna_pre,
+          batch_corrected = rna_batch_corrected,
+          de_res          = rna_de_res,
+          config          = config,
+          qc_pre_obj      = rna_qc_pre_obj,
+          qc_post_obj     = rna_qc_post_obj
+        )
+      ),
       # Shiny payload export (canonical v2.0 with legacy aliases)
       tar_target(
         rna_shiny_payload,
@@ -284,6 +299,7 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           trinotate_main = rna_trinotate_main,  # Optional: Trinotate annotation
           xlsx_files = rna_outputs_legacy,      # paths of Final_results_{ALL,DE}_P_*.xlsx
           pathway_res = rna_pathway_res,        # Stage 3C: enrichment -> payload$enrichment
+          batch_qc = rna_batch_qc_obj,          # before/after batch-correction figures
           out_file = file.path(rna_out_dir,
                                sprintf("shiny_payload_rnaseq_%s.rds", get_run_name(config)))
         ),

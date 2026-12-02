@@ -133,36 +133,42 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
         plots[[paste0("ma_", cn)]] <- p_ma
     }
 
-    # 4. Global Top DE Heatmap (Legacy/Bonus feature)
-    files <- c(files, draw_rna_top_de_heatmap(
-        mat, meta, sumdf, cfg,
-        out_file = file.path(dirs$diagnostic_plots, "heatmap_top_DE.png")
-    ))
+    # 4. Global Top DE Heatmap (Legacy/Bonus feature). Built once and kept, so
+    # the Shiny payload reuses this object instead of drawing it again.
+    top_de_hm <- build_rna_top_de_heatmap(mat, meta, sumdf, cfg)
+    if (!is.null(top_de_hm)) {
+        files <- c(files, draw_rna_top_de_heatmap(
+            mat, meta, sumdf, cfg,
+            out_file = file.path(dirs$diagnostic_plots, "heatmap_top_DE.png"),
+            hm = top_de_hm
+        ))
+        plots$top_de_heatmap <- top_de_hm
+    }
 
     list(files = unique(files), plots = plots)
 }
 
-#' Draw the top-DE heatmap (z-scored rows) for one expression matrix
+#' Build the top-DE heatmap (z-scored rows) for one expression matrix
 #'
-#' Drawn when at least two genes are called DE. The rows are the genes with
+#' Built when at least two genes are called DE. The rows are the genes with
 #' the smallest adjusted p-value across contrasts, up to
 #' `qc_post$max_top_de_features`; they are ranked among all genes with an
 #' adjusted p-value, so with fewer called DE genes than that limit the heatmap
-#' also holds genes that were not called DE. Called for the analysis matrix by
+#' also holds genes that were not called DE. Used for the analysis matrix by
 #' [mod_rnaseq_qc_post()] and for its batch-corrected copy by
-#' [mod_rnaseq_batch_qc()]; the genes are chosen from the DE results either
-#' way, so both heatmaps show the same genes.
+#' [mod_rnaseq_batch_qc()] and [mod_rnaseq_batch_qc_payload()]; the genes are
+#' chosen from the DE results either way, so both heatmaps show the same genes.
 #'
 #' @param mat Expression matrix (features x samples).
 #' @param meta Sample metadata.
 #' @param sumdf DE summary table (`build_rnaseq_summary_df()`).
 #' @param cfg The `config$modes$rna` list.
-#' @param out_file PNG path.
 #' @param title_tag Text appended to the title (e.g. "batch-corrected
 #'   (limma)"), or NULL (default) for the established title.
-#' @return `out_file` when the heatmap was written, otherwise `character(0)`.
-draw_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, out_file, title_tag = NULL) {
-    files <- character(0)
+#' @return A pheatmap object, or `NULL` when there is nothing to draw (fewer
+#'   than two DE genes, no usable adjusted p-values, no matching samples) or
+#'   the heatmap could not be built (with a warning).
+build_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, title_tag = NULL) {
     color_config <- cfg$effects$color %||% "Group"
     eff_color <- as.character(color_config[[1]])
 
@@ -173,99 +179,129 @@ draw_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, out_file, title_tag =
     qc_post_cfg <- cfg$qc_post %||% list()
     max_top_de <- qc_post_cfg$max_top_de_features %||% 100
 
-    if (length(de_ids) >= 2) {
-        # choose top N by min padj across contrasts
-        padj_cols <- grep("^padj\\.", names(sumdf), value = TRUE)
-        min_padj <- apply(sumdf[, padj_cols, drop = FALSE], 1, function(x) {
-            if (all(is.na(x))) NA_real_ else min(x, na.rm = TRUE)
-        })
+    if (length(de_ids) < 2) return(NULL)
 
-        valid_mask <- !is.na(min_padj)
-        valid_count <- sum(valid_mask)
+    # choose top N by min padj across contrasts
+    padj_cols <- grep("^padj\\.", names(sumdf), value = TRUE)
+    min_padj <- apply(sumdf[, padj_cols, drop = FALSE], 1, function(x) {
+        if (all(is.na(x))) NA_real_ else min(x, na.rm = TRUE)
+    })
 
-        if (valid_count == 0) {
-            warning("[QC_post] No features with valid padj values for top DE heatmap")
-        } else {
-            valid_padj <- min_padj[valid_mask]
-            valid_ids <- sumdf$FeatureID[valid_mask]
-            ord <- order(valid_padj)
+    valid_mask <- !is.na(min_padj)
+    valid_count <- sum(valid_mask)
 
-            top_n <- min(max_top_de, length(ord))
-            top_ids <- valid_ids[ord[seq_len(top_n)]]
-
-            message(sprintf(
-                "[QC_post] Selecting %d/%d features for top DE heatmap (requested: %d)",
-                top_n, valid_count, max_top_de
-            ))
-
-            m <- mat[intersect(top_ids, rownames(mat)), , drop = FALSE]
-            if (nrow(m) >= 2) {
-                # z-score by gene (for visualization only)
-                m_z <- t(scale(t(m)))
-
-                # Replace NaN/Inf with 0 (NaN from SD=0, Inf from near-zero SD)
-                m_z[!is.finite(m_z)] <- 0
-
-                # Build column annotation, validating columns exist in meta
-                annot_cols <- cfg$effects$heatmap_annotations %||% NULL
-                if (!is.null(annot_cols)) {
-                    # Filter to columns that actually exist in meta
-                    valid_annot_cols <- intersect(annot_cols, colnames(meta))
-                    if (length(valid_annot_cols) == 0) {
-                        warning(sprintf(
-                            "[QC_post] heatmap_annotations columns [%s] not found in metadata. Using color column.",
-                            paste(annot_cols, collapse = ", ")
-                        ))
-                        ann <- data.frame(Condition = meta[[eff_color]])
-                        rownames(ann) <- meta[[cfg$effects$samples]]
-                    } else {
-                        if (length(valid_annot_cols) < length(annot_cols)) {
-                            missing <- setdiff(annot_cols, valid_annot_cols)
-                            warning(sprintf(
-                                "[QC_post] Annotation columns not found in metadata: %s",
-                                paste(missing, collapse = ", ")
-                            ))
-                        }
-                        ann <- meta[, valid_annot_cols, drop = FALSE]
-                        rownames(ann) <- meta[[cfg$effects$samples]]
-                    }
-                } else {
-                    ann <- data.frame(Condition = meta[[eff_color]])
-                    rownames(ann) <- meta[[cfg$effects$samples]]
-                }
-
-                # Align annotation to matrix columns (only keep matching samples)
-                common_samples <- intersect(colnames(m_z), rownames(ann))
-                if (length(common_samples) == 0) {
-                    warning("[QC_post] No matching sample IDs between expression matrix and annotation. Skipping heatmap.")
-                } else {
-                    ann <- ann[common_samples, , drop = FALSE]
-                    m_z <- m_z[, common_samples, drop = FALSE]
-
-                    tryCatch(
-                        {
-                            hm_obj <- plot_heatmap_core(
-                                expr_mat = m_z,
-                                annotation_col = ann,
-                                title = paste0(sprintf("Top DE (%d) - Z-score", nrow(m_z)),
-                                               if (!is.null(title_tag)) paste0(" — ", title_tag)),
-                                scale_rows = FALSE, # already z-scored
-                                cluster_cols = TRUE,
-                                max_rows = max_top_de
-                            )
-                            save_heatmap_to_file(hm_obj, out_file, width = 2000, height = 1400, res = 150)
-                            files <- c(files, out_file)
-                        },
-                        error = function(e) {
-                            warning(sprintf("[QC_post] heatmap_top_DE failed: %s", conditionMessage(e)))
-                        }
-                    )
-                }
-            }
-        } # Close valid_count > 0 check
+    if (valid_count == 0) {
+        warning("[QC_post] No features with valid padj values for top DE heatmap")
+        return(NULL)
     }
 
-    files
+    valid_padj <- min_padj[valid_mask]
+    valid_ids <- sumdf$FeatureID[valid_mask]
+    ord <- order(valid_padj)
+
+    top_n <- min(max_top_de, length(ord))
+    top_ids <- valid_ids[ord[seq_len(top_n)]]
+
+    message(sprintf(
+        "[QC_post] Selecting %d/%d features for top DE heatmap (requested: %d)",
+        top_n, valid_count, max_top_de
+    ))
+
+    m <- mat[intersect(top_ids, rownames(mat)), , drop = FALSE]
+    if (nrow(m) < 2) return(NULL)
+
+    # z-score by gene (for visualization only)
+    m_z <- t(scale(t(m)))
+
+    # Replace NaN/Inf with 0 (NaN from SD=0, Inf from near-zero SD)
+    m_z[!is.finite(m_z)] <- 0
+
+    # Build column annotation, validating columns exist in meta
+    annot_cols <- cfg$effects$heatmap_annotations %||% NULL
+    if (!is.null(annot_cols)) {
+        # Filter to columns that actually exist in meta
+        valid_annot_cols <- intersect(annot_cols, colnames(meta))
+        if (length(valid_annot_cols) == 0) {
+            warning(sprintf(
+                "[QC_post] heatmap_annotations columns [%s] not found in metadata. Using color column.",
+                paste(annot_cols, collapse = ", ")
+            ))
+            ann <- data.frame(Condition = meta[[eff_color]])
+            rownames(ann) <- meta[[cfg$effects$samples]]
+        } else {
+            if (length(valid_annot_cols) < length(annot_cols)) {
+                missing <- setdiff(annot_cols, valid_annot_cols)
+                warning(sprintf(
+                    "[QC_post] Annotation columns not found in metadata: %s",
+                    paste(missing, collapse = ", ")
+                ))
+            }
+            ann <- meta[, valid_annot_cols, drop = FALSE]
+            rownames(ann) <- meta[[cfg$effects$samples]]
+        }
+    } else {
+        ann <- data.frame(Condition = meta[[eff_color]])
+        rownames(ann) <- meta[[cfg$effects$samples]]
+    }
+
+    # Align annotation to matrix columns (only keep matching samples)
+    common_samples <- intersect(colnames(m_z), rownames(ann))
+    if (length(common_samples) == 0) {
+        warning("[QC_post] No matching sample IDs between expression matrix and annotation. Skipping heatmap.")
+        return(NULL)
+    }
+    ann <- ann[common_samples, , drop = FALSE]
+    m_z <- m_z[, common_samples, drop = FALSE]
+
+    tryCatch(
+        plot_heatmap_core(
+            expr_mat = m_z,
+            annotation_col = ann,
+            title = paste0(sprintf("Top DE (%d) - Z-score", nrow(m_z)),
+                           if (!is.null(title_tag)) paste0(" — ", title_tag)),
+            scale_rows = FALSE, # already z-scored
+            cluster_cols = TRUE,
+            max_rows = max_top_de
+        ),
+        error = function(e) {
+            warning(sprintf("[QC_post] heatmap_top_DE failed: %s", conditionMessage(e)))
+            NULL
+        }
+    )
+}
+
+#' Draw the top-DE heatmap (z-scored rows) for one expression matrix
+#'
+#' Builds the heatmap with [build_rna_top_de_heatmap()], unless one is given
+#' in `hm`, and writes it to `out_file`. Called for the analysis matrix by
+#' [mod_rnaseq_qc_post()] (which passes the heatmap it already built) and for
+#' its batch-corrected copy by [mod_rnaseq_batch_qc()].
+#'
+#' @param mat Expression matrix (features x samples).
+#' @param meta Sample metadata.
+#' @param sumdf DE summary table (`build_rnaseq_summary_df()`).
+#' @param cfg The `config$modes$rna` list.
+#' @param out_file PNG path.
+#' @param title_tag Text appended to the title (e.g. "batch-corrected
+#'   (limma)"), or NULL (default) for the established title.
+#' @param hm A heatmap already built by [build_rna_top_de_heatmap()] from the
+#'   same arguments, or NULL (default) to build it here.
+#' @return `out_file` when the heatmap was written, otherwise `character(0)`.
+draw_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, out_file, title_tag = NULL,
+                                    hm = NULL) {
+    if (is.null(hm)) hm <- build_rna_top_de_heatmap(mat, meta, sumdf, cfg, title_tag = title_tag)
+    if (is.null(hm)) return(character(0))
+
+    tryCatch(
+        {
+            save_heatmap_to_file(hm, out_file, width = 2000, height = 1400, res = 150)
+            out_file
+        },
+        error = function(e) {
+            warning(sprintf("[QC_post] heatmap_top_DE failed: %s", conditionMessage(e)))
+            character(0)
+        }
+    )
 }
 
 
