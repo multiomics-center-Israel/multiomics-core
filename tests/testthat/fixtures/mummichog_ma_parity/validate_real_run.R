@@ -146,6 +146,9 @@ save_shiny_payload_metabolomics(
   plsda_res = if (!is.null(fs)) fs$plsda else NULL,
   enrichment_res = enrichment_res, include_legacy = TRUE,
   xlsx_files = opt_t("metab_final_results"), mummichog_pathways = pathways,
+  # The sections built above, as the pipeline passes them: without them the
+  # payload rebuilds sections with no result files, so no evidence reaches it.
+  mummichog_sections = sections,
   out_file = shiny_file)
 
 report_file <- NULL
@@ -192,6 +195,20 @@ check("Shiny mummichog keys unchanged",
                               .METAB_SHINY_MUMMICHOG_ADDED_KEYS,
                               .METAB_SHINY_MUMMICHOG_REPORT_KEYS,
                               .METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS)), logical(1))))
+# The GSEA Evidence reaches the payload as the sections hold it, with the reason
+# where it was not built.
+check("Shiny GSEA Evidence is the sections' own",
+      all(vapply(names(sections), function(ct) {
+        e <- payload$mummichog[[ct]]; g <- sections[[ct]]$gsea_evidence
+        identical(e$gsea_evidence_pathway_table, g$pathway_summary) &&
+          identical(e$gsea_evidence_ec_table, g$ec_table) &&
+          identical(is.null(e$gsea_evidence_feature_table), is.null(g)) &&
+          identical(e$gsea_evidence_note, sections[[ct]]$gsea_evidence_note)
+      }, logical(1))))
+check("Shiny GSEA Evidence populated for every contrast with GSEA",
+      all(vapply(names(sections), function(ct) is.null(sections[[ct]]$gsea) ||
+        !is.null(payload$mummichog[[ct]]$gsea_evidence_pathway_table) ||
+        !is.null(payload$mummichog[[ct]]$gsea_evidence_note), logical(1))))
 if (do_report) check("HTML report rendered", !is.null(report_file) &&
                        all(file.exists(report_file)))
 check("DE results unchanged by the run", identical(digest::digest(de_res), de_digest))
