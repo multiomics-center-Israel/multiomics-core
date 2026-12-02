@@ -43,44 +43,20 @@
 #' ran it. Dropped: \code{plots} and \code{files}, at the top level and in
 #' every \code{*_by_contrast} entry.
 #'
-#' \strong{mummichog_pathways} and \strong{mummichog_sections}, when mummichog
-#' ran:
-#' \itemize{
-#'   \item \code{mummichog_pathways}: the per-contrast pathway tables, with the
-#'     MetaboAnalyst engine's \code{ma_info} (model, parameters, versions) and
-#'     \code{ma_gsea} attributes.
-#'   \item \code{mummichog_sections}: per DE contrast (one joint analysis of
-#'     both polarities in mixed mode), the ORA table, GSEA, the ORA pathway
-#'     evidence and the GSEA Evidence (\code{gsea_evidence}), input counts,
-#'     \code{slug}, \code{ma_info} and the notes explaining missing evidence.
-#'     Dropped: \code{plot} and \code{gsea_plot}.
-#' }
-#' The evidence's feature-to-EmpiricalCompound mapping covers the pathways the
-#' evidence layer describes. It is not the complete feature-to-EC mapping of
-#' the run.
-#'
-#' Not preserved: the engine's own result files under
-#' \code{mummichog_pinned/<contrast>/metaboanalyst/}, which exist only as
-#' files: the input peak list, the matched features, MetaboAnalyst's own CSV
-#' and the run record. The run record's model, parameters and versions are
-#' kept as \code{ma_info}.
+#' \strong{Not included: mummichog.} Its results are not part of the bundle.
+#' They stay in the run's own outputs (the engine's result files, the report,
+#' the workbook, the TSV/CSV exports and the Shiny payload).
 #'
 #' @param pre Preprocessed metabolomics object (\code{metab_pre}).
 #' @param de_res DE result (\code{metab_de_res}); at least one table in
 #'   \code{de_tables} must have rows and a log2 fold change.
 #' @param enrichment_res Enrichment result (\code{metab_enrichment_res}), or
 #'   NULL.
-#' @param mummichog_pathways Mummichog pathway tables
-#'   (\code{metab_mummichog_report_pathways}), or NULL.
-#' @param mummichog_sections Mummichog report sections
-#'   (\code{metab_mummichog_sections}), or NULL.
 #' @param config Validated config of the run.
 #' @return Named list of bundle parts: \code{pre}, \code{de}, \code{config},
-#'   and \code{enrichment}, \code{mummichog_pathways}, \code{mummichog_sections}
-#'   when present.
+#'   and \code{enrichment} when present.
 build_metabolomics_bundle_parts <- function(pre, de_res, enrichment_res = NULL,
-                                            mummichog_pathways = NULL,
-                                            mummichog_sections = NULL, config) {
+                                            config) {
     assert_pre_contract(pre, stage = "metabolomics")
     # A contrast is usable when its table has rows and a fold change for at
     # least one feature. DE switched off (summary_df NULL, no tables) or every
@@ -118,22 +94,11 @@ build_metabolomics_bundle_parts <- function(pre, de_res, enrichment_res = NULL,
         }
     }
 
-    if (!is.null(mummichog_sections)) {
-        for (ct in seq_along(mummichog_sections)) {
-            if (is.list(mummichog_sections[[ct]])) {
-                mummichog_sections[[ct]]$plot      <- NULL
-                mummichog_sections[[ct]]$gsea_plot <- NULL
-            }
-        }
-    }
-
     parts <- list(
-        pre                = pre,
-        de                 = de_res,
-        enrichment         = enrichment_res,
-        mummichog_pathways = mummichog_pathways,
-        mummichog_sections = mummichog_sections,
-        config             = config[!startsWith(names(config), ".")]
+        pre        = pre,
+        de         = de_res,
+        enrichment = enrichment_res,
+        config     = config[!startsWith(names(config), ".")]
     )
     Filter(Negate(is.null), parts)
 }

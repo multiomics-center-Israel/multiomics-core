@@ -345,7 +345,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
 #'
 #' Wraps `build_mummichog_ma_pathway_evidence()` for the report sections: a
 #' refusal or error becomes a warning and a reason the report shows in the
-#' contrast's Pathway Evidence tab, so evidence never disappears silently. The
+#' contrast's ORA Evidence tab, so evidence never disappears silently. The
 #' ORA and GSEA results are not touched either way.
 #'
 #' @param pathways One contrast's MetaboAnalyst-compatible pathway table.

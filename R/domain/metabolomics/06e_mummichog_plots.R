@@ -380,7 +380,9 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
       tbl, gsea_table = gsea$table, evidence = evidence,
       pathway_ids = model$pathway_ids, identified = identified,
       library_ids = library_ids, p_cutoff = p_cut,
-      evidence_note = ev$note)
+      evidence_note = ev$note,
+      gsea_evidence = gev$evidence, gsea_evidence_note = gev$note,
+      gsea_method = gsea$method)
 
     sections[[contrast]] <- list(title = ttl$title, subtitle = ttl$subtitle,
                                  plot = plot, table = tbl,
@@ -392,9 +394,14 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
                                  gsea_evidence_note = gev$note,
                                  gsea_evidence_log2fc_note = gev$log2fc_note,
                                  # Model names of the candidates the features
-                                 # matched, for the workbook (06v) only.
-                                 candidate_names = if (!is.null(evidence))
-                                   mmc_candidate_name_map(evidence$feature_table, model),
+                                 # matched, in the ORA and the GSEA Evidence,
+                                 # for the workbook (06v) only.
+                                 candidate_names = if (!is.null(evidence) ||
+                                                       !is.null(gev$evidence))
+                                   mmc_candidate_name_map(rbind(
+                                     evidence$feature_table[.MMC_FEATURE_CAND_COL],
+                                     gev$evidence$feature_table[.MMC_FEATURE_CAND_COL]),
+                                     model),
                                  overview = overview,
                                  ora_detail = build_mummichog_ora_detail(pw, tbl),
                                  input_counts = mmc_input_counts(pw, de_tbl, de_res),

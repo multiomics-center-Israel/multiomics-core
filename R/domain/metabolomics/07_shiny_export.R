@@ -27,6 +27,12 @@
   "evidence_pathway_table", "evidence_ec_table", "evidence_feature_table",
   "evidence_note", "evidence_log2fc_note", "p_cutoff")
 
+# The GSEA Evidence (06w), appended after every field above so those stay
+# exactly as the app knows them. Separate from the ORA evidence keys.
+.METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS <- c(
+  "gsea_evidence_pathway_table", "gsea_evidence_ec_table",
+  "gsea_evidence_feature_table", "gsea_evidence_note")
+
 
 #' Make a table safe to write as CSV or Excel
 #'
@@ -72,9 +78,12 @@ flatten_list_columns <- function(tbl, sep = "; ") {
 #'   \code{overview}, \code{ora_detail}, \code{input_counts}, its three evidence
 #'   tables (every row, whatever a pathway's p-value; the feature table with
 #'   the workbook's candidate-name column added), \code{evidence_note},
-#'   \code{evidence_log2fc_note} and \code{p_cutoff}. The added fields are
-#'   always present; a field the section does not have (no GSEA, no evidence)
-#'   is NULL.
+#'   \code{evidence_log2fc_note} and \code{p_cutoff}, then by every field of
+#'   \code{.METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS}: the section's three GSEA
+#'   Evidence tables (every tested pathway; the feature table with the same
+#'   candidate-name column) and \code{gsea_evidence_note}, the reason the GSEA
+#'   Evidence was not built. The added fields are always present; a field the
+#'   section does not have (no GSEA, no evidence) is NULL.
 metab_shiny_mummichog_entry <- function(section) {
     entry <- section[intersect(.METAB_SHINY_MUMMICHOG_KEYS, names(section))]
     # List-style assignment: `entry$gsea_plot <- NULL` would drop the key, and
@@ -85,16 +94,18 @@ metab_shiny_mummichog_entry <- function(section) {
     entry["gsea_plot"]     <- list(section$gsea_plot)
     entry["gsea_table"]    <- list(flatten_list_columns(section$gsea$table))
 
-    ev <- section$evidence
-    features <- ev$feature_table
-    if (is.data.frame(features)) {
-        # Each feature's candidate names, by the workbook's own helper (06v)
-        # and the section's own name map; the helper keys sections by a
-        # Contrast column, so one is lent to it and dropped again.
+    # Each feature's candidate names, by the workbook's own helper (06v) and
+    # the section's own name map; the helper keys sections by a Contrast
+    # column, so one is lent to it and dropped again.
+    with_names <- function(features) {
+        if (!is.data.frame(features)) return(features)
         features$Contrast <- rep("section", nrow(features))
         features <- .mmc_add_candidate_names(features, list(section = section))
         features$Contrast <- NULL
+        features
     }
+    ev <- section$evidence
+    features <- with_names(ev$feature_table)
     entry["overview_table"]         <- list(flatten_list_columns(section$overview))
     entry["ora_detail_table"]       <- list(flatten_list_columns(section$ora_detail))
     entry["input_counts"]           <- list(flatten_list_columns(section$input_counts))
@@ -104,6 +115,13 @@ metab_shiny_mummichog_entry <- function(section) {
     entry["evidence_note"]          <- list(section$evidence_note)
     entry["evidence_log2fc_note"]   <- list(section$evidence_log2fc_note)
     entry["p_cutoff"]               <- list(section$p_cutoff)
+
+    gev <- section$gsea_evidence
+    entry["gsea_evidence_pathway_table"] <- list(flatten_list_columns(gev$pathway_summary))
+    entry["gsea_evidence_ec_table"]      <- list(flatten_list_columns(gev$ec_table))
+    entry["gsea_evidence_feature_table"] <- list(flatten_list_columns(
+        with_names(gev$feature_table)))
+    entry["gsea_evidence_note"]          <- list(section$gsea_evidence_note)
     entry
 }
 
