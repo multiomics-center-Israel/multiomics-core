@@ -643,12 +643,18 @@ test_that("target names are unique within each pipe", {
 # Tests: multi-omics bundle mode (MVP WP3)
 # =============================================================================
 
-test_that("bundle mode builds inputs only, from a file target over every bundle file", {
+test_that("bundle mode builds inputs and engines, from a file target over every bundle file", {
     result  <- pipe_multiomics_bundle_inputs()
     by_name <- setNames(result, get_target_names(result))
+    engines <- c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")
     expect_named(by_name, c("multiomics_bundle_files", "multiomics_bundles",
                             "multiomics_sample_links", "multiomics_contrasts",
-                            "multiomics_mae", "multiomics_de_std"))
+                            "multiomics_mae", "multiomics_de_std",
+                            "multiomics_out_dir", "multiomics_engine_cfg_mofa",
+                            "multiomics_engine_cfg_diablo", "multiomics_engine_cfg_snf",
+                            "multiomics_engine_sw_mofa", "multiomics_engine_sw_diablo",
+                            "multiomics_engine_sw_snf",
+                            engines, "multiomics_engine_status"))
     expect_identical(by_name$multiomics_bundle_files$settings$format, "file")
     target_deps <- function(tgt) {
         deps <- tgt$command$deps
@@ -660,10 +666,32 @@ test_that("bundle mode builds inputs only, from a file target over every bundle 
     # (an edited mapping can leave the loader's value unchanged).
     expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_bundles))
     expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_sample_links))
-    # No single-omics target and no engine is read.
+    # No single-omics target and no legacy integration target is read.
     all_deps <- unique(unlist(lapply(by_name, target_deps)))
     expect_false(any(grepl("^(rna|prot|metab)_", all_deps)))
     expect_false(any(c("multiomics_harmonization", "multiomics_integration") %in% all_deps))
+
+    # Each engine reads its own config slice, never `config`, so editing one
+    # engine's parameters cannot invalidate another; each is a file target
+    # over what it wrote (status file and MOFA2 model included).
+    slice <- c(multiomics_mofa = "multiomics_engine_cfg_mofa",
+               multiomics_diablo = "multiomics_engine_cfg_diablo",
+               multiomics_snf = "multiomics_engine_cfg_snf")
+    sw <- sub("_cfg_", "_sw_", slice)
+    names(sw) <- names(slice)
+    for (e in engines) {
+        d <- target_deps(by_name[[e]])
+        expect_false("config" %in% d, info = e)
+        expect_true(all(c(slice[[e]], sw[[e]]) %in% d), info = e)
+        expect_false(any(c(setdiff(slice, slice[[e]]), setdiff(sw, sw[[e]])) %in% d), info = e)
+        expect_identical(by_name[[e]]$settings$format, "file", info = e)
+        # A failed engine errors (and is retried next run) without stopping
+        # the others.
+        expect_identical(by_name[[e]]$settings$error, "continue", info = e)
+        expect_identical(by_name[[sw[[e]]]]$cue$mode, "always", info = e)
+    }
+    expect_identical(by_name$multiomics_engine_status$settings$error, "continue")
+    expect_identical(by_name$multiomics_engine_status$settings$format, "file")
 })
 
 # Target names of the real _targets.R plan for a given config.
@@ -705,7 +733,10 @@ test_that("a bundle-only config plans the bundle inputs and nothing else", {
     nm_legacy <- plan_names(legacy_yaml)
     expect_true(all(c("multiomics_harmonization", "multiomics_integration", "rna_pre",
                       "prot_pre") %in% nm_legacy))
-    expect_false(any(get_target_names(pipe_multiomics_bundle_inputs()) %in% nm_legacy))
+    # The legacy route keeps its single integration target; the per-engine
+    # targets are bundle mode only (multiomics_out_dir is shared by name).
+    expect_false(any(setdiff(get_target_names(pipe_multiomics_bundle_inputs()),
+                             "multiomics_out_dir") %in% nm_legacy))
 })
 
 test_that("a changed bundle part or mapping file reruns the loader, which then refuses it", {

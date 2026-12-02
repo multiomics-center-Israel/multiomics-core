@@ -139,6 +139,38 @@ test_that("bundle-mode keys are checked for shape", {
     bad(list(samples = list(biological = list(condition = list(lipids = "c")))))
     bad(list(samples = list(biological = list(condition = list(rnaseq = "c")))))  # not every omics
     bad(list(organism = c("a", "b")))
+    # Engines (WP4a): known names, label-free selection.
+    bad(list(integration = list(methods = c("SNF", "PCA"))))
+    bad(list(integration = list(methods = list())))
+    bad(list(integration = list(mofa2 = list(convergence_mode = "quick"))))
+    bad(list(integration = list(snf = list(n_clusters = 1))))
+    bad(list(integration = list(snf = list(n_clusters = 2.5))))
+    bad(list(integration = list(snf = list(n_clusters = "3"))))
+    bad(list(feature_selection = list(method = "de")))
+    bad(list(feature_selection = list(method = "combined")))
+    bad(list(feature_selection = list(top_n = 0)))
+    bad(list(feature_selection = list(min_var_percentile = 150)))
+    bad(list(feature_selection = list(per_omics = 100)))                       # not a map
+    bad(list(feature_selection = list(per_omics = list(rnaseq = 100))))        # not an assay
+    bad(list(feature_selection = list(per_omics = list(proteomics = -5))))
+    bad(list(feature_selection = list(per_omics = list(transcriptomics = 2.5))))
+    expect_error(validate_config(bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"),
+                                               integration = list(snf = list(n_clusters = 3)))),
+                 NA)
+    ok <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"),
+                        feature_selection = list(top_n = 200, per_omics = list(
+                            transcriptomics = 300, proteomics = 100)))
+    expect_error(validate_config(ok), NA)
+})
+
+test_that("bundle mode writes no legacy defaults: no methods means all three engines", {
+    cfg <- bundle_config(c(rnaseq = "/b/r", proteomics = "/b/p"))
+    cfg$modes$multiomics$integration <- list(snf = list(K = 5))
+    v <- validate_multiomics_config(cfg$modes$multiomics)
+    expect_identical(v, cfg$modes$multiomics)
+    expect_true(multiomics_engine_config(cfg, "MOFA2")$modes$multiomics$engine$requested)
+    cfg$modes$multiomics$feature_selection <- list(method = "variance", top_n = 100)
+    expect_error(validate_multiomics_config(cfg$modes$multiomics), NA)
 })
 
 
@@ -395,7 +427,11 @@ test_that("an edited mapping file rebuilds the links and the MAE downstream", {
     writeLines(c(
         "library(targets)",
         sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
-        "c(list(tar_target(config, readRDS('cfg.rds'))), pipe_multiomics_bundle_inputs())"
+        # The WP3 inputs only; the engines (WP4a) have a test of their own below.
+        "engines <- vapply(pipe_multiomics_bundle_engines(), function(t) t$settings$name, '')",
+        "tgts <- pipe_multiomics_bundle_inputs()",
+        "tgts <- tgts[!vapply(tgts, function(t) t$settings$name, '') %in% engines]",
+        "c(list(tar_target(config, readRDS('cfg.rds'))), tgts)"
     ), file.path(proj, "_targets.R"))
     withr::defer(targets::tar_option_reset())
 
@@ -413,6 +449,136 @@ test_that("an edited mapping file rebuilds the links and the MAE downstream", {
         suppressMessages(targets::tar_make(callr_function = NULL, reporter = "silent"))
         expect_identical(primary(), sprintf("Y%d", 1:6))
         expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+    })
+})
+
+test_that("editing one engine's parameters reruns that engine alone", {
+    skip_if_not_installed("MultiAssayExperiment")
+    skip_if_not_installed("targets")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                           proteomics = write_bundle("proteomics", prot_parts())))
+    proj <- cfg$project$dir
+    save_cfg <- function(cfg) saveRDS(cfg, file.path(proj, "cfg.rds"))
+    save_cfg(cfg)
+
+    # The engines are stubs: each writes the parameters it saw, MOFA2 its model
+    # file. Package checks pass; the test is about invalidation, not numbers.
+    # The script defines them in the global environment, so they are restored.
+    stubbed <- c("run_mofa2_integration", "run_diablo_integration", "run_snf_integration",
+                 "write_mofa_results", "write_diablo_results", "write_snf_results",
+                 "plot_diablo_feature_heatmap", ".engine_pkg_available",
+                 ".mofa_configured_python", ".mofa_python_info")
+    saved <- mget(stubbed, envir = globalenv())
+    withr::defer(list2env(saved, envir = globalenv()))
+    withr::defer(targets::tar_option_reset())
+    writeLines(c(
+        "library(targets)",
+        sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
+        ".engine_pkg_available <- function(pkg) !identical(getOption('stub_missing'), pkg)",
+        # MOFA2's Python: a configured interpreter with a verified mofapy2.
+        ".mofa_configured_python <- function() list(variable = 'RETICULATE_PYTHON', exists = TRUE)",
+        ".mofa_python_info <- function() list(python = '3.12.16', mofapy2 = '0.7.5')",
+        "stub_run <- function(key) function(mae, config, out_dir, ...) {",
+        "    if (identical(getOption('stub_fail'), key)) stop('transient failure')",
+        "    a <- list(...)",
+        "    if (!is.null(a$hdf5_path)) writeLines('model', a$hdf5_path)",
+        "    list(seen = deparse(config$modes$multiomics$integration[[key]]))",
+        "}",
+        "stub_write <- function(res, dir) writeLines(res$seen, file.path(dir, 'seen.txt'))",
+        "run_mofa2_integration <- stub_run('mofa2')",
+        "run_diablo_integration <- stub_run('diablo')",
+        "run_snf_integration <- stub_run('snf')",
+        "write_mofa_results <- write_diablo_results <- write_snf_results <- stub_write",
+        "plot_diablo_feature_heatmap <- function(...) NULL",
+        "list(tar_target(cfg_file, 'cfg.rds', format = 'file'),",
+        "     tar_target(config, readRDS(cfg_file)),",
+        "     tar_target(run_dir, file.path(getwd(), 'run')),",
+        "     pipe_multiomics_bundle_inputs())"
+    ), file.path(proj, "_targets.R"))
+    engines <- c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")
+    make <- function() suppressWarnings(suppressMessages(
+        targets::tar_make(callr_function = NULL, reporter = "silent")))
+    rebuilt <- function() {
+        p <- targets::tar_progress()
+        intersect(engines, p$name[p$progress != "skipped"])
+    }
+
+    withr::with_dir(proj, {
+        make()
+        expect_identical(rebuilt(), engines)
+        status <- utils::read.csv(targets::tar_read(multiomics_engine_status))
+        expect_identical(status$status, rep("ok", 3))
+
+        cfg$modes$multiomics$integration <- list(snf = list(K = 5))
+        save_cfg(cfg); make()
+        expect_identical(rebuilt(), "multiomics_snf")
+        expect_identical(readLines(file.path("run", "multiomics", "integration", "snf",
+                                             "seen.txt")), "list(K = 5)")
+
+        cfg$modes$multiomics$integration$mofa2 <- list(num_factors = 3)
+        save_cfg(cfg); make()
+        expect_identical(rebuilt(), "multiomics_mofa")
+
+        # Shared input: every engine reruns.
+        cfg$modes$multiomics$feature_selection <- list(top_n = 3)
+        save_cfg(cfg); make()
+        expect_identical(rebuilt(), engines)
+
+        # A deleted output, model file included, is rebuilt rather than cached.
+        hdf5 <- file.path("run", "multiomics", "integration", "mofa", "mofa_model.hdf5")
+        file.remove(hdf5)
+        expect_true("multiomics_mofa" %in% targets::tar_outdated(callr_function = NULL))
+        make()
+        expect_true(file.exists(hdf5))
+
+        # An explicitly requested engine without its software fails visibly:
+        # its own target errors after recording why; the other engines still
+        # complete, and no combined summary is left claiming otherwise.
+        withr::local_options(stub_missing = "SNFtool")
+        cfg$modes$multiomics$integration$methods <- c("MOFA2", "DIABLO", "SNF")
+        save_cfg(cfg); make()
+        expect_true("multiomics_snf" %in% targets::tar_errored())
+        expect_match(targets::tar_meta(multiomics_snf, error)$error,
+                     "SNF integration failed: package 'SNFtool' is not installed")
+        snf_status <- file.path("run", "multiomics", "integration", "snf", "engine_status.csv")
+        expect_identical(utils::read.csv(snf_status)$status, "failed")
+        expect_true(file.exists(file.path("run", "multiomics", "integration", "diablo",
+                                          "seen.txt")))
+        # Whether or not {targets} still runs the summary after an upstream
+        # error, no combined file may claim SNF succeeded: there is none, or
+        # it records the failure (and the summary errored naming it).
+        combined <- file.path("run", "multiomics", "integration", "engine_status.csv")
+        if (file.exists(combined)) {
+            tab <- utils::read.csv(combined, stringsAsFactors = FALSE)
+            expect_identical(tab$status[tab$engine == "SNF"], "failed")
+            expect_true("multiomics_engine_status" %in% targets::tar_errored())
+        }
+
+        # Installing the missing package reruns that engine alone, and the
+        # failure clears.
+        options(stub_missing = NULL); make()
+        expect_identical(rebuilt(), "multiomics_snf")
+        expect_identical(targets::tar_errored(), character(0))
+
+        # A transient failure is retried on the next run, without
+        # tar_invalidate() or a config change, and clears once it succeeds.
+        options(stub_fail = "diablo")
+        cfg$modes$multiomics$integration$diablo <- list(ncomp = 3)
+        save_cfg(cfg); make()
+        expect_identical(rebuilt(), "multiomics_diablo")
+        expect_true("multiomics_diablo" %in% targets::tar_errored())
+        options(stub_fail = NULL); make()
+        expect_identical(rebuilt(), "multiomics_diablo")
+        expect_identical(targets::tar_errored(), character(0))
+        make()
+        expect_identical(rebuilt(), character(0))     # nothing failed: nothing retried
+
+        # The combined status file is tracked too.
+        combined <- file.path("run", "multiomics", "integration", "engine_status.csv")
+        file.remove(combined)
+        make()
+        expect_true(file.exists(combined))
     })
 })
 
