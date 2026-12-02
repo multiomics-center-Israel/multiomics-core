@@ -268,7 +268,9 @@ mmc_candidate_name_map <- function(feature_table, model) {
       "A lookup of existing results, aligned on the model's pathway ID. No test is ",
       "done across contrasts. A pathway recurring across contrasts does not mean it ",
       "changed in the same direction, nor that the same ECs or features support it; ",
-      "compare them in the evidence sheets (filter on Contrast and Pathway)."),
+      "compare them in the evidence sheets (filter on Contrast and Pathway): EC ",
+      "Evidence and Feature Evidence for an ORA signal, the GSEA Evidence sheets for ",
+      "a GSEA signal."),
     "Sheets" = paste0(
       "Across Contrasts (one row per pathway); Pathway Overview (one row per pathway ",
       "and contrast, every pathway, not only the report's top 20); ORA Results; GSEA ",

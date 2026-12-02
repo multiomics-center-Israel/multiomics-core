@@ -68,8 +68,11 @@ make_dt <- function(df, caption = NULL, pageLength = 15, pval_cols = NULL,
   # pval_cols / int_cols: extra columns to show in scientific notation / as
   # whole numbers, for tables whose column names the pattern below cannot
   # recognise (e.g. "ORA raw p (FET)"). signif_cols: columns shown to 6
-  # significant digits, where 2 decimals would hide whether two values are
-  # equal (EC scores, feature statistics). NULL keeps the default behaviour.
+  # significant digits instead of 2 decimals (EC scores, feature statistics).
+  # A display convention only: two different values can still look the same,
+  # so whether a feature determines its EC's score is read from the persisted
+  # `Determines EC score` flag, never from the displayed numbers. NULL keeps
+  # the default behaviour.
   extra_pval <- pval_cols
   extra_int  <- int_cols
   if (is.null(df) || nrow(df) == 0) return(invisible(NULL))
@@ -2827,7 +2830,7 @@ if (!is.null(mummi_across) && length(mummi_across$de_contrasts) > 1L) {
   cat("\n## Across contrasts\n\n")
   cat(sprintf("Pathways with **nominal evidence in at least two contrasts**, or **adjusted significance in at least one**, side by side. In each cell, **ORA Holm** or **GSEA FDR** means an adjusted p < %g (Holm for ORA, Benjamini–Hochberg for GSEA); **ORA nominal** or **GSEA nominal** means raw p < %g only — a hypothesis; **—** means a result without nominal evidence; **No result** means the pathway is in neither the ORA nor the GSEA results of that contrast.\n\n",
               .MMC_SUMMARY_FDR, p_cut))
-  cat("**Recurring is not replicating:** a pathway that appears in several contrasts is not shown to change in the same direction there, nor to be supported by the same ECs or features. Nothing is tested across contrasts. Compare each contrast's **ORA Evidence** to see which ECs and features carry it.\n\n")
+  cat("**Recurring is not replicating:** a pathway that appears in several contrasts is not shown to change in the same direction there, nor to be supported by the same ECs or features. Nothing is tested across contrasts. Compare each contrast's **ORA Evidence** for an ORA signal, or its **GSEA Evidence** for a GSEA signal, to see which ECs and features carry it.\n\n")
   aw <- mummi_across$wide
   keep_rows <- mmc_across_report_rows(aw)
   if (!any(keep_rows)) {
@@ -3015,6 +3018,7 @@ for (contrast in names(mummi_sections)) {
     cat("\n\n### GSEA Evidence\n\n")
     cat("This section shows, for pathways with a nominal GSEA result, **every ranked EmpiricalCompound (EC) of the pathway** and the measured features in it. GSEA ranks every EC by its **EC score**, the largest signed statistic among its features, with no significance cutoff.\n\n")
     cat("Three facts are kept apart, and none is inferred from another: a **ranked member** is any EC listed here, one of the pathway's ranked ECs; the **leading edge** (`In leading edge`) is the set of ranked ECs that carry the pathway's enrichment score, listed first; a **score-determining feature** (`Determines EC score`) is a feature whose statistic equals its EC's score exactly, and every tied feature is marked. A feature can determine the score of an EC outside the leading edge. Candidate identities and annotation agreement follow the same rules as the ORA Evidence.\n\n")
+    cat("EC scores and feature statistics are displayed to 6 significant digits. This is a display convention: two different values can look the same. Whether a feature determines its EC's score is given by `Determines EC score`, which the engine recorded from the exact values, not by comparing the numbers shown.\n\n")
     if (!is.null(s$gsea_evidence_log2fc_note)) {
       cat(sprintf("<p><strong>Feature log2FC (DE) is incomplete for this contrast.</strong> %s</p>\n\n",
                   htmltools::htmlEscape(s$gsea_evidence_log2fc_note)))

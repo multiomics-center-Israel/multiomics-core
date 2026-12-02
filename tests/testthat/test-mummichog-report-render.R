@@ -657,6 +657,7 @@ test_that("two MA contrasts render the Across contrasts tab first, with caveats"
   expect_true(all(diff(at) > 0))
   across_tab <- tab_body(html, "across-contrasts", "hl-vs-ll")
   expect_match(across_tab, "Recurring is not replicating", fixed = TRUE)
+  expect_match(across_tab, "<strong>GSEA Evidence</strong> for a GSEA signal", fixed = TRUE)
   expect_match(across_tab, "Glycolysis", fixed = TRUE)          # nominal in both
   # Listed through adjusted significance in one contrast only.
   expect_match(across_tab, "TCA cycle", fixed = TRUE)           # GSEA FDR in HL_vs_LL
@@ -824,6 +825,9 @@ test_that("an MA section renders its GSEA Evidence after the ORA Evidence", {
   expect_false(grepl("Pyruvate metabolism", g, fixed = TRUE))
   # The three facts, named, and the leading edge set apart from the other members.
   expect_match(g, "Three facts are kept apart", fixed = TRUE)
+  # Six significant digits are a display convention; the flag is authoritative.
+  expect_match(g, "This is a display convention: two different values can look the same",
+               fixed = TRUE)
   expect_match(g, "Leading-edge ECs", fixed = TRUE)
   expect_match(g, "Other ranked ECs of the pathway (outside the leading edge)", fixed = TRUE)
   # Leading edge first, by EC score descending for a positive enrichment.

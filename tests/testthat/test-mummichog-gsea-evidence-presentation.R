@@ -136,6 +136,27 @@ test_that("no GSEA, the legacy method and unbuilt evidence each say why there is
                     "Not available: GSEA Evidence not built (see GSEA Evidence)"))
 })
 
+test_that("a pathway GSEA did not test reads 'Not tested', even when the evidence was not built", {
+  # "c" is in the ORA table only: it could never have had GSEA Evidence, so it
+  # must not read as legacy or unbuilt evidence.
+  tbl <- build_mummichog_pathway_table(
+    ma_pathway_table(c("a", "b", "c"), c(2, 1, 1), c(5, 4, 4), c(0.01, 0.3, 0.02)))
+  gsea <- data.frame(Pathway = c("a", "b"), P.Value = c(0.01, 0.2),
+                     padj = c(0.02, 0.2), stringsAsFactors = FALSE)
+  for (case in list(
+    list(method = "metaboanalyst_legacy", note = "legacy reason",
+         want = "Not built for the legacy GSEA method"),
+    list(method = "fgsea", note = "refused",
+         want = "Not available: GSEA Evidence not built (see GSEA Evidence)"))) {
+    ov <- build_mummichog_overview(tbl, gsea_table = gsea,
+                                   gsea_evidence_note = case$note,
+                                   gsea_method = case$method)
+    expect_identical(gev_ov_row(ov, "a")[["GSEA evidence"]], case$want)
+    expect_identical(gev_ov_row(ov, "b")[["GSEA evidence"]], case$want)
+    expect_identical(gev_ov_row(ov, "c")[["GSEA evidence"]], "Not tested by GSEA")
+  }
+})
+
 test_that("the GSEA evidence column changes no other overview column", {
   s <- ma_two_contrast_sections()$sections[["HL_vs_LL"]]
   args <- list(s$table, gsea_table = s$gsea$table, evidence = s$evidence,

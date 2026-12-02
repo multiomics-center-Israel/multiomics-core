@@ -227,9 +227,13 @@ build_mummichog_overview <- function(ora_table, gsea_table = NULL,
   gev <- if (!is.data.frame(gsea_table)) {
     rep("GSEA not run", n)
   } else if (is.null(gsea_evidence)) {
+    # Only pathways GSEA tested could have had GSEA Evidence.
     legacy <- !is.null(gsea_method) && !identical(gsea_method, "fgsea")
-    rep(if (legacy) "Not built for the legacy GSEA method" else if (is.null(gsea_evidence_note))
-      "Not available" else "Not available: GSEA Evidence not built (see GSEA Evidence)", n)
+    out <- rep("Not tested by GSEA", n)
+    out[base$Pathway %in% gsea_table$Pathway] <-
+      if (legacy) "Not built for the legacy GSEA method" else if (is.null(gsea_evidence_note))
+        "Not available" else "Not available: GSEA Evidence not built (see GSEA Evidence)"
+    out
   } else {
     tested <- base$Pathway %in% gsea_evidence$pathway_summary$Pathway
     out <- rep("Not tested by GSEA", n)
