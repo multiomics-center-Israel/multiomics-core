@@ -34,7 +34,7 @@ Select **Load Example (Proteomics)** → **Run Pipeline** → **Open Report**. T
 | RNA-seq | Filtering, normalization, DESeq2, QC, clustering, pathway enrichment | Available |
 | Proteomics | Filtering, normalization, multiple imputation, limma, QC, clustering, enrichment, PPI | Available |
 | Metabolomics | Missingness filtering (no pipeline-level imputation), normalization review, optional drift correction, differential abundance, QC, feature selection, enrichment | Available |
-| Multi-omics | Joint analysis of configured omics, including DIABLO, MOFA and SNF | Existing implementation; under active development |
+| Multi-omics | Integration with DIABLO, MOFA2 and SNF. Two routes: **legacy** (single-omics modes in the same config) and **bundle mode** (`modes.multiomics.bundles`, reads finished single-omics bundles); see [the two routes](R/domain/multiomics/README.md#two-input-routes) | Under active development; bundle mode runs the engines but has no report yet |
 | DE-table integration | Integration of previously computed DE tables | Available |
 | Lipidomics | Code exists but is not wired into the main targets plan | In development; not runnable through the main plan |
 
@@ -60,6 +60,7 @@ Select **Load Example (Proteomics)** → **Run Pipeline** → **Open Report**. T
 
 ## Optional features
 
+- **MOFA2 (multi-omics, bundle mode):** needs a one-time Python 3.12 + `mofapy2==0.7.5` setup and `RETICULATE_PYTHON`; DIABLO and SNF need no Python. [MOFA2 setup](docs/mofa2_setup.md).
 - **Mummichog:** disabled by default. When enabled, the default `engine: metaboanalyst` runs in R with a compatible model JSON; only `engine: python` needs a Python venv and `make setup`. [Mummichog guide](docs/mummichog.md).
 - **Shiny:** the separate app consumes the exported RDS payload. [Payload contract](docs/SHINY_PAYLOAD_HANDOFF.md).
 - **AI commentary:** optional; [setup and privacy notes](docs/onboarding.md#8-optional-ai-commentary).
