@@ -361,8 +361,9 @@ test_that("the metabolomics bundle is an analysis-mode leaf written from finishe
         expect_identical(by_name$metab_bundle$settings$format, "file")
         expect_identical(by_name$metab_bundle$settings$error, "continue")
         expect_true(all(c("metab_pre", "metab_de_res", "metab_enrichment_res",
-                          "metab_mummichog_report_pathways", "metab_mummichog_sections",
                           "config") %in% target_deps(by_name$metab_bundle)), info = mcg)
+        # Mummichog results are not part of the bundle.
+        expect_false(any(grepl("mummichog", target_deps(by_name$metab_bundle))), info = mcg)
 
         # Scientific results only: no reporting, Shiny, feature selection.
         reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
