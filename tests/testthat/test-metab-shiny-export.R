@@ -186,7 +186,9 @@ test_that("mummichog sections match build_mummichog_report_sections() output", {
                         "overview_table", "ora_detail_table", "input_counts",
                         "evidence_pathway_table", "evidence_ec_table",
                         "evidence_feature_table", "evidence_note",
-                        "evidence_log2fc_note", "p_cutoff"))
+                        "evidence_log2fc_note", "p_cutoff",
+                        "gsea_evidence_pathway_table", "gsea_evidence_ec_table",
+                        "gsea_evidence_feature_table", "gsea_evidence_note"))
     expect_identical(sec$title, dir$title)
     expect_identical(sec$subtitle, dir$subtitle)
     expect_identical(sec$slug, dir$slug)
