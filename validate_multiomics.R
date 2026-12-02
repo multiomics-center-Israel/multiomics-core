@@ -65,7 +65,7 @@ status <- if (exists) "✓" else "✗"
 cat(sprintf("  %s Config template exists\n", status))
 
 # Check test config exists
-test_config <- "config/multiomics_GT15_test.yaml"
+test_config <- "config/multiomics_test.yaml"
 exists <- file.exists(test_config)
 status <- if (exists) "✓" else "✗"
 cat(sprintf("  %s Test config exists\n", status))
@@ -98,6 +98,6 @@ cat("✓ Pipeline structure is correct\n")
 cat("\n")
 cat("Next steps:\n")
 cat("  1. Install required packages: renv::restore()\n")
-cat("  2. Review config: config/multiomics_GT15_test.yaml\n")
+cat("  2. Review config: config/multiomics_test.yaml\n")
 cat("  3. Run pipeline: tar_make()\n")
 cat("\nSee R/domain/multiomics/README.md for detailed instructions.\n\n")

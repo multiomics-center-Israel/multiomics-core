@@ -70,7 +70,7 @@ The user's standing preference, and it is not negotiable:
 between commands, so use an absolute `NODE_PATH`:
 
 ```bash
-NODE_PATH=/home/ozsol/multiomics-core/node_modules node build_deck.js
+NODE_PATH="$(git rev-parse --show-toplevel)/node_modules" node build_deck.js
 ```
 
 Check image aspect ratios before sizing (`PIL.Image.open(p).size`) so plots are
