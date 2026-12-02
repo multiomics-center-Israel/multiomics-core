@@ -19,6 +19,7 @@ Open these when you need them; you don't have to read them up front.
 | [CONTRACT_rnaseq_final_results.md](CONTRACT_rnaseq_final_results.md) | Columns of the RNA-seq final results and the run artefacts |
 | [CONTRACT_metabolomics_de_and_final_results.md](CONTRACT_metabolomics_de_and_final_results.md) | Metabolomics DE column naming and the final results schema |
 | [SHINY_PAYLOAD_HANDOFF.md](SHINY_PAYLOAD_HANDOFF.md) | What the pipeline emits for the Shiny app |
+| [adr/](adr/README.md) | Architecture decision records: why the bundle hand-off, bundle mode, sample/contrast correspondence and per-engine integration are designed as they are |
 | [DE_to_DA_rename_map.md](DE_to_DA_rename_map.md) | Impact survey for a possible DE → DA rename in metabolomics (nothing renamed yet) |
 
 ## Archive

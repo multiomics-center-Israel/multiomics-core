@@ -200,6 +200,18 @@ This project uses `{renv}` for reproducible dependencies. The rules:
 
 ---
 
+## Architecture decision records
+
+Significant architectural decisions are recorded in `docs/adr/` (index and format in `docs/adr/README.md`).
+
+- **When:** consider an ADR for a significant new architectural decision, or a change to an existing one, such as a contract between pipeline stages, a data flow, or a scientific rule that several components follow.
+- **Not for:** routine code changes, bug fixes, minor refactors, or every PR.
+- **Content:** an ADR explains why a decision was made, not how the code works. Keep it short, and don't repeat the READMEs.
+- **Before changing an established decision**, read the relevant ADR first.
+- **To replace a decision**, write a new ADR. Mark the old one `Superseded by NNNN` instead of rewriting it.
+
+---
+
 ## When to stop and ask — and when to just do
 
 Asking too much is annoying. Asking too little causes drift. Use these thresholds.
