@@ -92,8 +92,7 @@ RETICULATE_PYTHON=/Users/<you>/.venvs/mofa/bin/python              # macOS
 ```
 
 **Restart R** (Session → Restart R in RStudio). The pipeline never edits this
-file for you. `RETICULATE_PYTHON_ENV=<the venv folder>` also works, instead of
-`RETICULATE_PYTHON`.
+file for you. `RETICULATE_PYTHON_ENV` also works instead of `RETICULATE_PYTHON`, but only with the venv folder's **full path** (for example `C:/Users/<you>/.venvs/mofa`). An environment *name* such as `mofa` is not supported and makes MOFA2 report a missing path.
 
 ## 5. Check before running the pipeline
 
