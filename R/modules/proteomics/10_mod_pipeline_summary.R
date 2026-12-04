@@ -2,8 +2,7 @@
 #'
 #' Generates a dark-themed HTML summary of the entire proteomics pipeline
 #' workflow, including wet lab, upstream proteomics, and downstream analysis
-#' steps. Uses Claude Code CLI for polished descriptions when commentary is
-#' enabled.
+#' steps.
 #'
 #' @param config      Full pipeline config
 #' @param pre         Preprocessed data list

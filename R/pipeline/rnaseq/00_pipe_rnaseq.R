@@ -302,22 +302,6 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         ),
         format = "file"
       ),
-      # AI commentary (runs after all plots are generated)
-      tar_target(
-        rna_commentary_file,
-        {
-          force(rna_qc_post_obj)
-          force(rna_pathway_res)
-          force(rna_exec_summary)
-          mod_rnaseq_commentary(
-            de_res     = rna_de_res,
-            qc_pre_obj = rna_qc_pre_obj,
-            config     = config,
-            out_dir    = rna_out_dir
-          )
-        },
-        format = "file"
-      ),
       # Auto-report (final target — must wait for all analysis)
       tar_target(
         rna_report,
@@ -326,7 +310,6 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           force(rna_pathway_res)
           force(rna_qc_post_obj)
           force(rna_outputs_legacy)
-          force(rna_commentary_file)
           force(rna_exec_summary)
           force(rna_batch_corr_files)
           force(rna_batch_qc_files)

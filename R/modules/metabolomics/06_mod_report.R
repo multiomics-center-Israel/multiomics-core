@@ -92,7 +92,6 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
                                     config, out_dir,
                                     qc_comparison_file = NULL,
                                     qc_suite_files     = NULL,
-                                    commentary_file    = NULL,
                                     mummichog_sections = NULL) {
     if (!requireNamespace("rmarkdown", quietly = TRUE)) {
         warning("rmarkdown not available -- skipping report generation")
@@ -154,7 +153,6 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
         config             = config,
         qc_comparison_file = qc_comparison_file,
         qc_suite_files     = qc_suite_files,
-        commentary_file    = commentary_file,
         mummichog_sections = mummi_sections
     )
 

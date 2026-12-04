@@ -202,12 +202,10 @@ test_that("summary, volcano and pathway code read log2FC through the helper", {
     }
 })
 
-test_that("the pipeline summary and AI commentary no longer rebuild log2FC inline", {
+test_that("the pipeline summary no longer rebuilds log2FC inline", {
     checks <- list(
         list(rel = file.path("R", "domain", "proteomics", "10_pipeline_summary.R"),
-             inline = "log2(abs(fc_vals)) * sign(fc_vals)"),
-        list(rel = file.path("R", "domain", "proteomics", "09b_commentary.R"),
-             inline = "log2(pmax(abs(lfc_vals), 1e-10))")
+             inline = "log2(abs(fc_vals)) * sign(fc_vals)")
     )
     for (chk in checks) {
         f <- repo_file(chk$rel)
