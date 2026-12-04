@@ -49,8 +49,7 @@ snapshot_pair <- function(datasets = "Datasets") {
             "A vs B" = c("res", "plots", "files"))),
         mummichog_md5 = stats::setNames(character(0), character(0)),
         payload_names = c("expr_norm", "enrichment_ora"),
-        payload_tables = list(enrichment_ora = data.frame(pathway = "P1")),
-        slide_titles = "Enrichment: Enrichment Ora Dotplot a vs b")
+        payload_tables = list(enrichment_ora = data.frame(pathway = "P1")))
     list(
         before = c(shared, list(files = c(names(before_tsv), before_png),
                                 tsv_md5 = before_tsv)),
@@ -80,7 +79,7 @@ test_that("a matching pair of snapshots passes every check", {
     expect_identical(names(res$checks),
                      c("results", "plots", "fields", "tsv_content", "tsv_complete",
                        "png", "manifest", "mummichog", "payload_keys",
-                       "payload_tables", "slides"))
+                       "payload_tables"))
 })
 
 # ---- case of the output folders -----------------------------------------------
