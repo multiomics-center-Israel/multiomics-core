@@ -1656,7 +1656,7 @@ if (file.exists(p)) {
 ```
 
 ```{r diablo-sample-legend, eval=has_diablo, results='asis'}
-figure_legend("DIABLO sample scores plot. Samples are projected onto the first two components of the multi-omics discriminant analysis. Colors represent experimental groups.")
+figure_legend("DIABLO sample scores plot. Samples are projected onto the first two components of the multi-omics discriminant analysis. Colors represent experimental groups. The components are fitted to separate these groups, so separation is expected even when the real difference is small, and it does not demonstrate a reliable or predictive biomarker panel.")
 render_commentary("diablo_sample_plot")
 ```
 
@@ -1670,7 +1670,7 @@ if (file.exists(circos_path)) {
 
 ```{r diablo-circos-legend, eval=has_diablo, results='asis'}
 if (file.exists(file.path(diablo_dir, "diablo_circos.png"))) {
-    figure_legend("DIABLO circos plot showing cross-omics feature correlations. Sectors represent omics layers; bar heights show DIABLO loading magnitude (component 1). Chords connect feature pairs with absolute Pearson correlation above the cutoff. Red chords indicate positive correlation; blue chords indicate negative correlation. Chord intensity and width scale with correlation strength.")
+    figure_legend("DIABLO circos plot of cross-omics associations. Sectors represent omics layers; the outer lines show each feature's mean value per group. Chords join feature pairs whose similarity, computed by mixOmics from their correlations with the DIABLO components, exceeds the cutoff in absolute value. Red chords are positive and blue negative; intensity and width scale with the similarity. These are component-derived associations, not direct pairwise Pearson correlations, and they do not show regulatory or causal relationships.")
     render_commentary("diablo_circos")
 }
 ```
@@ -1684,7 +1684,7 @@ if (file.exists(hm) && has_latent_hm) {
     cat("\n### Multi-Omics Feature Heatmap {.tabset .unnumbered}\n\n")
     cat("#### Expression Distance {.unnumbered}\n\n")
     cat(sprintf("![DIABLO Feature Heatmap](%s)\n\n", hm))
-    figure_legend("Heatmap of top DIABLO features across omics layers. Values are z-scored per feature. Rows are clustered by Euclidean distance on expression values. The color bar on the left indicates the omics source layer.")
+    figure_legend("Heatmap of the top 15 features per omics layer by absolute DIABLO component-1 loading. Values are z-scored per feature. Rows are clustered by Euclidean distance on expression values. The color bar on the left indicates the omics source layer.")
 
     cat("\n#### Latent Space Distance {.unnumbered}\n\n")
     cat(sprintf("![DIABLO Latent Space Heatmap](%s)\n\n", hm_latent))
@@ -1693,7 +1693,7 @@ if (file.exists(hm) && has_latent_hm) {
 } else if (file.exists(hm)) {
     cat("\n### Multi-Omics Feature Heatmap {.unnumbered}\n\n")
     cat(sprintf("![DIABLO Feature Heatmap](%s)\n\n", hm))
-    figure_legend("Heatmap of top DIABLO features across omics layers. Values are z-scored per feature. Rows are clustered by Euclidean distance. The color bar on the left indicates the omics source layer.")
+    figure_legend("Heatmap of the top 15 features per omics layer by absolute DIABLO component-1 loading. Values are z-scored per feature. Rows are clustered by Euclidean distance. The color bar on the left indicates the omics source layer.")
     render_commentary("diablo_feature_heatmap")
 }
 ```
@@ -1704,11 +1704,24 @@ if (file.exists(hm) && has_latent_hm) {
 # text and the DT widgets never rendered.
 diablo_feat_files <- list.files(diablo_dir, pattern = "diablo_top_features_.*\\.csv$", full.names = TRUE)
 if (length(diablo_feat_files) > 0) {
+    # Loadings rank contribution to label-fitted components; the note keeps
+    # readers from taking the tables as a test result or a feature selection.
+    # It goes under the first table heading, so it cannot read as part of the
+    # heatmap above.
+    top_feat_note_shown <- FALSE
     for (ff in diablo_feat_files) {
         omics_name <- gsub("diablo_top_features_|\\.csv$", "", basename(ff))
         df <- tryCatch(read.csv(ff, stringsAsFactors = FALSE), error = function(e) NULL)
         if (!is.null(df) && nrow(df) > 0) {
             cat(sprintf("\n### Top DIABLO Features: %s\n\n", omics_name))
+            if (!top_feat_note_shown) {
+                cat("*Top DIABLO features are ranked by absolute loading on each component (up to 50 per component and omics layer).",
+                    "DIABLO here is non-sparse `block.plsda`, so every feature has a loading and none is selected out.",
+                    "A high loading describes a feature's contribution to components fitted to separate the conditions;",
+                    "it is not a significance test, differential-abundance evidence or a validated biomarker.",
+                    "Evidence for a condition effect comes from the per-omics differential-abundance results.*\n\n")
+                top_feat_note_shown <- TRUE
+            }
             chunk_id <- paste0("diablo-feat-", gsub("[^a-zA-Z0-9]", "", omics_name))
             cat(knitr::knit_child(text = sprintf(
                 '```{r %s, echo=FALSE}\nmake_dt(read.csv("%s", stringsAsFactors = FALSE), caption = "DIABLO top features - %s")\n```\n',
@@ -2566,8 +2579,10 @@ methods <- multi_cfg$integration$methods %||% c("DIABLO", "SNF")
 step_num <- 2
 if ("DIABLO" %in% methods) {
     cat(sprintf("%d. **DIABLO (Data Integration Analysis for Biomarker discovery using Latent cOmponents)**: ", step_num),
-        "A supervised multi-omics integration method from the mixOmics package that identifies ",
-        "discriminant features across omics layers using sparse PLS-DA.\n\n")
+        "A supervised multi-omics integration method from the mixOmics package, fitted as non-sparse ",
+        "block PLS-DA (`block.plsda`): every feature keeps a loading and no sparse feature selection is applied. ",
+        "Its loadings describe contributions to components fitted to separate the conditions; they are ",
+        "exploratory and are not differential-abundance evidence.\n\n")
     step_num <- step_num + 1
 }
 if ("SNF" %in% methods) {

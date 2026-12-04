@@ -30,7 +30,8 @@ config YAML ──► _targets.R ──► pipe_<mode>() ──► tar_target(..
     each of `rna`, `proteomics`, `metabolomics` and `de_integration` that is present,
     and for `multiomics` when at least two single-omics modes are present too (a
     metabolomics block with `chosen_norm: null` is present but supplies no layer to
-    integrate).
+    integrate). With `modes.multiomics.bundles` it appends `pipe_multiomics_bundle_inputs()`
+    instead (bundle mode) and stops if any single-omics mode is also configured.
     `lipidomics` is not appended. It holds target definitions only, no helpers.
 3.  **Pipeline factories** (`pipe_<mode>()` in `R/pipeline/<mode>/`) return the list of
     `tar_target()`s for one mode: the DAG.
@@ -56,7 +57,7 @@ Metabolomics is a longer chain: `metab_inputs` → `met_raw` → `met_filtered` 
 optional drift correction) → `metab_pre` → `metab_de_res` → `metab_final_results`, … .
 Run `targets::tar_visnetwork()` to see any mode's full graph.
 
-Whenever `modes.multiomics` is present, the RNA-seq, proteomics and metabolomics
+Whenever `modes.multiomics` is present (legacy route), the RNA-seq, proteomics and metabolomics
 factories run with `skip_outputs = TRUE`: they skip QC, reports and exports, but still
 build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog. So a multi-omics run can still need the mummichog
 model and the enrichment runtime. This happens even when
@@ -93,15 +94,15 @@ in the lowest layer that fits its meaning; don't move omics-specific logic into
 | `07_shiny_contract.R` | The Shiny payload contract (see §7) |
 | `09_clustering.R`, `09_enrichment.R`, `13_gmt_utils.R` | Clustering, generic enrichment (fGSEA/ORA), GMT files |
 | `10_organism_detection.R`, `11_annotation.R` | Organism detection and gene annotation |
-| `15_user_summary.R`, `16_pptx_helpers.R`, `de_summary_counts.R`, `de_shrinkage_check.R`, `results_fact_sheet.R` | Reporting helpers and result sanity checks |
+| `15_user_summary.R`, `de_summary_counts.R`, `de_shrinkage_check.R`, `results_fact_sheet.R` | Reporting helpers and result sanity checks |
 | `18_targets_store.R` | The per-project `{targets}` store that `run.R` uses |
 | `19_batch_correction.R` | Batch correction of a log-scale matrix for display and clustering (`correct_batch_combat()`, `correct_batch_limma()`), with a confounding check |
 
 ### `R/domain/<omics>/`
 
 Numbers follow the analysis flow: `00_inputs.R` loads the inputs, then come
-preprocessing, DE, outputs, enrichment and reports, with Shiny export,
-PowerPoint and commentary near the end. `90_config_validate.R`, where a mode
+preprocessing, DE, outputs, enrichment and reports, with Shiny export and
+commentary near the end. `90_config_validate.R`, where a mode
 has one, holds that mode's config checks and is called by `validate_config()`.
 RMarkdown report templates live next to the code (`R/domain/<omics>/report_template*.Rmd`)
 or under `R/pipeline/<omics>/templates/` (metabolomics, lipidomics).
@@ -118,7 +119,8 @@ two modes; read them before working on either.
 | RNA-seq | `modes.rna` | `rna_config.yaml` | `R/{domain,modules,pipeline}/rnaseq/` | `rna_` | runs via `tar_make()` |
 | Proteomics | `modes.proteomics` | `proteins_config.yaml` | `…/proteomics/` | `prot_` | runs via `tar_make()` |
 | Metabolomics | `modes.metabolomics` | `metabolomics_template.yaml` | `…/metabolomics/` | `met_`, `metab_` | runs via `tar_make()` |
-| Multi-omics integration | `modes.multiomics` | `multiomics_config.yaml` | `…/multiomics/` | `multiomics_` | runs when ≥2 single-omics modes are configured too; metabolomics counts only with a concrete `chosen_norm`. `multiomics_config.yaml` does not pass validation as shipped (see onboarding §3.1) |
+| Multi-omics integration (legacy route) | `modes.multiomics` | `multiomics_config.yaml` | `…/multiomics/` | `multiomics_` | runs when ≥2 single-omics modes are configured too; metabolomics counts only with a concrete `chosen_norm`. `multiomics_config.yaml` does not pass validation as shipped (see onboarding §3.1) |
+| Multi-omics from bundles (bundle mode) | `modes.multiomics.bundles` | none yet (minimal example in `R/domain/multiomics/README.md`) | `…/multiomics/integration/` | `multiomics_` | reads finished bundles, no single-omics modes allowed; one target per engine (MOFA2, DIABLO, SNF) with `engine_status.csv`; no report yet. MOFA2 needs [Python setup](docs/mofa2_setup.md) |
 | DE-table integration | `modes.de_integration` | `de_integration_config.yaml` | `…/de_integration/` | `dei_` | runs on finished DE tables; no single-omics mode needed. In progress: so far it loads and standardises the layers and resolves the contrasts |
 | Lipidomics | `modes.lipidomics` | `lipidomics_config.yaml` | `…/lipidomics/` | `lipid_` | **in development: `pipe_lipidomics()` exists but `_targets.R` does not call it** |
 
@@ -135,6 +137,7 @@ Metabolomics specifics that are easy to get wrong:
 | `pipe_proteomics()` | `(skip_outputs = FALSE)` |
 | `pipe_metabolomics()` | `(chosen_norm = NULL, skip_outputs = FALSE, mummichog_enabled = FALSE)` |
 | `pipe_multiomics()` | `()` |
+| `pipe_multiomics_bundle_inputs()` | `()`, bundle mode; includes `pipe_multiomics_bundle_engines()` |
 | `pipe_de_integration()` | `()` |
 | `pipe_lipidomics()` | `()`, not called from `_targets.R` |
 
@@ -146,11 +149,11 @@ Metabolomics specifics that are easy to get wrong:
 |---|---|
 | `targets::tar_make()` | Runs the plan in `_targets.R` for the config in `MULTIOMICS_CONFIG`, in the default store `_targets/` (or whatever a local `_targets.yaml` names) |
 | `Rscript run.R --config <file>` | Same pipeline, with a pre-flight check of RNA-seq and proteomics input files and its own store (`_targets_<name>_<round>_<hash>/`). The store is keyed on `project.name` + `analysis_round` only, so projects sharing both share a store; set a unique `project.targets_store` to avoid that |
-| `Rscript run.R --wizard`, `Rscript run.R --new` | **Discontinued.** The browser and terminal wizards; both stop with a notice pointing to `config/templates/`. Their code is kept for now |
+| `Rscript run.R --wizard`, `Rscript run.R --new` | **Removed.** The former browser and terminal wizards; both entry points only print a notice pointing to `config/templates/` |
 | `Rscript run.R --fresh` / `--help` | Full rerun that clears that project's cache, using `MULTIOMICS_CONFIG` or else the newest `config/*.yaml` / usage |
 | `docker-run.bat`, `Dockerfile` | The pipeline in Docker; see `DOCKER.md` |
 | `install.bat` | Windows installer |
-| `wizard.html`, `launch_wizard.*`, `configure_wizard.*`, `create_shortcut.vbs` | **Discontinued** wizard page and its Windows launchers; they show a deprecation notice |
+| `wizard.html`, `launch_wizard.*`, `configure_wizard.*` | **Removed** wizard page and its Windows launchers; kept only to show the deprecation notice to old bookmarks and shortcuts |
 | `tests/testthat/` | Unit tests. The end-to-end `test-e2e-*.R` files are opt-in (`RUN_E2E_OMICS=1`). CI: `.github/workflows/ci.yml` |
 
 ---
@@ -264,7 +267,7 @@ These keep the pipeline reproducible and the layers clean.
 
 -   `docs/`: documentation index, contracts, `archive/` for historical plans.
 -   `scripts/`, `utils/`, `tools/`: standalone helper scripts (KEGG/GMT generation,
-    deck builders, the MOFA bridge, a pandoc installer). Some are called by the
+    the MOFA bridge, a pandoc installer). Some are called by the
     pipeline (for example `scripts/run_mofa.py`, `utils/build_feature_ko_map.R`,
     `tools/install_pandoc.R`). Note that `.gitignore` ignores new `scripts/*.R`
     files, although some `.R` files there are tracked.

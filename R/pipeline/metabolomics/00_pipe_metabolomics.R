@@ -502,7 +502,7 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   
   analysis_outputs <- list(
     # Omics bundle: this run's finished scientific objects (preprocessing, DE,
-    # enrichment, mummichog results), packaged for later integration
+    # enrichment), packaged for later integration
     # (R/core/20_omics_bundle.R). Written next to the Results_<name>_<round>
     # folder, as <paths.out>/bundles/metabolomics/<id>/, where a rerun of the
     # round does not overwrite it. A leaf: nothing reads it, so it cannot
@@ -513,8 +513,8 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     # for the reporting targets and does not certify them. error = "continue":
     # a failed bundle write is recorded as an errored target without stopping
     # reporting, nothing is published (staged write, checksums last), the
-    # target is retried on the next tar_make(), and run.R reports it. The two
-    # mummichog targets are NULL when mummichog is disabled.
+    # target is retried on the next tar_make(), and run.R reports it. Mummichog
+    # results are not part of the bundle.
     tar_target(
       metab_bundle,
       write_omics_bundle(
@@ -522,8 +522,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           pre                = metab_pre,
           de_res             = metab_de_res,
           enrichment_res     = metab_enrichment_res,
-          mummichog_pathways = metab_mummichog_report_pathways,
-          mummichog_sections = metab_mummichog_sections,
           config             = config
         ),
         info       = omics_bundle_info(config, "metabolomics"),
@@ -641,19 +639,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         feature_sel_res = metab_feature_sel_res,
         enrichment_res  = metab_enrichment_res,
         run_dir         = metab_out_dir
-      ),
-      format = "file"
-    ),
-    tar_target(
-      metab_pptx,
-      mod_metabolomics_powerpoint(
-        pre             = metab_pre,
-        qc_res          = metab_qc_pre_obj,
-        de_res          = metab_de_res,
-        feature_sel_res = metab_feature_sel_res,
-        enrichment_res  = metab_enrichment_res,
-        config          = config,
-        out_dir         = metab_out_dir
       ),
       format = "file"
     )

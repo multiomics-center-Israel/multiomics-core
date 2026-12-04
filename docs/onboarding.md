@@ -30,7 +30,7 @@ a real project into commit messages, issues or pull requests.
 
 Choose one installation route:
 
-- **Windows native installer:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. Its wizard steps no longer apply (see section 2); after `install.bat`, go to section 3.
+- **Windows native installer:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. After `install.bat`, go to section 3.
 - **Docker:** see [DOCKER.md](../DOCKER.md).
 - **Manual setup (Windows/macOS/Linux):** install Git, R **4.5.1** (the lockfile version; [Windows archive](https://cran.r-project.org/bin/windows/base/old/4.5.1/)), and optionally RStudio. Bioconductor 3.22 is locked. On Windows install matching [Rtools 4.5](https://cran.r-project.org/bin/windows/Rtools/rtools45/rtools.html) and restart R/RStudio. On macOS/Linux, a compiler and system libraries (libxml2, curl, openssl) may be needed. Ensure pandoc is available for HTML reports (RStudio normally provides it).
 
@@ -89,6 +89,7 @@ First prepare the [input tables](input_data.md).
 | Proteomics | `config/templates/proteins_config.yaml` |
 | Metabolomics | `config/templates/metabolomics_template.yaml` |
 | Multi-omics integration | `config/templates/multiomics_config.yaml` (RNA-seq + proteomics) is a **reference, not runnable as shipped**: config validation fails on its proteomics block, which has no `multi_imputation` key, so the validator then requires `no_repetitions` and `min_no_passed`, which are also absent. Copy the `imputation` keys from `proteins_config.yaml` (or set `multi_imputation: false`) before running; this is the known gap, not necessarily the only one. If you add a metabolomics block, give it a concrete `chosen_norm` |
+| Multi-omics from finished bundles (bundle mode) | No template yet. Start from the minimal example in [the multi-omics README](../R/domain/multiomics/README.md#two-input-routes): `modes.multiomics.bundles` names one bundle directory per omics, and the config must not contain single-omics modes. MOFA2 also needs [the MOFA2 setup](mofa2_setup.md) |
 | Integration of finished DE tables | `config/templates/de_integration_config.yaml` |
 | Lipidomics (in development, see above) | `config/templates/lipidomics_config.yaml` |
 
@@ -196,12 +197,13 @@ tar_make()
 `tar_make()` builds the modes configured under `modes:` and, on later runs,
 rebuilds only what your changes affect. Some exceptions:
 - **Lipidomics** is not built (see section 2).
-- **Multi-omics integration** runs only when at least two single-omics modes are
+- **Multi-omics integration (legacy route)** runs only when at least two single-omics modes are
   configured as well. Metabolomics counts as an available layer only with a
   concrete `preprocessing.chosen_norm`: with `chosen_norm: null` (QC-review mode,
   the template default) it builds no preprocessed data or DE for integration.
-- **When a `multiomics:` block is present,** the single-omics modes skip their QC,
+- **When a `multiomics:` block is present (legacy route),** the single-omics modes skip their QC,
   reports and exports. They still build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog.
+- **Bundle mode** (`modes.multiomics.bundles`) is the other route: it reads finished bundles from earlier single-omics runs, so the config holds no single-omics modes (the plan stops if it does). It runs MOFA2, DIABLO and SNF as separate targets, each recording `ok`, `skipped` or `failed` with a reason in `integration/<engine>/engine_status.csv`. It has no HTML report yet. See [the two routes](../R/domain/multiomics/README.md#two-input-routes) and, for MOFA2, [MOFA2 setup](mofa2_setup.md).
 
 To build one mode, filter by target prefix:
 
@@ -278,7 +280,7 @@ To share results, zip the relevant `Results_*` folder.
 
 Full single-omics runs define `rna_bundle`, `prot_bundle` and `metab_bundle` targets that package scientific objects (preprocessing, DE and enrichment as available) for later integration. Bundles live at `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`, next to the results directories. Preserve the entire folder, including its manifest, checksums and RDS parts. Bundles are immutable, with provenance captured at write time.
 
-Bundle and report completion are independent. A bundle export failure can leave a valid report but no new bundle; an existing bundle may predate the current run. Check the CLI warning and target errors, fix the cause, then rerun with the same config/store to retry the failed target. Bundle export does not imply that a new bundle-based integration workflow is already available. See [bundle implementation](../R/core/20_omics_bundle.R).
+Bundle and report completion are independent. A bundle export failure can leave a valid report but no new bundle; an existing bundle may predate the current run. Check the CLI warning and target errors, fix the cause, then rerun with the same config/store to retry the failed target. To integrate bundles, select them by path in a separate bundle-mode config ([the two routes](../R/domain/multiomics/README.md#two-input-routes)); a bundle is never picked up automatically. See [bundle implementation](../R/core/20_omics_bundle.R).
 
 ## 6. Running steps by hand (debugging)
 
@@ -358,3 +360,5 @@ If the configured backend's prerequisite is missing at runtime (`claude` CLI not
 -   **[CONTRIBUTING.md](../CONTRIBUTING.md)** — before you change any code.
 -   **[docs index](README.md)** — contracts, the Shiny payload, mummichog,
     Docker.
+-   **[MOFA2 setup](mofa2_setup.md)** — the one-time Python setup MOFA2 needs
+    in multi-omics bundle mode.

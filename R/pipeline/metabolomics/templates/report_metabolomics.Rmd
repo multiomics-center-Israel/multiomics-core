@@ -64,10 +64,15 @@ tryCatch({
 # Helper: downloadable DT table with CSV/Excel export (proteomics style)
 # ---------------------------------------------------------------------------
 make_dt <- function(df, caption = NULL, pageLength = 15, pval_cols = NULL,
-                    int_cols = NULL) {
+                    int_cols = NULL, signif_cols = NULL) {
   # pval_cols / int_cols: extra columns to show in scientific notation / as
   # whole numbers, for tables whose column names the pattern below cannot
-  # recognise (e.g. "ORA raw p (FET)"). NULL keeps the default behaviour.
+  # recognise (e.g. "ORA raw p (FET)"). signif_cols: columns shown to 6
+  # significant digits instead of 2 decimals (EC scores, feature statistics).
+  # A display convention only: two different values can still look the same,
+  # so whether a feature determines its EC's score is read from the persisted
+  # `Determines EC score` flag, never from the displayed numbers. NULL keeps
+  # the default behaviour.
   extra_pval <- pval_cols
   extra_int  <- int_cols
   if (is.null(df) || nrow(df) == 0) return(invisible(NULL))
@@ -93,8 +98,12 @@ make_dt <- function(df, caption = NULL, pageLength = 15, pval_cols = NULL,
   pval_pattern <- "^(p[._]?val|p[._]?adj|padj|adj[._]?p|fdr|q[._]?val|BH|bonferroni|p\\.value|adj\\.P\\.Val|PValue|FDR)"
   pval_cols <- union(grep(pval_pattern, num_cols, ignore.case = TRUE, value = TRUE),
                      intersect(extra_pval, num_cols))
-  int_cols <- setdiff(intersect(extra_int, num_cols), pval_cols)
-  other_cols <- setdiff(num_cols, c(pval_cols, int_cols))
+  signif_cols <- setdiff(intersect(signif_cols, num_cols), pval_cols)
+  int_cols <- setdiff(intersect(extra_int, num_cols), c(pval_cols, signif_cols))
+  other_cols <- setdiff(num_cols, c(pval_cols, int_cols, signif_cols))
+  if (length(signif_cols) > 0) {
+    tbl <- DT::formatSignif(tbl, columns = signif_cols, digits = 6)
+  }
   if (length(other_cols) > 0) {
     tbl <- DT::formatRound(tbl, columns = other_cols, digits = 2)
   }
@@ -147,10 +156,18 @@ html_or_dash <- function(x) {
 
 #' Render one pathway's evidence as Pathway -> EmpiricalCompound -> features
 #'
-#' @param evidence Three-frame list from `build_mummichog_ma_pathway_evidence()`.
+#' The ORA Evidence and the GSEA Evidence share this renderer; only the header,
+#' the EC order and labels, and the extra feature columns are method-specific.
+#' The ORA output is unchanged by `gsea`.
+#'
+#' @param evidence Three-frame list from `build_mummichog_ma_pathway_evidence()`
+#'   or, with `gsea = TRUE`, `build_mummichog_ma_gsea_evidence()`.
 #' @param pathway  One pathway name present in `evidence$pathway_summary`.
+#' @param gsea     TRUE for the GSEA Evidence: ranked ECs, leading edge first
+#'   (`mmc_gsea_evidence_ec_order()`), with the EC score and the
+#'   score-determining flag.
 #' @return Invisibly NULL; called for the HTML it writes.
-render_pathway_evidence <- function(evidence, pathway) {
+render_pathway_evidence <- function(evidence, pathway, gsea = FALSE) {
   ps  <- evidence$pathway_summary[evidence$pathway_summary$Pathway == pathway, ,
                                   drop = FALSE]
   ecs <- evidence$ec_table[evidence$ec_table$Pathway == pathway, , drop = FALSE]
@@ -159,19 +176,67 @@ render_pathway_evidence <- function(evidence, pathway) {
                                   drop = FALSE]
   all_conf <- evidence$feature_table[["Annotation confidence"]]
   show_confidence <- !is.null(all_conf) && any(!is.na(all_conf))
+  plural <- function(n) if (n == 1) "" else "s"
+  num <- function(x, digits) if (is.na(x)) "not available" else
+    formatC(x, digits = digits, format = "g")
 
-  n_ec <- ps[["Supporting ECs"]][1]
-  n_ft <- ps[["Supporting features"]][1]
-  cat(sprintf("<details><summary><strong>%s</strong> — %d EC%s / %d measured feature%s · Annotation agreement: %s</summary>\n\n",
-              htmltools::htmlEscape(pathway),
-              as.integer(n_ec), if (n_ec == 1) "" else "s",
-              as.integer(n_ft), if (n_ft == 1) "" else "s",
-              html_or_dash(mmc_format_agreement(ps[1, , drop = FALSE]))))
+  if (!gsea) {
+    n_ec <- ps[["Supporting ECs"]][1]
+    n_ft <- ps[["Supporting features"]][1]
+    cat(sprintf("<details><summary><strong>%s</strong> — %d EC%s / %d measured feature%s · Annotation agreement: %s</summary>\n\n",
+                htmltools::htmlEscape(pathway),
+                as.integer(n_ec), plural(n_ec),
+                as.integer(n_ft), plural(n_ft),
+                html_or_dash(mmc_format_agreement(ps[1, , drop = FALSE]))))
+  } else {
+    # Display order only: the stored tables keep the evidence's own order.
+    ecs <- ecs[mmc_gsea_evidence_ec_order(ecs, ps[["ES"]][1]), , drop = FALSE]
+    agree_ps <- ps[1, , drop = FALSE]
+    names(agree_ps) <- sub("^Ranked ECs ", "ECs ", names(agree_ps))
+    n_ec <- ps[["Ranked ECs"]][1]
+    n_ft <- ps[["Ranked features"]][1]
+    n_le <- ps[["Leading-edge ECs"]][1]
+    n_lf <- ps[["Leading-edge features"]][1]
+    n_det <- ps[["Score-determining leading-edge features"]][1]
+    flags <- c(
+      if (isTRUE(ps[["Leading edge tie-sensitive"]][1]))
+        "<strong>⚠ Tie-sensitive:</strong> its enrichment score, and so its leading edge, can depend on the order of tied ECs",
+      if (n_le == 0) "<strong>Empty leading edge:</strong> no EC carries its enrichment score")
+    cat(sprintf("<details><summary><strong>%s</strong> — NES %s · raw p %s · BH FDR %s · %d ranked EC%s / %d feature%s · leading edge: %d EC%s / %d feature%s, %d score-determining · Annotation agreement: %s%s</summary>\n\n",
+                htmltools::htmlEscape(pathway),
+                num(ps[["NES"]][1], 3), num(ps[["GSEA raw p"]][1], 2),
+                num(ps[["GSEA BH FDR"]][1], 2),
+                as.integer(n_ec), plural(n_ec), as.integer(n_ft), plural(n_ft),
+                as.integer(n_le), plural(n_le), as.integer(n_lf), plural(n_lf),
+                as.integer(n_det),
+                html_or_dash(mmc_format_agreement(agree_ps)),
+                if (length(flags)) paste0(" · ", paste(flags, collapse = " · ")) else ""))
+  }
+  group <- NA
   for (i in seq_len(nrow(ecs))) {
     eid   <- ecs$EmpiricalCompound[i]
     agree <- ecs$Agreement[i]
-    cat(sprintf("<details style='margin-left:1.2em'><summary>%s — %s</summary>\n\n",
-                htmltools::htmlEscape(eid), html_or_dash(agree)))
+    if (!gsea) {
+      cat(sprintf("<details style='margin-left:1.2em'><summary>%s — %s</summary>\n\n",
+                  htmltools::htmlEscape(eid), html_or_dash(agree)))
+    } else {
+      in_le <- isTRUE(ecs[["In leading edge"]][i])
+      # A heading where the leading edge ends, so its ECs are never read as
+      # the pathway's other ranked members, or the reverse.
+      if (!identical(group, in_le)) {
+        cat(sprintf("<p style='margin-left:1.2em'><strong>%s</strong></p>\n\n",
+                    if (in_le) "Leading-edge ECs" else
+                      "Other ranked ECs of the pathway (outside the leading edge)"))
+        group <- in_le
+      }
+      cat(sprintf("<details style='margin-left:1.2em'><summary>%s — %s · EC score %s · %d score-determining feature%s — %s</summary>\n\n",
+                  htmltools::htmlEscape(eid),
+                  if (in_le) "<strong>leading edge</strong>" else "ranked member, outside the leading edge",
+                  num(ecs[["EC score"]][i], 6),
+                  as.integer(ecs[["Score-determining features"]][i]),
+                  plural(ecs[["Score-determining features"]][i]),
+                  html_or_dash(agree)))
+    }
     # Names and KEGG ids are de-duplicated separately upstream, so they are
     # listed as two lines and never presented as name/ID pairs.
     cat(sprintf(paste0(
@@ -194,11 +259,16 @@ render_pathway_evidence <- function(evidence, pathway) {
       # dataset declares any, decided once for the contrast so every EC's table
       # has the same columns. Polarity and the pathway-candidate flag exist
       # only in the MetaboAnalyst-compatible engine's evidence.
+      gsea_cols <- c("Feature statistic (MetaboAnalyst input)", "EC score",
+                     "In leading edge", "Determines EC score")
       cols <- c("Feature", "Polarity", "m/z", "RT", "Adduct/ion",
-                "Matched via pathway candidate", "Original annotation",
+                "Matched via pathway candidate",
+                if (gsea) gsea_cols,
+                "Original annotation",
                 if (show_confidence) "Annotation confidence", "Agreement")
       print(htmltools::tagList(make_dt(rows[, intersect(cols, names(rows)), drop = FALSE],
-                                       caption = NULL, pageLength = 10)))
+                                       caption = NULL, pageLength = 10,
+                                       signif_cols = if (gsea) gsea_cols[1:2])))
     }
     cat("\n\n</details>\n\n")
   }
@@ -2704,13 +2774,14 @@ if (length(ma_gseas) > 0) {
 }
 
 info_panel("Empirical Compounds, candidate identities and annotation agreement", c(
-  "**Pathway Evidence** lists, for each pathway, the ECs that make up its ORA result — its significant ECs, the ones counted in `Sig.EC` — and every measured feature the engine grouped into each of them, significant or not. It is read from the engine's own results (its matched-feature table, the pathway table's significant ECs and the metabolic model) and changes no result.\n\n",
-  "**Pathway evidence rules.** A pathway's supporting ECs are the significant ECs the engine counted for it (`Supporting ECs` equals `Sig.EC`). A **pathway-matching candidate** is a *putative* identity: a compound matched in the EC that also belongs to this pathway in the metabolic model. Several candidates can qualify and all are listed; the engine writes no single identity per EC. Candidate names come from the model; candidate names and KEGG IDs are de-duplicated separately and are not paired one-to-one.\n\n",
+  "**ORA Evidence** lists, for each pathway, the ECs that make up its ORA result — its significant ECs, the ones counted in `Sig.EC` — and every measured feature the engine grouped into each of them, significant or not. It is read from the engine's own results (its matched-feature table, the pathway table's significant ECs and the metabolic model) and changes no result.\n\n",
+  "**ORA evidence rules.** A pathway's supporting ECs are the significant ECs the engine counted for it (`Supporting ECs` equals `Sig.EC`). A **pathway-matching candidate** is a *putative* identity: a compound matched in the EC that also belongs to this pathway in the metabolic model. Several candidates can qualify and all are listed; the engine writes no single identity per EC. Candidate names come from the model; candidate names and KEGG IDs are de-duplicated separately and are not paired one-to-one.\n\n",
   "Because MetaboAnalyst merges the ECs of features that match several compounds, an EC can hold a feature matched only to compounds outside the pathway. That feature still belongs to the EC — and, if significant, can make the EC significant — but it did not match a pathway candidate itself; `Matched via pathway candidate` says which features did. So **features in overlap ECs** can include features that are not significant and features without their own pathway-candidate match. In mixed mode an EC can hold features of both polarities.\n\n",
   "**Agreement** compares a feature's original annotation only with the pathway candidates **that feature itself matched** — by KEGG compound ID when both sides carry one, then by HMDB ID, otherwise by a conservative name/synonym comparison; never by m/z, formula or mass. It reads `Match`, `Conflict` or `Not assessed`; a feature without its own pathway-candidate match, or without a usable annotation, is `Not assessed`. An EmpiricalCompound rolls its features up into `Match`, `Conflict`, `Mixed` (both) and `Not assessed`. Conflicts are reported, never removed. **Annotation confidence** is whatever the dataset declares, a separate concept.\n\n",
   "Counts come at two grains. `ECs ...` counts EmpiricalCompounds by their roll-up state. `feature-EC links ...` counts feature-EC links, so a feature in several ECs is counted once per EC; the count of distinct features is `Supporting features`.\n\n",
-  "**Feature values.** `Feature p-value` is the raw DE p-value the engine was given; features are not marked significant here. `Feature statistic (MetaboAnalyst input)` is the signed statistic the engine was given — the one its GSEA ranks on — and `Feature log2FC (DE)` is the log2 fold change from the DE results, a separate column; when no DE table can be matched to the contrast, or some features have no log2FC in it, the cells are empty and the Pathway Evidence tab says why.\n\n",
-  "**What the evidence cannot show.** Features dropped for a duplicate m/z, outside the m/z range, matched to no library compound, or whose only matches were removed (currency compounds, the primary-ion rule) appear in no EC. The run record counts the features dropped as out of range or as duplicate m/z, but does not name them. Evidence re-reads the metabolic model, so it is built only when that model's sha256 equals the one recorded for the analysis; otherwise the Pathway Evidence tab gives the reason.\n\n"))
+  "**Feature values.** `Feature p-value` is the raw DE p-value the engine was given; features are not marked significant here. `Feature statistic (MetaboAnalyst input)` is the signed statistic the engine was given — the one its GSEA ranks on — and `Feature log2FC (DE)` is the log2 fold change from the DE results, a separate column; when no DE table can be matched to the contrast, or some features have no log2FC in it, the cells are empty and the ORA Evidence tab says why.\n\n",
+  "**GSEA Evidence** is separate from the ORA Evidence and changes nothing in it. For every pathway the default GSEA method tested, it lists **every ranked EC** of the pathway — its ECs with a finite score, the ones GSEA ranked — and every measured feature in them. Three facts are kept apart, and none is inferred from another: ranked membership (every EC listed), **leading-edge** membership (`In leading edge`, read from the GSEA result for that pathway) and **score determination** (`Determines EC score`: the feature's statistic equals its EC's score exactly, as the engine recorded and the evidence checks against its input statistics; tied features are all marked). The report shows nominal GSEA pathways (raw p below the cutoff), at most 25, by p-value; every tested pathway, including those without a p-value, is under Advanced / Downloads and in the `mummichog_gsea_evidence_*` exports. A pathway is marked **tie-sensitive** when the run recorded that its enrichment score, and so its leading edge, can depend on the order of tied ECs. GSEA Evidence is not built for the legacy GSEA method, whose leading edge is not reliable, nor for results written before the engine recorded which features set each EC's score; the tab gives the reason.\n\n",
+  "**What the evidence cannot show.** Features dropped for a duplicate m/z, outside the m/z range, matched to no library compound, or whose only matches were removed (currency compounds, the primary-ion rule) appear in no EC. The run record counts the features dropped as out of range or as duplicate m/z, but does not name them. Evidence re-reads the metabolic model, so it is built only when that model's sha256 equals the one recorded for the analysis; otherwise the ORA Evidence tab gives the reason.\n\n"))
 
 gamma_state <- vapply(names(ma_infos), function(n) {
   g <- ma_infos[[n]]$gamma
@@ -2742,7 +2813,8 @@ cat("*Reference: Li S, Park Y, Duraisingham S, et al. Predicting network activit
 
 ```{r mummichog-per-contrast, results='asis', fig.width=11, fig.height=8}
 # One tab per contrast, in this order: Summary | ORA plot | GSEA plot |
-# Pathway Evidence (when it could be built) | Advanced / Downloads. The Summary
+# ORA Evidence (when it could be built, or with the reason) | GSEA Evidence
+# (when GSEA ran: the evidence, or the reason) | Advanced / Downloads. The Summary
 # is the interpretation layer; the full tables live under Advanced, so nothing
 # the report used to show is lost. The ORA bubble is never shown under a GSEA
 # heading -- a contrast without GSEA gets the explanation instead of a
@@ -2758,7 +2830,7 @@ if (!is.null(mummi_across) && length(mummi_across$de_contrasts) > 1L) {
   cat("\n## Across contrasts\n\n")
   cat(sprintf("Pathways with **nominal evidence in at least two contrasts**, or **adjusted significance in at least one**, side by side. In each cell, **ORA Holm** or **GSEA FDR** means an adjusted p < %g (Holm for ORA, Benjamini–Hochberg for GSEA); **ORA nominal** or **GSEA nominal** means raw p < %g only — a hypothesis; **—** means a result without nominal evidence; **No result** means the pathway is in neither the ORA nor the GSEA results of that contrast.\n\n",
               .MMC_SUMMARY_FDR, p_cut))
-  cat("**Recurring is not replicating:** a pathway that appears in several contrasts is not shown to change in the same direction there, nor to be supported by the same ECs or features. Nothing is tested across contrasts. Compare each contrast's **Pathway Evidence** to see which ECs and features carry it.\n\n")
+  cat("**Recurring is not replicating:** a pathway that appears in several contrasts is not shown to change in the same direction there, nor to be supported by the same ECs or features. Nothing is tested across contrasts. Compare each contrast's **ORA Evidence** for an ORA signal, or its **GSEA Evidence** for a GSEA signal, to see which ECs and features carry it.\n\n")
   aw <- mummi_across$wide
   keep_rows <- mmc_across_report_rows(aw)
   if (!any(keep_rows)) {
@@ -2827,7 +2899,7 @@ for (contrast in names(mummi_sections)) {
       cat(sprintf(paste0(
         "\n\n<p style='font-size:0.9em; color:#555;'>%s ",
         "<strong>GSEA</strong>: raw p and Benjamini–Hochberg FDR. <em>Nominal</em> means raw p &lt; %g: a hypothesis, not a result that survives multiple testing.<br>",
-        "<strong>ORA overlap ECs</strong> (Sig.EC) and <strong>features in overlap ECs</strong> are shown only for pathways nominal in ORA, never for a GSEA-only pathway. %s See <strong>Pathway Evidence</strong>.</p>\n\n"),
+        "<strong>ORA overlap ECs</strong> (Sig.EC) and <strong>features in overlap ECs</strong> are shown only for pathways nominal in ORA, never for a GSEA-only pathway. %s See <strong>ORA Evidence</strong>.</p>\n\n"),
         ora_legend, p_cut,
         "The features include ones that are not significant and ones without their own pathway-candidate match."))
       info_panel("How to read the Summary", c(
@@ -2835,7 +2907,7 @@ for (contrast in names(mummi_sections)) {
                 if (mm_has_workbook) sprintf("; see also the **Pathway Overview** sheet of the workbook `%s` (%s)", mm_workbook_rel, mm_workbook_note) else ""),
         sprintf("**Identified-metabolite enrichment** looks up the same pathway ID in this contrast's enrichment on identified metabolites (ORA, QEA, GSEA) and lists the methods with FDR < %g. *Not comparable*: no shared pathway ID. *Not in this contrast's identified-metabolite results*: in the shared library but not tested there.\n\n", .MMC_SUMMARY_FDR),
         "**Interpretation** reads those columns, never decides them: *Also supported by identified-metabolite enrichment* means a nominal Mummichog pathway is also below the FDR threshold there — consistent results from two analyses, not a confirmation of each other; *Mummichog-only hypothesis* means a nominal Mummichog pathway without that support; *No nominal Mummichog signal* means ranked here only.\n\n",
-        "**Annotation agreement (ECs)** counts the pathway's overlap ECs by how their features' dataset annotations compare with the candidate identities; see **Pathway Evidence**.\n\n"))
+        "**Annotation agreement (ECs)** counts the pathway's overlap ECs by how their features' dataset annotations compare with the candidate identities; see **ORA Evidence**.\n\n"))
     } else {
     cat(sprintf(paste0(
       "\n\n<p style='font-size:0.9em; color:#555;'>",
@@ -2845,12 +2917,12 @@ for (contrast in names(mummi_sections)) {
       "<em>Not comparable</em>: no shared pathway ID.<br>",
       "<strong>No nominal Mummichog signal</strong>: ranked here, but neither ORA nor GSEA reached nominal p. ",
       "A <strong>Mummichog-only candidate</strong> is a pathway-level hypothesis, not a confirmed finding.<br>",
-      "<strong>Supporting evidence</strong> counts the ECs and distinct measured features behind a nominal ORA result; see <strong>Pathway Evidence</strong>.</p>\n\n"),
+      "<strong>Supporting evidence</strong> counts the ECs and distinct measured features behind a nominal ORA result; see <strong>ORA Evidence</strong>.</p>\n\n"),
       p_cut, ora_p_note, .MMC_SUMMARY_FDR))
     }
   }
   if (!is.null(s$evidence_note)) {
-    cat("**Pathway evidence is not available for this contrast**, so the evidence and annotation-agreement columns are not filled; the **Pathway Evidence** tab gives the reason. The ORA and GSEA results are unaffected.\n\n")
+    cat("**ORA evidence is not available for this contrast**, so the evidence and annotation-agreement columns are not filled; the **ORA Evidence** tab gives the reason. The ORA and GSEA results are unaffected.\n\n")
   }
 
   # ---- ORA plot ---------------------------------------------------------------
@@ -2889,11 +2961,11 @@ for (contrast in names(mummi_sections)) {
     cat("No GSEA results for this contrast: either GSEA was switched off or unavailable, or no pathway passed its size filter. The ORA analysis for this contrast is shown under the **ORA plot** tab.\n\n")
   }
 
-  # ---- Pathway Evidence -------------------------------------------------------
+  # ---- ORA Evidence -------------------------------------------------------
   # Present only when the evidence layer could be built: it needs this
   # contrast's mummichog output files AND a readable metabolic model.
   if (!is.null(s$evidence)) {
-    cat("\n\n### Pathway Evidence\n\n")
+    cat("\n\n### ORA Evidence\n\n")
     cat("This section shows **which measured features support each Mummichog pathway** and how well the metabolite identities used by Mummichog agree with this dataset's existing annotations.\n\n")
     cat("For each EmpiricalCompound (EC), a **pathway-matching candidate** is a putative metabolite identity that links that EC to the pathway. Because LC–MS features can match more than one metabolite, several candidates may be shown.\n\n")
     # Each feature is compared only with the candidates it matched itself, so
@@ -2931,10 +3003,51 @@ for (contrast in names(mummi_sections)) {
   } else if (!is.null(s$evidence_note)) {
     # The tab stays, with the reason, so a contrast never loses its evidence
     # without saying why.
-    cat("\n\n### Pathway Evidence\n\n")
-    cat("**Pathway evidence could not be built for this contrast.** The Mummichog ORA and GSEA results above are unaffected; only the evidence tables are missing.\n\n")
+    cat("\n\n### ORA Evidence\n\n")
+    cat("**ORA evidence could not be built for this contrast.** The Mummichog ORA and GSEA results above are unaffected; only the evidence tables are missing.\n\n")
     cat(sprintf("<p><strong>Reason:</strong> %s</p>\n\n",
                 htmltools::htmlEscape(s$evidence_note)))
+  }
+
+  # ---- GSEA Evidence ----------------------------------------------------------
+  # Separate from the ORA Evidence. Present whenever GSEA ran: the evidence, or
+  # the reason it was not built (legacy method, results without EC score
+  # provenance, a refusal).
+  if (!is.null(s$gsea_evidence)) {
+    gev <- s$gsea_evidence
+    cat("\n\n### GSEA Evidence\n\n")
+    cat("This section shows, for pathways with a nominal GSEA result, **every ranked EmpiricalCompound (EC) of the pathway** and the measured features in it. GSEA ranks every EC by its **EC score**, the largest signed statistic among its features, with no significance cutoff.\n\n")
+    cat("Three facts are kept apart, and none is inferred from another: a **ranked member** is any EC listed here, one of the pathway's ranked ECs; the **leading edge** (`In leading edge`) is the set of ranked ECs that carry the pathway's enrichment score, listed first; a **score-determining feature** (`Determines EC score`) is a feature whose statistic equals its EC's score exactly, and every tied feature is marked. A feature can determine the score of an EC outside the leading edge. Candidate identities and annotation agreement follow the same rules as the ORA Evidence.\n\n")
+    cat("EC scores and feature statistics are displayed to 6 significant digits. This is a display convention: two different values can look the same. Whether a feature determines its EC's score is given by `Determines EC score`, which the engine recorded from the exact values, not by comparing the numbers shown.\n\n")
+    if (!is.null(s$gsea_evidence_log2fc_note)) {
+      cat(sprintf("<p><strong>Feature log2FC (DE) is incomplete for this contrast.</strong> %s</p>\n\n",
+                  htmltools::htmlEscape(s$gsea_evidence_log2fc_note)))
+    }
+    gps <- gev$pathway_summary
+    # The section's own cutoff, the one its overview's GSEA evidence column used.
+    gev_cut <- s$p_cutoff %||% p_cut
+    shown <- mmc_gsea_evidence_shown(gev, gev_cut)
+    n_nominal <- length(mmc_gsea_evidence_shown(gev, gev_cut, max_n = nrow(gps)))
+    n_no_p <- sum(!gps[["GSEA p-value available"]])
+    if (length(shown) == 0) {
+      cat(sprintf("No tested pathway has a nominal GSEA result (raw p < %g). The GSEA Evidence for every tested pathway is under **Advanced / Downloads**.\n\n", gev_cut))
+    } else {
+      cat(sprintf("Pathways with GSEA raw p < %g, by p-value. Expand a pathway to see its ranked ECs, leading edge first, and within each EC the measured features.%s The GSEA Evidence for every other tested pathway is under **Advanced / Downloads**.\n\n",
+                  gev_cut,
+                  if (n_nominal > length(shown))
+                    sprintf(" Showing the %d most significant of %d nominal pathways.",
+                            length(shown), n_nominal) else ""))
+    }
+    if (n_no_p > 0) {
+      cat(sprintf("%d tested pathway(s) have no GSEA p-value, so they are not shown here; their GSEA Evidence is under **Advanced / Downloads**.\n\n",
+                  as.integer(n_no_p)))
+    }
+    for (pw in shown) render_pathway_evidence(gev, pw, gsea = TRUE)
+  } else if (!is.null(s$gsea) && !is.null(s$gsea_evidence_note)) {
+    cat("\n\n### GSEA Evidence\n\n")
+    cat("**GSEA Evidence was not built for this contrast.** The Mummichog ORA and GSEA results and the ORA Evidence are unaffected; only the GSEA Evidence tables are missing.\n\n")
+    cat(sprintf("<p><strong>Reason:</strong> %s</p>\n\n",
+                htmltools::htmlEscape(s$gsea_evidence_note)))
   }
 
   # ---- Advanced / Downloads ---------------------------------------------------
@@ -2947,7 +3060,8 @@ for (contrast in names(mummi_sections)) {
     if (!is.null(s$gsea))    "mummichog_gsea_table",
     if (!is.null(s$evidence)) c("mummichog_evidence_pathways",
                                 "mummichog_evidence_empirical_compounds",
-                                "mummichog_evidence_features"))
+                                "mummichog_evidence_features"),
+    if (!is.null(s$gsea_evidence)) .MMC_GSEA_EVIDENCE_STEMS)
   cat(sprintf("Complete result tables for this contrast. Each table has CSV / Excel buttons; the complete files are also written to `metabolomics/mummichog_pinned/` with the suffix `_%s` (%s, each as TSV and CSV).\n\n",
               s$slug %||% contrast,
               paste0("`", export_stems, "`", collapse = ", ")))
@@ -3035,18 +3149,18 @@ for (contrast in names(mummi_sections)) {
   }
 
   if (!is.null(s$evidence)) {
-    advanced_block("Pathway evidence summary (all pathways)", function() {
+    advanced_block("ORA evidence summary (all pathways)", function() {
       cat("`ECs ...` columns count EmpiricalCompounds by their roll-up state; `feature-EC links ...` columns count feature-EC links, so a feature in several ECs is counted once per EC. `Supporting features` counts distinct measured features.\n\n")
       print(htmltools::tagList(
         make_mm_dt(s$evidence$pathway_summary,
-                caption = sprintf("Pathway evidence summary — %s", label))))
+                caption = sprintf("ORA evidence summary — %s", label))))
     })
-    advanced_block("EmpiricalCompound evidence (all pathways)", function() {
+    advanced_block("ORA EmpiricalCompound evidence (all pathways)", function() {
       print(htmltools::tagList(
         make_mm_dt(s$evidence$ec_table,
-                caption = sprintf("EmpiricalCompound evidence — %s", label))))
+                caption = sprintf("ORA EmpiricalCompound evidence — %s", label))))
     })
-    advanced_block("Feature-level evidence", function() {
+    advanced_block("ORA feature-level evidence", function() {
       if (!is.null(s$evidence_log2fc_note)) {
         cat(sprintf("<p><strong>Feature log2FC (DE) is incomplete for this contrast.</strong> %s</p>\n\n",
                     htmltools::htmlEscape(s$evidence_log2fc_note)))
@@ -3058,7 +3172,38 @@ for (contrast in names(mummi_sections)) {
         ft <- utils::head(ft, MUMMI_FEATURE_PREVIEW_ROWS)
       }
       print(htmltools::tagList(
-        make_mm_dt(ft, caption = sprintf("Feature-level evidence — %s", label))))
+        make_mm_dt(ft, caption = sprintf("ORA feature-level evidence — %s", label))))
+    })
+  }
+
+  if (!is.null(s$gsea_evidence)) {
+    gev <- s$gsea_evidence
+    gev_note <- "Every pathway GSEA tested, including pathways without a p-value. Three facts are kept apart: every EC row is a **ranked member** of its pathway; `In leading edge` marks the pathway's **leading edge**; `Determines EC score` marks a **score-determining feature**, whose statistic equals its EC's score exactly. `Ranked ...` and `Leading-edge ...` counts come at three grains: ECs, distinct features, and feature-EC links.\n\n"
+    advanced_block("GSEA Evidence: pathways (every tested pathway)", function() {
+      cat(gev_note)
+      print(htmltools::tagList(
+        make_mm_dt(gev$pathway_summary,
+                   caption = sprintf("GSEA Evidence: pathways — %s", label))))
+    })
+    advanced_block("GSEA Evidence: ranked EmpiricalCompounds (every tested pathway)", function() {
+      print(htmltools::tagList(
+        make_mm_dt(gev$ec_table, signif_cols = "EC score",
+                   caption = sprintf("GSEA Evidence: ranked EmpiricalCompounds — %s", label))))
+    })
+    advanced_block("GSEA Evidence: features", function() {
+      if (!is.null(s$gsea_evidence_log2fc_note)) {
+        cat(sprintf("<p><strong>Feature log2FC (DE) is incomplete for this contrast.</strong> %s</p>\n\n",
+                    htmltools::htmlEscape(s$gsea_evidence_log2fc_note)))
+      }
+      ft <- gev$feature_table
+      if (nrow(ft) > MUMMI_FEATURE_PREVIEW_ROWS) {
+        cat(sprintf("**Preview:** showing the first %d of %d feature-EC rows; the complete table is exported as `mummichog_gsea_evidence_features_%s` (TSV / CSV).\n\n",
+                    MUMMI_FEATURE_PREVIEW_ROWS, nrow(ft), s$slug %||% contrast))
+        ft <- utils::head(ft, MUMMI_FEATURE_PREVIEW_ROWS)
+      }
+      print(htmltools::tagList(
+        make_mm_dt(ft, signif_cols = c("EC score", "Feature statistic (MetaboAnalyst input)"),
+                   caption = sprintf("GSEA Evidence: features — %s", label))))
     })
   }
 

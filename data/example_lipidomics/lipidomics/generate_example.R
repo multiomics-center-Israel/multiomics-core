@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Regenerate synthetic lipidomics example data used by the wizard.
+# Regenerate the synthetic lipidomics example data.
 # Run from the repo root: Rscript data/example_lipidomics/lipidomics/generate_example.R
 
 set.seed(1234)

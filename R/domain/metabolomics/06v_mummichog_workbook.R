@@ -144,6 +144,23 @@ mmc_candidate_name_map <- function(feature_table, model) {
   fe[, append(rest, cand, after = at - 1L), drop = FALSE]
 }
 
+#' A contrast's GSEA Evidence status, in words
+#' @param s One report section.
+#' @return One sentence.
+#' @noRd
+.mmc_gsea_evidence_status <- function(s) {
+  if (is.null(s$gsea)) {
+    "GSEA not run for this contrast"
+  } else if (!is.null(s$gsea_evidence)) {
+    if (is.null(s$gsea_evidence_log2fc_note)) "GSEA Evidence built" else
+      paste("GSEA Evidence built.", s$gsea_evidence_log2fc_note)
+  } else if (!is.null(s$gsea_evidence_note)) {
+    paste("GSEA Evidence not built:", s$gsea_evidence_note)
+  } else {
+    "GSEA Evidence not available for this contrast"
+  }
+}
+
 #' A contrast's evidence status, in words
 #' @param s One report section.
 #' @return One sentence.
@@ -214,6 +231,19 @@ mmc_candidate_name_map <- function(feature_table, model) {
       "A pathway can have a GSEA signal without an ORA signal; its ORA evidence is ",
       "then not shown as support. A pathway in the GSEA sheet with an empty p-value ",
       "was tested, but no p-value could be computed for it."),
+    "GSEA Evidence" = paste0(
+      "For every pathway the default GSEA method tested, including those without a ",
+      "p-value: every ranked EC of the pathway (its ECs with a finite score) and ",
+      "every measured feature in them. Three separate facts: 'In leading edge' (the ",
+      "EC is in the pathway's GSEA leading edge), 'EC score' (the EC's score, the ",
+      "largest signed statistic of its features, which GSEA ranks) and 'Determines ",
+      "EC score' (this feature's statistic equals that score; every tied feature is ",
+      "TRUE). None is inferred from another: a feature can determine the score of ",
+      "an EC outside the leading edge. 'Leading edge tie-sensitive' is TRUE when the ",
+      "run recorded that the pathway's enrichment score, and so its leading edge, ",
+      "can depend on the order of tied ECs. Not built for the legacy GSEA method or ",
+      "for results written before the EC score provenance existed; the 'GSEA ",
+      "Evidence status' column says why."),
     "Evidence levels" = paste0(
       "'Adjusted': ORA Holm-adjusted p or GSEA BH FDR < ", fdr, ". 'Nominal': raw p < ",
       p_cutoff, " without adjusted significance -- a hypothesis, not a finding. ORA ",
@@ -238,12 +268,15 @@ mmc_candidate_name_map <- function(feature_table, model) {
       "A lookup of existing results, aligned on the model's pathway ID. No test is ",
       "done across contrasts. A pathway recurring across contrasts does not mean it ",
       "changed in the same direction, nor that the same ECs or features support it; ",
-      "compare them in the evidence sheets (filter on Contrast and Pathway)."),
+      "compare them in the evidence sheets (filter on Contrast and Pathway): EC ",
+      "Evidence and Feature Evidence for an ORA signal, the GSEA Evidence sheets for ",
+      "a GSEA signal."),
     "Sheets" = paste0(
       "Across Contrasts (one row per pathway); Pathway Overview (one row per pathway ",
       "and contrast, every pathway, not only the report's top 20); ORA Results; GSEA ",
-      "Results; EC Evidence; Feature Evidence. Each has a Contrast column and filters. ",
-      "p-values are numbers; identifiers are text."))
+      "Results; EC Evidence and Feature Evidence (the ORA evidence); GSEA Evidence ",
+      "Pathways, GSEA EC Evidence and GSEA Feature Evidence. Each has a Contrast ",
+      "column and filters. p-values are numbers; identifiers are text."))
   data.frame(Topic = names(rows), Explanation = unname(rows),
              stringsAsFactors = FALSE)
 }
@@ -256,7 +289,10 @@ mmc_candidate_name_map <- function(feature_table, model) {
 #' @return NULL when there are no sections; otherwise a named list of
 #'   data.frames: `README` (guide), `README_input` (what entered the engine,
 #'   per contrast), `Across Contrasts`, `Pathway Overview`, `ORA Results`,
-#'   `GSEA Results`, `EC Evidence`, `Feature Evidence`.
+#'   `GSEA Results`, `EC Evidence`, `Feature Evidence` (the ORA evidence),
+#'   `GSEA Evidence Pathways`, `GSEA EC Evidence`, `GSEA Feature Evidence`.
+#'   `README_input` and `Pathway Overview` carry `Evidence status` and
+#'   `GSEA Evidence status`.
 #' @examples
 #' build_mummichog_workbook_sheets(list())
 build_mummichog_workbook_sheets <- function(sections) {
@@ -265,11 +301,22 @@ build_mummichog_workbook_sheets <- function(sections) {
   p_cut  <- s1$p_cutoff %||% 0.05
 
   status <- vapply(sections, .mmc_evidence_status, character(1))
+  gsea_status <- vapply(sections, .mmc_gsea_evidence_status, character(1))
   input <- .mmc_stack_contrasts(lapply(sections, `[[`, "input_counts"))
-  if (nrow(input) > 0L) input[["Evidence status"]] <- unname(status[input$Contrast])
+  if (nrow(input) > 0L) {
+    input[["Evidence status"]] <- unname(status[input$Contrast])
+    input[["GSEA Evidence status"]] <- unname(gsea_status[input$Contrast])
+  }
 
   overview <- .mmc_stack_contrasts(lapply(sections, `[[`, "overview"))
-  if (nrow(overview) > 0L) overview[["Evidence status"]] <- unname(status[overview$Contrast])
+  if (nrow(overview) > 0L) {
+    overview[["Evidence status"]] <- unname(status[overview$Contrast])
+    overview[["GSEA Evidence status"]] <- unname(gsea_status[overview$Contrast])
+  }
+  # The ORA and GSEA feature sheets share one layout and candidate naming.
+  feature_sheet <- function(key) .mmc_feature_sheet_layout(.mmc_add_candidate_names(
+    .mmc_stack_contrasts(lapply(sections, function(s) s[[key]]$feature_table)),
+    sections))
 
   gsea <- .mmc_stack_contrasts(lapply(sections, function(s) s$gsea$table))
   names(gsea)[names(gsea) == "P.Value"] <- "GSEA raw p"
@@ -286,9 +333,12 @@ build_mummichog_workbook_sheets <- function(sections) {
     "ORA Results"      = .mmc_stack_contrasts(lapply(sections, `[[`, "ora_detail")),
     "GSEA Results"     = gsea,
     "EC Evidence"      = .mmc_stack_contrasts(lapply(sections, function(s) s$evidence$ec_table)),
-    "Feature Evidence" = .mmc_feature_sheet_layout(.mmc_add_candidate_names(
-      .mmc_stack_contrasts(lapply(sections, function(s) s$evidence$feature_table)),
-      sections))
+    "Feature Evidence" = feature_sheet("evidence"),
+    "GSEA Evidence Pathways" = .mmc_stack_contrasts(lapply(sections, function(s)
+      s$gsea_evidence$pathway_summary)),
+    "GSEA EC Evidence" = .mmc_stack_contrasts(lapply(sections, function(s)
+      s$gsea_evidence$ec_table)),
+    "GSEA Feature Evidence" = feature_sheet("gsea_evidence")
   )
 }
 

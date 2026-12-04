@@ -215,42 +215,18 @@ test_that("enrichment loses its plots and paths, and keeps results and provenanc
     expect_identical(attr(e, "note"), "kept")
 })
 
-test_that("mummichog sections keep evidence, run record and notes, not plots", {
+test_that("mummichog results are not part of the bundle", {
     skip_if_not_installed("limma")
     fx  <- metab_bundle_fixture()
     cfg <- metab_bundle_config("limma")
     de  <- run_metab_de(fx, cfg)
-    # One section per DE contrast, as the single R engine writes them: keyed by
-    # the contrast label, one joint analysis of both polarities in mixed mode,
-    # and no engine or polarity field.
-    ma_info <- list(engine = "metaboanalyst", model = list(id = "synthetic_model",
-                                                           version = "1"))
-    sections <- list(`B vs A` = list(
-        title = "B vs A", slug = "B_vs_A", plot = gg_stub(),
-        table = data.frame(pathway = "PW1"),
-        gsea = list(table = data.frame(pathway = "PW1", NES = 1.2)),
-        gsea_plot = gg_stub(),
-        evidence = list(pathway_summary = data.frame(pathway = "PW1"),
-                        ec_table = data.frame(ec = "E1"),
-                        feature_table = data.frame(feature_id = "F01", ec = "E1")),
-        evidence_note = "No KEGG ids for 3 features.",
-        input_counts = list(n_features = 30), de_contrast = "B vs A",
-        ma_info = ma_info))
-    pathways <- list(`B vs A` = data.frame(pathway = "PW1", FET = 0.01))
-    attr(pathways[[1]], "ma_info") <- ma_info
-    attr(pathways[[1]], "ma_gsea") <- list(table = data.frame(pathway = "PW1"))
-
-    parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de,
-                                             mummichog_pathways = pathways,
-                                             mummichog_sections = sections, config = cfg)
-
-    expect_named(parts$mummichog_sections, names(sections))
-    s <- parts$mummichog_sections$`B vs A`
-    expect_false(any(c("plot", "gsea_plot") %in% names(s)))
-    expect_false(any(c("engine", "polarity") %in% names(s)))
-    expect_identical(s, sections$`B vs A`[setdiff(names(sections$`B vs A`),
-                                                  c("plot", "gsea_plot"))])
-    expect_identical(parts$mummichog_pathways, pathways)
+    parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de, config = cfg)
+    expect_false(any(grepl("mummichog", names(parts))))
+    expect_false(any(c("mummichog_pathways", "mummichog_sections") %in%
+                       names(formals(build_metabolomics_bundle_parts))))
+    expect_error(build_metabolomics_bundle_parts(pre = fx$pre, de_res = de, config = cfg,
+                                                 mummichog_sections = list()),
+                 "unused argument")
 })
 
 test_that("optional parts are included only when their targets returned a result", {
@@ -259,8 +235,7 @@ test_that("optional parts are included only when their targets returned a result
     cfg <- metab_bundle_config("limma")
     de  <- run_metab_de(fx, cfg)
     parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de, enrichment_res = NULL,
-                                             mummichog_pathways = NULL,
-                                             mummichog_sections = NULL, config = cfg)
+                                             config = cfg)
     expect_named(parts, c("pre", "de", "config"))
 })
 
@@ -283,11 +258,8 @@ test_that("a metabolomics bundle reads back unchanged, attributes included", {
     fx   <- metab_bundle_fixture()
     cfg  <- metab_bundle_config("limma")
     de   <- run_metab_de(fx, cfg)
-    pathways <- list(B_vs_A = data.frame(pathway = "PW1"))
-    attr(pathways$B_vs_A, "ma_info") <- list(model = "synthetic_model", commit = "abc123")
-    attr(pathways$B_vs_A, "ma_gsea") <- list(table = data.frame(pathway = "PW1"))
-    parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de,
-                                             mummichog_pathways = pathways, config = cfg)
+    attr(de$de_tables[[1]], "note") <- list(model = "synthetic_model", commit = "abc123")
+    parts <- build_metabolomics_bundle_parts(pre = fx$pre, de_res = de, config = cfg)
     root <- withr::local_tempdir()
     prov <- list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc",
                  git_dirty = FALSE, r_version = "4.5.1", renv_lock_sha256 = "x",
@@ -299,7 +271,8 @@ test_that("a metabolomics bundle reads back unchanged, attributes included", {
     expect_identical(norm(dirname(path)), norm(file.path(root, "bundles", "metabolomics")))
     b <- read_omics_bundle(path)
     expect_identical(b$parts, parts)
-    expect_identical(attr(b$parts$mummichog_pathways$B_vs_A, "ma_info"),
+    expect_named(b$parts, c("pre", "de", "config"))
+    expect_identical(attr(b$parts$de$de_tables[[1]], "note"),
                      list(model = "synthetic_model", commit = "abc123"))
     expect_identical(b$manifest$omics, "metabolomics")
     expect_identical(b$manifest$info$run_name, "Demo_R1")

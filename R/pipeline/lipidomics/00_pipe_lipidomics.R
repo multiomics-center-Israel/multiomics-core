@@ -4,7 +4,7 @@
 #   Stage 1: load inputs, normalize, QC diagnostics
 #   Stage 2: DE, feature selection, lipid class analysis
 #   Stage 3: biomarker discovery, pathway analysis, enhanced QC
-#   Stage 4: HTML report, pipeline summary, PowerPoint
+#   Stage 4: HTML report, pipeline summary
 
 
 pipe_lipidomics <- function() {
@@ -254,26 +254,6 @@ pipe_lipidomics <- function() {
                 feature_sel_res = lipid_feature_sel_res,
                 class_res       = lipid_class_res,
                 run_dir         = lipid_out_dir
-            ),
-            format = "file"
-        ),
-
-        # ---- PowerPoint summary presentation ----
-        tar_target(
-            lipid_pptx,
-            mod_lipidomics_powerpoint(
-                pre             = lipid_pre,
-                qc_res          = lipid_qc_pre_obj,
-                de_res          = lipid_de_res,
-                feature_sel_res = lipid_feature_sel_res,
-                class_res       = lipid_class_res,
-                config          = config,
-                out_dir         = lipid_out_dir,
-                biomarker_res   = lipid_biomarker_res,
-                pathway_res     = lipid_pathway_res,
-                qc_enhanced     = lipid_qc_enhanced,
-                clustering_res  = lipid_clustering_obj,
-                pool_cv         = lipid_pool_cv
             ),
             format = "file"
         )

@@ -1,8 +1,8 @@
 # Don't send these to Docker build context
 _targets/
 outputs/
-# Exclude data/ contents, but keep the bundled example datasets so the
-# wizard's "Load Example" buttons work inside the image.
+# Exclude data/ contents, but keep the bundled synthetic example datasets
+# so they are available inside the image.
 data/*
 !data/example_proteomics/
 !data/example_metabolomics/

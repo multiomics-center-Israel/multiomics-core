@@ -13,11 +13,13 @@ validate_multiomics_config <- function(multiomics_cfg) {
         stop("config$modes$multiomics is NULL", call. = FALSE)
     }
 
-    # Bundle mode reads finished omics bundles; WP3 builds its inputs only, so
-    # the integration engines are optional there (validated below when given).
+    # Bundle mode reads finished omics bundles and runs the data-driven engines
+    # only. Its rules are its own (validate_multiomics_bundle_config()); no
+    # legacy default is written into its config -- an absent
+    # integration$methods means all three engines, not DIABLO and SNF.
     if (!is.null(multiomics_cfg$bundles)) {
         validate_multiomics_bundle_config(multiomics_cfg)
-        if (is.null(multiomics_cfg$integration)) return(invisible(multiomics_cfg))
+        return(invisible(multiomics_cfg))
     }
 
     # Check for required integration config
@@ -267,7 +269,10 @@ validate_multiomics_config <- function(multiomics_cfg) {
 #' Validate the bundle-mode keys of the multi-omics config
 #'
 #' Shape only; whether the bundles exist and agree is checked when they are
-#' loaded (\code{R/domain/multiomics/00b_bundle_inputs.R}).
+#' loaded (\code{R/domain/multiomics/00b_bundle_inputs.R}). The engines:
+#' \code{integration$methods} names known engines or is left out (all three
+#' run), and \code{feature_selection$method} can only be \code{variance}, so
+#' features are selected without the sample labels.
 #'
 #' @param multiomics_cfg \code{config$modes$multiomics}.
 #' @return TRUE (invisibly); stops on the first problem.
@@ -354,6 +359,70 @@ validate_multiomics_bundle_config <- function(multiomics_cfg) {
                          "denominator as single levels, or neither.")
                 }
             }
+        }
+    }
+
+    integ <- multiomics_cfg$integration
+    if (!is.null(integ)) {
+        if (!is.list(integ)) fail("integration must be a map.")
+        m <- integ$methods
+        if (!is.null(m)) {
+            m <- unlist(m)
+            if (!is.character(m) || length(m) == 0) {
+                fail("integration$methods must list engines (MOFA2, DIABLO, SNF), or be ",
+                     "left out to run all three.")
+            }
+            bad_m <- setdiff(m, c("MOFA2", "DIABLO", "SNF"))
+            if (length(bad_m) > 0) {
+                fail("integration$methods has unknown engine(s): ", paste(bad_m, collapse = ", "),
+                     ". Valid: MOFA2, DIABLO, SNF.")
+            }
+        }
+        conv <- integ$mofa2$convergence_mode
+        if (!is.null(conv) && !conv %in% c("fast", "medium", "slow")) {
+            fail("integration$mofa2$convergence_mode must be one of: fast, medium, slow.")
+        }
+        k <- integ$snf$n_clusters
+        if (!is.null(k) && !(is.numeric(k) && length(k) == 1 && !is.na(k) && k >= 2 &&
+                             k == round(k))) {
+            fail("integration$snf$n_clusters must be one whole number >= 2 (SNF needs at ",
+                 "least two clusters).")
+        }
+    }
+    fs <- multiomics_cfg$feature_selection
+    if (!is.null(fs) && !is.list(fs)) fail("feature_selection must be a map.")
+    fs_method <- fs$method
+    if (!is.null(fs_method) && !identical(fs_method, "variance")) {
+        fail("feature_selection$method must be 'variance' in bundle mode: integration ",
+             "features are selected without the sample labels (got '", fs_method, "').")
+    }
+    count <- function(x) is.numeric(x) && length(x) == 1 && !is.na(x) && x >= 1 && x == round(x)
+    if (!is.null(fs$top_n) && !count(fs$top_n)) {
+        fail("feature_selection$top_n must be one whole number >= 1.")
+    }
+    pct <- fs$min_var_percentile
+    if (!is.null(pct) && !(is.numeric(pct) && length(pct) == 1 && !is.na(pct) &&
+                           pct >= 0 && pct <= 100)) {
+        fail("feature_selection$min_var_percentile must be one number from 0 to 100.")
+    }
+    po <- fs$per_omics
+    if (!is.null(po)) {
+        # Keyed by assay, as select_features_for_integration() reads it; an
+        # unknown key would be ignored silently, so it is refused.
+        assays <- unname(.BUNDLE_ASSAY[selected])
+        if (!is.list(po) || is.null(names(po)) || any(!nzchar(names(po)))) {
+            fail("feature_selection$per_omics must map an assay (",
+                 paste(assays, collapse = ", "), ") to a feature count.")
+        }
+        unknown <- setdiff(names(po), assays)
+        if (length(unknown) > 0) {
+            fail("feature_selection$per_omics names unknown assay(s): ",
+                 paste(unknown, collapse = ", "), ". Use: ", paste(assays, collapse = ", "), ".")
+        }
+        bad_n <- names(po)[!vapply(po, count, logical(1))]
+        if (length(bad_n) > 0) {
+            fail("feature_selection$per_omics must give one whole number >= 1 per assay ",
+                 "(problem: ", paste(bad_n, collapse = ", "), ").")
         }
     }
 

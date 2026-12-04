@@ -491,6 +491,28 @@ test_that("MA sections show FET with Holm columns, the MA GSEA, and their eviden
   # as.vector(): tapply() gives a 1-d array, and indexing keeps its dim.
   expect_identical(et$Polarities, as.vector(pols[et$EmpiricalCompound]))
   expect_true(all(ft$Agreement[!ft[["Matched via pathway candidate"]]] == "Not assessed"))
+  # GSEA Evidence, from the same run: every tested pathway with exactly its
+  # ranked ECs and its leading edge, and the engine's own EC score provenance.
+  expect_null(s$gsea_evidence_note)
+  gev <- s$gsea_evidence
+  expect_false(is.null(gev))
+  gt <- s$gsea$table
+  expect_setequal(gev$pathway_summary$Pathway, gt$Pathway)
+  gec <- gev$ec_table
+  for (i in seq_len(nrow(gt))) {
+    rows <- gec$Pathway == gt$Pathway[i]
+    expect_setequal(gec$EmpiricalCompound[rows],
+                    .mmc_split_cell(gt$EmpiricalCompounds[i], ";"))
+    expect_setequal(gec$EmpiricalCompound[rows & gec[["In leading edge"]]],
+                    .mmc_split_cell(gt[["Leading-edge EmpiricalCompounds"]][i], ";"))
+  }
+  expect_true(all(is.finite(gec[["EC score"]])))
+  expect_true(all(gec[["Score-determining features"]] >= 1))
+  gft <- gev$feature_table
+  # A feature flagged as determining its EC's score has that score as its own
+  # input statistic: the provenance agrees with the engine's input.
+  det <- gft[gft[["Determines EC score"]], ]
+  expect_identical(det[["Feature statistic (MetaboAnalyst input)"]], det[["EC score"]])
   # The Summary's evidence cells are filled wherever ORA is nominal.
   nom <- !is.na(s$summary[["ORA p.value"]]) & s$summary[["ORA p.value"]] < 0.05
   expect_false(any(s$summary[["Supporting evidence"]][nom] == "Not available"))

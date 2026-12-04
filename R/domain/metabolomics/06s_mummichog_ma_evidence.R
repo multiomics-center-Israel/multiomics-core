@@ -225,31 +225,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
     .mmc_stop("the pathway table has no 'ec_hits' column, so the ECs ",
               "supporting each pathway are unknown.")
   }
-  if (is.null(model) || length(model$pathways) == 0L) {
-    .mmc_stop("the metabolic model could not be read, so pathway membership ",
-              "is unknown.")
-  }
-  recorded <- attr(pathways, "ma_info")$model$sha256
-  if (is.null(recorded) || length(recorded) != 1L || is.na(recorded) ||
-      !nzchar(recorded)) {
-    .mmc_stop("the run record (", .MMC_MA_INFO_FILE, ") names no model ",
-              "sha256, so the model evidence would be read from cannot be ",
-              "checked against the one the analysis used.")
-  }
-  if (is.null(model_sha256) || length(model_sha256) != 1L ||
-      is.na(model_sha256) || !nzchar(model_sha256)) {
-    .mmc_stop("the sha256 of the currently configured metabolic model is ",
-              "unknown, so it cannot be checked against the one the analysis ",
-              "used.")
-  }
-  if (!identical(tolower(model_sha256), tolower(recorded))) {
-    .mmc_stop("the currently configured metabolic model (sha256 ",
-              substr(model_sha256, 1, 12), "...) is not the model this contrast ",
-              "was analysed with (sha256 ", substr(recorded, 1, 12), "..., in ",
-              .MMC_MA_INFO_FILE, "). Evidence would describe pathway membership ",
-              "the analysis did not use. Restore that model, or re-run the ",
-              "mummichog stage with the current one.")
-  }
+  .mmc_ma_check_evidence_model(pathways, model, model_sha256)
 
   inp <- read_mummichog_ma_evidence_inputs(files, de_table = de_table)
   ec_lists <- lapply(as.character(pathways$ec_hits), .mmc_split_cell, sep = ";")
@@ -284,6 +260,47 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
   attr(ev, "log2fc_note") <- .mmc_ma_log2fc_note(de_table, ev$feature_table,
                                                  contrast)
   ev
+}
+
+#' Check that evidence reads the model the contrast was analysed with
+#'
+#' Evidence re-reads pathway membership from the metabolic model, so it is
+#' built only from the model whose sha256 the run record names. Shared by the
+#' ORA and GSEA evidence builders, so both refuse in the same words.
+#'
+#' @param pathways     One contrast's pathway table (carries `attr(, "ma_info")`).
+#' @param model        Model index from `mmc_load_model_pathways()`, or NULL.
+#' @param model_sha256 sha256 of the model file `model` was read from.
+#' @return `invisible(TRUE)`; stops when the model is missing, unknown or not
+#'   the one recorded for the contrast.
+#' @noRd
+.mmc_ma_check_evidence_model <- function(pathways, model, model_sha256) {
+  if (is.null(model) || length(model$pathways) == 0L) {
+    .mmc_stop("the metabolic model could not be read, so pathway membership ",
+              "is unknown.")
+  }
+  recorded <- attr(pathways, "ma_info")$model$sha256
+  if (is.null(recorded) || length(recorded) != 1L || is.na(recorded) ||
+      !nzchar(recorded)) {
+    .mmc_stop("the run record (", .MMC_MA_INFO_FILE, ") names no model ",
+              "sha256, so the model evidence would be read from cannot be ",
+              "checked against the one the analysis used.")
+  }
+  if (is.null(model_sha256) || length(model_sha256) != 1L ||
+      is.na(model_sha256) || !nzchar(model_sha256)) {
+    .mmc_stop("the sha256 of the currently configured metabolic model is ",
+              "unknown, so it cannot be checked against the one the analysis ",
+              "used.")
+  }
+  if (!identical(tolower(model_sha256), tolower(recorded))) {
+    .mmc_stop("the currently configured metabolic model (sha256 ",
+              substr(model_sha256, 1, 12), "...) is not the model this contrast ",
+              "was analysed with (sha256 ", substr(recorded, 1, 12), "..., in ",
+              .MMC_MA_INFO_FILE, "). Evidence would describe pathway membership ",
+              "the analysis did not use. Restore that model, or re-run the ",
+              "mummichog stage with the current one.")
+  }
+  invisible(TRUE)
 }
 
 #' Explain an empty or incomplete `Feature log2FC (DE)` column
@@ -328,7 +345,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
 #'
 #' Wraps `build_mummichog_ma_pathway_evidence()` for the report sections: a
 #' refusal or error becomes a warning and a reason the report shows in the
-#' contrast's Pathway Evidence tab, so evidence never disappears silently. The
+#' contrast's ORA Evidence tab, so evidence never disappears silently. The
 #' ORA and GSEA results are not touched either way.
 #'
 #' @param pathways One contrast's MetaboAnalyst-compatible pathway table.
