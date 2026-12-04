@@ -641,19 +641,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         run_dir         = metab_out_dir
       ),
       format = "file"
-    ),
-    tar_target(
-      metab_pptx,
-      mod_metabolomics_powerpoint(
-        pre             = metab_pre,
-        qc_res          = metab_qc_pre_obj,
-        de_res          = metab_de_res,
-        feature_sel_res = metab_feature_sel_res,
-        enrichment_res  = metab_enrichment_res,
-        config          = config,
-        out_dir         = metab_out_dir
-      ),
-      format = "file"
     )
   )
 

@@ -158,45 +158,6 @@ metab_enrichment_unit_dir <- function(enr_root, method, contrast_dir = NULL) {
 }
 
 
-#' Flat (pre-layout) file name of an enrichment plot
-#'
-#' Before the unit layout, every enrichment plot sat directly in Enrichment/ and
-#' carried its context in its name, e.g. \code{enrichment_ora_dotplot_<contrast>.png}.
-#' Consumers that label or order plots by that name (the summary PowerPoint) use
-#' this to keep doing so. A file that is already directly in Enrichment/, or is
-#' outside it, keeps its own name.
-#'
-#' @param path Path(s) of plot files.
-#' @param enr_root The mode's Enrichment directory.
-#' @return Character vector of file names, same length as \code{path}.
-metab_enrichment_legacy_plot_name <- function(path, enr_root) {
-    to_slash <- function(x) gsub("\\\\", "/", as.character(x))
-    root <- sub("/+$", "", to_slash(enr_root))
-    method_of <- stats::setNames(names(.METAB_ENRICHMENT_METHOD_DIR),
-                                 .METAB_ENRICHMENT_METHOD_DIR)
-
-    vapply(to_slash(path), function(p) {
-        prefix <- paste0(root, "/")
-        if (!startsWith(p, prefix)) return(basename(p))
-        parts <- strsplit(substring(p, nchar(prefix) + 1L), "/", fixed = TRUE)[[1]]
-        # <METHOD>/<db>/<scope>/[<contrast>/[de/]]<file>
-        if (length(parts) < 4L || !parts[1] %in% names(method_of)) return(basename(p))
-
-        file <- parts[length(parts)]
-        stem <- tools::file_path_sans_ext(file)
-        ext  <- tools::file_ext(file)
-        sfx  <- if (identical(parts[3], "all_samples")) "" else paste0("_", parts[4])
-        # The per-library QEA plots were enrichment_qea_<library>.png.
-        if (identical(parts[3], "all_samples") &&
-            startsWith(stem, .METAB_ENRICHMENT_LIBRARY_PLOT_PREFIX)) {
-            stem <- substring(stem, nchar(.METAB_ENRICHMENT_LIBRARY_PLOT_PREFIX) + 1L)
-        }
-        paste0("enrichment_", method_of[[parts[1]]], "_", stem, sfx,
-               if (nzchar(ext)) paste0(".", ext) else "")
-    }, character(1), USE.NAMES = FALSE)
-}
-
-
 #' Enrichment files on disk that this stage owns
 #'
 #' The files only the metabolomics enrichment stage writes. A file is listed

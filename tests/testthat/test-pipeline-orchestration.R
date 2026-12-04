@@ -369,7 +369,7 @@ test_that("the metabolomics bundle is an analysis-mode leaf written from finishe
         reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
                        "metab_standard_outputs", "metab_final_results",
                        "metab_shiny_payload", "metab_commentary", "metab_report",
-                       "metab_pipeline_summary", "metab_pptx", "metab_feature_sel_res",
+                       "metab_pipeline_summary", "metab_feature_sel_res",
                        "metab_mummichog_exports")
         expect_length(intersect(reporting, target_deps(by_name$metab_bundle)), 0L)
 

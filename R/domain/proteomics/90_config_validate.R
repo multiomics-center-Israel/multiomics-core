@@ -9,8 +9,8 @@ PROTEOMICS_DE_KEYS <- c(
     "method", "control_condition", "p_cutoff", "linear_fc_cutoff",
     "p_adjust_method", "fdrtool_correction", "paired", "pairing_col",
     "block_col", "volcano_n_label", "use_adj_for_pass1", "use_fdr_for_pass1",
-    # Read outside the DE fit: multiomics precomputed-DE loader, PowerPoint
-    # grouping, Shiny payload cutoff, effect-size reference level.
+    # Read outside the DE fit: multiomics precomputed-DE loader, Shiny payload
+    # cutoff, effect-size reference level.
     "contrasts", "condition_column", "padj_cutoff", "reference_level"
 )
 
