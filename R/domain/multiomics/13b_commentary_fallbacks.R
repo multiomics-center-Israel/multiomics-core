@@ -167,7 +167,7 @@ fallback_diablo_sample <- function(fig, context, integration_results) {
     observations <- list(
         "This plot shows samples in DIABLO component space, integrating all omics views.",
         paste0("Samples are colored by ", context$condition_col, "."),
-        "DIABLO is a supervised method that maximizes separation between groups."
+        "DIABLO is supervised: its components are fitted to separate the groups, so some separation is expected even when the real difference is small."
     )
 
     if (!is.null(context$diablo_cv_error)) {
@@ -183,12 +183,12 @@ fallback_diablo_sample <- function(fig, context, integration_results) {
         what_is_this = "DIABLO sample plot showing multi-omics integration results. Unlike PCA, DIABLO explicitly optimizes for group separation using features from all omics layers.",
         observations = observations,
         issues_checks = list(
-            "Good separation suggests reliable multi-omics biomarker panel",
+            "Separation of the samples the model was fitted on does not demonstrate a reliable or predictive biomarker panel",
             "Overlapping groups may indicate weak signal or need for more samples",
             "Check for overfitting by examining CV error rates"
         ),
         next_steps = list(
-            "Review selected features from each omics layer",
+            "Review the top-loading features from each omics layer alongside the per-omics differential-abundance results",
             "Examine the circos plot for cross-omics correlations",
             "Validate key features in an independent cohort"
         ),
@@ -204,20 +204,20 @@ fallback_diablo_loadings <- function(fig, context, integration_results) {
     list(
         figure_id = fig$figure_id,
         title = fig$title,
-        what_is_this = paste0("DIABLO loading plot showing selected ", omic, " features and their contribution to discriminant components. These are the features most important for multi-omics classification."),
+        what_is_this = paste0("DIABLO loading plot showing the ", omic, " features with the largest loadings on the discriminant components. Loadings describe each feature's contribution to components fitted to separate the groups; they are not test statistics or differential-abundance evidence."),
         observations = list(
-            paste0("Features from ", omic, " selected by DIABLO for optimal classification."),
-            "Loading magnitude indicates feature importance for group discrimination.",
-            "Features are selected through sparse regularization (LASSO-like)."
+            "The DIABLO model is non-sparse (block.plsda): every feature has a loading, and the plot shows those with the largest absolute loadings.",
+            "Loading magnitude reflects a feature's contribution to the component, not the size or significance of its own difference between groups.",
+            "Features correlated with other strongly loaded features can receive large loadings without a condition effect of their own."
         ),
         issues_checks = list(
-            "Verify selected features are biologically interpretable",
-            "Check if key known markers are included in selection"
+            "Verify top-loading features are biologically interpretable",
+            "Check if key known markers are among the top-loading features"
         ),
         next_steps = list(
-            "Validate selected features with univariate tests",
-            "Perform pathway analysis on selected feature set",
-            "Consider these features for biomarker panel development"
+            "Check top-loading features against the per-omics differential-abundance results, which carry the evidence for a condition effect",
+            "Treat pathway analysis of top-loading features as descriptive, since the loadings were fitted to the group labels",
+            "Treat top-loading features as candidates for follow-up, not as validated biomarkers"
         ),
         confidence = "medium",
         limitations = "Data-driven commentary based on figure metadata"
@@ -229,20 +229,20 @@ fallback_diablo_circos <- function(fig, context, integration_results) {
     list(
         figure_id = fig$figure_id,
         title = fig$title,
-        what_is_this = "DIABLO circos plot visualizing correlations between selected features across different omics layers. Lines connect features that co-vary, revealing cross-omics regulatory relationships.",
+        what_is_this = "DIABLO circos plot of cross-omics associations. Chords join feature pairs whose similarity, computed by mixOmics from their correlations with the DIABLO components, exceeds the cutoff. These are component-derived associations, not direct pairwise correlations or regulatory relationships.",
         observations = list(
             "Each arc represents a different omics layer.",
-            "Lines connect features with strong correlations across omics.",
-            "Dense connections suggest coordinated multi-omics patterns."
+            "Chords connect features that are strongly associated through the DIABLO components.",
+            "Dense connections indicate many features aligned with the same components."
         ),
         issues_checks = list(
-            "Look for biologically meaningful cross-omics connections",
-            "Sparse connections may indicate independent omics patterns"
+            "Associations can come from the shared condition effect or from condition-independent co-variation, so a chord alone does not show a link between two features",
+            "Few connections may indicate independent omics patterns"
         ),
         next_steps = list(
             "Investigate the most connected features (hub features)",
             "Map connections to known biological pathways",
-            "Consider connected feature pairs for mechanistic studies"
+            "Treat connected feature pairs as hypotheses for dedicated follow-up, not as demonstrated regulation"
         ),
         confidence = "medium",
         limitations = "Data-driven commentary; connection details require table inspection"
