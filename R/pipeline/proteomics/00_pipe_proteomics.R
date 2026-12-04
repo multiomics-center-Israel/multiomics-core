@@ -248,30 +248,16 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
       
-      # ---- AI commentary ----
-      tar_target(
-        prot_commentary_file,
-        {
-          force(prot_qc_post_obj)
-          force(prot_pathway_res)
-          force(prot_ppi_res)
-          force(prot_adv_stats)
-          force(prot_exec_summary)
-          mod_proteomics_commentary(prot_de_res, prot_qc_pre_obj, config, prot_out_dir)
-        },
-        format = "file"
-      ),
-      
       # Proteomics HTML report
       tar_target(
         prot_report,
         {
+          force(prot_qc_post_obj)
           force(prot_pathway_res)
           force(prot_pathway_pooled_res)
           force(prot_ppi_res)
           force(prot_domain_res)
           force(prot_adv_stats)
-          force(prot_commentary_file)
           force(prot_exec_summary)
           force(prot_exports)
           force(prot_batch_pca_file)

@@ -43,7 +43,7 @@ out     <- opt("--out")
 dir.create(out, recursive = TRUE, showWarnings = FALSE)
 if (!file.exists("_targets.R") || !dir.exists("R")) stop("run from the multiomics-core root")
 
-for (layer in c("core", "services", "domain", "modules")) {
+for (layer in c("core", "domain", "modules")) {
   for (f in sort(list.files(file.path("R", layer), pattern = "\\.R$",
                             full.names = TRUE, recursive = TRUE))) source(f)
 }

@@ -102,8 +102,5 @@ modes:
     advanced_stats:
       enabled: false
 
-    commentary:
-      enabled: false
-
     excel:
       group_cv: false

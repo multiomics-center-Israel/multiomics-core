@@ -28,9 +28,8 @@ The rules below protect our architecture and our data. The last three sections (
 
 ```
 _targets.R         pipeline definition only — NO helper functions go here
-R/                 source of truth for every function, in a strict 5-layer load order:
+R/                 source of truth for every function, in a strict 4-layer load order:
   core/              generic utilities (io, validation, plotting, Excel export, clustering)
-  services/          external integrations (AI commentary)
   domain/<omics>/    omics-specific logic (rnaseq, proteomics, metabolomics, multiomics)
   modules/<omics>/   target-ready wrappers (mod_*) around domain logic
   pipeline/<omics>/  {targets} orchestration (sourced LAST)
@@ -40,7 +39,7 @@ renv.lock          dependency lockfile — gitted, do NOT casually change
 _targets/          pipeline cache — gitignored, NEVER touch
 ```
 
-**Layers depend downward only.** `core` must not depend on `services`, `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
+**Layers depend downward only.** `core` must not depend on `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
 
 > **Repo map:** see `PROJECT_STRUCTURE.md` for the full scanned map (layers, per-file roles, config layout, Shiny contract) — read it after this file. If the layout here drifts from reality, fix it — *but only after asking the user.*
 

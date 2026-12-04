@@ -118,8 +118,8 @@ get_color_config <- function(cfg) {
 #' Resolve the canonical group column from a mode config.
 #'
 #' Walks the standard rnaseq fallback chain to determine which metadata column
-#' identifies the experimental group used for filtering, DE summaries,
-#' commentary, and design-viability checks. Strict at every level: NULL, NA,
+#' identifies the experimental group used for filtering, DE summaries and
+#' design-viability checks. Strict at every level: NULL, NA,
 #' empty strings, and non-character values all fall through to the next
 #' fallback. Only a length-1, non-NA, non-empty character scalar is accepted.
 #'
