@@ -61,7 +61,7 @@ Set `modes.proteomics.files.protein`, metadata, sample map and contrasts; match 
 
 ## Metabolomics
 
-[Metabolomics template](../config/templates/metabolomics_template.yaml) · [Bundled example tables](../data/example_metabolomics/metabolomics/) (the wizard that loaded them is discontinued; no ready-made config ships for them).
+[Metabolomics template](../config/templates/metabolomics_template.yaml) · [Bundled example tables](../data/example_metabolomics/metabolomics/) (no ready-made config ships for them).
 
 Processed-wide intensity table (excerpt):
 

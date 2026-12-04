@@ -5,8 +5,7 @@
 :: What this does:
 ::   1. Checks Docker Desktop is running
 ::   2. Pulls / builds the multiomics-core image if not present
-::   3. Runs the command you pass (default: prints the run.R usage; the
-::      wizard is discontinued)
+::   3. Runs the command you pass (default: prints the run.R usage)
 ::   4. Mounts your data + outputs folders so reports persist on Windows
 ::
 :: Prerequisites:
@@ -16,8 +15,8 @@
 ::
 :: First run:
 ::   - If the image isn't local, this script builds it from this folder.
-::   - Build takes ~30 minutes (Bioconductor packages). Once. After that:
-::     ~10 seconds to start the wizard.
+::   - Build takes ~30 minutes (Bioconductor packages). Once. After that
+::     the container starts in seconds.
 :: ============================================================
 
 setlocal
@@ -90,8 +89,7 @@ echo   Windows %OUTPUTS_DIR%    -^> container /app/outputs
 echo.
 
 :: Step 4: Run.
-:: --rm        : remove container when the wizard exits
-:: -p 8080:8080: forward wizard port to host
+:: --rm        : remove container when the command exits
 :: -v          : bind-mount data + outputs so reports persist on Windows
 :: --name      : friendly name so re-runs don't pile up containers
 echo The configuration wizard is discontinued. Without a command this prints
@@ -104,10 +102,9 @@ echo.
 set "DEFAULT_CMD="
 if "%~1"=="" set "DEFAULT_CMD=Rscript run.R --help"
 docker run --rm -it ^
-    -p 8080:8080 ^
     -v "%USER_DATA_DIR%:/app/data/user" ^
     -v "%OUTPUTS_DIR%:/app/outputs" ^
-    --name multiomics-core-wizard ^
+    --name multiomics-core ^
     multiomics-core:latest %DEFAULT_CMD% %*
 
 endlocal
