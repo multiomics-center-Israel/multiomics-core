@@ -234,7 +234,7 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
     # ORA is DE-driven, so run it once per contrast in de_res$de_tables. The
     # first contrast is also exposed as `ora` + plots$ora_* and written under the
     # legacy (non-suffixed) file names for backward compatibility (Shiny payload,
-    # PowerPoint, scripts/build_per_omics_pptx.py); the full set is returned as
+    # external slide-building scripts); the full set is returned as
     # ora_by_contrast for the report.
     ora_by_contrast <- list()
     if (!is.null(de_res) && !is.null(de_res$de_tables) &&
@@ -652,7 +652,7 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
 
 #' Write the first-contrast enrichment outputs under legacy (non-suffixed) names
 #'
-#' External consumers (Shiny payload plumbing, scripts/build_per_omics_pptx.py)
+#' External consumers (Shiny payload plumbing, external slide-building scripts)
 #' expect the non-suffixed \code{enrichment_<method>_results.tsv} and plot PNGs.
 #' Re-emit them from the already-built first-contrast objects so those tools keep
 #' working alongside the new per-contrast files.

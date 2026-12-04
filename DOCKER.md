@@ -85,8 +85,8 @@ Override by setting `USER_DATA_DIR` and/or `OUTPUTS_DIR` before
 launching:
 
 ```cmd
-set USER_DATA_DIR=C:\Users\Ifat\my_metabolomics_run\data
-set OUTPUTS_DIR=C:\Users\Ifat\my_metabolomics_run\outputs
+set USER_DATA_DIR=C:\Users\YourName\my_metabolomics_run\data
+set OUTPUTS_DIR=C:\Users\YourName\my_metabolomics_run\outputs
 docker-run.bat
 ```
 
@@ -111,7 +111,7 @@ No file path setup required — the example data is baked into the image.
 
 ## Distributing the image without rebuilding
 
-To save Ifat the 30-minute first build:
+To save a new user the 30-minute first build:
 
 **On a machine where the image is already built:**
 ```cmd
