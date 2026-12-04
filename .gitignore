@@ -93,7 +93,7 @@ _targets.yaml
 _targets_*/
 _targets_*.yaml
 
-# Node tooling for the deck builders
+# Node tooling
 node_modules/
 
 # Test output artifacts
@@ -106,8 +106,8 @@ results/
 # matches inside config/, so the root-level run config needs its own line.
 /config.yaml
 /multiomics_report.html
-Kehat_summary.pptx
-build_kehat_summary.js
+*.pptx
+build_*_summary.js
 
 # Local scratch
 /list.txt

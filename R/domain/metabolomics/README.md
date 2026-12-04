@@ -330,7 +330,7 @@ Enrichment/
 -   The mummichog stage is separate and keeps its own `mummichog_pinned/` tree.
 
 Other domain files: `08_metabolite_network.R`, `10_drift_correction.R`,
-`10_pipeline_summary.R`, `11_powerpoint.R`. The preprocessing modules
+`10_pipeline_summary.R`. The preprocessing modules
 (`mod_met_*`) are in `R/modules/metabolomics/00_mod_preprocessing.R`.
 
 User-facing text says "features", "metabolites" and "differential abundance".

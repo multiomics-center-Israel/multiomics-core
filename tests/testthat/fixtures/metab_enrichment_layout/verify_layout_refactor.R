@@ -173,14 +173,6 @@ snapshot_enrichment_layout <- function(label, mode_dir, snap_dir,
         payload[grep("^enrichment", names(payload), value = TRUE)],
         list(mummichog_tables = lapply(payload$mummichog, function(s) s$table)))
 
-    pptx <- list.files(dirname(mode_dir), pattern = "^metabolomics_summary\\.pptx$",
-                       full.names = TRUE)
-    slide_titles <- if (length(pptx) == 1 && requireNamespace("officer", quietly = TRUE)) {
-        s <- officer::pptx_summary(officer::read_pptx(pptx))
-        s <- s[order(s$slide_id), ]
-        s$text[grepl("^Enrichment:", s$text)]
-    } else NULL
-
     snap <- list(
         results        = .el_results(res),
         plots          = .el_plots(res),
@@ -192,8 +184,7 @@ snapshot_enrichment_layout <- function(label, mode_dir, snap_dir,
         tsv_md5        = inv$tsv_md5,
         mummichog_md5  = inv$mummichog_md5,
         payload_names  = names(payload),
-        payload_tables = payload_tables,
-        slide_titles   = slide_titles
+        payload_tables = payload_tables
     )
     out <- file.path(snap_dir, paste0(label, ".rds"))
     saveRDS(snap, out)
@@ -331,10 +322,7 @@ compare_enrichment_layout <- function(snap_dir) {
         payload_tables = check("10. Shiny enrichment keys and mummichog tables are identical",
               !is.null(b$payload_tables) &&
                   identical(b$payload_tables, a$payload_tables),
-              differing(b$payload_tables, a$payload_tables)),
-        slides = check("11. PPTX enrichment slides: same titles in the same order",
-              !is.null(b$slide_titles) && identical(b$slide_titles, a$slide_titles),
-              "NULL means the deck or the 'officer' package was not found")
+              differing(b$payload_tables, a$payload_tables))
     )
     cat(sprintf("\n%d of %d checks passed.\n", sum(passed), length(passed)))
     if (!identical(b$mummichog_md5, a$mummichog_md5)) {
