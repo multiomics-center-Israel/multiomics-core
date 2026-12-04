@@ -149,11 +149,11 @@ Metabolomics specifics that are easy to get wrong:
 |---|---|
 | `targets::tar_make()` | Runs the plan in `_targets.R` for the config in `MULTIOMICS_CONFIG`, in the default store `_targets/` (or whatever a local `_targets.yaml` names) |
 | `Rscript run.R --config <file>` | Same pipeline, with a pre-flight check of RNA-seq and proteomics input files and its own store (`_targets_<name>_<round>_<hash>/`). The store is keyed on `project.name` + `analysis_round` only, so projects sharing both share a store; set a unique `project.targets_store` to avoid that |
-| `Rscript run.R --wizard`, `Rscript run.R --new` | **Discontinued.** The browser and terminal wizards; both stop with a notice pointing to `config/templates/`. Their code is kept for now |
+| `Rscript run.R --wizard`, `Rscript run.R --new` | **Removed.** The former browser and terminal wizards; both entry points only print a notice pointing to `config/templates/` |
 | `Rscript run.R --fresh` / `--help` | Full rerun that clears that project's cache, using `MULTIOMICS_CONFIG` or else the newest `config/*.yaml` / usage |
 | `docker-run.bat`, `Dockerfile` | The pipeline in Docker; see `DOCKER.md` |
 | `install.bat` | Windows installer |
-| `wizard.html`, `launch_wizard.*`, `configure_wizard.*`, `create_shortcut.vbs` | **Discontinued** wizard page and its Windows launchers; they show a deprecation notice |
+| `wizard.html`, `launch_wizard.*`, `configure_wizard.*` | **Removed** wizard page and its Windows launchers; kept only to show the deprecation notice to old bookmarks and shortcuts |
 | `tests/testthat/` | Unit tests. The end-to-end `test-e2e-*.R` files are opt-in (`RUN_E2E_OMICS=1`). CI: `.github/workflows/ci.yml` |
 
 ---

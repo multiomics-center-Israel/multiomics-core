@@ -1,23 +1,15 @@
 # Running multiomics-core in Docker
 
-> **The configuration wizards are discontinued.** The image no longer starts
-> the wizard: its default command, and `docker-run.bat` without arguments,
-> print the `run.R` usage and exit. Every mention of the wizard below is out of
-> date. To run an analysis, copy a template from `config/templates/`, edit it
-> with in-container paths (your data folder is mounted at `/app/data/user`),
-> save it in that data folder and pass the command to the launcher:
+> **The configuration wizards have been removed.** The image's default
+> command, and `docker-run.bat` without arguments, print the `run.R` usage and
+> exit. An image built before the wizards were discontinued still contains the
+> old wizard; rebuild it once (`docker build -t multiomics-core:latest .`) to
+> get the current code.
 >
-> ```cmd
-> docker-run.bat Rscript run.R --config /app/data/user/my_run/config.yaml
-> ```
->
-> An image built before this change still contains the working wizard. Rebuild
-> it once (`docker build -t multiomics-core:latest .`) to get the current code.
->
-> This route has not been run end to end yet.
+> The config route below has not been run end to end in Docker yet.
 
 The Docker image bundles **R 4.5.2**, **Bioconductor 3.22**, all
-`renv.lock` packages, the wizard, the three example datasets
+`renv.lock` packages, the three synthetic example datasets
 (proteomics / metabolomics / lipidomics) and pandoc. Once the image is
 built (or pulled), the only thing the user needs locally is **Docker
 Desktop**.
@@ -59,20 +51,19 @@ docker-run.bat
 ```
 
 If the image isn't local, this script builds it from this folder and
-then starts the wizard. The build downloads R 4.5.2, all
+then prints the `run.R` usage. The build downloads R 4.5.2, all
 `renv.lock` packages, and pandoc — that's where the 30 minutes goes.
 **You only pay this once per renv.lock change.**
 
-## Run (every subsequent time, ~10 sec)
+## Run an analysis
 
-Same script:
+Copy a template from `config/templates/`, edit it with in-container paths
+(your data folder is mounted at `/app/data/user`), save it in that data folder
+and pass the command to the launcher:
 
 ```cmd
-docker-run.bat
+docker-run.bat Rscript run.R --config /app/data/user/my_run/config.yaml
 ```
-
-It starts the wizard at <http://localhost:8080>. Open that URL in any
-browser. Press **Ctrl+C** in the terminal window to stop.
 
 By default the script mounts two folders next to itself:
 
@@ -92,22 +83,19 @@ docker-run.bat
 
 ## Trying the example datasets
 
-In the wizard:
-
-1. Click **"Load Example (Proteomics)"**. The metabolomics example has not been revalidated end-to-end after wizard changes; lipidomics is not wired into the main targets plan.
-2. Scroll down. **Run Pipeline**.
-3. When the run finishes, click **Open Report**. Check the configured host output folder (by default the repository's `outputs/` folder).
-
-No file path setup required — the example data is baked into the image.
+The synthetic example datasets are baked into the image under
+`/app/data/example_proteomics/`, `/app/data/example_metabolomics/` and
+`/app/data/example_lipidomics/`. No ready-made config ships for them; see
+`docs/onboarding.md` (section 2) for how to point a template at them.
 
 ## Using your own data
 
 1. Copy your input files into `<repo>\user_data\` on Windows.
    - e.g. `user_data\my_run\metab_data.csv`,
      `user_data\my_run\metadata.csv`
-2. In the wizard, reference them with the in-container path
+2. In your config, reference them with the in-container path
    `data/user/my_run/metab_data.csv`.
-3. Run.
+3. Run it as shown under [Run an analysis](#run-an-analysis).
 
 ## Distributing the image without rebuilding
 
@@ -135,10 +123,7 @@ file; ask if you want the GitHub Actions workflow.
 
 - **"Docker daemon not responding"** — Docker Desktop isn't running.
   Start it and wait for "Engine running".
-- **"Port 8080 already in use"** — another process has 8080. Stop it or
-  edit `docker-run.bat` to use a different host port
-  (`-p 8081:8080` then go to <http://localhost:8081>).
-- **Wizard loads but Run Pipeline hangs** — check `<repo>\outputs\` for
+- **A run hangs** — check `<repo>\outputs\` for
   partial files and the terminal output for stack traces. The
   container's `outputs/` directory is bind-mounted, so logs persist on
   the host.

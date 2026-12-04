@@ -1,10 +1,9 @@
 # tests/testthat/test-wizard-deprecation.R
 #
-# The configuration wizards are discontinued but their code is kept. These
-# tests pin the two halves of that:
-#   - every wizard entry point stops with a notice before any wizard code runs
-#     (run.R --wizard, run.R --new, the interactive menu, and the actions of
-#     wizard.html opened directly);
+# The configuration wizards have been removed. These tests pin the two halves
+# of that:
+#   - every old wizard entry point still stops with a notice (run.R --wizard,
+#     run.R --new, the interactive menu, and wizard.html opened directly);
 #   - running an existing YAML config through run.R is unchanged.
 # main() is evaluated out of run.R with its collaborators stubbed, so nothing
 # here starts a server, prompts, or runs the pipeline.
@@ -31,8 +30,6 @@ run_main_with <- function(args, interactive = FALSE, menu_choice = 1L) {
 
   env$commandArgs <- function(...) args
   env$interactive <- function() interactive
-  env$check_dependencies <- function(...) reach("check_dependencies")
-  env$wizard_new_project <- function(...) { reach("wizard_new_project"); "wizard.yaml" }
   env$ask_choice <- function(...) menu_choice
   env$ask_yn <- function(...) { reach("ask_yn"); FALSE }
   env$ask <- function(...) { reach("ask"); "1" }
@@ -52,7 +49,7 @@ run_main_with <- function(args, interactive = FALSE, menu_choice = 1L) {
 expect_wizard_blocked <- function(run) {
   expect_match(run$error, "configuration wizards are discontinued", fixed = TRUE)
   expect_match(run$error, "config/templates/", fixed = TRUE)
-  # Stopped before any wizard code, dependency check, prompt or pipeline run.
+  # Stopped before any prompt or pipeline run.
   expect_identical(run$reached, character(0))
 }
 
@@ -116,58 +113,28 @@ test_that("re-running the configured project is unaffected", {
   expect_identical(run$pipeline_call, list(config_path = "env/config.yaml", fresh = FALSE))
 })
 
+test_that("run.R keeps no wizard code behind the notice", {
+  exprs <- parse(file.path(deprecation_repo_root, "run.R"), keep.source = FALSE,
+                 encoding = "UTF-8")
+  defined <- unlist(lapply(exprs, function(e) {
+    if (is.call(e) && identical(e[[1]], as.name("<-")) && is.name(e[[2]])) as.character(e[[2]])
+  }))
+  expect_false(any(startsWith(defined, "wizard_")))
+  src <- readLines(file.path(deprecation_repo_root, "run.R"), warn = FALSE, encoding = "UTF-8")
+  expect_false(any(grepl("httpuv::|wizard.html", src, fixed = FALSE)))
+})
+
 # ---- wizard.html opened directly --------------------------------------------
 
-wizard_html <- function() {
-  readLines(file.path(deprecation_repo_root, "wizard.html"), warn = FALSE, encoding = "UTF-8")
-}
-
-# Source of one top-level JavaScript function: from its header to the first
-# line that is a lone closing brace.
-js_function <- function(html, name) {
-  from <- grep(sprintf("^function %s\\(", name), html)
-  stopifnot(length(from) == 1L)
-  to <- from + which(html[-seq_len(from)] == "}")[1]
-  html[from:to]
-}
-
-wizard_actions <- c("generateAndPreview", "downloadYAML", "saveConfig", "runPipeline")
-
-test_that("wizard.html shows the notice and guards every config action first", {
-  html <- wizard_html()
+test_that("wizard.html shows only the notice, with no wizard code left", {
+  html <- readLines(file.path(deprecation_repo_root, "wizard.html"), warn = FALSE,
+                    encoding = "UTF-8")
 
   notice <- grep("id=\"wizard_deprecated\"", html, fixed = TRUE)
   expect_length(notice, 1L)
   expect_true(any(grepl("config/templates/", html[notice:(notice + 10L)], fixed = TRUE)))
+  expect_true(any(grepl("Rscript run.R --config", html, fixed = TRUE)))
 
-  for (action in wizard_actions) {
-    body <- js_function(html, action)
-    expect_identical(trimws(body[2]), "if (wizardDeprecated()) return;", info = action)
-  }
-})
-
-test_that("wizard.html actions stop before building, saving or running a config", {
-  skip_if_not_installed("V8")
-  html <- wizard_html()
-  ctx  <- V8::v8()
-
-  # Everything an action would do next throws, so reaching it fails the call.
-  ctx$eval(paste(
-    "var alerts = [];",
-    "function alert(msg) { alerts.push(msg); }",
-    "var _loadedConfigYaml = null;",
-    "function reached() { throw new Error('wizard code was reached'); }",
-    "var getCurrentYaml = reached, validateForm = reached,",
-    "    checkMetabBioFactorCol = reached, confirm = reached, fetch = reached;",
-    sep = "\n"))
-  ctx$eval(paste(js_function(html, "wizardDeprecated"), collapse = "\n"))
-
-  for (action in wizard_actions) {
-    ctx$eval(paste(js_function(html, action), collapse = "\n"))
-    ctx$eval("alerts = [];")
-    expect_error(ctx$eval(sprintf("%s();", action)), NA, label = action)
-    shown <- ctx$get("alerts")
-    expect_length(shown, 1L)
-    expect_match(shown[[1]], "config/templates/", fixed = TRUE, info = action)
-  }
+  # A static page: nothing that could build, save or run a config.
+  expect_false(any(grepl("<script|<form|<input|onclick=", html, ignore.case = TRUE)))
 })

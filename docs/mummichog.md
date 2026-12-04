@@ -71,7 +71,7 @@ modes:
 
 `force_primary_ion` keeps an empirical compound only when at least one of its members is a primary ion (M+H, M+Na, M-H2O+H, M-H, M-2H, M-H2O-H), MetaboAnalyst's `primary_ion = "yes"`; this filters noise from irrelevant adducts and is the default. `false` relaxes it.
 
-(The wizards are discontinued; write this block in the YAML config yourself.) The setup wizard (`run.R`) could write this block: it asks for the ionization mode, the polarity column in mixed mode, and a model (a local model JSON, or a published model's URL and sha256), and asks again when an answer cannot be used. It turns mummichog off only when you choose that.
+Write this block in the YAML config yourself.
 
 Then run as usual:
 
