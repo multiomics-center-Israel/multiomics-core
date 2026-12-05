@@ -1,3 +1,26 @@
+#' Number of imputation runs the proteomics DE step fits
+#'
+#' One when \code{multi_imputation} is FALSE, otherwise \code{no_repetitions}.
+#' With one run, \code{pass.imputs.<contrast>} is that run's p-value and fold
+#' change cut-off and nothing more, so a reader can recompute it; with several
+#' it also carries the vote across runs.
+#'
+#' @param imp_cfg The \code{modes$proteomics$imputation} config branch.
+#' @return A single integer, at least 1.
+#' @examples
+#' proteomics_imputation_runs(list(multi_imputation = FALSE, no_repetitions = 10))  # 1
+proteomics_imputation_runs <- function(imp_cfg) {
+    if (isFALSE(imp_cfg$multi_imputation %||% TRUE)) return(1L)
+    n <- as.integer(imp_cfg$no_repetitions %||% NA_integer_)
+    if (length(n) != 1L || is.na(n) || n < 1L) {
+        stop("imputation$no_repetitions must be a whole number >= 1 when multi_imputation ",
+             "is on (got ", format(imp_cfg$no_repetitions), ").\n",
+             "  Set it in modes$proteomics$imputation, or set multi_imputation: false.",
+             call. = FALSE)
+    }
+    n
+}
+
 #' Dispatch imputation based on config method
 #'
 #' Routes to the correct imputation function based on cfg$imputation$method.
@@ -248,15 +271,13 @@ make_imputations_proteomics <- function(expr_mat, cfg, verbose = FALSE) {
     imp_cfg <- cfg$modes$proteomics$imputation
     method <- imp_cfg$method %||% "perseus_like"
     if (method == "perseus") method <- "perseus_like"
-    multi_imp <- imp_cfg$multi_imputation %||% TRUE
-    n_imputations <- as.integer(imp_cfg$no_repetitions)
+    n_imputations <- proteomics_imputation_runs(imp_cfg)
     # Defaulted like every other params$seed reader in the repo. Without it a
     # config that omits params.seed reaches set.seed(integer(0)), which errors.
     seed_base <- as.integer(cfg$params$seed %||% 1L)
 
-    if (isFALSE(multi_imp)) {
-        n_imputations <- 1L
-        if (isTRUE(verbose)) message("Single imputation mode (multi_imputation: false)")
+    if (isFALSE(imp_cfg$multi_imputation %||% TRUE) && isTRUE(verbose)) {
+        message("Single imputation mode (multi_imputation: false)")
     }
 
     stopifnot(is.matrix(expr_mat))
