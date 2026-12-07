@@ -134,7 +134,7 @@ lipid_class_context <- function(pre, config) {
     mat  <- pre$expr_norm_lin %||% pre$expr_filt
     meta <- pre$meta[match(colnames(mat), pre$meta[[sample_col]]), , drop = FALSE]
     keep <- if (exists("identify_biological_samples", mode = "function"))
-        identify_biological_samples(meta, cond_col, sample_col) else rep(TRUE, ncol(mat))
+        lipid_identify_biological_samples(meta, cond_col, sample_col) else rep(TRUE, ncol(mat))
     keep[is.na(keep)] <- FALSE
     mat  <- mat[, keep, drop = FALSE]
     meta <- meta[keep, , drop = FALSE]

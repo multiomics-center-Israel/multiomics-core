@@ -9,9 +9,7 @@
 # qc_files is defined in the parent environment; referenced directly below.
 stage_files <- function(files, stage, subset = "with_qc") {
   pat <- paste0("/qc/", stage, "/", subset, "/")
-  # Normalise to forward slashes so matching works on Windows (backslash paths)
-  norm_files <- gsub("\\\\", "/", files)
-  files[grepl(pat, norm_files, fixed = TRUE)]
+  files[grepl(pat, files, fixed = TRUE)]
 }
 ```
 
@@ -21,30 +19,19 @@ stage_files <- function(files, stage, subset = "with_qc") {
 
 qc_file <- params$qc_comparison_file
 
-bench_try <- NULL
 if (!is.null(qc_file) &&
     length(qc_file) >= 1 &&
     !is.na(qc_file[1]) &&
     nzchar(qc_file[1]) &&
     file.exists(qc_file[1])) {
-  # an empty benchmark file (no stage produced metrics) makes read.table fail
-  bench_try <- tryCatch(utils::read.table(
+
+  bench <- utils::read.table(
     qc_file[1],
     sep = "\t",
     header = TRUE,
     stringsAsFactors = FALSE,
     check.names = FALSE
-  ), error = function(e) NULL)
-  if (is.null(bench_try) || nrow(bench_try) == 0L) {
-    print(knitr::asis_output(paste0(
-      "\n\n> **No benchmark available:** none of the normalization stages produced QC metrics. ",
-      "Check the messages of the pipeline run (input columns, sample IDs).\n\n")))
-  }
-}
-
-if (!is.null(bench_try) && nrow(bench_try) > 0L) {
-
-  bench <- bench_try
+  )
 
   # ---- Column reordering ------------------------------------------------
   rsd_cols   <- grep("^median_rsd", colnames(bench), value = TRUE)
@@ -82,176 +69,6 @@ if (!is.null(bench_try) && nrow(bench_try) > 0L) {
   )
 }
 
-```
-
-```{r nqc-recommendation, echo=FALSE, results='asis'}
-# ---- Recommended normalization (rule-based, from the benchmark table) ---------
-# Self-contained on purpose: the QC report templates are rendered in a clean
-# environment, so nothing from the pipeline code can be assumed to exist here.
-#
-# Rule (transparent, see the footnote printed under the recommendation):
-#  1. Per stage: QC RSD = median RSD of the pooled-QC group (if the run has one),
-#     bio RSD = mean over the biological groups of their median RSD.
-#     Both are expressed relative to the log-only stage (1.00 = no change).
-#  2. Score = mean of the relative values (QC and bio weigh equally; bio only if
-#     there are no QC samples). Lower is better.
-#  3. A stage whose QC RSD is > 25% worse than the best stage is excluded: it
-#     lowers the biological spread by adding technical noise.
-#  4. The less a method alters the data, the smaller the risk that it removes
-#     biological signal, so each step up must be clearly better than the best
-#     method below it: sum/median/PQN must beat log-only by 5%, EigenMS must
-#     beat the winner of the previous step by 10%.
-#  5. EigenMS (forced) is never recommended automatically: it removes a fixed
-#     share of the variance by construction, so its lower RSD is circular. It
-#     stays in the table for reference.
-nqc_recommend <- function(bench) {
-  need <- c("stage", "median_rsd_per_group")
-  if (!is.data.frame(bench) || !all(need %in% colnames(bench))) return(NULL)
-  if ("status" %in% colnames(bench)) bench <- bench[is.na(bench$status) | bench$status %in% c("ok", "partial"), , drop = FALSE]   # partial = some plots skipped, RSD still valid
-  if (nrow(bench) < 2L) return(NULL)
-
-  labels <- c(log = "Log2 only (no sample normalization)", norm_tss = "TSS (sum)",
-              norm_median = "Median", norm_pqn = "PQN", norm_eigenms = "EigenMS",
-              norm_eigenms_forced = "EigenMS (forced)")
-  margin <- c(log = 0, norm_tss = 0.05, norm_median = 0.05, norm_pqn = 0.05,
-              norm_eigenms = 0.10, norm_eigenms_forced = 0.15)
-  not_eligible <- "norm_eigenms_forced"
-  qc_pat <- "(^|[^a-z0-9])(qc|pool|pooled)([^a-z0-9]|$)|quality.?control"
-
-  parse_groups <- function(s) {
-    if (is.na(s) || !nzchar(s)) return(numeric(0))
-    parts <- strsplit(s, ";", fixed = TRUE)[[1]]
-    nm <- sub("=[^=]*$", "", parts)
-    v  <- suppressWarnings(as.numeric(sub("^.*=", "", parts)))
-    stats::setNames(v, nm)
-  }
-  rows <- lapply(seq_len(nrow(bench)), function(i) {
-    g  <- parse_groups(bench$median_rsd_per_group[i])
-    g  <- g[is.finite(g)]
-    is_qc <- grepl(qc_pat, names(g), ignore.case = TRUE)
-    data.frame(stage = bench$stage[i],
-               qc_rsd  = if (any(is_qc))  stats::median(g[is_qc]) else NA_real_,
-               bio_rsd = if (any(!is_qc)) mean(g[!is_qc])         else NA_real_,
-               exact   = if ("rsd_backtransform_exact" %in% colnames(bench))
-                             isTRUE(as.logical(bench$rsd_backtransform_exact[i])) else NA,
-               stringsAsFactors = FALSE)
-  })
-  d <- do.call(rbind, rows)
-  d <- d[d$stage %in% names(labels) & is.finite(d$bio_rsd), , drop = FALSE]
-  if (nrow(d) < 2L) return(NULL)
-  has_qc <- any(is.finite(d$qc_rsd))
-
-  ref <- function(x) { r <- x[d$stage == "log"]
-                       if (length(r) == 1L && is.finite(r) && r > 0) r else stats::median(x, na.rm = TRUE) }
-  d$rel_bio <- d$bio_rsd / ref(d$bio_rsd)
-  d$rel_qc  <- if (has_qc) d$qc_rsd / ref(d$qc_rsd) else NA_real_
-  d$score   <- if (has_qc) rowMeans(cbind(d$rel_qc, d$rel_bio), na.rm = FALSE) else d$rel_bio
-  d$excluded <- if (has_qc) d$qc_rsd > 1.25 * min(d$qc_rsd, na.rm = TRUE) else FALSE
-  d$excluded[is.na(d$excluded)] <- TRUE
-  d$ineligible <- d$stage %in% not_eligible
-  d$adj <- d$score
-  ok <- which(!d$excluded & !d$ineligible & is.finite(d$score))
-  if (!length(ok)) return(NULL)
-  pick <- function(idx) if (length(idx)) idx[which.min(d$score[idx])] else NA_integer_
-  log_i    <- which(d$stage == "log")
-  simple_i <- pick(ok[d$stage[ok] %in% c("norm_tss", "norm_median", "norm_pqn")])
-  eigen_i  <- pick(ok[d$stage[ok] == "norm_eigenms"])
-  # step 1: log-only vs the best of sum / median / PQN (5% margin)
-  best <- if (length(log_i) == 1L) log_i else simple_i
-  if (!is.na(simple_i) && (length(log_i) != 1L || d$score[simple_i] < d$score[best] * (1 - margin[["norm_tss"]])))
-    best <- simple_i
-  # step 2: EigenMS must beat that winner by 10%
-  if (!is.na(eigen_i) && d$score[eigen_i] < d$score[best] * (1 - margin[["norm_eigenms"]])) best <- eigen_i
-  if (is.na(best)) return(NULL)
-  near <- setdiff(ok[d$score[ok] <= d$score[best] * 1.03 & d$stage[ok] != "log"], best)   # practically tied
-  forced_better <- any(d$ineligible & is.finite(d$score) & d$score < d$score[best])
-  list(table = d, best = d$stage[best], labels = labels, has_qc = has_qc, near = d$stage[near],
-       forced_better = forced_better)
-}
-
-rec <- tryCatch({
-  if (exists("bench", inherits = FALSE) && is.data.frame(bench)) nqc_recommend(bench) else NULL
-}, error = function(e) NULL)
-
-# Machine-readable copy of the recommendation (2026-12-07), written next to the
-# benchmark file (qc/comparison/normalization_recommendation.tsv), so tools that
-# read the output folder (BCF Data Hub) can store which method the rule
-# recommended next to the one the analyst ran (config: preprocessing$chosen_norm).
-# One row per method; `recommended` is TRUE on exactly one row. Never fails the report.
-tryCatch({
-  if (!is.null(rec) && !is.null(qc_file) && length(qc_file) >= 1 && file.exists(qc_file[1])) {
-    d0 <- rec$table
-    out <- data.frame(
-      stage       = d0$stage,
-      method      = unname(rec$labels[d0$stage]),
-      qc_rsd      = round(d0$qc_rsd, 6),
-      bio_rsd     = round(d0$bio_rsd, 6),
-      rel_qc      = round(d0$rel_qc, 6),
-      rel_bio     = round(d0$rel_bio, 6),
-      score       = round(d0$score, 6),
-      excluded    = d0$excluded,
-      ineligible  = d0$ineligible,
-      recommended = d0$stage == rec$best,
-      practically_tied = d0$stage %in% rec$near,
-      has_qc      = rec$has_qc,
-      rule        = "nqc_recommend v1 (score = mean of QC and bio RSD relative to log-only; margins 5%/10%; QC RSD >25% worse excluded; EigenMS forced never)",
-      stringsAsFactors = FALSE
-    )
-    utils::write.table(out, file.path(dirname(qc_file[1]), "normalization_recommendation.tsv"),
-                       sep = "\t", quote = FALSE, row.names = FALSE, na = "")
-  }
-}, error = function(e) NULL)
-
-if (!is.null(rec)) {
-  d   <- rec$table
-  lab <- function(s) unname(rec$labels[s])
-  b   <- d[d$stage == rec$best, ]
-  fmt <- function(x) sprintf("%.1f%%", 100 * x)
-  why <- if (rec$has_qc) {
-    sprintf("QC (pooled) RSD %s (%.2fx of log-only) and mean within-group RSD of the biological groups %s (%.2fx).",
-            fmt(b$qc_rsd), b$rel_qc, fmt(b$bio_rsd), b$rel_bio)
-  } else {
-    sprintf("mean within-group RSD of the biological groups %s (%.2fx of log-only). This run has no pooled QC samples, so the recommendation rests on biological replicates only and is less reliable.",
-            fmt(b$bio_rsd), b$rel_bio)
-  }
-  extra <- character(0)
-  if (rec$best == "log")
-    extra <- c(extra, "None of the sample-normalization methods improved reproducibility enough to justify changing the data.")
-  if (length(rec$near) && rec$best != "log")
-    extra <- c(extra, sprintf("Practically tied (within 3%%): %s.", paste(lab(rec$near), collapse = ", ")))
-  eg <- d[d$stage == "norm_eigenms" & !d$excluded, ]
-  if (rec$best != "norm_eigenms" && nrow(eg) == 1L && is.finite(eg$score) && eg$score < b$score)
-    extra <- c(extra, sprintf("EigenMS scores slightly lower (%.2f vs %.2f) but does not beat %s by the required 10%%, so the simpler method is preferred.",
-                              eg$score, b$score, lab(rec$best)))
-  if (isTRUE(rec$forced_better))
-    extra <- c(extra, "EigenMS (forced) shows a lower RSD, but it removes a fixed share of the variance by construction, so it is not comparable and is never recommended automatically.")
-  if (isFALSE(b$exact))
-    extra <- c(extra, "The RSD of this stage is back-transformed approximately (see <code>rsd_backtransform_exact</code>).")
-
-  tbl <- data.frame(
-    Method = lab(d$stage),
-    `QC RSD` = if (rec$has_qc) fmt(d$qc_rsd) else "n/a",
-    `Bio. groups RSD` = fmt(d$bio_rsd),
-    `Score (vs log = 1.00)` = sprintf("%.2f", d$score),
-    Verdict = ifelse(d$stage == rec$best, "RECOMMENDED",
-              ifelse(d$ineligible, "reference only (removes variance by design)",
-              ifelse(d$excluded, "excluded: QC RSD >25% worse than best", ""))),
-    check.names = FALSE, stringsAsFactors = FALSE)
-  tbl <- tbl[order(d$stage != rec$best, d$excluded | d$ineligible, d$score), , drop = FALSE]
-
-  cat(sprintf(paste0('\n<div style="border-left:5px solid #2e7d32; background:#f1f8f1; padding:10px 16px; margin:14px 0;">',
-                     '<div style="font-size:1.15em;"><b>Recommended normalization: %s</b></div>',
-                     '<div style="margin-top:4px;">%s</div>%s</div>\n'),
-              lab(rec$best), why,
-              if (length(extra)) paste0('<div style="margin-top:4px;">', paste(extra, collapse = " "), '</div>') else ""))
-  cat(knitr::kable(tbl, format = "html", row.names = FALSE,
-                   table.attr = 'class="table table-sm table-striped" style="width:auto; font-size:0.9em;"'))
-  cat(paste0('\n<p style="font-size:0.85em; color:#555;"><i>How the recommendation is made: ',
-             'per method, the QC (pooled) RSD and the mean within-group RSD of the biological groups are taken from the table above and divided by ',
-             'the log-only values; the score is their mean (lower = better). Methods with a QC RSD more than 25% worse than the best are excluded. ',
-             'Each step up must beat the one below it by a margin (sum/median/PQN vs log-only 5%, EigenMS vs the previous winner 10%). EigenMS (forced) is shown for reference only, because it lowers the RSD by construction. ',
-             'The rule measures technical reproducibility, not whether biological signal is preserved: it is a suggestion to be confirmed with the plots below.</i></p>\n'))
-}
 ```
 
 ```{r nqc-eigenms-info, echo=FALSE, results='asis'}

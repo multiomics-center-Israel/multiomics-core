@@ -371,7 +371,7 @@ biopan_species_links <- function(sp, rules = biopan_reaction_rules()) {
         ci <- cols[gsub("[^a-z0-9]", "", tolower(cols)) == gsub("[^a-z0-9]", "", tolower(pb))]
         return(list(col = if (pb %in% cols || length(ci) == 0) pb else ci[1], auto = FALSE))
     }
-    col <- resolve_pairing_column_metab(config$modes$lipidomics$de %||% list(), pre$meta)
+    col <- lipid_resolve_pairing_column_metab(config$modes$lipidomics$de %||% list(), pre$meta)
     list(col = col, auto = !is.null(col))
 }
 

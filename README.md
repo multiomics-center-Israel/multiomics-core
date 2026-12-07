@@ -1,326 +1,72 @@
 # multiomics-core
 
-A modular and reproducible R framework for single-omics and multi-omics analyses (RNA-seq, proteomics, metabolomics, lipidomics).
+A modular, configuration-driven R pipeline for RNA-seq, proteomics, metabolomics and multi-omics integration. [`{targets}`](https://books.ropensci.org/targets/) orchestrates the analysis; `renv` locks package versions.
 
-### The project emphasizes
+## Start here
 
--   clear separation of concerns (I/O, preprocessing, DE, QC, plotting)
--   configuration-driven workflows with reproducibility via `renv`
--   scalable orchestration via `{targets}`
+- **Run analyses:** [Onboarding](docs/onboarding.md) takes you from installation to a first synthetic example and your own project. No R code changes are needed. See [input data requirements](docs/input_data.md) before preparing your files.
+- **Develop the pipeline:** run the example, then read [Project structure](PROJECT_STRUCTURE.md), [Contributing (Git cookbook)](CONTRIBUTING.md) and the [developer quickstart](docs/developer_quickstart.md). AI coding agents must follow [CLAUDE.md](CLAUDE.md).
 
-#### This project relies heavily on {targets} for reproducible pipeline orchestration.
+**This repository is public.** Keep real data, per-project configs, credentials and results outside Git; never include them in public issues or PRs.
 
-For in-depth documentation and tutorials, see the official targets book: <https://books.ropensci.org/targets/>
+## Installation
 
-------------------------------------------------------------------------
+Recommended native environment: **R 4.5.1** (recorded in [renv.lock](renv.lock)), **Bioconductor 3.22**, and matching **Rtools 4.5** on Windows. Docker uses R 4.5.2. Other R versions are not guaranteed to restore the same environment.
 
-## What this repository provides
+| Platform | Guide |
+|---|---|
+| Windows native installer | [INSTALL_GUIDE.html](INSTALL_GUIDE.html) (download/open locally in a browser) |
+| macOS/Linux or manual RStudio setup | [Onboarding: installation](docs/onboarding.md#1-get-the-code-and-the-r-environment) |
+| Docker | [Docker guide](DOCKER.md) |
 
--   Standardized data loading and validation
--   Omics-specific preprocessing (filtering, normalization, imputation)
--   Proteomics differential expression via **limma** with multiple imputations and stability filtering
--   RNA-seq differential expression via **DESeq2** with batch correction (ComBat-Seq/SVA/RUV) and cell-type deconvolution
--   Metabolomics preprocessing (missingness classification, MNAR/MAR imputation, TSS/Median/PQN normalization, LOESS drift correction) and DE
--   Pathway enrichment analysis (fGSEA, ORA, QEA, ssGSEA)
--   Unified QC utilities (PCA, heatmaps, sample distance)
--   A central YAML configuration file controlling all parameters
--   A `{targets}` pipeline for reproducible, dependency-aware execution
-
-------------------------------------------------------------------------
-
-## Getting started (new users)
-
-If you are new to **multiomics-core**, start here:
-
--   📘 **Onboarding guide:** `docs/onboarding.md`
--   📘 **Developer guide:** `docs/developer_guide.md`
-
-The onboarding guide explains:
-
--   How to open the project in RStudio
--   How to restore the R environment with `renv`
--   How to run analyses interactively or via `{targets}`
--   How to reproduce previous runs
-
-------------------------------------------------------------------------
-
-## Repository structure
-
-```
-R/
-├── core/         # Generic utilities (I/O, validation, QC, clustering, enrichment, plotting)
-├── domain/       # Omics-specific logic (proteomics, rnaseq, metabolomics)
-├── modules/      # Pipeline steps (wrappers for domain logic)
-├── pipeline/     # {targets} pipeline orchestration
-├── services/     # External integrations (AI commentary)
-config/
-├── config.yaml              # Central configuration file
-├── templates/               # Analysis config templates
-docs/                         # Onboarding and developer documentation
-outputs/                      # Analysis outputs (git-ignored)
-_targets.R                    # {targets} pipeline definition
-```
-
-------------------------------------------------------------------------
-
-## Requirements
-
--   **R ≥ 4.3** (tested with R 4.5.x)
--   **RStudio** (recommended)
--   **`renv`** (for reproducible environments)
-
-### Windows users (IMPORTANT)
-
-On Windows, some CRAN / Bioconductor packages may need to be **compiled from source** (e.g. `SparseArray`, `IRanges`, `Biobase`). Therefore, **Rtools is required**.
-
-**Install Rtools (matching your R version):** 👉 <https://cran.r-project.org/bin/windows/Rtools/>
-
-After installation, **restart R / RStudio**, then verify:
-
-``` r
-Sys.which("gcc")
-Sys.which("make")
-```
-
-Both commands should return a valid path. If they return `""`, Rtools is not correctly installed or not on `PATH`.
-
-Missing Rtools may cause `renv::restore()` to fail.
-
-### Linux / macOS users
-
--   A standard compiler toolchain is required
--   System libraries commonly needed by Bioconductor (e.g. `libxml2`, `curl`, `openssl`)
-
-------------------------------------------------------------------------
-
-## Package repositories (CRAN + Bioconductor)
-
-This project relies on **CRAN** and **Bioconductor** packages.
-
-We recommend using **Posit Package Manager (PPM)** for CRAN together with standard Bioconductor repositories.
-
-Recommended setup:
-
-``` r
-options(repos = c(
-  CRAN = "https://packagemanager.posit.co/cran/latest"
-))
-
-BiocManager::repositories()
-```
-
-The Bioconductor version must match the one recorded in `renv.lock` (e.g. `Bioconductor 3.22`).
-
-To check:
-
-``` r
-BiocManager::version()
-```
-
-If needed:
-
-``` r
-BiocManager::install(version = "3.22")
-```
-
-------------------------------------------------------------------------
-
-## Setup
-
-Clone the repository and restore the R environment:
-
-``` r
-install.packages("renv")
-renv::restore()
-```
-
-------------------------------------------------------------------------
-
-## Configuration
-
-The pipeline reads its config path from the **`MULTIOMICS_CONFIG`** environment variable.
-If the variable is not set, it defaults to `config.yaml` in the project root.
-
-### Setting up your config path
-
-1.  Copy the example environment file:
-
-``` bash
-cp .Renviron.example .Renviron
-```
-
-2.  Edit `.Renviron` and set the path to your YAML config:
-
-```
-MULTIOMICS_CONFIG=/path/to/your/config.yaml
-```
-
-3.  Restart your R session (`.Renviron` is loaded on startup).
-
-> **Note:** `.Renviron` is git-ignored so each collaborator can point to their own config without modifying tracked files.
-
-### Creating a config file
-
-Start from an existing template:
-
-``` bash
-cp config/templates/proteins_config.yaml config/<PROJECT>_<ROUND>.yaml
-```
-
-The configuration controls:
-
--   input and output file paths
--   omics-specific parameters
--   filtering, normalization, and imputation settings
--   differential expression thresholds
--   QC aesthetics (color, shape, sample ID columns)
-
-------------------------------------------------------------------------
-
-## Running the pipeline (via `{targets}`)
-
-The recommended way to run analyses is via `{targets}`.
-
-From an R session in the project root:
-
-``` r
-library(targets)
-tar_make()
-```
-
-`tar_make()` runs whichever modes are enabled in your config (proteomics, RNA-seq, metabolomics). Each mode executes its own DAG covering configuration validation, input loading, preprocessing, differential expression, QC, and output generation.
-
-To run a single mode:
-
-``` r
-tar_make(names = starts_with("prot_"))  # proteomics only
-tar_make(names = starts_with("rna_"))   # RNA-seq only
-tar_make(names = starts_with("met_"))   # metabolomics only
-```
-
-`{targets}` ensures that only steps affected by changes are recomputed.
-
-### Learning more about `{targets}`
-
-This project uses `{targets}` for reproducible, dependency-aware pipeline orchestration.
-
-For a detailed introduction, tutorials, and best practices, see the official **targets** book: <https://books.ropensci.org/targets/>
-
-------------------------------------------------------------------------
-
-## Running preprocessing interactively (example)
-
-For exploratory work or debugging:
-
-``` r
-# Load functions in dependency order
-# 1. Core utilities
-invisible(lapply(list.files("R/core", full.names = TRUE, recursive = TRUE), source))
-# 2. Services
-invisible(lapply(list.files("R/services", full.names = TRUE, recursive = TRUE), source))
-# 3. Domain logic
-invisible(lapply(list.files("R/domain", full.names = TRUE, recursive = TRUE), source))
-# 4. Modules
-invisible(lapply(list.files("R/modules", full.names = TRUE, recursive = TRUE), source))
-
-# Load config
-config <- load_config("config/config.yaml")
-
-# --- Proteomics ---
-inputs <- load_proteomics_inputs(config)
-res    <- preprocess_proteomics(inputs, config)
-
-# --- RNA-seq ---
-inputs <- load_rna_inputs(config)
-res    <- preprocess_rna(inputs, config)
-
-# --- Metabolomics ---
-inputs <- load_metabolomics_inputs(config)
-res    <- preprocess_metabolomics(inputs, config)
-
-# Example QC: PCA
-qc_pca_scatter(
-  expr_mat = res$expr_work,
-  meta     = res$meta,
-  cfg      = config$modes$proteomics,
-  out_file = "outputs/proteomics/qc/pca_pc1_pc2.png"
-)
-```
-
-------------------------------------------------------------------------
-
-## Reproducibility
-
--   All package versions are locked in `renv.lock`
--   Outputs and caches are excluded from git
--   `{targets}` provides deterministic, restartable pipelines
--   Each run records execution metadata (config snapshot, git commit, session info)
-
-------------------------------------------------------------------------
-
-## Outputs
-
-All analysis outputs are written to the `outputs/` directory.
-
--   This directory is intentionally excluded from git
--   Results should be shared by zipping the relevant output folder
--   Each run is isolated by its configuration parameters
-
-------------------------------------------------------------------------
-
-## Developer notes
-
-If you want to extend, modify, or maintain **multiomics-core**, see:
-
--   📘 **Developer guide:** `docs/developer_guide.md`
-
-------------------------------------------------------------------------
-
-## Acknowledgments
-
--   AI-powered figure commentary uses scientific domain knowledge templates informed by [K-Dense AI claude-scientific-skills](https://github.com/K-Dense-AI/claude-scientific-skills) (MIT License). To enable AI commentary, clone their repository into the project root and set your API key (see below).
--   Commentary generation is powered by [Claude](https://www.anthropic.com/) (Anthropic) or [GPT-4o](https://openai.com/) (OpenAI).
-
-### AI commentary setup (optional)
-
-AI commentary requires your own API key. No keys are stored in or shared via this repository.
+From a terminal in the repository root, open the wizard:
 
 ```bash
-# For Claude backend:
-export ANTHROPIC_API_KEY="your-key-here"
-
-# For OpenAI backend:
-export OPENAI_API_KEY="your-key-here"
+Rscript run.R --wizard
 ```
 
-Enable in your config YAML:
+Select **Load Example (Proteomics)** → **Run Pipeline** → **Open Report**. This is the recommended first run; see onboarding for limitations of the other examples.
 
-```yaml
-commentary:
-  enabled: true
-  backend: "claude"   # or "openai" or "data-driven" (no API needed)
-```
+## Supported analyses
 
-If no API key is set, the pipeline automatically falls back to data-driven commentary (no AI, no cost).
+| Mode | Capabilities | Status |
+|---|---|---|
+| RNA-seq | Filtering, normalization, DESeq2, QC, clustering, pathway enrichment | Available |
+| Proteomics | Filtering, normalization, multiple imputation, limma, QC, clustering, enrichment, PPI | Available |
+| Metabolomics | Missingness filtering (no pipeline-level imputation), normalization review, optional drift correction, differential abundance, QC, feature selection, enrichment | Available |
+| Multi-omics | Integration with DIABLO, MOFA2 and SNF. Two routes: **legacy** (single-omics modes in the same config) and **bundle mode** (`modes.multiomics.bundles`, reads finished single-omics bundles); see [the two routes](R/domain/multiomics/README.md#two-input-routes) | Under active development; bundle mode runs the engines but has no report yet |
+| DE-table integration | Integration of previously computed DE tables | Available |
+| Lipidomics | Code exists but is not wired into the main targets plan | In development; not runnable through the main plan |
 
-------------------------------------------------------------------------
+## Run your own project
 
-## Status
+1. Prepare [input data](docs/input_data.md) and copy the appropriate [config template](config/templates/) to your project folder outside the repository.
+2. Set paths, metadata columns, contrasts and analysis parameters. Metabolomics defaults to normalization review (`chosen_norm: null`); choose a method for full analysis.
+3. From the repository root, run the saved config:
 
-**Current version:** v0.2.1
+   ```bash
+   Rscript run.R --config "/absolute/path/to/config.yaml"
+   ```
 
-### Implemented
+   The CLI selects a per-project/round targets store and checks some inputs. Use unique project/round identities. See [onboarding](docs/onboarding.md#4-running-the-pipeline) for interactive RStudio runs, cache details and limitations.
 
--   **Proteomics**: Preprocessing, Multi-imputation DE (Limma), Clustering (Hierarchical, k-means/PAM, Binary patterns), Pathway enrichment, PPI networks, Advanced statistics
--   **RNA-seq**: Full pipeline (DESeq2), Batch correction (ComBat-Seq/SVA/RUV), Cell-type deconvolution (xCell2), Pathway enrichment (fGSEA/ORA)
--   **Metabolomics**: Missingness classification (MNAR/MAR), Imputation (KNN + min/2), Normalization (TSS/Median/PQN with comparison), DE (limma/t-test/Wilcoxon), Feature selection (Random Forest, PLS-DA), Pathway enrichment (QEA, ssGSEA, ORA, GSEA), LOESS drift correction, QC suite, Report generation
--   **QC**: PCA (2D/3D, multi-resolution), UMAP, Sample distance/correlation, Density plots, Outlier detection
--   **Plots**: Volcano, MA, Heatmaps, Profile plots (3-color Up/Down/NS scheme)
--   **Reporting**: Interactive HTML reports, Executive summaries, Pipeline summaries, AI figure commentary
--   **Infrastructure**: Docker support, CLI wizard (`run.R`), Environment-variable config, Organism auto-detection, Multi-organism annotation
--   **Architecture**: Strict dependency loading, `{targets}` orchestration, Unified config validation
+4. Review the log, QC, HTML report and exported tables. Results are under:
 
-### Planned
+   ```text
+   <project.dir>/<paths.out>/Results_<project.name>_<analysis_round>/<mode>/
+   ```
 
--   Multi-omics integration and reporting
+   Full single-omics runs also define immutable bundle export targets for later integration. Bundles are under `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`; their completion is independent of reports. See [onboarding results](docs/onboarding.md#5-where-the-results-are).
 
+## Optional features
+
+- **MOFA2 (multi-omics, bundle mode):** needs a one-time Python 3.12 + `mofapy2==0.7.5` setup and `RETICULATE_PYTHON`; DIABLO and SNF need no Python. [MOFA2 setup](docs/mofa2_setup.md).
+- **Mummichog:** disabled by default. When enabled, it runs in R (a reimplementation of MetaboAnalyst's MS Peaks-to-Pathways) with a metabolic model (`model_ref` or `model_json`); no Python is needed. The earlier python engine was removed (last in commit `ca64945e90cd`). [Mummichog guide](docs/mummichog.md).
+- **Shiny:** the separate app consumes the exported RDS payload. [Payload contract](docs/SHINY_PAYLOAD_HANDOFF.md).
+- **AI commentary:** optional; [setup and privacy notes](docs/onboarding.md#8-optional-ai-commentary).
+
+## Documentation and code
+
+[Documentation index](docs/README.md) · [Project structure](PROJECT_STRUCTURE.md) · [Contributing](CONTRIBUTING.md)
+
+The repository contains `R/` (analysis code), `config/templates/`, `data/example_*/` (synthetic examples), `docs/`, `tests/`, `_targets.R`, `run.R` and `renv.lock`. The code and lockfile are authoritative if documentation disagrees.

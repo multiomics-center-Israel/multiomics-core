@@ -281,7 +281,7 @@ run_permanova <- function(pre, config, n_perm = 999) {
     meta <- pre$meta
     meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
     keep <- if (exists("identify_biological_samples", mode = "function")) {
-        identify_biological_samples(meta, condition_col, sample_col)
+        lipid_identify_biological_samples(meta, condition_col, sample_col)
     } else rep(TRUE, nrow(meta))
     keep[is.na(keep)] <- FALSE
     run_permanova_mat(mat[, keep, drop = FALSE], meta[[condition_col]][keep], n_perm = n_perm)
@@ -474,7 +474,7 @@ compute_contrast_logfc <- function(expr_log, meta, sample_col, condition_col,
         mean_den <- rowMeans(expr_log[, idx_den, drop = FALSE], na.rm = TRUE)
         logfc <- mean_num - mean_den
         names(logfc) <- rownames(expr_log)
-        result[[make_contrast_label(ctr)]] <- logfc
+        result[[lipid_make_contrast_label(ctr)]] <- logfc
     }
 
     if (!length(result)) NULL else result

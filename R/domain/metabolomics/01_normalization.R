@@ -3,7 +3,7 @@
 # Three-step normalization for metabolomics data.
 # Three independent steps (applied in order):
 #   1. Sample normalization  (sum, median, PQN, internal standard)
-#   2. Transformation        (log2, log10)
+#   2. Transformation        (log2, log10, glog10)
 #   3. Scaling               (auto, pareto, range)
 #
 # Each function operates on a numeric matrix [features x samples].
@@ -21,10 +21,15 @@
 #' @param row_data data.frame with at least a column matching ref_col (for IS).
 #' @param groups  Character/factor vector of group labels per sample
 #'                (required for eigenms; ignored by other methods).
+#' @param meta    data.frame of per-sample metadata (for method = "bio_factor").
+#' @param bio_factor_col Name of the meta column with the per-sample covariate
+#'                (for method = "bio_factor").
+#' @param sample_col Name of the meta column holding sample IDs (typically
+#'                `effects$samples`); used to align meta to columns of `mat`.
 #' @return Normalized numeric matrix (same dimensions).
 normalize_samples <- function(mat, method = "none", ref_col = NULL, row_data = NULL,
                               groups = NULL, ref_samples = NULL,
-                              meta = NULL, bio_factor_col = NULL) {
+                              meta = NULL, bio_factor_col = NULL, sample_col = NULL) {
     method <- tolower(method)
     assert_one_of(method, "sample_norm",
                   c("none", "sum", "median", "pqn", "eigenms", "eigenms_forced",
@@ -34,11 +39,12 @@ normalize_samples <- function(mat, method = "none", ref_col = NULL, row_data = N
         none           = mat,
         sum            = norm_total_sum(mat),
         median         = norm_median(mat),
-        pqn            = norm_pqn(mat, qc_idx = ref_samples),
+        pqn            = norm_pqn(mat, ref_samples = ref_samples),
         eigenms        = norm_eigenms(mat, groups),
         eigenms_forced = norm_eigenms_forced(mat, groups),
         is             = norm_internal_standard(mat, ref_col, row_data),
-        bio_factor     = norm_biological_factor(mat, meta, bio_factor_col),
+        bio_factor     = norm_biological_factor(mat, meta, bio_factor_col,
+                                                sample_col = sample_col),
         stop("Unknown sample normalization method: ", method)
     )
 }
@@ -135,8 +141,13 @@ norm_pqn <- function(mat, qc_idx = NULL) {
 #'
 #' @param mat    Numeric matrix (features x samples), log-scale or linear.
 #' @param groups Character/factor vector of group labels per sample.
+#' @param seed   Integer seed for the bootstrap parallel analysis in
+#'   \code{ProteoMM::eig_norm1}. Applied locally via \code{withr::with_seed()},
+#'   so the global RNG state is left unchanged. The metabolomics pipeline passes
+#'   \code{params.seed} from the config; the default preserves the historical
+#'   value for other callers.
 #' @return Normalized numeric matrix (same dimensions).
-norm_eigenms <- function(mat, groups = NULL) {
+norm_eigenms <- function(mat, groups = NULL, seed = 12345L) {
     if (is.null(groups)) {
         warning("norm_eigenms: groups not provided — falling back to PQN normalization.")
         return(norm_pqn(mat))
@@ -163,11 +174,16 @@ norm_eigenms <- function(mat, groups = NULL) {
     grDevices::pdf(NULL)
     on.exit(grDevices::dev.off(), add = TRUE)
 
-    # Step 1: Identify eigentrends (SVD + parallel analysis)
-    set.seed(12345)  # reproducibility as recommended by ProteoMM
-    rv <- suppressWarnings(suppressMessages(
-        ProteoMM::eig_norm1(m = mat, treatment = groups, prot.info = prot_info)
-    ))
+    # Step 1: Identify eigentrends (SVD + parallel analysis).
+    # Seed the bootstrap parallel analysis locally so eigenMS is reproducible via
+    # the config seed; withr::with_seed restores the global RNG state afterward,
+    # so this never perturbs other stochastic pipeline steps.
+    rv <- withr::with_seed(
+        seed,
+        suppressWarnings(suppressMessages(
+            ProteoMM::eig_norm1(m = mat, treatment = groups, prot.info = prot_info)
+        ))
+    )
 
     n_eigentrends <- rv$h.c
     message(sprintf("norm_eigenms (ProteoMM): found %d significant eigentrend(s)",
@@ -341,20 +357,26 @@ norm_internal_standard <- function(mat, ref_col = NULL, row_data = NULL) {
 #'                   `factor_col` and a sample-id column matching colnames(mat)
 #'                   (or be in the same row order as colnames(mat)).
 #' @param factor_col Name of the column in meta with per-sample numeric values.
+#' @param sample_col Name of the meta column holding sample IDs that match
+#'                   colnames(mat) (typically `effects$samples`). When NULL,
+#'                   conventional names (sample_id, SampleID, ...) are tried.
 #' @return Normalized matrix.
-norm_biological_factor <- function(mat, meta, factor_col) {
+norm_biological_factor <- function(mat, meta, factor_col, sample_col = NULL) {
     if (is.null(meta) || is.null(factor_col) || !nzchar(factor_col)) {
         stop("biological_factor normalization requires both meta and ",
-             "biological_factor_col to be set in config.")
+             "a per-sample factor column (factor_col) to be provided.")
     }
     if (!factor_col %in% colnames(meta)) {
         stop("biological_factor: column '", factor_col,
              "' not found in metadata.")
     }
 
-    # Match meta rows to sample column order via a sample-id column when present
-    sample_cols <- intersect(c("sample_id", "SampleID", "Sample.ID", "sample"),
-                             colnames(meta))
+    # Match meta rows to sample column order. Prefer the configured sample-id
+    # column (effects$samples, passed as sample_col); fall back to conventional
+    # names so callers that don't supply one still work.
+    candidate_cols <- c(sample_col, "sample_id", "SampleID", "Sample.ID", "sample")
+    candidate_cols <- candidate_cols[!is.na(candidate_cols) & nzchar(candidate_cols)]
+    sample_cols <- intersect(candidate_cols, colnames(meta))
     if (length(sample_cols) > 0) {
         idx <- match(colnames(mat), meta[[sample_cols[1]]])
         if (any(is.na(idx))) {
@@ -377,15 +399,6 @@ norm_biological_factor <- function(mat, meta, factor_col) {
              "samples: ", paste(utils::head(bad, 5), collapse = ", "))
     }
 
-    # Scale the factors to a mean of 1 so the normalization is SCALE-PRESERVING.
-    # Dividing by the raw biomass (e.g. millions of cells) would shrink every
-    # intensity to a tiny number, after which the downstream log2 pseudocount
-    # would dominate and distort the low end. Using a relative factor
-    # (biomass_i / mean(biomass)) keeps intensities on their original scale.
-    # This is only a global constant (mean(biomass)) different from dividing by
-    # the raw count, so all group differences / fold-changes are identical.
-    factors <- factors / mean(factors)
-
     sweep(mat, 2, factors, FUN = "/")
 }
 
@@ -395,14 +408,25 @@ norm_biological_factor <- function(mat, meta, factor_col) {
 #' Apply transformation
 #'
 #' @param mat         Numeric matrix.
-#' @param method      One of "none", "log2", "log10".
+#' @param method      One of "none", "log2", "log10", "glog10".
 #' @param pseudocount Numeric value added before log (default 1).
+#'                    Ignored when method = "glog10" (uses adaptive min.val).
 #' @return Transformed matrix.
 transform_metab <- function(mat, method = "none", pseudocount = 1) {
     method <- tolower(method)
-    assert_one_of(method, "transform", c("none", "log2", "log10"))
+    assert_one_of(method, "transform", c("none", "log2", "log10", "glog10"))
 
     if (method == "none") return(mat)
+
+    # Generalized log10 (MetaboAnalyst convention):
+    #   glog10(x) = log10( (x + sqrt(x^2 + min.val^2)) / 2 )
+    # where min.val = 1/10 of the smallest positive value.
+    # Smoothly handles zeros and near-zero values without a pseudocount.
+    if (method == "glog10") {
+        pos_vals <- mat[mat > 0 & is.finite(mat)]
+        min_val <- if (length(pos_vals) > 0) min(pos_vals) / 10 else 1
+        return(log10((mat + sqrt(mat^2 + min_val^2)) / 2))
+    }
 
     if (pseudocount > 0) {
         mat <- mat + pseudocount
@@ -471,40 +495,3 @@ scale_metab <- function(mat, method = "none") {
 }
 
 
-# ==== 4. PIPELINE WRAPPER =====================================================
-
-#' Run the full three-step normalization pipeline
-#'
-#' Chains normalize_samples -> transform_metab -> scale_metab in order.
-#'
-#' @param mat       Numeric matrix (features x samples).
-#' @param norm_cfg  Named list with fields: sample_norm, transform, scaling,
-#'                  pseudocount, is_ref_col, biological_factor_col.
-#' @param row_data  data.frame of feature metadata (passed to normalize_samples).
-#' @param groups    Optional group labels per sample (needed by eigenms).
-#' @param meta      Optional sample metadata (needed by bio_factor).
-#' @return List with `expr_norm` (processed matrix) and `applied` (config used).
-apply_normalization_pipeline <- function(mat, norm_cfg, row_data = NULL,
-                                         groups = NULL, meta = NULL) {
-    sample_norm  <- norm_cfg$sample_norm  %||% "none"
-    transform    <- norm_cfg$transform    %||% "none"
-    scaling      <- norm_cfg$scaling      %||% "none"
-    pseudocount  <- norm_cfg$pseudocount  %||% 1
-    ref_col      <- norm_cfg$is_ref_col
-    bio_col      <- norm_cfg$biological_factor_col
-
-    mat <- normalize_samples(mat, method = sample_norm,
-                             ref_col = ref_col, row_data = row_data,
-                             groups = groups, meta = meta,
-                             bio_factor_col = bio_col)
-    mat <- transform_metab(mat, method = transform, pseudocount = pseudocount)
-    mat <- scale_metab(mat, method = scaling)
-
-    list(
-        expr_norm = mat,
-        applied   = list(sample_norm = sample_norm,
-                         transform   = transform,
-                         scaling     = scaling,
-                         pseudocount = pseudocount)
-    )
-}

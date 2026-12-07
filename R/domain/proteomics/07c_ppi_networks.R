@@ -8,6 +8,61 @@
 #   DA data bridged via extract_de_table_for_pathway() + map_proteins_to_gene_symbols()
 
 # -----------------------------------------------------------------------------
+# Species Resolution
+# -----------------------------------------------------------------------------
+
+SPECIES_MAP <- c(
+    "Homo sapiens" = 9606, "Mus musculus" = 10090,
+    "Rattus norvegicus" = 10116, "Danio rerio" = 7955,
+    "Drosophila melanogaster" = 7227, "Caenorhabditis elegans" = 6239,
+    "Saccharomyces cerevisiae" = 4932, "Arabidopsis thaliana" = 3702,
+    "Giardia lamblia" = 5741, "Giardia intestinalis" = 5741,
+    "Gallus gallus" = 9031, "Sus scrofa" = 9823, "Bos taurus" = 9913
+)
+
+resolve_species_id <- function(config) {
+    cfg <- config$modes$proteomics
+    ppi_cfg <- cfg$ppi %||% list()
+
+    # 1. Explicit species in PPI config
+    if (!is.null(ppi_cfg$species)) {
+        message("  PPI species from config: ", ppi_cfg$species)
+        return(as.integer(ppi_cfg$species))
+    }
+
+    # 2. Look up annotation$organism in built-in map
+    organism <- cfg$annotation$organism
+    if (!is.null(organism) && organism %in% names(SPECIES_MAP)) {
+        taxid <- unname(SPECIES_MAP[organism])
+        message("  PPI species resolved from organism '", organism, "': ", taxid)
+        return(as.integer(taxid))
+    }
+
+    # 3. Try STRING API species search
+    if (!is.null(organism)) {
+        taxid <- tryCatch({
+            url <- sprintf("https://string-db.org/api/json/get_string_ids?identifiers=%s&species=0&limit=1",
+                           utils::URLencode(organism))
+            resp <- jsonlite::fromJSON(url, simplifyVector = TRUE)
+            if (nrow(resp) > 0 && "taxonId" %in% colnames(resp)) {
+                as.integer(resp$taxonId[1])
+            } else NULL
+        }, error = function(e) NULL)
+
+        if (!is.null(taxid)) {
+            message("  PPI species resolved via STRING API for '", organism, "': ", taxid)
+            return(taxid)
+        }
+    }
+
+    # 4. Not found — warn and return NULL (caller should skip PPI)
+    warning("Could not resolve species for PPI analysis. ",
+            "Set ppi$species in config or annotation$organism to a supported organism. ",
+            "Skipping PPI network analysis.")
+    return(NULL)
+}
+
+# -----------------------------------------------------------------------------
 # Main Orchestrator
 # -----------------------------------------------------------------------------
 
@@ -81,10 +136,14 @@ run_ppi_network_analysis <- function(da_results, metadata, config, out_dir) {
         return(NULL)
     }
 
+    # Resolve species for STRING queries
+    species_id <- resolve_species_id(config)
+    if (is.null(species_id)) return(NULL)
+
     # Build PPI network from STRING
     ppi_network <- build_string_network(
         proteins        = sig_proteins,
-        species         = ppi_cfg$species %||% 9606,
+        species         = species_id,
         score_threshold = ppi_cfg$string_score_threshold %||% 400,
         config          = config
     )
@@ -93,6 +152,23 @@ run_ppi_network_analysis <- function(da_results, metadata, config, out_dir) {
         message("WARNING: No PPI edges found. Skipping network analysis.")
         return(NULL)
     }
+
+    # Save STRING info for report (species + protein list for URL building)
+    protein_names_net <- igraph::V(ppi_network$graph)$protein_name
+    if (is.null(protein_names_net)) protein_names_net <- igraph::V(ppi_network$graph)$name
+    # Record how the network was built so a reader of string_info.csv can tell a
+    # complete STRINGdb network from a truncated API fallback without digging
+    # through the run log.
+    net_source <- attr(ppi_network, "source") %||% "STRINGdb"
+    string_info <- data.frame(
+        protein = protein_names_net,
+        species_id = species_id,
+        network_source = net_source,
+        n_significant_proteins = length(sig_proteins),
+        n_proteins_in_network = length(protein_names_net),
+        stringsAsFactors = FALSE
+    )
+    write.csv(string_info, file.path(output_dir, "string_info.csv"), row.names = FALSE)
 
     # Network topology analysis
     topology_results <- analyze_network_topology(
@@ -117,11 +193,12 @@ run_ppi_network_analysis <- function(da_results, metadata, config, out_dir) {
     complex_results <- NULL
     if (isTRUE(ppi_cfg$complex_analysis)) {
         complex_results <- analyze_protein_complexes(
-            sig_proteins, da_df, ppi_cfg$species %||% 9606, output_dir
+            sig_proteins, da_df, species_id, output_dir
         )
     }
 
     # Subcellular localization
+
     subcell_results <- analyze_subcellular_localization(sig_proteins, da_df, output_dir, organism = organism)
 
     # Network-based enrichment
@@ -163,22 +240,72 @@ run_ppi_network_analysis <- function(da_results, metadata, config, out_dir) {
 # STRING Network Construction
 # -----------------------------------------------------------------------------
 
+#' Persistent cache directory for STRINGdb bulk downloads
+#'
+#' STRINGdb defaults to `input_directory = ""`, which resolves to a per-session
+#' tempdir, so every run re-downloads the aliases, info and links files (~100 MB
+#' for human). Point it at a stable per-user cache instead. Falls back to the
+#' old tempdir behaviour if the directory cannot be created.
+#'
+#' @return A directory path, or "" to keep STRINGdb's default.
+string_cache_dir <- function() {
+    dir <- Sys.getenv("MULTIOMICS_STRING_CACHE", unset = "")
+    if (!nzchar(dir)) {
+        dir <- file.path(tools::R_user_dir("multiomics-core", which = "cache"), "stringdb")
+    }
+    ok <- dir.exists(dir) || tryCatch(dir.create(dir, recursive = TRUE, showWarnings = FALSE),
+                                      error = function(e) FALSE)
+    if (isTRUE(ok) || dir.exists(dir)) dir else ""
+}
+
 build_string_network <- function(proteins, species = 9606,
                                   score_threshold = 400, config = NULL) {
     message("Building STRING PPI network...")
+
+    # Translate to STRING-specific taxid (handles strain-level overrides)
+    species <- resolve_string_taxid(species)
+
     message("  Species: ", species, " (", get_species_name(species), ")")
     message("  Score threshold: ", score_threshold)
+
+    # Normalize Giardia GL50803_* IDs: strip leading zeros from numeric suffix
+    # (GiardiaDB uses GL50803_0094525 but STRING expects GL50803_94525)
+    proteins <- sub("^(GL50803_)0+(?=[1-9])", "\\1", proteins, perl = TRUE)
 
     if (!requireNamespace("STRINGdb", quietly = TRUE)) {
         message("WARNING: STRINGdb not available. Attempting API fallback...")
         return(build_string_network_api(proteins, species, score_threshold))
     }
 
-    tryCatch({
-        string_db <- STRINGdb::STRINGdb$new(
-            version = "12.0", species = species,
-            score_threshold = score_threshold, input_directory = ""
+    # STRINGdb$new() pings string-db.org for a version check, and that host is
+    # reachable independently of stringdb-downloads.org where the bulk files
+    # live. A transient failure used to drop straight to the API fallback,
+    # which caps at 500 proteins and silently truncates the network -- so retry
+    # before giving up on the complete path.
+    string_db <- NULL
+    for (attempt in seq_len(3)) {
+        string_db <- tryCatch(
+            STRINGdb::STRINGdb$new(
+                version = "12.0", species = species,
+                score_threshold = score_threshold,
+                input_directory = string_cache_dir()
+            ),
+            error = function(e) {
+                message(sprintf("  STRINGdb init attempt %d/3 failed: %s", attempt, e$message))
+                NULL
+            }
         )
+        if (!is.null(string_db)) break
+        if (attempt < 3) Sys.sleep(5 * attempt)
+    }
+    if (is.null(string_db)) {
+        warning("STRINGdb could not be initialised after 3 attempts; falling back to the ",
+                "STRING API, which caps the query at 500 proteins and will TRUNCATE ",
+                "the network. Treat the resulting PPI as incomplete.", call. = FALSE)
+        return(build_string_network_api(proteins, species, score_threshold))
+    }
+
+    tryCatch({
 
         proteins_df <- data.frame(protein = proteins, stringsAsFactors = FALSE)
         mapped <- string_db$map(proteins_df, "protein", removeUnmappedRows = TRUE)
@@ -201,8 +328,10 @@ build_string_network <- function(proteins, species = 9606,
 
         graph <- igraph::simplify(graph, remove.multiple = TRUE, remove.loops = TRUE)
 
-        list(graph = graph, edges = interactions, mapping = mapped,
-             n_nodes = igraph::vcount(graph), n_edges = igraph::ecount(graph))
+        structure(
+            list(graph = graph, edges = interactions, mapping = mapped,
+                 n_nodes = igraph::vcount(graph), n_edges = igraph::ecount(graph)),
+            source = "STRINGdb")
 
     }, error = function(e) {
         message("ERROR in STRING network: ", e$message, ". Attempting API fallback...")
@@ -224,10 +353,20 @@ build_string_network_api <- function(proteins, species, score_threshold,
     # Do NOT chunk: the /network endpoint returns edges only among submitted identifiers,
     # so independent per-chunk queries silently drop all inter-chunk edges.
     # Cap explicitly instead so truncation is visible and the user can install STRINGdb.
-    if (length(proteins) > chunk_size) {
-        message("WARNING: ", length(proteins), " proteins exceed the STRING API fallback ",
-                "limit (", chunk_size, "). Capping to ", chunk_size, " proteins. ",
-                "Install STRINGdb for complete cross-protein results.")
+    n_submitted <- length(proteins)
+    n_truncated <- 0L
+    if (n_submitted > chunk_size) {
+        n_truncated <- n_submitted - chunk_size
+        # warning(), not message(): this silently changes the result. The
+        # dropped proteins are chosen by table order, not by biology, so every
+        # downstream topology and community number is computed on an arbitrary
+        # subset.
+        warning(sprintf(
+            paste0("STRING API fallback: %d of %d significant proteins were DROPPED ",
+                   "(limit %d), chosen by table order rather than biology. The PPI ",
+                   "network, its topology metrics and its communities are INCOMPLETE. ",
+                   "Use STRINGdb for the full network."),
+            n_truncated, n_submitted, chunk_size), call. = FALSE)
         proteins <- proteins[seq_len(chunk_size)]
     }
 
@@ -263,17 +402,44 @@ build_string_network_api <- function(proteins, species, score_threshold,
 
     message("  API returned ", igraph::ecount(graph), " unique edges")
 
-    list(graph = graph, edges = combined, mapping = NULL,
-         n_nodes = igraph::vcount(graph), n_edges = igraph::ecount(graph))
+    structure(
+        list(graph = graph, edges = combined, mapping = NULL,
+             n_nodes = igraph::vcount(graph), n_edges = igraph::ecount(graph)),
+        source = if (n_truncated > 0)
+            sprintf("STRING API (TRUNCATED: %d of %d proteins used)",
+                    length(proteins), n_submitted)
+        else "STRING API")
 }
 
 get_species_name <- function(taxid) {
     species_map <- c(
         "9606" = "Homo sapiens", "10090" = "Mus musculus",
         "10116" = "Rattus norvegicus", "7955" = "Danio rerio",
-        "6239" = "Caenorhabditis elegans", "7227" = "Drosophila melanogaster"
+        "6239" = "Caenorhabditis elegans", "7227" = "Drosophila melanogaster",
+        "184922" = "Giardia lamblia ATCC 50803", "5741" = "Giardia lamblia",
+        "4932" = "Saccharomyces cerevisiae", "9823" = "Sus scrofa",
+        "9913" = "Bos taurus", "9031" = "Gallus gallus"
     )
     species_map[as.character(taxid)] %||% paste0("Species ", taxid)
+}
+
+#' Translate NCBI taxonomy ID to the taxid that STRING DB uses
+#'
+#' STRING indexes some organisms by strain-level taxid rather than the
+#' species-level NCBI taxid.  For most model organisms the two are identical;
+#' this function handles known exceptions.
+#'
+#' @param taxid Integer, NCBI species-level taxonomy ID
+#' @return Integer, STRING-compatible taxonomy ID
+resolve_string_taxid <- function(taxid) {
+    # Map species-level taxid -> STRING strain-level taxid where they differ
+    string_overrides <- c(
+        "5741"  = 184922L,   # Giardia lamblia -> ATCC 50803
+        "4932"  = 559292L    # S. cerevisiae   -> S288C
+    )
+    override <- string_overrides[as.character(taxid)]
+    if (!is.na(override)) return(as.integer(override))
+    as.integer(taxid)
 }
 
 #' Map organism name to NCBI taxonomy ID
@@ -309,6 +475,58 @@ organism_to_taxid <- function(organism) {
 }
 
 # -----------------------------------------------------------------------------
+# Multi-key Fallback Merge for DA Results
+# -----------------------------------------------------------------------------
+
+#' Merge DA results into node data frame with multi-key fallback
+#'
+#' Tries multiple join strategies (direct protein_id, Genes column, substring match)
+#' to maximize the number of nodes with log2FoldChange and padj values.
+#'
+#' @param node_df Data frame with at least a node_col column
+#' @param da_results DA results data frame with protein_id, log2FoldChange, padj
+#' @param node_col Column name in node_df to join on (default "protein_name")
+#' @return node_df with log2FoldChange and padj columns merged in
+merge_da_to_nodes <- function(node_df, da_results, node_col = "protein_name") {
+    da_cols <- intersect(c("protein_id", "log2FoldChange", "padj"), colnames(da_results))
+    if (length(da_cols) < 2) return(node_df)
+
+    da_sub <- da_results[, da_cols, drop = FALSE]
+
+    # Strategy 1: Direct match on protein_id
+    merged <- merge(node_df, da_sub, by.x = node_col, by.y = "protein_id", all.x = TRUE)
+    n_matched <- sum(!is.na(merged$log2FoldChange))
+
+    # Strategy 2: Try Genes column if available and strategy 1 got < 50% match
+    if (n_matched < nrow(node_df) * 0.5 && "Genes" %in% colnames(da_results)) {
+        da_sub2 <- da_results[, intersect(c("Genes", "log2FoldChange", "padj"), colnames(da_results)), drop = FALSE]
+        merged2 <- merge(node_df, da_sub2, by.x = node_col, by.y = "Genes", all.x = TRUE)
+        n_matched2 <- sum(!is.na(merged2$log2FoldChange))
+        if (n_matched2 > n_matched) {
+            merged <- merged2
+            n_matched <- n_matched2
+        }
+    }
+
+    # Strategy 3: Fuzzy match — node_col value appears as substring of protein_id
+    if (n_matched < nrow(node_df) * 0.5) {
+        for (i in which(is.na(merged$log2FoldChange))) {
+            node_name <- merged[[node_col]][i]
+            idx <- which(grepl(node_name, da_results$protein_id, fixed = TRUE))
+            if (length(idx) == 0 && "Genes" %in% colnames(da_results)) {
+                idx <- which(grepl(node_name, da_results$Genes, fixed = TRUE))
+            }
+            if (length(idx) >= 1) {
+                merged$log2FoldChange[i] <- da_results$log2FoldChange[idx[1]]
+                merged$padj[i] <- da_results$padj[idx[1]]
+            }
+        }
+    }
+
+    merged
+}
+
+# -----------------------------------------------------------------------------
 # Network Topology
 # -----------------------------------------------------------------------------
 
@@ -340,11 +558,7 @@ analyze_network_topology <- function(graph, da_results, output_dir) {
     )
 
     if (!is.null(da_results) && "protein_id" %in% colnames(da_results)) {
-        node_metrics <- merge(
-            node_metrics,
-            da_results[, intersect(c("protein_id", "log2FoldChange", "padj"), colnames(da_results))],
-            by.x = "protein_name", by.y = "protein_id", all.x = TRUE
-        )
+        node_metrics <- merge_da_to_nodes(node_metrics, da_results, node_col = "protein_name")
     }
 
     degree_threshold <- quantile(degree, 0.9)
@@ -410,11 +624,7 @@ detect_network_communities <- function(graph, da_results, output_dir) {
     )
 
     if (!is.null(da_results) && "protein_id" %in% colnames(da_results)) {
-        community_df <- merge(
-            community_df,
-            da_results[, intersect(c("protein_id", "log2FoldChange", "padj"), colnames(da_results))],
-            by.x = "protein_name", by.y = "protein_id", all.x = TRUE
-        )
+        community_df <- merge_da_to_nodes(community_df, da_results, node_col = "protein_name")
     }
 
     write.csv(community_df, file.path(output_dir, "community_membership.csv"), row.names = FALSE)
@@ -565,6 +775,7 @@ get_corum_database <- function(species) {
 # Subcellular Localization
 # -----------------------------------------------------------------------------
 
+
 analyze_subcellular_localization <- function(proteins, da_results, output_dir,
                                              organism = "Homo sapiens") {
     message("Analyzing subcellular localization...")
@@ -619,6 +830,7 @@ run_network_enrichment <- function(graph, community_results, config, output_dir)
         return(NULL)
     }
 
+
     cfg_prot <- config$modes$proteomics
     organism <- normalize_organism_name(cfg_prot$annotation$organism %||% "Homo sapiens")
     orgdb_pkg <- get_orgdb_package(organism)
@@ -644,27 +856,41 @@ run_network_enrichment <- function(graph, community_results, config, output_dir)
         }
     )
 
+    # enrichGO returns a gseaResult carrying the full gene universe and set
+    # mappings. Retaining one per community, plus its protein vector, is what
+    # made this step peak in the gigabytes on a run with many communities --
+    # enough to be OOM-killed on a 16 GB machine. Keep only the report's
+    # columns, drop the retained protein list (it is already in community_df),
+    # and release the fitted object before the next iteration.
+    keep_cols <- c("ID", "Description", "GeneRatio", "BgRatio",
+                   "pvalue", "p.adjust", "qvalue", "Count")
+
     for (comm in communities_ids) {
         comm_proteins <- community_df$protein_name[community_df$community == comm]
         if (length(comm_proteins) < 3) next
 
-        tryCatch({
-            entrez <- entrez_batch[comm_proteins]
-            entrez <- entrez[!is.na(entrez)]
-            if (length(entrez) < 3) next
+        entrez <- entrez_batch[comm_proteins]
+        entrez <- entrez[!is.na(entrez)]
+        if (length(entrez) < 3) next
 
+        tryCatch({
             go_result <- clusterProfiler::enrichGO(
                 gene = entrez, OrgDb = org_db,
                 ont = "BP", pAdjustMethod = "BH", pvalueCutoff = 0.05, qvalueCutoff = 0.1
             )
 
             if (!is.null(go_result) && nrow(go_result@result) > 0) {
+                res <- go_result@result
+                res <- res[, intersect(keep_cols, colnames(res)), drop = FALSE]
                 enrichment_results[[paste0("community_", comm)]] <- list(
-                    go = go_result@result, n_proteins = length(comm_proteins), proteins = comm_proteins
+                    go = res, n_proteins = length(comm_proteins)
                 )
             }
+            rm(go_result)
         }, error = function(e) NULL)
     }
+    rm(entrez_batch)
+    invisible(gc(verbose = FALSE))
 
     if (length(enrichment_results) == 0) return(NULL)
 

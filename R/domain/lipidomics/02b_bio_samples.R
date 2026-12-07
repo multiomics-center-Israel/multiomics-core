@@ -16,12 +16,12 @@
 
 #' Which samples are biological (not QC / pool / blank)
 #'
-#' Uses identify_biological_samples() (QC / blank group labels, sample names
+#' Uses lipid_identify_biological_samples() (QC / blank group labels, sample names
 #' starting with "QC", is_QC / is_blank flags) and additionally treats samples
 #' named "Pool..." or belonging to a "Pool" group as non-biological.
 #' @return logical vector, one per row of \code{meta}.
 lipid_is_biological <- function(meta, condition_col, sample_col) {
-    is_bio <- identify_biological_samples(meta, condition_col, sample_col)
+    is_bio <- lipid_identify_biological_samples(meta, condition_col, sample_col)
     cond <- trimws(as.character(meta[[condition_col]]))
     nm   <- trimws(as.character(meta[[sample_col]]))
     is_pool <- grepl("(^|_)(pool|pools|pooled)($|_)", cond, ignore.case = TRUE) |

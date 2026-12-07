@@ -86,7 +86,7 @@ write_lipidomics_final_results <- function(pre, de_res, config, out_dir,
     if (!is.null(rd) && "feature_id" %in% colnames(rd))
         rownames(rd) <- as.character(rd$feature_id)
 
-    final_results <- build_final_results_metabolomics(
+    final_results <- lipid_build_final_results_metabolomics(
         pre             = pre,
         summary_df      = de_res$summary_df,
         contrast_labels = contrast_labels,

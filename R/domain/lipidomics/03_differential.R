@@ -48,7 +48,7 @@ run_lipidomics_de <- function(pre, config) {
     }
 
     # Fold change comes from the SAME matrix the test ran on (mat_for_test),
-    # then expressed in log2 units by fc_to_log2_units(). Handing a *second*
+    # then expressed in log2 units by lipid_fc_to_log2_units(). Handing a *second*
     # matrix to the DE helpers is what let the reported direction contradict
     # the p-value: pre$expr_filt is neither sample-normalised nor imputed, so
     # the ratio of its group means disagreed in sign with the tested data (and
@@ -65,7 +65,7 @@ run_lipidomics_de <- function(pre, config) {
     # every pair has samples in both groups, otherwise that contrast falls
     # back to the unpaired analysis (so one metadata file can serve paired and
     # unpaired comparisons).
-    pair_col       <- resolve_pairing_column_metab(de_cfg, meta)
+    pair_col       <- lipid_resolve_pairing_column_metab(de_cfg, meta)
     paired_ctrs    <- character(0)
     n_pairs_by_ctr <- integer(0)
     if (!is.null(pair_col))
@@ -76,7 +76,7 @@ run_lipidomics_de <- function(pre, config) {
     de_model  <- NULL
 
     for (ctr in contrasts) {
-        ctr_label <- make_contrast_label(ctr)
+        ctr_label <- lipid_make_contrast_label(ctr)
 
         mat_c  <- mat_for_test
         cond_c <- condition
@@ -84,7 +84,7 @@ run_lipidomics_de <- function(pre, config) {
         if (!is.null(pair_col)) {
             ctr_groups <- trimws(strsplit(ctr, " - ")[[1]])
             sub <- which(as.character(condition) %in% ctr_groups)
-            if (.pairing_block_valid(meta[[pair_col]][sub], droplevels(condition[sub]))) {
+            if (.lipid_pairing_block_valid(meta[[pair_col]][sub], droplevels(condition[sub]))) {
                 pair_c <- as.character(meta[[pair_col]])
                 if (method == "limma") {
                     # limma: fit on the two groups of this contrast only
@@ -103,15 +103,15 @@ run_lipidomics_de <- function(pre, config) {
         message("lipidomics DE [", method, if (is_paired) ", paired" else "", "]: ", ctr)
 
         tbl <- switch(method,
-            limma        = de_limma(mat_c, cond_c, ctr, mat_for_fc = NULL, pair = pair_c),
-            t_test       = de_t_test(mat_c, cond_c, ctr, mat_for_fc = NULL,
+            limma        = lipid_de_limma(mat_c, cond_c, ctr, mat_for_fc = NULL, pair = pair_c),
+            t_test       = lipid_de_t_test(mat_c, cond_c, ctr, mat_for_fc = NULL,
                                      pair = pair_c, paired = is_paired),
-            t_test_equal = de_t_test_equal(mat_c, cond_c, ctr, mat_for_fc = NULL,
+            t_test_equal = lipid_de_t_test_equal(mat_c, cond_c, ctr, mat_for_fc = NULL,
                                            pair = pair_c, paired = is_paired),
-            wilcoxon     = de_wilcoxon(mat_c, cond_c, ctr, mat_for_fc = NULL,
+            wilcoxon     = lipid_de_wilcoxon(mat_c, cond_c, ctr, mat_for_fc = NULL,
                                        pair = pair_c, paired = is_paired)
         )
-        tbl <- fc_to_log2_units(tbl, fc_transform, mat_c, cond_c, ctr)
+        tbl <- lipid_fc_to_log2_units(tbl, fc_transform, mat_c, cond_c, ctr)
 
         if (method == "limma" && is.null(de_model)) {
             de_model <- attr(tbl, "fit")
@@ -120,7 +120,7 @@ run_lipidomics_de <- function(pre, config) {
         de_tables[[ctr_label]] <- tbl
     }
 
-    summary_df <- build_de_summary(de_tables, padj_cutoff, log2fc_cut)
+    summary_df <- lipid_build_de_summary(de_tables, padj_cutoff, log2fc_cut)
 
     message("lipidomics DE complete: ", nrow(summary_df), " features, ",
             sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant",

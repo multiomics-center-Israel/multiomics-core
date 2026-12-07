@@ -1,6 +1,7 @@
 # R/modules/lipidomics/05_mod_report.R
 #
-# Lipidomics HTML report module: renders both the basic and styled reports.
+# Lipidomics HTML report module: renders the styled report (matching the
+# RNA/proteomics/metabolomics look).
 
 
 #' Render lipidomics HTML report
@@ -10,7 +11,6 @@
 #' @param de_res          List from mod_lipidomics_de().
 #' @param feature_sel_res List from mod_lipidomics_feature_selection() (or NULL).
 #' @param class_res       List from mod_lipidomics_class_analysis() (or NULL).
-#' @param clustering_res  List from mod_lipidomics_clustering() (or NULL).
 #' @param config          Full pipeline config.
 #' @param out_dir         Output directory for this mode.
 #' @return Character path to the rendered HTML file.
@@ -28,7 +28,7 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
     }
 
     template <- file.path("R", "pipeline", "lipidomics", "templates",
-                          "lipidomics_report.Rmd")
+                          "report_lipidomics.Rmd")
 
     if (!file.exists(template)) {
         stop("Report template not found at: ", template)
@@ -74,8 +74,10 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
     if (isTRUE(config$modes$lipidomics$outputs$legacy_report)) {
         message("Rendering legacy lipidomics report -> ", out_file)
         options(multiomics.report_out_dir = normalizePath(dirname(out_file), mustWork = FALSE))  # SVG links (00_figure_export.R)
+        legacy_template <- file.path("R", "pipeline", "lipidomics", "templates",
+                                     "lipidomics_report.Rmd")
         rmarkdown::render(
-            input       = template,
+            input       = legacy_template,
             output_file = basename(out_file),
             output_dir  = dirname(out_file),
             params      = render_params,

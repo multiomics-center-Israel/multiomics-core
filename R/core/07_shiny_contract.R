@@ -25,7 +25,7 @@
 #' @export
 get_payload_key_definitions <- function() {
     list(
-        # --- Execution Info (3 keys) ---
+        # --- Execution Info ---
         payload_version = list(
             type = "character",
             required = TRUE,
@@ -42,7 +42,7 @@ get_payload_key_definitions <- function() {
             description = "Omics type identifier ('rnaseq', 'proteomics', 'metabolomics')"
         ),
 
-        # --- Metadata (3 keys) ---
+        # --- Metadata ---
         sample_meta = list(
             type = "data.frame",
             required = TRUE,
@@ -53,8 +53,17 @@ get_payload_key_definitions <- function() {
             required = FALSE,
             description = "Feature annotations (gene symbols, descriptions, etc.)"
         ),
+        contrasts = list(
+            type = "data.frame",
+            required = FALSE,
+            description = paste(
+                "Contrast definitions, one row per contrast, with a Contrast_name",
+                "column (as read from the contrasts input). NULL when no contrasts",
+                "were supplied."
+            )
+        ),
 
-        # --- Expression Data (3 keys) ---
+        # --- Expression Data ---
         expr_raw = list(
             type = "matrix",
             required = TRUE,
@@ -71,7 +80,7 @@ get_payload_key_definitions <- function() {
             description = "Long-format expression data (feature_id, sample_id, value + metadata)"
         ),
 
-        # --- QC/PCA (4 keys) ---
+        # --- QC/PCA ---
         pca_object = list(
             type = "prcomp",
             required = FALSE,
@@ -104,7 +113,7 @@ get_payload_key_definitions <- function() {
             description = "Samples distance heatmap with NA (relevant to proteomics)"
         ),
 
-        # --- DE Results (5 keys) ---
+        # --- DE Results ---
         de_model = list(
             type = "model",
             required = FALSE,
@@ -135,17 +144,40 @@ get_payload_key_definitions <- function() {
             required = FALSE,
             description = "DE-significant rows from final results table (equivalent to Final_results_DE_P_*.xlsx content)"
         ),
-
-        # --- Clustering (4 keys) ---
-        clust_partition = list(
-            type = "data.frame",
+        all_final_xlsx = list(
+            type = "raw",
             required = FALSE,
-            description = "Partition clustering assignments (feature_id, cluster)"
+            description = "Raw bytes of Final_results_ALL_P_<p_cutoff>.xlsx (writeBin to round-trip)"
+        ),
+        de_final_xlsx = list(
+            type = "raw",
+            required = FALSE,
+            description = "Raw bytes of Final_results_DE_P_<p_cutoff>.xlsx (writeBin to round-trip)"
+        ),
+
+        # --- Clustering ---
+        clust_partition = list(
+            type = "integer",
+            required = FALSE,
+            description = paste(
+                "Cluster assignment per feature: a named integer vector (names are",
+                "feature IDs), from the partition clustering when it ran, otherwise",
+                "the hierarchical tree cut at k"
+            )
         ),
         clust_patterns = list(
             type = "list",
             required = FALSE,
             description = "Binary clustering patterns"
+        ),
+        clust_patterns_list = list(
+            type = "character",
+            required = FALSE,
+            description = paste(
+                "Labels of the binary patterns that have at least one feature",
+                "assigned (e.g. '010'). NULL when binary-pattern clustering did",
+                "not run."
+            )
         ),
         clust_heatmap_hier = list(
             type = "list",
@@ -162,13 +194,18 @@ get_payload_key_definitions <- function() {
             required = FALSE,
             description = "Partition clustering heatmap (pheatmap figure)"
         ),
+        clust_heatmap_partition_fig = list(
+            type = "gtable",
+            required = FALSE,
+            description = "Drawable gtable of the partition clustering heatmap (extracted from clust_heatmap_partition)"
+        ),
         clust_heatmap_hier_fig = list(
             type = "list",
             required = FALSE,
             description = "Hierarchical clustering heatmap figure (pheatmap object only, extracted from clust_heatmap_hier)"
         ),
 
-        # --- Configuration (6 keys) ---
+        # --- Configuration ---
         padj_cutoff = list(
             type = "numeric",
             required = TRUE,
@@ -198,13 +235,25 @@ get_payload_key_definitions <- function() {
             type = "character",
             required = FALSE,
             description = "Shape aesthetic variable (column name in sample_meta)"
+        ),
+
+        # --- Enrichment (1 key; RNA-seq only for now) ---
+        enrichment = list(
+            type = "list",
+            required = FALSE,
+            description = paste(
+                "Optional compact enrichment block (ORA + GSEA): available,",
+                "gene_index, config, manifest, ora, gsea, gsea_leading_edge,",
+                "gsea_rankings, pathway_membership. NULL when enrichment was not",
+                "run or is incompatible. See validate_enrichment_payload()."
+            )
         )
     )
 }
 
 #' Get list of all canonical key names
 #'
-#' @return Character vector of canonical key names (27 keys)
+#' @return Character vector of canonical key names
 #' @export
 get_canonical_keys <- function() {
     names(get_payload_key_definitions())
@@ -234,7 +283,7 @@ get_optional_keys <- function() {
 
 #' Initialize empty canonical Shiny payload
 #'
-#' Creates a payload structure with all 27 canonical keys set to NULL.
+#' Creates a payload structure with every canonical key set to NULL.
 #' Use this as the starting point for all omics builders.
 #'
 #' @param source Character. Omics type: "rnaseq", "proteomics", or "metabolomics"
@@ -303,6 +352,10 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   # 2. Check all canonical keys exist
   canonical_keys <- get_canonical_keys()
   missing_keys <- setdiff(canonical_keys, names(payload))
+  # `enrichment` is an additive optional field: it may legitimately be ENTIRELY
+  # ABSENT in older/pre-3C RNA payloads and in non-RNA omics. Never flag its
+  # absence (present-but-NULL and present-block are both handled below).
+  missing_keys <- setdiff(missing_keys, "enrichment")
   if (length(missing_keys) > 0) {
     signal(paste0(
       prefix, " missing canonical keys: ",
@@ -357,7 +410,19 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   if (anyNA(payload$expr_norm)) {
     signal(paste0(prefix, " expr_norm must NOT contain NA values (imputation required)"))
   }
-  
+
+  # enrichment (optional; RNA-seq). Absent/NULL is fully valid (old payloads and
+  # non-enrichment omics). When present it must be a list; deeper structural
+  # checks live in validate_enrichment_payload() and run here in non-strict mode
+  # so a malformed block warns without over-constraining the generic contract.
+  if (!is.null(payload$enrichment)) {
+    if (!is.list(payload$enrichment)) {
+      signal(paste0(prefix, " enrichment must be a list or NULL"))
+    } else if (exists("validate_enrichment_payload", mode = "function")) {
+      validate_enrichment_payload(payload$enrichment, strict = FALSE)
+    }
+  }
+
   # 5. Dimensional consistency
   expr_samples <- colnames(payload$expr_norm)
   meta_samples <- rownames(payload$sample_meta)
@@ -468,98 +533,14 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
 # Legacy Alias Helpers
 # ------------------------------------------------------------
 
-#' Remove legacy aliases from payload
+#' Attach legacy aliases to a canonical payload (pass-through)
 #'
-#' Strips legacy keys, leaving only canonical keys.
-#' Use for clean exports or testing.
-#'
-#' @param payload Payload with legacy aliases
-#'
-#' @return Payload with only canonical keys
+#' @param payload Canonical payload list
+#' @return payload unchanged (legacy aliases are added by domain builders)
 #' @export
-# strip_legacy_aliases <- function(payload) {
-#     canonical_keys <- get_canonical_keys()
-#     payload[canonical_keys]
-# }
-
-#' Attach legacy aliases to a Shiny payload
-#'
-#' Placeholder — returns payload unchanged. Legacy alias mappings
-#' can be added here as needed for backward compatibility.
-#'
-#' @param payload Shiny payload list
-#' @return payload (unchanged)
 attach_legacy_aliases <- function(payload) {
     payload
 }
-
-
-# ------------------------------------------------------------
-# Legacy Base Builder (for backward compatibility during transition)
-# ------------------------------------------------------------
-
-#' Build base legacy Shiny structure (generic)
-#'
-#' DEPRECATED: Use init_shiny_payload() for new code.
-#' This function exists only to support existing domain builders during transition.
-#'
-#' CRITICAL: This function preserves EXACT legacy values.
-#' Do NOT modify legacy_source strings - they must match pre-refactor values exactly.
-#'
-#' @param legacy_source EXACT legacy source string (e.g., "Proteomics pipeline", "RNAseq pipeline")
-#' @param pca_basename PCA 3D basename (e.g., "prot_pca_3d", "rna_pca_3d")
-#' @return List with all legacy keys initialized to NULL
-#' @export
-# build_shiny_legacy_base <- function(legacy_source, pca_basename) {
-    # Validate inputs
-    # if (!is.character(legacy_source) || length(legacy_source) != 1 || nchar(legacy_source) == 0) {
-    #     stop("legacy_source must be a non-empty string")
-    # }
-    # if (!is.character(pca_basename) || length(pca_basename) != 1 || nchar(pca_basename) == 0) {
-    #     stop("pca_basename must be a non-empty string")
-    # }
-    # 
-    # # Return structure with EXACT legacy values
-    # list(
-    #     # Metadata
-    #     legacy_version = "1.0",
-    #     legacy_created_at = Sys.time(),
-    #     legacy_source = legacy_source, # EXACT value, no transformations
-    # 
-    #     # Data objects (full union of keys from both modes)
-    #     col_data = NULL,
-    #     contrasts_data = NULL,
-        # dds = NULL,
-        # norm_counts = NULL,
-        # norm_log_counts = NULL,
-        # norm_log_counts_pca = NULL, # PCA prcomp object (optional)
-        # mat2plot = NULL, # LEGACY: DE expression matrix (features x samples) - use de_expr_norm in new code
-        # de_expr_norm = NULL, # DE expression matrix (features x samples) - canonical key
-        # EFFECTS = NULL,
-        # PCA_3D_BASENAME = pca_basename,
-#         stats_df = NULL,
-#         DE_genes_stats = NULL,
-#         hm_hier_de = NULL,
-#         patterns = NULL,
-#         heatmaps_by_pattern = NULL,
-#         New_clusters = NULL,
-#         annot = NULL,
-#         trinotate_main = NULL,
-# 
-#         # Config parameters
-#         PADJ_CUTOFF = NULL,
-#         DESEQ_PADJ_CUTOFF = NULL,
-#         LOG_FC_CUTOFF = NULL,
-#         LINEAR_FC_CUTOFF = NULL,
-#         NORM_METHOD = NULL,
-#         GROUP = NULL,
-# 
-#         # Shiny aesthetics (column names)
-#         color = NULL,
-#         shape = NULL
-#     )
-# }
-
 
 # ------------------------------------------------------------
 # Expression Data Helpers
@@ -598,4 +579,53 @@ build_expr_long <- function(expr_mat, sample_meta) {
     expr_long <- merge(expr_long, meta_df, by = "sample_id", all.x = TRUE)
 
     expr_long
+}
+
+#' Build the canonical feature_annot data.frame from a row_data table
+#'
+#' Standardises the per-omics \code{pre$row_data} feature-metadata table into the
+#' shape the Shiny contract expects for \code{feature_annot}: feature IDs as
+#' rownames, with every remaining column carried through as-is. Because each
+#' pipeline's \code{row_data} already holds exactly \code{[id_col] + the
+#' configured annotation columns}, this single rule reproduces the desired
+#' per-omics behaviour with no omics-specific logic — and any annotation column
+#' added upstream in future automatically flows into the payload.
+#'
+#' @param row_data Feature-metadata data.frame (or NULL). The feature ID may be
+#'   an explicit column and/or the rownames.
+#' @param id_col Name of the ID column to lift to rownames. If absent from
+#'   \code{row_data} (e.g. the rnaseq matrix/tximport branch names it literally
+#'   "gene_id", which can differ from \code{config$id_columns$gene_id}), the
+#'   first column is used as the key instead.
+#' @return A data.frame with rownames = feature IDs and the ID column dropped
+#'   from the body (0 columns is valid — a minimal feature-ID table), or NULL if
+#'   \code{row_data} is NULL.
+#' @export
+build_feature_annot <- function(row_data, id_col = NULL) {
+    if (is.null(row_data)) return(NULL)
+
+    rd <- as.data.frame(row_data, check.names = FALSE, stringsAsFactors = FALSE)
+
+    # Resolve the key column: prefer id_col, else fall back to the first column
+    # (mirrors the rnaseq de_stats-join fallback in 06_shiny_export.R).
+    key_col <- if (!is.null(id_col) && id_col %in% colnames(rd)) {
+        id_col
+    } else if (ncol(rd) > 0) {
+        colnames(rd)[1]
+    } else {
+        NULL
+    }
+
+    # Feature IDs live in rownames (so downstream Shiny code indexes by
+    # rownames(feature_annot), matching expr_norm/sample_meta) and the ID column
+    # is intentionally dropped from the body — the body is annotation columns
+    # only. Any future column in row_data is kept here automatically.
+    ids  <- if (!is.null(key_col)) as.character(rd[[key_col]]) else rownames(rd)
+    body <- rd[, setdiff(colnames(rd), key_col), drop = FALSE]
+
+    if (!is.null(ids) && length(ids) == nrow(body)) {
+        rownames(body) <- make.unique(ids)
+    }
+
+    body
 }

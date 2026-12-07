@@ -558,8 +558,6 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
   </div>
   <div style="margin-top:14px;">
     <div class="toggle-row"><input type="checkbox" id="rna_clustering"><label class="toggle-label" for="rna_clustering">Clustering</label></div>
-    <div class="toggle-row"><input type="checkbox" id="rna_batch_corr"><label class="toggle-label" for="rna_batch_corr">Batch correction</label></div>
-    <div class="toggle-row"><input type="checkbox" id="rna_deconv"><label class="toggle-label" for="rna_deconv">Cell type deconvolution (human/mouse)</label></div>
   </div>
 </div>
 
@@ -578,7 +576,7 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
     <div class="field">
       <label>Imputation</label>
       <select id="prot_imp_method" onchange="toggleImpParams()">
-        <option value="perseus">Perseus-style (recommended)</option>
+        <option value="perseus_like">Perseus-like (recommended)</option>
         <option value="dep2">DEP2 / MinDet</option>
         <option value="qrilc">QRILC (DEP workflow)</option>
         <option value="minval">MinVal (floor of minimum)</option>
@@ -593,7 +591,7 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
       <span class="hint">Run 10 iterations, require 8/10 consensus for DE significance</span>
     </div>
   </div>
-  <div class="field-row conditional" id="prot_perseus_params">
+  <div class="field-row conditional" id="prot_perseus_like_params">
     <div class="field">
       <label>Width <span class="hint">(SD scaling)</span></label>
       <input type="number" id="prot_imp_width" value="0.2" step="0.1">
@@ -622,15 +620,6 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
         <option value="holm">Holm</option>
         <option value="BY">BY / Benjamini-Yekutieli</option>
       </select>
-    </div>
-  </div>
-  <div class="field-row">
-    <div class="field">
-      <div class="toggle-row">
-        <input type="checkbox" id="prot_fdrtool">
-        <label class="toggle-label" for="prot_fdrtool">fdrtool correction</label>
-      </div>
-      <span class="hint">Empirical null correction on t-statistics (DEP-style, more conservative)</span>
     </div>
   </div>
   <div class="field-row conditional" id="prot_paired_field">
@@ -796,16 +785,15 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
       <select id="metab_sample_norm" onchange="updateMetabNormCondFields()">
         <option value="pqn">PQN — Probabilistic Quotient Normalization (recommended)</option>
         <option value="median">Median centering</option>
-        <option value="sum">Sum normalization</option>
+        <option value="tss">Sum normalization</option>
         <option value="eigenms">EigenMS (NOREVA)</option>
         <option value="eigenms_forced">EigenMS-forced (fixed % eigentrends)</option>
-        <option value="is">Internal standard (per-sample IS feature)</option>
         <option value="bio_factor">Biological factor (e.g. mg protein)</option>
         <option value="none">None (already normalized)</option>
       </select>
     </div>
     <div class="field">
-      <label>Transformation</label>
+      <label>Transformation <span class="hint" id="metab_transform_hint" style="display:none;">(log2 is the only transformation the pipeline applies with this normalization)</span></label>
       <select id="metab_transform">
         <option value="log2">log2 (recommended)</option>
         <option value="log10">log10</option>
@@ -815,14 +803,12 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
     </div>
   </div>
 
-  <!-- Conditional inputs for bio_factor / is normalization -->
+  <!-- Conditional input for bio_factor normalization. Internal-standard
+       normalization is not offered: the metabolomics pipeline has no
+       chosen_norm branch that applies it. -->
   <div class="field conditional" id="metab_bio_factor_field" style="display:none;">
     <label>Biological factor metadata column <span class="hint">(numeric column to divide by, e.g. "mg_protein")</span></label>
     <input type="text" id="metab_bio_factor_col" placeholder="mg_protein">
-  </div>
-  <div class="field conditional" id="metab_is_ref_field" style="display:none;">
-    <label>IS reference column <span class="hint">(row metadata column flagging the IS feature)</span></label>
-    <input type="text" id="metab_is_ref_col" placeholder="is_internal_standard">
   </div>
 
   <div class="field-row">
@@ -883,11 +869,9 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
   <div class="field conditional" id="metab_mummichog_field" style="display:none;padding-left:16px;border-left:2px solid var(--border);margin-top:6px;">
     <label>Ionization mode</label>
     <select id="metab_mummichog_ion">
-      <option value="mixed">Mixed (positive + negative, uses adduct column)</option>
-      <option value="pos_default">Positive (default)</option>
-      <option value="neg_default">Negative (default)</option>
-      <option value="pos_waters">Positive (Waters)</option>
-      <option value="neg_waters">Negative (Waters)</option>
+      <option value="mixed">Mixed (positive + negative, needs a polarity column)</option>
+      <option value="positive">Positive</option>
+      <option value="negative">Negative</option>
     </select>
     <!-- 2026-11-18: all-signals input for mummichog only -->
     <label style="margin-top:12px;display:block;">All-signals files for Mummichog <span class="hint">(optional &mdash; Level 1 Compounds, Level 2&ndash;4 &hellip; Best Candidates, Level 5 Compounds if present; you can select several at once. &quot;All Candidates&quot; files are ignored. Leave empty to run Mummichog on the main data file.)</span></label>
@@ -1839,8 +1823,8 @@ function syncFCFromLog2(prefix) {
 }
 
 function toggleImpParams() {
-  var field = document.getElementById('prot_perseus_params');
-  if (field) field.classList.toggle('visible', document.getElementById('prot_imp_method').value === 'perseus');
+  var field = document.getElementById('prot_perseus_like_params');
+  if (field) field.classList.toggle('visible', document.getElementById('prot_imp_method').value === 'perseus_like');
 }
 
 function togglePairedOption() {
@@ -2398,9 +2382,6 @@ function generateRNAYaml() {
   yaml += '        partition:\n          enabled: true\n          algorithm: "hclust"\n          k_max: 20\n';
   yaml += '        binary_patterns:\n          enabled: true\n          group_col: ' + yamlStr(groupCol) + '\n          corr_cutoff: 0.8\n';
 
-  yaml += '\n    batch_correction:\n      enabled: ' + yamlBool(checked('rna_batch_corr')) + '\n';
-  yaml += '\n    deconvolution:\n      enabled: ' + yamlBool(checked('rna_deconv')) + '\n';
-
   yaml += '\n    effects:\n';
   yaml += '      color: ' + yamlStr(groupCol) + '\n';
   yaml += '      shape: ' + (shapeCol && shapeCol !== 'null' ? yamlStr(shapeCol) : 'null') + '\n';
@@ -2531,8 +2512,7 @@ function generateProtYaml() {
   yaml += '      no_repetitions: 10\n      min_no_passed: 8\n';
   yaml += '      width: ' + (v('prot_imp_width') || '0.2') + '\n';
   yaml += '      downshift: ' + (v('prot_imp_downshift') || '1.6') + '\n';
-  yaml += '      dep2_method: "MinDet"\n      dep2_random_seed: 1\n';
-  yaml += '      qrilc_random_seed: 1\n';
+  yaml += '      dep2_method: "MinDet"\n';
 
   var deMethod = v('prot_de_method') || 'limma';
   var useAdj = v('prot_use_adj') || 'true';
@@ -2546,15 +2526,10 @@ function generateProtYaml() {
   yaml += '      p_cutoff: ' + v('prot_p_cutoff') + '\n';
   yaml += '      linear_fc_cutoff: ' + v('prot_fc_cutoff') + '\n';
   yaml += '      p_adjust_method: ' + yamlStr(pAdjustMethod) + '\n';
-  yaml += '      fdrtool_correction: ' + yamlBool(checked('prot_fdrtool')) + '\n';
   yaml += '      paired: ' + yamlBool(pairedOn) + '\n';
   yaml += '      pairing_col: ' + (pairingCol && pairingCol !== 'null' ? yamlStr(pairingCol) : 'null') + '\n';
 
-  yaml += '\n    de_table:\n      id_col: "FeatureID"\n      pass_any_col: "pass_any_contrast"\n';
-
-  yaml += '\n    qc_post:\n      enabled: true\n      de_source: "summary"\n';
-  yaml += '      plots:\n        volcano: true\n        ma: true\n';
-  yaml += '      outputs:\n        write_de_tables: true\n';
+  yaml += '\n    de_table:\n      id_col: "FeatureID"\n';
 
   yaml += '\n    clustering:\n';
   yaml += '      enabled: ' + yamlBool(checked('prot_clustering')) + '\n';
@@ -2780,41 +2755,8 @@ function generateMetaboYaml() {
   var scaling = v('metab_scaling') || 'none';
   var qcOnly = checked('metab_qc_only');
   var bioFactorCol = v('metab_bio_factor_col');
-  var isRefCol = v('metab_is_ref_col');
 
-  // Preprocessing block: chosen_norm controls the metab pipeline's mode.
-  // - null (QC-only): compares all normalizations side-by-side, skips DE
-  // - "pqn" / "tss" / "median" / "eigenms" / "eigenms_forced": full pipeline
-  // Always emitted so the pipeline knows which mode to run; otherwise it
-  // defaults to NULL and silently skips DE/clustering/enrichment.
-  yaml += '\n    preprocessing:\n';
-  if (qcOnly) {
-    yaml += '      chosen_norm: null\n';
-  } else {
-    var validChosenNorms = ['tss','median','pqn','eigenms','eigenms_forced'];
-    var chosen = (validChosenNorms.indexOf(sampleNorm) >= 0) ? sampleNorm : 'pqn';
-    yaml += '      chosen_norm: ' + yamlStr(chosen) + '\n';
-  }
-
-  yaml += '\n    normalization:\n';
-  yaml += '      input_already_normalized: ' + (sampleNorm === 'none' ? 'true' : 'false') + '\n';
-  // eigenms/eigenms_forced are pipeline-level normalizations controlled by chosen_norm above.
-  // sample_norm only accepts: none, sum, median, pqn, is — map the others to 'none'.
-  var yamlSampleNorm = ['eigenms', 'eigenms_forced', 'bio_factor'].indexOf(sampleNorm) >= 0 ? 'none' : sampleNorm;
-  yaml += '      sample_norm: ' + yamlStr(yamlSampleNorm) + '\n';
-  yaml += '      transform: ' + yamlStr(transform) + '\n';
-  yaml += '      scaling: ' + yamlStr(scaling) + '\n';
-  yaml += '      pseudocount: 1\n';
-  yaml += '      na_policy: "keep"\n';
-  yaml += '      is_ref_col: ' + (sampleNorm === 'is' && isRefCol ? yamlStr(isRefCol) : 'null') + '\n';
-  // eigenms/eigenms_forced take groups from effects$color, not from biological_factor_col.
-  var bioFactorYaml;
-  if (sampleNorm === 'bio_factor' && bioFactorCol) {
-    bioFactorYaml = yamlStr(bioFactorCol);
-  } else {
-    bioFactorYaml = 'null';
-  }
-  yaml += '      biological_factor_col: ' + bioFactorYaml + '\n';
+  yaml += metabPreprocessingYaml(sampleNorm, transform, scaling, bioFactorCol, qcOnly);
 
   var metabExcludeBoxes = document.querySelectorAll('.metab_exclude_sample:checked');
   yaml += '\n    sample_filter:\n';
@@ -2866,13 +2808,16 @@ function generateMetaboYaml() {
   yaml += '      organism: ' + yamlStr(getKeggOrgCode()) + '\n';
   yaml += '      mapping_file: null\n';
   if (checked('metab_mummichog')) {
-    var ionMode = v('metab_mummichog_ion') || 'pos_default';
+    var ionMode = v('metab_mummichog_ion') || 'positive';
     var keggOrg = getKeggOrgCode();
     yaml += '      mummichog:\n';
     yaml += '        enabled: true\n';
     yaml += '        organisms:\n';
     yaml += '          - ' + keggOrg + '\n';
     yaml += '        ionization_mode: ' + ionMode + '\n';
+    // The R mummichog engine on main needs a metabolic model: add model_ref or
+    // model_json to the config before running (see docs/mummichog.md).
+    yaml += '        # model_ref: <required - see docs/mummichog.md>\n';
     yaml += '        p_cutoff: 0.05\n';
     yaml += '        n_permutations: 100\n';
     yaml += '        tolerance_ppm: 10\n';
@@ -2915,13 +2860,46 @@ function generateMetaboYaml() {
   return yaml;
 }
 
-// Toggle visibility of conditional metab normalization fields (bio_factor / is)
+// Normalization methods whose pipeline branch always applies log2, whatever
+// preprocessing.transform says (only "none" and "median" honour it).
+var METAB_LOG2_ONLY_NORMS = ['tss', 'pqn', 'eigenms', 'eigenms_forced', 'bio_factor'];
+
+// The metabolomics `preprocessing:` block, as in metabolomics_template.yaml:
+// all normalization settings live here, chosen_norm uses the pipeline's method
+// names, and there is no `normalization:` block (validation rejects one).
+// qcOnly writes chosen_norm: null, which is the pipeline's QC-review mode.
+function metabPreprocessingYaml(sampleNorm, transform, scaling, bioFactorCol, qcOnly) {
+  // The form locks Transformation to log2 for these methods; keep the config
+  // in step with what the form shows even if a stale value is still selected.
+  if (METAB_LOG2_ONLY_NORMS.indexOf(sampleNorm) >= 0) transform = 'log2';
+  var yaml = '\n    preprocessing:\n';
+  yaml += '      chosen_norm: ' + (qcOnly ? 'null' : yamlStr(sampleNorm)) + '\n';
+  // Not written for a QC-only run: the pipeline attempts biological-factor
+  // normalization whenever this key is set, even though QC review neither
+  // selects it nor compares it, so a column not yet in the metadata would
+  // stop the review.
+  yaml += '      biological_factor_col: ' + (!qcOnly && sampleNorm === 'bio_factor' && bioFactorCol.trim() ? yamlStr(bioFactorCol.trim()) : 'null') + '\n';
+  yaml += '      transform: ' + yamlStr(transform) + '\n';
+  yaml += '      scaling: ' + yamlStr(scaling) + '\n';
+  yaml += '      pseudocount: 1\n';
+  return yaml;
+}
+
+// Show the bio_factor column field when needed, and lock Transformation to
+// log2 for the methods the pipeline always log2-transforms.
 function updateMetabNormCondFields() {
   var sn = v('metab_sample_norm');
   var bioField = document.getElementById('metab_bio_factor_field');
-  var isField  = document.getElementById('metab_is_ref_field');
   if (bioField) bioField.style.display = (sn === 'bio_factor') ? '' : 'none';
-  if (isField)  isField.style.display  = (sn === 'is')         ? '' : 'none';
+
+  var log2Only = METAB_LOG2_ONLY_NORMS.indexOf(sn) >= 0;
+  var transformSel = document.getElementById('metab_transform');
+  var transformHint = document.getElementById('metab_transform_hint');
+  if (transformSel) {
+    if (log2Only) transformSel.value = 'log2';
+    transformSel.disabled = log2Only;
+  }
+  if (transformHint) transformHint.style.display = log2Only ? '' : 'none';
 }
 
 // ============================================================
@@ -3246,10 +3224,29 @@ function getComboYamls() {
   return { yamls: yamls, label: labels.join(' + ') };
 }
 
+// Biological-factor normalization needs its metadata column: without it the
+// config still validates, but the run stops in mod_met_corrected().
+var METAB_BIO_FACTOR_COL_MISSING = 'Biological factor normalization needs a metadata column — enter the numeric column to divide by (e.g. "mg_protein") under Analysis Methods, or pick another normalization';
+
+function metabBioFactorColMissing() {
+  var metabActive = currentMode === 'metabolomics' ||
+    (currentMode === 'combination' && checked('combo_metab'));
+  return metabActive && !checked('metab_qc_only') &&
+    v('metab_sample_norm') === 'bio_factor' && !v('metab_bio_factor_col').trim();
+}
+
+// For the paths that build YAML from the form without running validateForm().
+function checkMetabBioFactorCol() {
+  if (!metabBioFactorColMissing()) return true;
+  alert(METAB_BIO_FACTOR_COL_MISSING + '.');
+  return false;
+}
+
 function validateForm() {
   var errors = [];
   var name = v('project_name');
   if (!name || !name.trim()) errors.push('Project name is required');
+  if (metabBioFactorColMissing()) errors.push(METAB_BIO_FACTOR_COL_MISSING);
   if (currentMode !== 'multi' && currentMode !== 'combination') {
     var prefix = currentMode === 'proteomics' ? 'prot' : (currentMode === 'metabolomics' ? 'metab' : (currentMode === 'lipidomics' ? 'lipid' : 'rna'));
     var groupCol = v(prefix + '_group_col');
@@ -3291,6 +3288,7 @@ function getConfigFilename() {
 }
 
 function generateAndPreview() {
+  if (!checkMetabBioFactorCol()) return;
   var yaml = getCurrentYaml();
   var preview = document.getElementById('yaml_preview');
   preview.textContent = yaml;
@@ -3385,6 +3383,7 @@ function downloadYAML() {
 // Save Config (via backend)
 // ============================================================
 function saveConfig() {
+  if (!_loadedConfigYaml && !checkMetabBioFactorCol()) return;
   var yaml = _loadedConfigYaml || getCurrentYaml();
   var filename = _loadedConfigFilename || getConfigFilename();
 
@@ -3729,7 +3728,6 @@ function populateFormFromConfig(d, fname) {
 }
 
 // Populate dropdown on page load
-document.addEventListener('DOMContentLoaded', function() { refreshExistingConfigs(); });
 // 2026-10-29: add organisms that already have a GMT in gmt/ (built on an
 // earlier run) but are missing from the static list above.
 var GMT_ORG_NAMES = { pfa: 'Plasmodium falciparum', ehi: 'Entamoeba histolytica',
@@ -3756,6 +3754,7 @@ function loadGmtOrganisms() {
 }
 function getKeggOrgCodeFor(name) { return KEGG_ORG_MAP[name] || name; }
 document.addEventListener('DOMContentLoaded', loadGmtOrganisms);
+document.addEventListener('DOMContentLoaded', function() { refreshExistingConfigs(); updateMetabNormCondFields(); });
 
 // ============================================================
 // Load Example Dataset (bundled synthetic proteomics data)
@@ -4023,6 +4022,7 @@ var _runState = { offset: 0, startTs: 0, poller: null, elapsedTimer: null,
                   reportPath: null, done: false };
 
 function runPipeline() {
+  if (!_loadedConfigYaml && !checkMetabBioFactorCol()) return;
   if (!confirm('This will save the config and start the pipeline.\nProgress will appear in a window above the form.\n\nContinue?')) return;
 
   var yaml = _loadedConfigYaml || getCurrentYaml();
@@ -4201,8 +4201,6 @@ var pipelineDefs = {
     { id:'volcano',   label:'Volcano plot',        icon:'\uD83C\uDF0B', cat:'output', after:['de'] },
     { id:'pathway',   label:'Pathway analysis',    icon:'\uD83D\uDEE4', cat:'stat',   after:['de'],   optional:true, toggleId:'rna_pathway', checkFn:function(){ return v('rna_pathway') !== 'none'; } },
     { id:'cluster',   label:'Clustering',          icon:'\uD83E\uDDE9', cat:'stat',   after:['norm'], optional:true, toggleId:'rna_clustering' },
-    { id:'batch',     label:'Batch correction',    icon:'\uD83D\uDD27', cat:'core',   after:['norm'], optional:true, toggleId:'rna_batch_corr' },
-    { id:'deconv',    label:'Deconvolution',       icon:'\uD83E\uDDEC', cat:'stat',   after:['norm'], optional:true, toggleId:'rna_deconv' },
     { id:'report',    label:'HTML report',         icon:'\uD83D\uDCCA', cat:'output', after:['de','pca'] },
     { id:'pptx',      label:'PowerPoint',          icon:'\uD83D\uDCDD', cat:'output', after:['report'], optional:true, toggleId:'generate_pptx' }
   ],

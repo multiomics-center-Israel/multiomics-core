@@ -381,7 +381,7 @@ if (!is.null(de_res) && !is.null(de_res$summary_df)) {
 ```{r de-tabs, results='asis'}
 if (!is.null(de_contrasts)) {
   for (ctr in de_contrasts) {
-    ctr_label <- make_contrast_label(ctr)
+    ctr_label <- lipid_make_contrast_label(ctr)
 
     cat("\n## ", ctr, " {.tabset}\n\n", sep = "")
 

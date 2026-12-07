@@ -41,13 +41,13 @@ mod_lipidomics_feature_selection <- function(pre, config, out_dir) {
             parts <- trimws(strsplit(ctr, " - ", fixed = TRUE)[[1]])
             if (length(parts) != 2) next
             pre_ctr <- tryCatch(
-                subset_pre_for_contrast(pre, config, parts[1], parts[2], mode = "lipidomics"),
+                lipid_subset_pre_for_contrast(pre, config, parts[1], parts[2], mode = "lipidomics"),
                 error = function(e) { warning("lipid feature selection: subset failed for '", ctr, "': ", e$message); NULL })
             if (is.null(pre_ctr) || ncol(pre_ctr$expr_work) < 4) {
                 message("lipid feature selection (", ctr, "): too few samples -- skipping")
                 next
             }
-            lbl <- make_contrast_label(ctr)
+            lbl <- lipid_make_contrast_label(ctr)
             r <- tryCatch(.run_lipid_fs_once(pre_ctr, config, out_qc, out_ds, label_suffix = paste0("_", lbl)),
                           error = function(e) { warning("lipid feature selection (", ctr, ") failed: ", e$message); NULL })
             if (is.null(r)) next
@@ -88,7 +88,7 @@ mod_lipidomics_feature_selection <- function(pre, config, out_dir) {
 
         f_rf_plot <- file.path(out_qc, paste0("rf_importance", label_suffix, ".png"))
         p_rf <- tryCatch({
-            pp <- plot_rf_importance(rf_res$importance_df, top_n = top_n)
+            pp <- lipid_plot_rf_importance(rf_res$importance_df, top_n = top_n)
             ggsave_png_svg(f_rf_plot, pp, width = 8, height = 6, dpi = 300)
             pp
         }, error = function(e) { warning("RF plot failed: ", e$message); NULL })
@@ -117,7 +117,7 @@ mod_lipidomics_feature_selection <- function(pre, config, out_dir) {
 
         f_scores <- file.path(out_qc, paste0("plsda_scores", label_suffix, ".png"))
         p_scores <- tryCatch({
-            ps <- plot_plsda_scores(plsda_res, colors = colors)
+            ps <- lipid_plot_plsda_scores(plsda_res, colors = colors)
             ggsave_png_svg(f_scores, ps, width = 8, height = 7, dpi = 300)
             ps
         }, error = function(e) { warning("PLS-DA scores failed: ", e$message); NULL })
@@ -128,7 +128,7 @@ mod_lipidomics_feature_selection <- function(pre, config, out_dir) {
 
         f_vip_plot <- file.path(out_qc, paste0("plsda_vip_scores", label_suffix, ".png"))
         p_vip <- tryCatch({
-            pv <- plot_plsda_vip(plsda_res, top_n = vip_top_n, colors = colors)
+            pv <- lipid_plot_plsda_vip(plsda_res, top_n = vip_top_n, colors = colors)
             ggsave_png_svg(f_vip_plot, pv, width = 9, height = 7, dpi = 300)
             pv
         }, error = function(e) { warning("PLS-DA VIP failed: ", e$message); NULL })

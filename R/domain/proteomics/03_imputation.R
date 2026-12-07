@@ -6,7 +6,8 @@
 #' @param return_flags if TRUE, return list(imputed, imputed_flag)
 #' @return imputed matrix or list(imputed, imputed_flag)
 impute_proteomics <- function(expr_mat, cfg, return_flags = FALSE) {
-    method <- cfg$imputation$method %||% "perseus"
+    method <- cfg$imputation$method %||% "perseus_like"
+    if (method == "perseus") method <- "perseus_like"
 
     if (method == "none") {
         # No imputation: return as-is (NAs remain)
@@ -16,23 +17,31 @@ impute_proteomics <- function(expr_mat, cfg, return_flags = FALSE) {
         return(expr_mat)
     }
 
-    if (method == "perseus") {
-        return(impute_proteomics_perseus(expr_mat, cfg, return_flags))
+    if (method == "perseus_like") {
+        return(impute_proteomics_perseus_like(expr_mat, cfg, return_flags))
     }
 
     if (method == "dep2") {
         return(impute_proteomics_dep2(expr_mat, cfg, return_flags))
     }
 
-    stop(sprintf("Unknown imputation method: '%s'. Supported: 'none', 'perseus', 'dep2'.", method))
+    if (method == "qrilc") {
+        return(impute_proteomics_qrilc(expr_mat, cfg, return_flags))
+    }
+
+    if (method == "minval") {
+        return(impute_proteomics_minval(expr_mat, cfg, return_flags))
+    }
+
+    stop(sprintf("Unknown imputation method: '%s'. Supported: 'none', 'perseus_like', 'dep2', 'qrilc', 'minval'.", method))
 }
 
-#' Impute proteomics expr_mat using Perseus-style method
-impute_proteomics_perseus <- function(expr_mat, cfg, return_flags = FALSE) {
+#' Impute proteomics expr_mat using Perseus-like method
+impute_proteomics_perseus_like <- function(expr_mat, cfg, return_flags = FALSE) {
     width <- cfg$imputation$width %||% 0.3
     downshift <- cfg$imputation$downshift %||% 1.8
 
-    res <- perseus_impute_with_flags(
+    res <- perseus_like_impute_with_flags(
         expr_mat = expr_mat,
         width = width,
         downshift = downshift
@@ -54,14 +63,15 @@ impute_proteomics_perseus <- function(expr_mat, cfg, return_flags = FALSE) {
 #' @return imputed matrix or list(imputed, imputed_flag)
 impute_proteomics_dep2 <- function(expr_mat, cfg, return_flags = FALSE) {
     dep2_method <- cfg$imputation$dep2_method %||% "MinDet"
-    dep2_seed <- as.integer(cfg$imputation$dep2_random_seed %||% 1)
 
     expr_mat <- as.matrix(expr_mat)
     imputed_flag <- is.na(expr_mat)
     imputed <- expr_mat
 
-    set.seed(dep2_seed)
-
+    # No set.seed() here: the caller owns reproducibility, as it already did for
+    # perseus_like. Seeding from a config value inside the call overwrote the
+    # per-run seed make_imputations_proteomics() had just set, so MinProb
+    # returned the same draw for every repetition.
     if (dep2_method == "MinDet") {
         # Deterministic: replace NAs with 1st percentile of observed values per sample
         for (j in seq_len(ncol(imputed))) {
@@ -94,24 +104,173 @@ impute_proteomics_dep2 <- function(expr_mat, cfg, return_flags = FALSE) {
     if (return_flags) list(imputed = imputed, imputed_flag = imputed_flag) else imputed
 }
 
+#' Impute proteomics expr_mat using QRILC method
+#'
+#' Quantile Regression Imputation of Left-Censored data (QRILC).
+#' Uses the imputeLCMD package implementation when available (matching DEP behavior),
+#' falling back to a faithful reimplementation of the same algorithm.
+#' The algorithm uses quantile regression on a Q-Q plot to estimate the
+#' complete data distribution (CDD) parameters, then samples from a truncated
+#' normal with upper bound at the pNAs-th quantile of the CDD.
+#'
+#' @param expr_mat numeric matrix (proteins x samples), may contain NAs
+#' @param cfg      mode-level config (config$modes$proteomics)
+#' @param return_flags if TRUE, return list(imputed, imputed_flag)
+#' @return imputed matrix or list(imputed, imputed_flag)
+impute_proteomics_qrilc <- function(expr_mat, cfg, return_flags = FALSE) {
+    expr_mat <- as.matrix(expr_mat)
+    imputed_flag <- is.na(expr_mat)
+
+    # No set.seed() here: see the note in impute_proteomics_dep2(). Both QRILC
+    # paths below draw from the ambient RNG stream, so the caller's seed decides
+    # the result.
+    # Use imputeLCMD::impute.QRILC when available (exact DEP match)
+    if (requireNamespace("imputeLCMD", quietly = TRUE)) {
+        result <- imputeLCMD::impute.QRILC(expr_mat, tune.sigma = 1)
+        imputed <- as.matrix(result[[1]])
+        rownames(imputed) <- rownames(expr_mat)
+        colnames(imputed) <- colnames(expr_mat)
+    } else {
+        # Fallback: faithful reimplementation of imputeLCMD::impute.QRILC algorithm
+        message("imputeLCMD package not available; using built-in QRILC (quantile regression).")
+        imputed <- qrilc_impute_builtin(expr_mat)
+    }
+
+    if (return_flags) list(imputed = imputed, imputed_flag = imputed_flag) else imputed
+}
+
+#' Built-in QRILC implementation matching imputeLCMD algorithm
+#'
+#' Reimplements the quantile regression approach from imputeLCMD::impute.QRILC
+#' for environments where the package is not available.
+#' @param expr_mat numeric matrix with NAs
+#' @return imputed numeric matrix
+qrilc_impute_builtin <- function(expr_mat) {
+    nFeatures <- nrow(expr_mat)
+    nSamples <- ncol(expr_mat)
+    imputed <- expr_mat
+
+    for (j in seq_len(nSamples)) {
+        curr_sample <- expr_mat[, j]
+        if (all(is.na(curr_sample))) stop("Imputation failed: sample '", colnames(expr_mat)[j], "' is all-NA.")
+
+        n_miss <- sum(is.na(curr_sample))
+        if (n_miss == 0) next
+
+        # Fraction of missing values
+        pNAs <- n_miss / length(curr_sample)
+        upper_q <- 0.99
+
+        # Build theoretical normal quantiles at observed probability points
+        q_normal <- stats::qnorm(
+            seq(pNAs + 0.001, upper_q + 0.001, (upper_q - pNAs) / (upper_q * 100)),
+            mean = 0, sd = 1
+        )
+
+        # Build empirical quantiles of observed values
+        q_curr <- stats::quantile(
+            curr_sample,
+            probs = seq(0.001, upper_q + 0.001, 0.01),
+            na.rm = TRUE
+        )
+
+        # Quantile regression: empirical ~ theoretical => intercept = mean_CDD, slope = sd_CDD
+        temp_qr <- stats::lm(q_curr ~ q_normal)
+        mean_cdd <- as.numeric(temp_qr$coefficients[1])
+        sd_cdd <- as.numeric(temp_qr$coefficients[2])
+        if (!is.finite(sd_cdd) || sd_cdd <= 0) sd_cdd <- 1e-8
+
+        # Upper bound: pNAs-th quantile of the complete data distribution
+        upper_bound <- stats::qnorm(pNAs + 0.001, mean = mean_cdd, sd = sd_cdd)
+
+        # Sample from truncated normal via inverse CDF
+        u <- stats::runif(nFeatures, min = 0, max = stats::pnorm(upper_bound, mean = mean_cdd, sd = sd_cdd))
+        data_to_imp <- stats::qnorm(u, mean = mean_cdd, sd = sd_cdd)
+
+        imputed[is.na(curr_sample), j] <- data_to_imp[is.na(curr_sample)]
+    }
+
+    imputed
+}
+
+#' Impute proteomics expr_mat using MinVal method (floor of minimum observed value)
+#'
+#' Deterministic imputation: replaces each missing value with the floor of the
+#' minimum observed value in that sample column. Simple LOD-style approach.
+#'
+#' @param expr_mat numeric matrix (proteins x samples), may contain NAs
+#' @param cfg      mode-level config (config$modes$proteomics)
+#' @param return_flags if TRUE, return list(imputed, imputed_flag)
+#' @return imputed matrix or list(imputed, imputed_flag)
+impute_proteomics_minval <- function(expr_mat, cfg, return_flags = FALSE) {
+    expr_mat <- as.matrix(expr_mat)
+    imputed_flag <- is.na(expr_mat)
+    imputed <- expr_mat
+
+    for (j in seq_len(ncol(imputed))) {
+        x <- imputed[, j]
+        if (all(is.na(x))) stop("Imputation failed: sample '", colnames(imputed)[j], "' is all-NA.")
+        obs <- x[!is.na(x)]
+        fill_val <- floor(min(obs))
+        x[is.na(x)] <- fill_val
+        imputed[, j] <- x
+    }
+
+    if (return_flags) list(imputed = imputed, imputed_flag = imputed_flag) else imputed
+}
+
 #' Wrapper to run multiple imputations (with seed increments)
+#'
+#' Owns reproducibility for the DE imputation runs. \code{params$seed} is the
+#' single source, and the whole proteomics imputation sequence is derived from
+#' it:
+#'
+#' \itemize{
+#'   \item \code{params$seed} — the preprocessing/QC draw
+#'     (\code{expr_imp_single}, seeded at its call site in
+#'     \code{preprocess_proteomics()});
+#'   \item \code{params$seed + 1} — DE imputation run 1;
+#'   \item \code{params$seed + i} — DE imputation run i.
+#' }
+#'
+#' The offsets never collide, so every draw is reproducible and no two draws
+#' share a seed. The imputation functions themselves must not call
+#' \code{set.seed()}: one of them doing so is what made QRILC and DEP2 MinProb
+#' return the same matrix for every repetition.
+#'
+#' @param expr_mat Numeric matrix (features x samples) with NAs to fill.
+#' @param cfg Full pipeline config (reads \code{modes$proteomics$imputation}
+#'   and \code{params$seed}).
+#' @param verbose Logical; report each run as it is drawn.
+#' @return List of \code{no_repetitions} imputed matrices, or one matrix when
+#'   \code{multi_imputation} is FALSE.
 make_imputations_proteomics <- function(expr_mat, cfg, verbose = FALSE) {
     imp_cfg <- cfg$modes$proteomics$imputation
-    method <- imp_cfg$method %||% "perseus"
+    method <- imp_cfg$method %||% "perseus_like"
+    if (method == "perseus") method <- "perseus_like"
+    multi_imp <- imp_cfg$multi_imputation %||% TRUE
     n_imputations <- as.integer(imp_cfg$no_repetitions)
-    seed_base <- cfg$params$seed
+    # Defaulted like every other params$seed reader in the repo. Without it a
+    # config that omits params.seed reaches set.seed(integer(0)), which errors.
+    seed_base <- as.integer(cfg$params$seed %||% 1L)
+
+    if (isFALSE(multi_imp)) {
+        n_imputations <- 1L
+        if (isTRUE(verbose)) message("Single imputation mode (multi_imputation: false)")
+    }
 
     stopifnot(is.matrix(expr_mat))
 
-    # For deterministic methods (none, MinDet), all runs are identical —
-    # still produce n_imputations copies for pipeline compatibility
-    is_deterministic <- method == "none" ||
-        (method == "dep2" && (imp_cfg$dep2_method %||% "MinDet") == "MinDet")
+    # For deterministic methods (none, MinDet, minval), all runs are identical —
+    # still produce n_imputations copies for pipeline compatibility. That is
+    # deliberate: the repetitions exist so the rest of the pipeline sees the
+    # same shape whatever the method, and a deterministic method having nothing
+    # to vary is not a reason to change its output.
 
     imps <- vector("list", n_imputations)
     for (i in seq_len(n_imputations)) {
         if (isTRUE(verbose)) message(sprintf("Imputation [%s]: %d / %d", method, i, n_imputations))
-        set.seed(as.integer(seed_base) + i)
+        set.seed(seed_base + i)
 
         expr_imp_i <- impute_proteomics(
             expr_mat,
@@ -123,8 +282,30 @@ make_imputations_proteomics <- function(expr_mat, cfg, verbose = FALSE) {
     imps
 }
 
-#' Perseus-style imputation (downshifted & narrowed normal distribution)
-perseus_impute_with_flags <- function(expr_mat, width = 0.3, downshift = 1.8) {
+#' Features observed in every sample
+#'
+#' The rule behind the complete-case PCA panel (PCA_robust.png). A per-feature
+#' allowance of one imputed value is deliberately not used: when missingness sits
+#' in one sample, many features each missing only there would pass and still hand
+#' that sample many imputed values.
+#'
+#' This selects features; it does not make the resulting panel independent of
+#' imputation. Where batch correction was fitted on the full imputed matrix, the
+#' values these features carry were informed by imputed ones. The panel is a
+#' complete-case sensitivity view, not an imputation-free one.
+#'
+#' Pass a flag matrix restricted to the samples the comparison runs on, so a
+#' sample outside it cannot disqualify a feature.
+#'
+#' @param imputed_flag Logical matrix (features x samples), TRUE where a value was
+#'   imputed or missing. NA flags are not counted.
+#' @return Integer vector of the row indices with no TRUE flag.
+select_complete_case_features <- function(imputed_flag) {
+    which(rowSums(as.matrix(imputed_flag), na.rm = TRUE) == 0)
+}
+
+#' Perseus-like imputation (downshifted & narrowed normal distribution)
+perseus_like_impute_with_flags <- function(expr_mat, width = 0.3, downshift = 1.8) {
     expr_mat <- as.matrix(expr_mat)
     sample_cols <- colnames(expr_mat)
     imputed_flag <- is.na(expr_mat)

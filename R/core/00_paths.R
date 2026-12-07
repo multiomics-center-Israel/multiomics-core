@@ -22,7 +22,10 @@ resolve_project_path <- function(config, ...) {
 #' This allows the wizard to supply full Dropbox/network paths without needing
 #' to copy files into the project data folder first.
 resolve_raw_path <- function(config, rel_path) {
-    if (!is.null(rel_path) && nzchar(rel_path) && file.exists(rel_path)) {
+    # Only absolute paths short-circuit: a relative path that happens to exist
+    # under the working directory must still resolve under the raw data folder.
+    if (!is.null(rel_path) && nzchar(rel_path) &&
+        grepl("^(/|\\\\|[A-Za-z]:)", rel_path) && file.exists(rel_path)) {
         return(normalizePath(rel_path, mustWork = FALSE))
     }
     base <- config$paths$raw %||% "data"
@@ -34,7 +37,7 @@ resolve_raw_path <- function(config, rel_path) {
 
     # Fallback 1: case-insensitive project folder name.
     # Handles files uploaded before the server started lowercasing names
-    # (e.g. "Nile_1" folder exists but YAML says "nile_1").
+    # (e.g. "Project_1" folder exists but YAML says "project_1").
     base_parts <- strsplit(base, "[/\\\\]")[[1]]
     if (dir.exists(data_root) && length(base_parts) >= 2) {
         proj_folder <- base_parts[2]
@@ -51,8 +54,8 @@ resolve_raw_path <- function(config, rel_path) {
             }
 
             # Fallback 2: file was uploaded flat (no mode/ subdirectory).
-            # e.g. "data/Nile_1/metadata - Nile.csv" instead of
-            #      "data/nile_1/metabolomics/metadata - Nile.csv"
+            # e.g. "data/Project_1/metadata.csv" instead of
+            #      "data/project_1/metabolomics/metadata.csv"
             rel_parts <- strsplit(rel_path, "[/\\\\]")[[1]]
             if (length(rel_parts) >= 2) {
                 flat_rel <- paste(rel_parts[-1], collapse = "/")
@@ -72,6 +75,31 @@ resolve_raw_path <- function(config, rel_path) {
     candidate
 }
 
+#' Resolve a user-supplied input path (absolute, or relative to raw/)
+#'
+#' Locates an input file the same way the data files are located: an absolute
+#' path is returned unchanged, while a relative path is resolved against the raw
+#' data directory (\code{config$paths$raw} under \code{project$dir}). "Absolute"
+#' covers Unix (\code{/...}), home (\code{~/...}), Windows drive
+#' (\code{C:/...}, \code{C:\\...}) and UNC (\code{\\\\host\\share}) paths, so a
+#' config authored on either OS behaves the same. Accepts a vector (each element
+#' resolved independently) and returns \code{NULL} for \code{NULL} input, so it
+#' can wrap optional keys like \code{gmt_file} / \code{mapping_file} directly.
+#'
+#' @param config Config object with \code{project$dir} (and optional \code{paths$raw}).
+#' @param path Character path(s), or NULL.
+#' @return Resolved path(s) as a character vector, or NULL.
+resolve_input_path <- function(config, path) {
+    if (is.null(path)) return(NULL)
+    path <- unlist(path, use.names = FALSE)
+    if (length(path) == 0) return(path)
+    vapply(path, function(p) {
+        if (is.na(p) || !nzchar(p)) return(p)
+        # Absolute if it starts with a drive letter ("C:"), or with /, ~ or \.
+        if (grepl("^([A-Za-z]:|[/~\\\\])", p)) p else resolve_raw_path(config, p)
+    }, character(1), USE.NAMES = FALSE)
+}
+
 #' Resolve a path relative to the 'outputs' directory
 resolve_out_path <- function(config, rel_path = "") {
     base <- config$paths$out %||% "outputs"
@@ -83,6 +111,19 @@ get_run_out_dir <- function(config) {
     proj <- config$project$name %||% "Project"
     round <- config$project$analysis_round %||% "Analysis"
     resolve_out_path(config, sprintf("Results_%s_%s", proj, round))
+}
+
+#' Get the run name: the run directory name without its `Results_` prefix
+#'
+#' Derived from \code{get_run_out_dir()} so the name always matches the run
+#' directory (\code{Results_<project name>_<analysis round>}). Only the single
+#' prefix that \code{get_run_out_dir()} adds is removed.
+#'
+#' @param config Config object (uses \code{project$name}, \code{project$analysis_round}
+#'   and \code{project$dir}).
+#' @return A character scalar, e.g. \code{"Noam_Ziv_A07"}.
+get_run_name <- function(config) {
+    sub("^Results_", "", basename(get_run_out_dir(config)))
 }
 
 #' Get output directory for a specific omics mode
@@ -100,8 +141,7 @@ create_legacy_output_dirs <- function(out_dir, create = TRUE) {
         datasets         = file.path(out_dir, "Datasets"),
         diagnostic_plots = file.path(out_dir, "Diagnostic_plots"),
         clustering       = file.path(out_dir, "Clustering"),
-        enrichment       = file.path(out_dir, "Enrichment"),
-        gsea_enrichment  = file.path(out_dir, "GSEA_enrichment")
+        enrichment       = file.path(out_dir, "Enrichment")
     )
 
     if (isTRUE(create)) {

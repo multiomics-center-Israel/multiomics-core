@@ -16,6 +16,7 @@
 #' @param out_dir Output directory for this mode.
 #' @return list(files, plots, objects, missingness, normalization_eval)
 mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
+
   stage <- "metabolomics"
   stopifnot(is.character(out_dir), length(out_dir) == 1)
   assert_pre_contract(pre, stage = stage)
@@ -28,15 +29,8 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   plots <- list()
   files <- character(0)
   
-  # Determine which matrices to use for QC. When a with-QC/pool view is provided
-  # (pre$qc_full), use it so the QC diagnostics include the pool/QC samples even
-  # though the biological analysis matrices (pre$expr_work) have them removed.
-  qcf          <- pre$qc_full
-  use_qc_full  <- !is.null(qcf) && !is.null(qcf$expr_work)
-  expr_qc      <- if (use_qc_full) qcf$expr_work else pre$expr_work
-  expr_filt_qc <- if (use_qc_full) qcf$expr_filt else pre$expr_filt
-  expr_log_qc  <- if (use_qc_full) qcf$expr_log  else pre$expr_log
-  meta_qc      <- if (use_qc_full) qcf$meta      else pre$meta
+  # Determine which matrix to use for QC (expr_work = normalized)
+  expr_qc <- pre$expr_work
   
   # ---- Missingness summary ----
   miss_info <- pre$info$missingness
@@ -82,19 +76,8 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   
   # ---- Build sample subsets: "all" and "noQC" ----
   sample_col <- cfg$effects$samples %||% "sample_id"
-  subsets <- build_qc_subsets(expr_qc, expr_filt_qc, meta_qc, sample_col,
-                              expr_log = expr_log_qc)
-
-  # Feature scaling (config normalization$scaling) is applied to the MULTIVARIATE
-  # views only — here for PCA, and separately in run_metabolomics_plsda(). It is
-  # deliberately NOT applied to expr_work, because scaling distorts limma
-  # fold-changes; density/boxplot/heatmaps stay on the unscaled intensities.
-  .scaling_method <- tolower(cfg$normalization$scaling %||% "none")
-  .pca_input <- function(m) {
-    if (is.null(m) || .scaling_method == "none") return(m)
-    scale_metab(m, method = .scaling_method)
-  }
-
+  subsets <- build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col)
+  
   # ---- PCA plots ----
   color_config <- cfg$effects$color
   if (is.null(color_config)) color_config <- list("sample_type")
@@ -121,74 +104,39 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
       
       # PCA with QC samples
       f_pca12_wqc <- file.path(out_qc, paste0("PCA_PC1.vs.PC2_w_qc", color_suffix, tag, ".png"))
-      p12 <- qc_pca_scatter(.pca_input(s$expr_work), s$meta, cfg_temp, pcs = c(1, 2),
+      p12 <- qc_pca_scatter(s$expr_work, s$meta, cfg_temp, pcs = c(1, 2),
                             out_file = f_pca12_wqc)
       files <- c(files, f_pca12_wqc)
       plots[[paste0("pca_1_2_w_qc", color_suffix, tag)]] <- p12
       
       f_pca13_wqc <- file.path(out_qc, paste0("PCA_PC1.vs.PC3_w_qc", color_suffix, tag, ".png"))
-      p13 <- qc_pca_scatter(.pca_input(s$expr_work), s$meta, cfg_temp, pcs = c(1, 3),
+      p13 <- qc_pca_scatter(s$expr_work, s$meta, cfg_temp, pcs = c(1, 3),
                             out_file = f_pca13_wqc)
       files <- c(files, f_pca13_wqc)
       plots[[paste0("pca_1_3_w_qc", color_suffix, tag)]] <- p13
       
-      # PCA without QC samples.
-      # Keys MUST end in "_noQC": the report keys off that suffix to expose the
-      # "Without QC samples" tab (see .pick_pca_key / .pca_has_noqc in the Rmd).
+      # PCA without QC samples
       if (length(subsets) >= 2) {
         s_noqc_pca <- subsets[[2]]
-        f_pca12 <- file.path(out_qc, paste0("PCA_PC1.vs.PC2", color_suffix, "_noQC.png"))
-        p12_noqc <- qc_pca_scatter(.pca_input(s_noqc_pca$expr_work), s_noqc_pca$meta, cfg_temp, pcs = c(1, 2),
+        f_pca12 <- file.path(out_qc, paste0("PCA_PC1.vs.PC2", color_suffix, ".png"))
+        p12_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 2),
                                    out_file = f_pca12)
         files <- c(files, f_pca12)
-        plots[[paste0("pca_1_2", color_suffix, "_noQC")]] <- p12_noqc
-
-        f_pca13 <- file.path(out_qc, paste0("PCA_PC1.vs.PC3", color_suffix, "_noQC.png"))
-        p13_noqc <- qc_pca_scatter(.pca_input(s_noqc_pca$expr_work), s_noqc_pca$meta, cfg_temp, pcs = c(1, 3),
+        plots[[paste0("pca_1_2", color_suffix)]] <- p12_noqc
+        
+        f_pca13 <- file.path(out_qc, paste0("PCA_PC1.vs.PC3", color_suffix, ".png"))
+        p13_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 3),
                                    out_file = f_pca13)
         files <- c(files, f_pca13)
-        plots[[paste0("pca_1_3", color_suffix, "_noQC")]] <- p13_noqc
+        plots[[paste0("pca_1_3", color_suffix)]] <- p13_noqc
       }
       
       # 3D PCA only for the first color variable, all-samples subset
       if (ci == 1 && tag == "" && ncol(s$expr_work) >= 10) {
         f_pca3d <- file.path(out_qc, "PCA_3D.html")
-        p_3d <- qc_pca_3d(.pca_input(s$expr_work), s$meta, cfg_temp, out_file = f_pca3d)
+        p_3d <- qc_pca_3d(s$expr_work, s$meta, cfg_temp, out_file = f_pca3d)
         files <- c(files, f_pca3d)
         if (!is.null(p_3d)) plots$pca_3d <- p_3d
-      }
-
-      # ---- Levels 1 & 2 PCA (second tab, all-samples/with-QC subset only) ----
-      # Only computed when identification_levels$diagnostics_pca actually
-      # requests a restricted-level tab (see report_sections example in
-      # metab_example_metabolomics.yaml) AND the input carries identification
-      # levels at all. No-op otherwise — existing pipelines are unaffected.
-      if (ci == 1 && tag == "") {
-        pca_lvl_specs <- cfg$identification_levels$diagnostics_pca %||% "all"
-        if (is.list(pca_lvl_specs)) pca_lvl_specs <- lapply(pca_lvl_specs, unlist)
-        lvl12_spec <- Filter(function(x) !identical(x, "all"), pca_lvl_specs)
-        has_level_col <- "identification_level" %in% colnames(pre$row_data)
-
-        if (length(lvl12_spec) > 0 && has_level_col) {
-          lvl_ids <- filter_by_level(pre$row_data, rownames(s$expr_work), lvl12_spec[[1]])
-          if (length(lvl_ids) >= 3) {
-            expr_lvl <- .pca_input(s$expr_work[lvl_ids, , drop = FALSE])
-
-            f_pca12_lvl <- file.path(out_qc, paste0("PCA_PC1.vs.PC2_w_qc", color_suffix, "_lvl12.png"))
-            p12_lvl <- qc_pca_scatter(expr_lvl, s$meta, cfg_temp, pcs = c(1, 2),
-                                      out_file = f_pca12_lvl)
-            files <- c(files, f_pca12_lvl)
-            plots[[paste0("pca_1_2_w_qc", color_suffix, "_lvl12")]] <- p12_lvl
-
-            f_pca13_lvl <- file.path(out_qc, paste0("PCA_PC1.vs.PC3_w_qc", color_suffix, "_lvl12.png"))
-            p13_lvl <- qc_pca_scatter(expr_lvl, s$meta, cfg_temp, pcs = c(1, 3),
-                                      out_file = f_pca13_lvl)
-            files <- c(files, f_pca13_lvl)
-            plots[[paste0("pca_1_3_w_qc", color_suffix, "_lvl12")]] <- p13_lvl
-          } else {
-            message("metabolomics QC: fewer than 3 features match diagnostics_pca levels — skipping Levels 1&2 PCA tab")
-          }
-        }
       }
     }
   }
@@ -313,14 +261,10 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   scores <- NULL
   var_expl <- NULL
   
-  # Prefer the biological (no-QC) PCA for downstream objects (shiny export, etc.)
-  # so pool/QC samples never leak into non-QC consumers. Fall back to the
-  # with-QC PCA when no no-QC subset exists (i.e. there are no QC samples).
-  pca_keys  <- grep("^pca_1_2", names(plots), value = TRUE)
-  pca_keys  <- pca_keys[!grepl("_lvl12$", pca_keys)]
-  noqc_keys <- pca_keys[grepl("_noQC$", pca_keys)]
-  first_pca_key <- if (length(noqc_keys) > 0) noqc_keys[1] else pca_keys[1]
-  if (length(first_pca_key) == 0 || is.na(first_pca_key)) first_pca_key <- NA_character_
+  # Prefer the all-samples PCA (no _noQC tag) for downstream objects
+  pca_keys <- grep("^pca_1_2", names(plots), value = TRUE)
+  first_pca_key <- pca_keys[!grepl("_noQC$", pca_keys)][1]
+  if (is.na(first_pca_key)) first_pca_key <- pca_keys[1]
   if (!is.na(first_pca_key)) {
     p_main <- plots[[first_pca_key]]
     pca_obj  <- attr(p_main, "pca_result")
@@ -328,35 +272,9 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
     var_expl <- attr(p_main, "var_expl")
   }
   
-  # ---- PCA Scree / Loadings + PERMANOVA (shared with lipidomics) ----
-  # On the biological PCA (no QC pools) and the same scaled matrix it used.
-  # See qc_pca_extras() in R/core/19_qc_multivariate.R.
-  permanova <- NULL
-  extras <- tryCatch({
-    sample_col_x <- cfg$effects$samples %||% "sample_id"
-    cond_col_x   <- cfg$de$condition_column %||% as.character(unlist(cfg$effects$color))[1] %||% "sample_type"
-    mat_x  <- pre$expr_work
-    meta_x <- pre$meta[match(colnames(mat_x), pre$meta[[sample_col_x]]), , drop = FALSE]
-    keep_x <- if (cond_col_x %in% names(meta_x)) identify_biological_samples(meta_x, cond_col_x, sample_col_x) else rep(FALSE, ncol(mat_x))
-    keep_x[is.na(keep_x)] <- FALSE
-    rd <- pre$row_data
-    nm_col <- intersect(c("Name", "original_id"), colnames(rd %||% data.frame()))[1]
-    labs_x <- if (!is.na(nm_col)) stats::setNames(as.character(rd[[nm_col]]), as.character(rd$feature_id)) else NULL
-    qc_pca_extras(pca_obj,
-                  mat = if (any(keep_x)) .pca_input(mat_x[, keep_x, drop = FALSE]) else NULL,
-                  condition = if (any(keep_x)) meta_x[[cond_col_x]][keep_x] else NULL,
-                  labels = labs_x, out_qc = out_qc, out_ds = out_ds)
-  }, error = function(e) { warning("PCA extras failed: ", conditionMessage(e)); NULL })
-  if (!is.null(extras)) {
-    plots <- c(plots, extras$plots)
-    files <- c(files, extras$files)
-    permanova <- extras$permanova
-  }
-
   list(
     plots  = plots,
     files  = unique(files),
-    permanova = permanova,
     objects = list(
       norm_log_counts_pca = pca_obj,
       pca_scores = assert_pca_scores(scores, context = "metabolomics QC"),
@@ -411,13 +329,15 @@ build_norm_label <- function(norm_applied) {
 #'
 #' QC samples are identified by treatment == "QC" (case-insensitive) in metadata.
 #' Returns a list of subset descriptors, each with: tag, label, expr_work,
-#' expr_filt, meta.
+#' expr_filt, expr_log, meta.
 #'
-#' @param expr_work  Normalized expression matrix.
+#' @param expr_work  Normalized expression matrix (transform + scaling).
 #' @param expr_filt  Filtered (raw) expression matrix.
 #' @param meta       Metadata data.frame.
 #' @param sample_col Column name for sample IDs.
+#' @param expr_log   Transform-only matrix (no scaling), used for DE. NULL if no scaling applied.
 #' @return list of subset descriptors.
+
 build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = NULL) {
   all_subset <- list(
     tag       = "",
@@ -430,29 +350,20 @@ build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = 
 
   subsets <- list(all_subset)
 
-  # Identify QC/pool samples: is_QC column (preferred), else a condition/
-  # treatment value starting with "qc"/"pool" (case-insensitive).
-  is_qc <- rep(FALSE, nrow(meta))
-  if ("is_QC" %in% colnames(meta)) {
-    is_qc <- isTRUE_vec(meta[["is_QC"]])
-  } else {
-    for (col in c("treatment", "condition")) {
-      if (col %in% colnames(meta)) {
-        is_qc <- grepl("^(qc|pool)", tolower(trimws(as.character(meta[[col]]))))
-        break
-      }
+  # Identify QC samples via the treatment column
+  if ("treatment" %in% colnames(meta)) {
+    is_qc <- tolower(trimws(as.character(meta$treatment))) == "qc"
+    if (any(is_qc) && !all(is_qc)) {
+      keep_ids <- as.character(meta[[sample_col]][!is_qc])
+      subsets[[2]] <- list(
+        tag       = "_noQC",
+        label     = " [excl. QC]",
+        expr_work = expr_work[, keep_ids, drop = FALSE],
+        expr_filt = expr_filt[, keep_ids, drop = FALSE],
+        expr_log  = if (!is.null(expr_log)) expr_log[, keep_ids, drop = FALSE] else NULL,
+        meta      = meta[!is_qc, , drop = FALSE]
+      )
     }
-  }
-  if (any(is_qc) && !all(is_qc)) {
-    keep_ids <- as.character(meta[[sample_col]][!is_qc])
-    subsets[[2]] <- list(
-      tag       = "_noQC",
-      label     = " [excl. QC]",
-      expr_work = expr_work[, keep_ids, drop = FALSE],
-      expr_filt = expr_filt[, keep_ids, drop = FALSE],
-      expr_log  = if (!is.null(expr_log)) expr_log[, keep_ids, drop = FALSE] else NULL,
-      meta      = meta[!is_qc, , drop = FALSE]
-    )
   }
 
   subsets

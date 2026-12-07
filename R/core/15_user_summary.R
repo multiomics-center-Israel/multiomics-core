@@ -14,6 +14,7 @@ generate_project_summary <- function(config) {
 
   user_notes <- config$project$user_notes
   tech_report_file <- config$project$technical_report_file
+
   has_notes <- !is.null(user_notes) && nzchar(trimws(user_notes %||% ""))
   has_tech_report <- !is.null(tech_report_file) && nzchar(tech_report_file) &&
                      file.exists(tech_report_file)
@@ -42,9 +43,13 @@ generate_project_summary <- function(config) {
       ext <- tolower(tools::file_ext(tech_report_file))
       if (ext %in% c("log", "txt", "tsv", "csv")) {
         paste(readLines(tech_report_file, warn = FALSE), collapse = "\n")
-      } else {
+      } else if (nzchar(Sys.which("pandoc"))) {
         paste(system2("pandoc", c("-t", "plain", shQuote(tech_report_file)),
-                       stdout = TRUE, stderr = FALSE), collapse = "\n")
+                      stdout = TRUE, stderr = FALSE), collapse = "\n")
+      } else {
+        message("[user_summary] pandoc not found - cannot extract text from ",
+                tech_report_file)
+        NULL
       }
     }, error = function(e) NULL)
     if (!is.null(doc_text) && nchar(doc_text) > 20) {
@@ -66,9 +71,13 @@ generate_project_summary <- function(config) {
       ext <- tolower(tools::file_ext(tech_report_file))
       if (ext %in% c("log", "txt", "tsv", "csv")) {
         paste(readLines(tech_report_file, warn = FALSE), collapse = "\n")
-      } else {
+      } else if (nzchar(Sys.which("pandoc"))) {
         paste(system2("pandoc", c("-t", "plain", shQuote(tech_report_file)),
-                       stdout = TRUE, stderr = FALSE), collapse = "\n")
+                      stdout = TRUE, stderr = FALSE), collapse = "\n")
+      } else {
+        message("[user_summary] pandoc not found - cannot extract text from ",
+                tech_report_file)
+        NULL
       }
     }, error = function(e) NULL)
     notes_html <- user_notes
@@ -124,9 +133,23 @@ generate_project_summary <- function(config) {
   ), user_notes, substr(doc_text, 1, 6000))
 
   blended <- tryCatch({
-    cmd <- sprintf("unset CLAUDECODE; claude --print --model sonnet --no-session-persistence %s",
-                    shQuote(prompt))
-    raw <- system(cmd, intern = TRUE, timeout = 120)
+    # NEW: 
+    if (!nzchar(Sys.which("claude"))) {
+      stop("claude CLI not found in PATH")
+    }
+    # CLAUDECODE env var may interfere with standalone claude CLI; unset for this call
+    claudecode_old <- Sys.getenv("CLAUDECODE", unset = NA)
+    Sys.unsetenv("CLAUDECODE")
+    on.exit({
+      if (!is.na(claudecode_old)) Sys.setenv(CLAUDECODE = claudecode_old)
+    }, add = TRUE)
+    
+    raw <- system2(
+      "claude",
+      args = c("--print", "--model", "sonnet", "--no-session-persistence", prompt),
+      stdout = TRUE,
+      timeout = 120
+    )
     paste(raw, collapse = "\n")
   }, error = function(e) {
     message(sprintf("[user_summary] Claude blending failed: %s", e$message))
@@ -143,6 +166,30 @@ generate_project_summary <- function(config) {
   wrap_notes_html(user_notes)
 }
 
+
+#' Project Overview HTML from the configured project notes
+#'
+#' The report-side reading of `project.user_notes`, which the config
+#' templates document as "appears in report as Project Overview". Notes are
+#' shown as written: HTML-escaped, with each line break kept.
+#'
+#' @param user_notes The `config$project$user_notes` value (a string, possibly
+#'   spanning several lines, or `NULL`).
+#' @return An HTML string, or `NULL` when there are no notes to show, so the
+#'   caller can leave the section out rather than render it empty.
+#' @examples
+#' project_notes_html("Line one\nLine two")
+#' project_notes_html("   ")  # NULL
+project_notes_html <- function(user_notes) {
+  if (!is.character(user_notes)) return(NULL)
+  user_notes <- user_notes[!is.na(user_notes)]
+  if (length(user_notes) == 0) return(NULL)
+  # A YAML list of lines is one note; Windows line endings would leave a stray
+  # carriage return before every <br>.
+  notes <- trimws(gsub("\r\n?", "\n", paste(user_notes, collapse = "\n")))
+  if (!nzchar(notes)) return(NULL)
+  wrap_notes_html(notes)
+}
 
 #' Wrap plain text notes into styled HTML
 #'

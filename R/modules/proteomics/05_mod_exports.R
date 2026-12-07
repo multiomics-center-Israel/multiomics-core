@@ -70,9 +70,44 @@ mod_proteomics_exports <- function(
     }
 
     # =========================================================================
+    # 3b. Batch design diagnostics (batch modelled in limma). The report shows
+    #     these files; removing them when batch is not modelled keeps a previous
+    #     run's tables from reading as this run's.
+    # =========================================================================
+    bd_cells_path     <- file.path(dirs$datasets, "batch_design_cells.tsv")
+    bd_contrasts_path <- file.path(dirs$datasets, "batch_design_contrasts.tsv")
+    bd <- de_res$batch_design
+    if (is.null(bd)) {
+        unlink(c(bd_cells_path, bd_contrasts_path))
+    } else {
+        # Design-level notes ride along as rows with Contrast "(design)".
+        bd_rows <- rbind(bd$contrasts, if (length(bd$notes) > 0) {
+            data.frame(Contrast = "(design)", Shared_batches = NA_character_,
+                       SE_inflation = NA_real_, Note = bd$notes, stringsAsFactors = FALSE)
+        })
+        files <- c(files,
+                   save_tsv(bd$cells, dirs$datasets, basename(bd_cells_path)),
+                   save_tsv(bd_rows, dirs$datasets, basename(bd_contrasts_path)))
+    }
+
+    # =========================================================================
     # 4. Build final_results ONCE (the key optimization)
     # =========================================================================
     final_results <- NULL
+
+    # The matrix limma was actually fitted on. Resolved once, outside the blocks
+    # below, so the TSV, the shrinkage check and the Excel workbook all describe
+    # the same draw and none of them can be reached with it undefined. Falling
+    # back to the preprocessing matrix keeps configs without stochastic
+    # imputation behaving exactly as before.
+    #
+    # Guarded on length(), not `%||%`: NULL[[1]] raises "subscript out of
+    # bounds" in R rather than returning NULL, so the operator never sees it.
+    expr_model <- if (length(de_res$imputations) > 0) {
+        de_res$imputations[[1]]
+    } else {
+        pre$expr_imp_single
+    }
 
     if (!is.null(inputs$contrasts) && !is.null(de_res$summary_df)) {
         if (is.null(id_col)) {
@@ -84,35 +119,67 @@ mod_proteomics_exports <- function(
             summary_df = de_res$summary_df,
             contrasts_df = inputs$contrasts,
             row_data = pre$row_data,
-            feature_id_col = id_col
+            feature_id_col = id_col,
+            config = config,
+            expr_model = expr_model
         )
 
         # Write final_results TSV
         files <- c(files, save_tsv(final_results, dirs$datasets, "final_results.tsv"))
+
+        # Alert the analyst if the model estimates have been flattened relative
+        # to the group means — the failure mode that reads as a vertical stripe
+        # at x = 0 in the volcano.
+        files <- c(files, run_log2fc_shrinkage_check(
+            de_stats     = final_results,
+            contrasts_df = inputs$contrasts,
+            mode         = "proteomics",
+            p_cutoff     = de_cfg$p_cutoff %||% 0.05,
+            out_dir      = dirs$datasets
+        ))
     }
 
     # =========================================================================
     # 5. Write Excel files (using the already-built final_results)
     # =========================================================================
+    # Defined up front: the Shiny payload below reads it even when no workbook
+    # was written (final_results NULL), which would otherwise be "object not found".
+    excel_files <- character(0)
+
     if (!is.null(final_results)) {
         # Extract Excel config for enriched layout (annotation rows, sample labels)
         excel_cfg <- prot_cfg$excel %||% list()
         prot_sample_id_col <- prot_cfg$effects$samples %||%
             prot_cfg$id_columns$sample_col %||% "SampleID"
 
+        # expr_for_de is the matrix the workbook derives its .zscore columns and
+        # its fallback row order from. It must be the same draw the sample
+        # columns beside them come from; pre$expr_imp_single is the separate
+        # preprocessing draw, which described two imputations as one table.
         excel_files <- write_final_results_excels_legacy_generic(
             final_results = final_results,
             config = config,
             out_dir = out_dir,
             mode = "proteomics",
             id_col = id_col,
-            expr_for_de = pre$expr_imp_single,
+            expr_for_de = expr_model,
             with_cutoffs = TRUE,
             clustering_res = clustering_res,
             sample_meta = pre$meta,
             sample_id_col = prot_sample_id_col,
             annotation_rows = excel_cfg$annotation_rows,
-            sample_label_cols = excel_cfg$sample_label_cols
+            sample_label_cols = excel_cfg$sample_label_cols,
+            provenance_sheet = TRUE,
+            # NULL unless this run pooled two or more imputed DE fits, which is
+            # the only case where the reported fold change is not simply the
+            # coefficient of the model the workbook already describes.
+            de_reconciliation = build_de_reconciliation_proteomics(de_res, config),
+            # The workbook's notes on scale are written by the shared export
+            # layer, which does not read proteomics settings; it is told here.
+            # Whether the statistics were imported is read from the DE result,
+            # not the config: that is what records which path actually ran.
+            vsn = proteomics_uses_vsn(config),
+            precomputed_de = identical(de_res$method, "precomputed")
         )
         files <- c(files, excel_files)
     }
@@ -120,9 +187,8 @@ mod_proteomics_exports <- function(
     # =========================================================================
     # 6. Build and save Shiny payload
     # =========================================================================
-    shiny_payload_file <- file.path(out_dir, "shiny_payload_proteomics.rds")
-    final_results = files[grep("Final_results_DE", files)]
-    
+    shiny_payload_file <- file.path(
+        out_dir, sprintf("shiny_payload_proteomics_%s.rds", get_run_name(config)))
     shiny_payload <- build_shiny_payload_proteomics(
         pre = pre,
         de_res = de_res,
@@ -130,7 +196,10 @@ mod_proteomics_exports <- function(
         config = config,
         pca_res = qc_pre_obj,
         clustering_res = clustering_res,
+        # The data.frame built above (NULL if no DE results); the workbooks reach
+        # the payload as raw bytes through xlsx_files.
         final_results = final_results,
+        xlsx_files = excel_files,
         out_dir = out_dir
     )
 

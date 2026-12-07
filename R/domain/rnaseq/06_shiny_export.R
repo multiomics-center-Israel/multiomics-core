@@ -1,10 +1,7 @@
 # ============================================================
 # Shiny Export — RNA-seq
 # ============================================================
-# This file contains both:
-# 1. CANONICAL builder (v2.0): build_shiny_payload_rnaseq()
-#
-# New code should use build_shiny_payload_rnaseq().
+# CANONICAL builder (v2.0): build_shiny_payload_rnaseq()
 # ============================================================
 
 
@@ -15,7 +12,7 @@
 #' Build canonical Shiny payload for RNA-seq
 #'
 #' Creates a Shiny payload conforming to the canonical contract (v2.0).
-#' All 26 keys are guaranteed to exist (NULL if not applicable).
+#' Every canonical key is guaranteed to exist (NULL if not applicable).
 #'
 #' @param pre Preprocessing results (from preprocess_rna)
 #' @param de_res DE results (from run_deseq2_de). Can be NULL if DE was skipped.
@@ -26,7 +23,8 @@
 #' @param annot Optional: external annotation data.frame
 #' @param trinotate_main Optional: Trinotate annotation data.frame (for legacy compatibility)
 #'
-#' @return A named list with 26 canonical keys (+ legacy aliases if requested)
+#' @return A named list containing every canonical key (NULL where not applicable),
+#'   plus any omics-specific extension keys.
 #'
 #' @export
 build_shiny_payload_rnaseq <- function(
@@ -38,6 +36,8 @@ build_shiny_payload_rnaseq <- function(
     clustering_res = NULL,
     annot = NULL,
     trinotate_main = NULL,
+    xlsx_files = NULL,
+    pathway_res = NULL,
     out_dir = NULL
 ) {
     # ============================================================
@@ -55,7 +55,7 @@ build_shiny_payload_rnaseq <- function(
     effects_cfg <- rna_cfg$effects %||% list()
 
     # ============================================================
-    # METADATA (3 keys)
+    # METADATA
     # ============================================================
 
     # sample_meta: Sample metadata with rownames as sample IDs
@@ -69,15 +69,19 @@ build_shiny_payload_rnaseq <- function(
     }
 
     # contrasts: Contrast definitions
-    payload$contrasts <- inputs$contrasts
+    payload["contrasts"] <- list(inputs$contrasts)
 
-    # feature_annot: Feature annotations (gene symbols, descriptions)
-    if (!is.null(annot)) {
-        payload$feature_annot <- annot
-    }
+    # feature_annot: Feature annotations (gene symbols, descriptions).
+    # An explicit `annot` arg overrides; otherwise derive from pre$row_data via
+    # the shared helper so future annotation columns flow through automatically.
+    payload["feature_annot"] <- list(if (!is.null(annot)) {
+        annot
+    } else {
+        build_feature_annot(pre$row_data, rna_cfg$id_columns$gene_id)
+    })
 
     # ============================================================
-    # EXPRESSION DATA (2 keys)
+    # EXPRESSION DATA
     # ============================================================
 
     # expr_raw: Filtered expression (before normalization)
@@ -87,10 +91,10 @@ build_shiny_payload_rnaseq <- function(
     payload$expr_norm <- pre$expr_work
 
     # expr_long: Long-format expression with metadata
-    payload$expr_long <- build_expr_long(payload$expr_norm, payload$sample_meta)
+    payload["expr_long"] <- list(build_expr_long(payload$expr_norm, payload$sample_meta))
 
     # ============================================================
-    # QC/PCA (3 keys)
+    # QC/PCA
     # ============================================================
 
     if (!is.null(pca_res)) {
@@ -102,16 +106,16 @@ build_shiny_payload_rnaseq <- function(
         pca_sc <- pca_res$pca_scores %||% pca_res$objects$pca_scores
         if (!is.null(pca_sc)) payload$pca_scores <- pca_sc
 
-        # pca_3d: 3D PCA plotly widget
-        payload$pca_3d <- pca_res$plots$pca_3d %||% NULL
+        # pca_3d: 3D PCA plotly widget (only set if non-NULL; assigning NULL removes list key)
+        if (!is.null(pca_res$plots$pca_3d)) payload$pca_3d <- pca_res$plots$pca_3d
 
         # QC plot
-        payload$samples_hm <- pca_res$plots$dist_heatmap %||% NULL
+        if (!is.null(pca_res$plots$dist_heatmap)) payload$samples_hm <- pca_res$plots$dist_heatmap
 
     }
 
     # ============================================================
-    # DE RESULTS (5 keys)
+    # DE RESULTS
     # Note: Keys already initialized to NULL by init_shiny_payload()
     # Do NOT use payload$key <- NULL here as it REMOVES the key!
     # ============================================================
@@ -121,8 +125,11 @@ build_shiny_payload_rnaseq <- function(
         if (!is.null(de_res$dds)) payload$de_model <- de_res$dds
 
         # de_stats: Full DE statistics table
+        # Snapshot the un-annotated shape for build_final_results_rnaseq(), which
+        # was designed to run with annot_cols = NULL (see 05_outputs_legacy.R:113).
+        de_stats_pre_annot <- NULL
         if (!is.null(de_res$tables)) {
-            payload$de_stats <- build_rnaseq_summary_df(de_res$tables, de_cfg)
+            payload["de_stats"] <- list(build_rnaseq_summary_df(de_res$tables, de_cfg))
 
             # Ensure feature_id column exists (standardize from Gene/FeatureID)
             if (!is.null(payload$de_stats)) {
@@ -130,6 +137,32 @@ build_shiny_payload_rnaseq <- function(
                     payload$de_stats$feature_id <- payload$de_stats$FeatureID
                 } else if ("Gene" %in% names(payload$de_stats) && !"feature_id" %in% names(payload$de_stats)) {
                     payload$de_stats$feature_id <- payload$de_stats$Gene
+                }
+
+                # Capture the un-annotated snapshot before any row_data merge.
+                de_stats_pre_annot <- payload$de_stats
+
+                # Merge row_data annotation columns into de_stats (additive, skip on collision).
+                # tximport/matrix paths build a single-column row_data with just the gene ID
+                # (R/domain/rnaseq/03_preprocess.R:62,85), so this becomes a no-op there.
+                if (!is.null(pre$row_data) && ncol(pre$row_data) > 0) {
+                    gene_id_col <- rna_cfg$id_columns$gene_id
+                    if (is.null(gene_id_col) || !(gene_id_col %in% colnames(pre$row_data))) {
+                        fallback_col <- colnames(pre$row_data)[1]
+                        message(
+                            "[shiny_export] rna id_columns$gene_id (",
+                            gene_id_col %||% "<unset>",
+                            ") not in row_data; using first column '",
+                            fallback_col, "' as join key."
+                        )
+                        gene_id_col <- fallback_col
+                    }
+                    payload$de_stats <- annotate_de_stats(
+                        payload$de_stats,
+                        pre$row_data,
+                        id_col_de  = "feature_id",
+                        id_col_row = gene_id_col
+                    )
                 }
             }
         }
@@ -159,14 +192,26 @@ build_shiny_payload_rnaseq <- function(
 
         # de_summary: Per-contrast summary counts
         if (!is.null(payload$de_stats)) {
-            payload$de_summary <- build_de_summary_counts_rnaseq(payload$de_stats, out_dir = out_dir)
+            contrasts_vec <- if (!is.null(inputs$contrasts) &&
+                                 "Contrast_name" %in% colnames(inputs$contrasts)) {
+                as.character(inputs$contrasts$Contrast_name)
+            } else {
+                character(0)
+            }
+            payload["de_summary"] <- list(build_de_summary_counts_rnaseq(
+                payload$de_stats,
+                contrasts = contrasts_vec,
+                out_dir   = out_dir
+            ))
         }
 
         # de_final_table: DE-filtered final results table (richer than de_stats)
-        # Use payload$de_stats which was built above from de_res$tables
+        # Pass the un-annotated snapshot so build_final_results_rnaseq() keeps its
+        # pre-existing behavior (it expects to manage annotations itself, with
+        # annot_cols = NULL by design).
         if (!is.null(payload$de_stats) && !is.null(inputs$contrasts)) {
             final_results <- tryCatch(
-                build_final_results_rnaseq(pre, payload$de_stats, inputs$contrasts, pre$row_data),
+                build_final_results_rnaseq(pre, de_stats_pre_annot, inputs$contrasts, pre$row_data, config = config),
                 error = function(e) {
                     warning("[shiny_export] de_final_table: ", conditionMessage(e))
                     NULL
@@ -195,7 +240,12 @@ build_shiny_payload_rnaseq <- function(
     }
 
     # ============================================================
-    # CLUSTERING (4 keys)
+    # Embedded xlsx bytes (all_final_xlsx, de_final_xlsx)
+    # ============================================================
+    payload <- attach_final_results_xlsx_bytes(payload, xlsx_files)
+
+    # ============================================================
+    # CLUSTERING
     # Note: Keys already initialized to NULL by init_shiny_payload()
     # Do NOT use payload$key <- NULL here as it REMOVES the key!
     # ============================================================
@@ -207,7 +257,7 @@ build_shiny_payload_rnaseq <- function(
         if (!is.null(val)) payload$clust_partition <- val
         if (!is.null(src$patterns)) {
           payload$clust_patterns <- src$patterns
-          payload$clust_patterns_list <- src$patterns_list}
+          payload["clust_patterns_list"] <- list(src$patterns_list)}
         val <- src$heatmaps %||% src$heatmaps_by_pattern
         if (!is.null(val)) payload$clust_heatmaps_by_pattern <- val
 
@@ -241,7 +291,7 @@ build_shiny_payload_rnaseq <- function(
         payload$clust_heatmap_hier_fig <- val$pheatmap$gtable
 
     # ============================================================
-    # CONFIGURATION (6 keys)
+    # CONFIGURATION
     # ============================================================
 
     payload$padj_cutoff <- de_cfg$padj_cutoff %||% de_cfg$p_cutoff %||% 0.05
@@ -267,6 +317,21 @@ build_shiny_payload_rnaseq <- function(
     }
 
     # ============================================================
+    # ENRICHMENT (optional; compact Stage-3B block or NULL)
+    # ============================================================
+    # Additive, backward-compatible. build_enrichment_payload() returns NULL for
+    # projects without compatible offline enrichment (absent / online workflow /
+    # empty) — no fake empty structure is created. The `payload[...] <- list(x)`
+    # idiom keeps the key present even when x is NULL (a bare `<- NULL` would drop
+    # it). Genes are referenced by index into enrichment$gene_index; expr_norm /
+    # de_stats / feature_annot are NOT duplicated here.
+    payload["enrichment"] <- list(build_enrichment_payload(
+        pathway_res,
+        gene_universe = rownames(payload$expr_norm),
+        config        = config
+    ))
+
+    # ============================================================
     # VALIDATION
     # ============================================================
 
@@ -290,23 +355,26 @@ build_shiny_payload_rnaseq <- function(
 #'
 #' Thin wrapper around \code{\link{build_de_summary_counts_generic}} with
 #' RNA-seq naming conventions: \code{<contrast>_pass} pass columns and
-#' \code{linearFC.<contrast>} fold-change columns (with grep fallback).
+#' \code{linearFC.<contrast>} fold-change columns (exact match only —
+#' the grep-over-de_stats-columns fallback was removed because
+#' \code{de_stats} may now carry user-supplied annotation columns from
+#' \code{row_data}, which a regex could pick up).
 #'
-#' @param de_stats DE statistics data.frame with pass columns
-#' @param out_dir Optional: output directory to write TSV file. If provided, writes de_summary.tsv
-#' @return data.frame with columns: contrast, up, down, total (invisibly if file written)
+#' @param de_stats  DE statistics data.frame with pass columns.
+#' @param contrasts Character vector of contrast names to count.
+#' @param out_dir   Optional: output directory to write TSV file.  If provided,
+#'   writes de_summary_counts.tsv.
+#' @return data.frame with columns: contrast, up, down, total (invisibly if
+#'   file written).
 #' @keywords internal
-build_de_summary_counts_rnaseq <- function(de_stats, out_dir = NULL) {
+build_de_summary_counts_rnaseq <- function(de_stats, contrasts, out_dir = NULL) {
     result <- build_de_summary_counts_generic(
-        de_stats         = de_stats,
-        pass_pattern     = "_pass$",
-        extract_contrast = function(col) sub("_pass$", "", col),
-        find_fc_col      = function(cn, cols) {
+        de_stats     = de_stats,
+        contrasts    = contrasts,
+        pass_col_for = function(cn) paste0(cn, "_pass"),
+        fc_col_for   = function(cn, cols) {
             fc <- paste0("linearFC.", cn)
-            if (fc %in% cols) return(fc)
-            # Fallback: grep search
-            hits <- grep(paste0("linearFC.*", cn), cols, value = TRUE)
-            if (length(hits) > 0) hits[1] else NULL
+            if (fc %in% cols) fc else NULL
         }
     )
 
@@ -336,5 +404,3 @@ save_shiny_payload_rnaseq <- function(..., out_file = "shiny_payload_rnaseq.rds"
 
     invisible(out_file)
 }
-
-

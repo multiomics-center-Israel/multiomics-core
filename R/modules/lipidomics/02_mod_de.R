@@ -74,7 +74,7 @@ mod_lipidomics_de <- function(pre, config, out_dir) {
     if (is.list(contrasts)) contrasts <- unlist(contrasts)
 
     for (ctr in contrasts) {
-        ctr_label <- make_contrast_label(ctr)
+        ctr_label <- lipid_make_contrast_label(ctr)
         ctr_tbl <- extract_contrast_table(de_res$summary_df, ctr_label)
 
         if (!is.null(name_map)) {

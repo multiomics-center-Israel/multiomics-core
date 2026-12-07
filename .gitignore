@@ -44,6 +44,9 @@ data/*
 !data/example_proteomics/
 !data/example_metabolomics/
 !data/example_lipidomics/
+# Exception: pipeline reference assets used by the lipid-links extension
+# (curated journal-IF list + curated lipid-class -> KEGG pathway map).
+!data/lipidomics/
 
 # Project-specific configs (use config/templates/ as reference)
 config/*.yaml
@@ -69,8 +72,11 @@ Rplot.png
 # Local wizard configuration (created by configure_wizard.bat)
 wizard_defaults.json
 
-# Python virtual environments
+# Local environments and caches (envs/mummichog-models/ holds the verified
+# mummichog model downloads). .mummichog_venv/ stays ignored so that a venv
+# left by the removed python mummichog engine is never committed by accident.
 .mummichog_venv/
+envs/
 
 # Windows zone identifier files
 *:Zone.Identifier
@@ -79,8 +85,16 @@ wizard_defaults.json
 MERGE_DISCUSSION_REPORT.*
 PR*_report.html
 
-# Local targets state
+# Local targets state.
+# Per-client stores and their configs stay local: they carry customer names
+# and absolute paths into the shared drive, and this repo is public.
+# _targets.R (the pipeline definition) is deliberately not matched here.
 _targets.yaml
+_targets_*/
+_targets_*.yaml
+
+# Node tooling for the deck builders
+node_modules/
 
 # Test output artifacts
 tests/testthat/test_outputs/
@@ -96,3 +110,23 @@ Lipidomics Resources/
 /*.xlsx
 /config*.yaml
 /run_*.bat
+results/ 
+
+# Client deliverables and local run configs. This repo is public and holds the
+# pipeline, not the data or the per-client outputs. config/*.yaml above only
+# matches inside config/, so the root-level run config needs its own line.
+/config.yaml
+/multiomics_report.html
+Kehat_summary.pptx
+build_kehat_summary.js
+
+# Local scratch
+/list.txt
+scratchpad_*.R
+
+# Python bytecode
+__pycache__/
+
+# testthat failure artifacts
+tests/testthat/_problems/
+/docs/PIPELINE_CHANGELOG.md

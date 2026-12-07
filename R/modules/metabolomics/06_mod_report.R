@@ -45,20 +45,13 @@ mod_met_qc_summary_report <- function(qc_comparison_file, qc_suite_files,
 
     message("Rendering normalization QC summary report -> ", out_file)
 
-    # Convert relative paths to absolute so the Rmd template can find files
-    # regardless of what directory knitr uses when evaluating chunks.
-    abs_paths <- function(x) if (length(x) > 0) normalizePath(x, mustWork = FALSE) else x
-    qc_comparison_abs <- abs_paths(qc_comparison_file)
-    qc_suite_abs      <- abs_paths(qc_suite_files)
-
-    options(multiomics.report_out_dir = normalizePath(dirname(out_file), mustWork = FALSE))  # SVG links (00_figure_export.R)
     rmarkdown::render(
         input       = template,
         output_file = basename(out_file),
         output_dir  = dirname(out_file),
         params = list(
-            qc_comparison_file = qc_comparison_abs,
-            qc_suite_files     = qc_suite_abs,
+            qc_comparison_file = qc_comparison_file,
+            qc_suite_files     = qc_suite_files,
             config             = config
         ),
         envir  = new.env(parent = globalenv()),
@@ -76,25 +69,22 @@ mod_met_qc_summary_report <- function(qc_comparison_file, qc_suite_files,
 #'
 #' @param pre             List from preprocess_metabolomics().
 #' @param qc_res          List from mod_metabolomics_qc_pre().
-#' @param de_res          List from mod_metabolomics_de() — the unrestricted,
-#'                         all-identification-levels fit. This is what feeds
-#'                         mummichog/enrichment/network (which need all levels).
-#' @param de_res_display  Optional list from a second mod_metabolomics_de()
-#'                         call restricted to identification_levels$de_levels
-#'                         (e.g. levels 1 & 2), with its own independent BH/FDR
-#'                         correction. Sections 6-8 (Volcano, DE Results,
-#'                         Metabolite Explorer, Heatmaps, Feature Selection)
-#'                         render this when present; falls back to `de_res`
-#'                         when NULL (no Level column / no restriction configured
-#'                         — identical to pre-existing behavior).
+#' @param de_res          List from mod_metabolomics_de().
 #' @param clustering_res  List from mod_metabolomics_clustering() (or NULL).
 #' @param feature_sel_res List from mod_metabolomics_feature_selection() (or NULL).
 #' @param enrichment_res  List from mod_metabolomics_enrichment() (or NULL).
 #' @param config          Full pipeline config.
 #' @param out_dir         Output directory for this mode.
+#' @param mummichog_sections Per-contrast mummichog sections from
+#'   `mod_mummichog_sections()` (`metab_mummichog_sections`), already carrying
+#'   the ORA plot and table, the complementary GSEA, the supporting evidence
+#'   and the Summary.
+#'   Built upstream rather than here so those analytical outputs — and the
+#'   standalone exports made from them — do not depend on `rmarkdown` or on this
+#'   report running at all (see issue #306). NULL or empty keeps the section
+#'   hidden.
 #' @return Character path to the rendered HTML file.
 mod_metabolomics_report <- function(pre, qc_res, de_res,
-                                    de_res_display = NULL,
                                     clustering_res = NULL,
                                     feature_sel_res,
                                     enrichment_res,
@@ -102,7 +92,8 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
                                     config, out_dir,
                                     qc_comparison_file = NULL,
                                     qc_suite_files     = NULL,
-                                    commentary_file    = NULL) {
+                                    commentary_file    = NULL,
+                                    mummichog_sections = NULL) {
     if (!requireNamespace("rmarkdown", quietly = TRUE)) {
         warning("rmarkdown not available -- skipping report generation")
         return(character(0))
@@ -130,71 +121,44 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
 
     # Attach module-level plots to rf/plsda sub-results so the Rmd template
     # can access them as rf_res$plots$rf_importance, plsda_res$plots$plsda_scores, etc.
-    # When feature_sel_res$per_contrast is TRUE (>1 contrast configured), rf/plsda
-    # are named lists keyed by contrast label instead of single result objects —
-    # rf_res_out/plsda_res_out become named lists of the same "result + plots"
-    # shape, one per contrast, for the Rmd to loop over the same way it already
-    # loops over enrichment_res$mummichog.
     rf_res_out    <- NULL
     plsda_res_out <- NULL
     if (!is.null(feature_sel_res)) {
         fs_plots <- feature_sel_res$plots %||% list()
-
-        if (isTRUE(feature_sel_res$per_contrast)) {
-            rf_res_out <- lapply(names(feature_sel_res$rf), function(ctr) {
-                res <- feature_sel_res$rf[[ctr]]
-                res$plots <- fs_plots[grep(paste0("^rf_.*_", ctr, "$"), names(fs_plots))]
-                names(res$plots) <- sub(paste0("_", ctr, "$"), "", names(res$plots))
-                res
-            })
-            names(rf_res_out) <- names(feature_sel_res$rf)
-
-            plsda_res_out <- lapply(names(feature_sel_res$plsda), function(ctr) {
-                res <- feature_sel_res$plsda[[ctr]]
-                res$plots <- fs_plots[grep(paste0("^plsda_.*_", ctr, "$"), names(fs_plots))]
-                names(res$plots) <- sub(paste0("_", ctr, "$"), "", names(res$plots))
-                res
-            })
-            names(plsda_res_out) <- names(feature_sel_res$plsda)
-        } else {
-            if (!is.null(feature_sel_res$rf)) {
-                rf_res_out <- feature_sel_res$rf
-                rf_res_out$plots <- fs_plots[grep("^rf_", names(fs_plots))]
-            }
-            if (!is.null(feature_sel_res$plsda)) {
-                plsda_res_out <- feature_sel_res$plsda
-                plsda_res_out$plots <- fs_plots[grep("^plsda_", names(fs_plots))]
-            }
+        if (!is.null(feature_sel_res$rf)) {
+            rf_res_out <- feature_sel_res$rf
+            rf_res_out$plots <- fs_plots[grep("^rf_", names(fs_plots))]
+        }
+        if (!is.null(feature_sel_res$plsda)) {
+            plsda_res_out <- feature_sel_res$plsda
+            plsda_res_out$plots <- fs_plots[grep("^plsda_", names(fs_plots))]
         }
     }
 
+    # The mummichog sections arrive built (05c / metab_mummichog_sections) and
+    # their standalone exports are written by their own target. This function
+    # only renders them, so a missing `rmarkdown` costs the reader the HTML and
+    # nothing else.
+    mummi_sections <- mummichog_sections %||% list()
+
     render_params <- list(
+
         pre                = pre,
         qc_res             = qc_res,
         de_res             = de_res,
-        de_res_display     = de_res_display,
         clustering_res     = clustering_res,
         rf_res             = rf_res_out,
         plsda_res          = plsda_res_out,
-        fs_per_contrast    = isTRUE(feature_sel_res$per_contrast),
         enrichment_res     = enrichment_res,
         network_res        = network_res,
         config             = config,
         qc_comparison_file = qc_comparison_file,
         qc_suite_files     = qc_suite_files,
-        commentary_file    = commentary_file
+        commentary_file    = commentary_file,
+        mummichog_sections = mummi_sections
     )
 
 
-    # Convert relative paths to absolute so the Rmd template can find files
-    # regardless of what directory knitr uses when evaluating chunks.
-    abs_paths <- function(x) if (length(x) > 0) normalizePath(x, mustWork = FALSE) else x
-    if (!is.null(render_params$qc_comparison_file))
-        render_params$qc_comparison_file <- abs_paths(render_params$qc_comparison_file)
-    if (!is.null(render_params$qc_suite_files))
-        render_params$qc_suite_files <- abs_paths(render_params$qc_suite_files)
-
-    options(multiomics.report_out_dir = normalizePath(results_root, mustWork = FALSE))  # SVG links (00_figure_export.R)
     rmarkdown::render(
         input       = dest_rmd,
         output_file = basename(out_file),
@@ -203,6 +167,32 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
         envir       = new.env(parent = globalenv()),
         quiet       = TRUE
     )
+
+    # Also render the styled report (matching RNA/proteomics look)
+    # Place it at the Results root (parent of mode dir), with Rmd alongside
+    styled_template <- file.path("R", "pipeline", "metabolomics", "templates",
+                                  "report_metabolomics.Rmd")
+    if (file.exists(styled_template)) {
+        results_root <- dirname(out_dir)  # e.g. Results_project_A01/
+        # Copy Rmd to results root (like RNA/proteomics do)
+        dest_rmd <- file.path(results_root, "report_metabolomics.Rmd")
+        file.copy(styled_template, dest_rmd, overwrite = TRUE)
+        message("Rendering styled metabolomics report -> ",
+                file.path(results_root, "report_metabolomics.html"))
+        tryCatch({
+            rmarkdown::render(
+                input       = dest_rmd,
+                output_file = "report_metabolomics.html",
+                output_dir  = results_root,
+                params      = render_params,
+                envir       = new.env(parent = globalenv()),
+                quiet       = TRUE
+            )
+        }, error = function(e) {
+            warning("Styled report rendering failed: ", e$message,
+                    "\nOriginal report was generated successfully.")
+        })
+    }
 
     out_file
 }
@@ -303,7 +293,6 @@ mod_metabolome_overview <- function(pre, inputs, config, out_dir) {
     message("Rendering metabolome overview -> ", out_file)
 
     tryCatch({
-        options(multiomics.report_out_dir = normalizePath(overview_dir, mustWork = FALSE))  # SVG links (00_figure_export.R)
         rmarkdown::render(
             input       = template,
             output_file = basename(out_file),

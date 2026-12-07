@@ -8,7 +8,10 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Let superseded runs finish instead of killing them mid-step (which
+  # surfaces as "operation was canceled"); the latest run is still the one
+  # whose status gates the PR.
+  cancel-in-progress: false
 
 jobs:
   lint-and-test:
@@ -26,18 +29,22 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libpng-dev \
             libtiff5-dev libjpeg-dev libharfbuzz-dev libfribidi-dev \
             libglpk-dev libgmp3-dev libcairo2-dev libxt-dev \
-            libmagick++-dev libglu1-mesa-dev pandoc git
+            libmagick++-dev libglu1-mesa-dev pandoc git cmake
 
       - name: Cache renv packages
         uses: actions/cache@v4
         with:
-          path: renv/library
-          key: renv-${{ hashFiles('renv.lock') }}
-          restore-keys: renv-
+          path: |
+            renv/library
+            ~/.cache/R/renv
+          key: renv-noble-R4.5.2-${{ hashFiles('renv.lock') }}
+          restore-keys: |
+            renv-noble-R4.5.2-
 
       - name: Restore renv
         run: |
           R -e "install.packages('renv', repos = 'https://cloud.r-project.org')"
+          R -e "renv::repair()"
           R -e "renv::restore(prompt = FALSE)"
 
       - name: Lint (advisory)

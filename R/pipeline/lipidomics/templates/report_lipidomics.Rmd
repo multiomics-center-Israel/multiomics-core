@@ -61,6 +61,11 @@ local({
     if (file.exists(.f)) { source(.f, local = knitr::knit_global()); return(invisible(TRUE)) }
     .d <- dirname(.d)
   }
+  # Output folder outside the project tree: fall back to the project root
+  # (the working directory of the run), or to helpers already loaded.
+  .f <- file.path(getwd(), "R", "core", "18_report_shared.R")
+  if (file.exists(.f)) { source(.f, local = knitr::knit_global()); return(invisible(TRUE)) }
+  if (exists("rpt_contrast_label", mode = "function")) return(invisible(TRUE))
   stop("18_report_shared.R not found (walked 6 levels up from the report)")
 })
 
@@ -211,11 +216,25 @@ de_design <- if (isTRUE(de_res$paired)) {
 } else "unpaired (groups treated as independent)"
 
 # DE contrasts
+# Source of truth is names(de_res$de_tables): these labels are what the DE
+# module used to name the volcano/MA PNGs and the summary_df columns, so
+# looking them up here guarantees a match. config$de$contrasts is only the
+# *requested* list and is empty whenever contrasts come from files$contrasts
+# (the standard pipeline path) — falling back to it would leave the DE section
+# blank even though the plots exist on disk.
 de_contrasts <- NULL
 if (!is.null(de_res) && !is.null(de_res$summary_df)) {
-  de_cfg       <- lipid_cfg$de %||% list()
-  de_contrasts <- de_cfg$contrasts
-  if (is.list(de_contrasts)) de_contrasts <- unlist(de_contrasts)
+  if (!is.null(de_res$de_tables) && length(de_res$de_tables) > 0) {
+    de_contrasts <- names(de_res$de_tables)
+  } else {
+
+    de_cfg <- lipid_cfg$de %||% list()
+    raw    <- de_cfg$contrasts
+    if (is.list(raw)) raw <- unlist(raw)
+    # Convert raw "Num - Denom" strings into the same labels lipid_build_de_summary()
+    # would have produced, so de_contrasts always holds canonical labels.
+    de_contrasts <- if (length(raw)) vapply(raw, make_contrast_label, character(1), USE.NAMES = FALSE) else NULL
+  }
 }
 
 # Lipid classes count

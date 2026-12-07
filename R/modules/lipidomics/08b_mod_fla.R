@@ -49,7 +49,7 @@ mod_lipidomics_fla <- function(pre, config, out_dir) {
     by_ctr <- list()
     for (i in seq_len(nrow(tb$contrasts %||% data.frame()))) {
         num <- tb$contrasts$num[i]; den <- tb$contrasts$den[i]; ct <- tb$contrasts$label[i]
-        sfx <- paste0("_", make_contrast_label(ct))
+        sfx <- paste0("_", lipid_make_contrast_label(ct))
         st <- fla_contrast_stats(ix, tb$condition, num, den)
         if (is.null(st) || !nrow(st)) next
         r <- list(contrast = ct, num = num, den = den, stats = st)

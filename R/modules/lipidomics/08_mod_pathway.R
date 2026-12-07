@@ -195,7 +195,7 @@
 #'
 #' The analyses need exactly two groups, so with several groups they used to
 #' be skipped entirely. Each contrast now gets its own run on that contrast's
-#' two groups (subset_pre_for_contrast(), mode "lipidomics"); files carry a
+#' two groups (lipid_subset_pre_for_contrast(), mode "lipidomics"); files carry a
 #' "_<contrast>" suffix. Returns the first contrast's result at the top level
 #' (PPTX / summary compatibility) plus $by_contrast (named by contrast).
 mod_lipidomics_pathway <- function(pre, de_res, config, out_dir) {
@@ -210,14 +210,14 @@ mod_lipidomics_pathway <- function(pre, de_res, config, out_dir) {
     for (ctr in contrasts) {
         parts <- trimws(strsplit(ctr, " - ", fixed = TRUE)[[1]])
         if (length(parts) != 2) next
-        pre_ctr <- tryCatch(subset_pre_for_contrast(pre, config, parts[1], parts[2], mode = "lipidomics"),
+        pre_ctr <- tryCatch(lipid_subset_pre_for_contrast(pre, config, parts[1], parts[2], mode = "lipidomics"),
                             error = function(e) NULL)
         if (is.null(pre_ctr) || ncol(pre_ctr$expr_work) < 4) {
             message("lipidomics pathway (", ctr, "): too few samples -- skipping")
             next
         }
         r <- tryCatch(.lipid_pathway_once(pre_ctr, de_res, config, out_dir,
-                             sfx = paste0("_", make_contrast_label(ctr))),
+                             sfx = paste0("_", lipid_make_contrast_label(ctr))),
                       error = function(e) { warning("lipidomics pathway (", ctr, ") failed: ", conditionMessage(e)); NULL })
         if (!is.null(r)) runs[[ctr]] <- r
     }

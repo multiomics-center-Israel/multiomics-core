@@ -903,7 +903,7 @@ if (!is.null(contrasts)) {
 # `metabolite-explorer`, the base version) -- adds to lipidomics the
 # name-keyed group colours (effects$colors) and identification-level filter.
 
-#' Same as report_metabolomics.Rmd's filter_by_level(): restrict feature_ids to
+#' Same as report_metabolomics.Rmd's lipid_filter_by_level(): restrict feature_ids to
 #' Schymanski identification levels; no-op without an identification_level
 #' column (e.g. lipidomics) or when levels is NULL / "all".
 rpt_filter_by_level <- function(row_data, feature_ids, levels) {

@@ -98,7 +98,7 @@ mod_lipid_qc_suite <- function(pre, stage, out_dir, config) {
         sample_col <- cfg_l$effects$samples %||% "sample_id"
         cond_col   <- cfg_l$de$condition_column %||% cfg_l$effects$color
         if (!is.null(cond_col) && cond_col %in% colnames(meta)) {
-            is_bio <- identify_biological_samples(meta, cond_col, sample_col)
+            is_bio <- lipid_identify_biological_samples(meta, cond_col, sample_col)
             if (any(!is_bio)) meta[[flag_col]] <- !is_bio
         }
     }

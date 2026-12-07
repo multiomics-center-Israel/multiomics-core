@@ -65,13 +65,27 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 
         # Emit one volcano per p-value type (padj + raw pval)
         for (ptype in c("padj", "pval")) {
-            p_volcano <- plot_volcano(
-                de_tbl,
-                cfg = cfg,
-                title = paste0("Volcano: ", cn,
-                               " (", if (ptype == "padj") "adj.P.Val" else "P.Value", ")"),
-                pvalue_type = ptype
+            p_volcano <- tryCatch(
+                plot_volcano(
+                    de_tbl,
+                    cfg = cfg,
+                    title = paste0("Volcano: ", cn,
+                                   " (", if (ptype == "padj") "adj.P.Val" else "P.Value", ")"),
+                    pvalue_type = ptype
+                ),
+                error = function(e) {
+                    # padj must always work; only the raw-pval variant may be
+                    # skipped (e.g. a contrast with no raw p-value column), so a
+                    # missing pval doesn't abort MA plots, heatmaps, and the rest
+                    # of the qc_post target.
+                    if (ptype == "pval") {
+                        warning("Skipping pval volcano for ", cn, ": ", conditionMessage(e))
+                        return(NULL)
+                    }
+                    stop(e)
+                }
             )
+            if (is.null(p_volcano)) next
             f_volcano <- file.path(out_qc_post, sprintf("volcano_%s_%s.png", cn, ptype))
             ggsave_png_svg(f_volcano, plot = p_volcano, width = 8, height = 6, dpi = 150)
             files <- c(files, f_volcano)
@@ -120,6 +134,38 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
     }
 
     # 4. Global Top DE Heatmap (Legacy/Bonus feature)
+    files <- c(files, draw_rna_top_de_heatmap(
+        mat, meta, sumdf, cfg,
+        out_file = file.path(dirs$diagnostic_plots, "heatmap_top_DE.png")
+    ))
+
+    list(files = unique(files), plots = plots)
+}
+
+#' Draw the top-DE heatmap (z-scored rows) for one expression matrix
+#'
+#' Drawn when at least two genes are called DE. The rows are the genes with
+#' the smallest adjusted p-value across contrasts, up to
+#' `qc_post$max_top_de_features`; they are ranked among all genes with an
+#' adjusted p-value, so with fewer called DE genes than that limit the heatmap
+#' also holds genes that were not called DE. Called for the analysis matrix by
+#' [mod_rnaseq_qc_post()] and for its batch-corrected copy by
+#' [mod_rnaseq_batch_qc()]; the genes are chosen from the DE results either
+#' way, so both heatmaps show the same genes.
+#'
+#' @param mat Expression matrix (features x samples).
+#' @param meta Sample metadata.
+#' @param sumdf DE summary table (`build_rnaseq_summary_df()`).
+#' @param cfg The `config$modes$rna` list.
+#' @param out_file PNG path.
+#' @param title_tag Text appended to the title (e.g. "batch-corrected
+#'   (limma)"), or NULL (default) for the established title.
+#' @return `out_file` when the heatmap was written, otherwise `character(0)`.
+draw_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, out_file, title_tag = NULL) {
+    files <- character(0)
+    color_config <- cfg$effects$color %||% "Group"
+    eff_color <- as.character(color_config[[1]])
+
     de_ids <- get_rna_de_features_qc(sumdf)
     de_ids <- de_ids[!is.na(de_ids)]
 
@@ -196,20 +242,19 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
                     ann <- ann[common_samples, , drop = FALSE]
                     m_z <- m_z[, common_samples, drop = FALSE]
 
-                    hm_png <- file.path(dirs$diagnostic_plots, "heatmap_top_DE.png")
-
                     tryCatch(
                         {
                             hm_obj <- plot_heatmap_core(
                                 expr_mat = m_z,
                                 annotation_col = ann,
-                                title = sprintf("Top DE (%d) - Z-score", nrow(m_z)),
+                                title = paste0(sprintf("Top DE (%d) - Z-score", nrow(m_z)),
+                                               if (!is.null(title_tag)) paste0(" — ", title_tag)),
                                 scale_rows = FALSE, # already z-scored
                                 cluster_cols = TRUE,
                                 max_rows = max_top_de
                             )
-                            save_heatmap_to_file(hm_obj, hm_png, width = 2000, height = 1400, res = 150)
-                            files <- c(files, hm_png)
+                            save_heatmap_to_file(hm_obj, out_file, width = 2000, height = 1400, res = 150)
+                            files <- c(files, out_file)
                         },
                         error = function(e) {
                             warning(sprintf("[QC_post] heatmap_top_DE failed: %s", conditionMessage(e)))
@@ -220,8 +265,9 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
         } # Close valid_count > 0 check
     }
 
-    list(files = unique(files), plots = plots)
+    files
 }
+
 
 # ---- Helpers ----
 
@@ -260,10 +306,19 @@ get_rna_de_tables_qc_post <- function(summary_df, cfg, expr_mat) {
         log_fc <- log2(abs(lin_fc)) * sign(lin_fc)
 
         # Build Table
+        # Leave P.Value as NA when the contrast has no genuine raw p-value column.
+        # Filling it from padj would let the "pval" volcano silently masquerade as
+        # the "padj" plot; instead, plot_volcano(pvalue_type = "pval") should fail
+        # loudly and name the offending contrast.
+        raw_pval <- if (p_col_raw %in% colnames(summary_df)) {
+            summary_df[[p_col_raw]]
+        } else {
+            NA_real_
+        }
         de_tbl <- data.frame(
             FeatureID = summary_df[[src_id_col]],
             logFC = log_fc,
-            P.Value = if (p_col_raw %in% colnames(summary_df)) summary_df[[p_col_raw]] else summary_df[[p_col_adj]],
+            P.Value = raw_pval,
             adj.P.Val = summary_df[[p_col_adj]],
             stringsAsFactors = FALSE
         )

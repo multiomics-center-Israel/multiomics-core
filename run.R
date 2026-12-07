@@ -18,26 +18,9 @@
 # project for dependencies — on Windows this caused pathway analysis to
 # balloon from ~5 min to ~12 min.
 if (!"renv" %in% loadedNamespaces()) {
-  # Compute the canonical renv library path deterministically. The old
-  # shim walked list.dirs() looking for a directory containing a
-  # `jsonlite` subdir. That probe failed silently on Windows installs
-  # where the renv library layout is renv/library/windows/R-x.y/<arch>/
-  # but the jsonlite check returned FALSE in vanilla mode for reasons
-  # never tracked down — leaving .libPaths() empty of the renv tree and
-  # breaking every Bioconductor-using target downstream (the bug Ifat's
-  # metabolomics pipeline ran into).
-  R_short <- paste0("R-", R.version$major, ".",
-                    strsplit(R.version$minor, ".", fixed = TRUE)[[1]][1])
-  R_arch  <- R.version$platform
-  sysname <- tolower(Sys.info()[["sysname"]])
-  candidates <- c(
-    file.path(getwd(), "renv", "library", sysname, R_short, R_arch),
-    file.path(getwd(), "renv", "library", "windows", R_short, R_arch),
-    file.path(getwd(), "renv", "library", R_short, R_arch),
-    file.path(getwd(), "renv", "library", R_short)
-  )
-  for (d in candidates) {
-    if (dir.exists(d) && length(list.files(d)) > 0) {
+  lib_dirs <- list.dirs(file.path(getwd(), "renv", "library"), recursive = TRUE)
+  for (d in lib_dirs) {
+    if (file.exists(file.path(d, "jsonlite"))) {
       .libPaths(c(d, .libPaths()))
       break
     }
@@ -48,6 +31,14 @@ if (!"renv" %in% loadedNamespaces()) {
     R_LIBS                           = paste(.libPaths(), collapse = .Platform$path.sep),
     RENV_CONFIG_AUTOLOADER_ENABLED   = "FALSE"
   )
+}
+# --- Null-coalescing backport ------------------------------------------------
+# Base R gained `%||%` only in 4.4.0. run_pipeline() and the wizard use it
+# before R/core/* (which also define it) are sourced, so on R < 4.4 a plain
+# `Rscript run.R --config ...` died with "could not find function %||%".
+# Define it here when absent so the runner works on the project's R 4.3.
+if (!exists("%||%", mode = "function")) {
+  `%||%` <- function(x, y) if (is.null(x)) y else x
 }
 # --- Dependency check --------------------------------------------------------
 check_dependencies <- function(mode = "cli") {
@@ -390,8 +381,6 @@ wizard_rna <- function(project_dir, project_name, analyst, round) {
   pathway_method <- c("fgsea", "ora", "both", "none")[pathway_idx]
   pathway_enabled <- pathway_idx != 4
   clustering_on <- ask_yn("Enable clustering?", FALSE)
-  batch_corr_on <- ask_yn("Enable batch correction? (detects and corrects batch effects)", FALSE)
-  deconv_on <- ask_yn("Enable cell type deconvolution? (human/mouse only, uses xCell2)", FALSE)
   # Organism & Annotation
   cat("\n--- Organism & Annotation ---\n")
   org_idx <- ask_choice("Which organism does your data come from?",
@@ -648,7 +637,6 @@ modes:
       use_adj: true
     de_table:
       id_col: "FeatureID"
-      pass_any_col: "pass_any_contrast"
     qc_post:
       enabled: true
       de_source: "summary"
@@ -692,10 +680,6 @@ modes:
           enabled: true
           group_col: "%s"
           corr_cutoff: 0.8
-    batch_correction:
-      enabled: %s
-    deconvolution:
-      enabled: %s
     effects:
       color: "%s"
       shape: %s
@@ -720,8 +704,6 @@ params:
                          tolower(pathway_enabled), pathway_method, custom_gmt_file,
                          tolower(commentary_enabled), commentary_backend,
                          tolower(clustering_on), group_col,
-                         tolower(batch_corr_on),
-                         tolower(deconv_on),
                          group_col, shape_col, sample_col
   )
   # Inject technical_report block if extracted
@@ -804,12 +786,12 @@ wizard_proteomics <- function(project_dir, project_name, analyst, round) {
                           "DEP2 / MinDet — deterministic minimum (experimental)",
                           "None (complete cases only)"),
                         default = 1)
-  imp_method <- c("perseus", "dep2", "none")[imp_idx]
+  imp_method <- c("perseus_like", "dep2", "none")[imp_idx]
   imp_width <- "0.2"
   imp_downshift <- "1.6"
   dep2_method <- "MinDet"
-  if (imp_method == "perseus") {
-    cat("  Perseus parameters (press Enter for defaults):\n")
+  if (imp_method == "perseus_like") {
+    cat("  Perseus-like parameters (press Enter for defaults):\n")
     imp_width <- ask("    Width (SD scaling for imputed distribution)", "0.2")
     imp_downshift <- ask("    Downshift (SDs below mean)", "1.6")
   } else if (imp_method == "dep2") {
@@ -1079,7 +1061,6 @@ modes:
       width: %s
       downshift: %s
       dep2_method: "%s"
-      dep2_random_seed: 1
     de:
       method: "limma"
       use_adj_for_pass1: true
@@ -1087,15 +1068,6 @@ modes:
       linear_fc_cutoff: %s
     de_table:
       id_col: "FeatureID"
-      pass_any_col: "pass_any_contrast"
-    qc_post:
-      enabled: true
-      de_source: "summary"
-      plots:
-        volcano: true
-        ma: true
-      outputs:
-        write_de_tables: true
     clustering:
       enabled: %s
       de_source: "any_contrast"
@@ -1195,6 +1167,134 @@ params:
   config_path
 }
 # --- Metabolomics Wizard ------------------------------------------------------
+
+# Normalization methods whose pipeline branch always applies log2, whatever
+# preprocessing.transform says (only "none" and "median" honour it). The wizard
+# offers no other transformation for these, so the config never records a
+# transformation the run did not apply.
+metab_log2_only_norms <- c("tss", "pqn", "eigenms", "eigenms_forced", "bio_factor")
+
+#' Build the metabolomics `preprocessing:` YAML block the wizard writes
+#'
+#' Mirrors config/templates/metabolomics_template.yaml: every normalization
+#' setting lives under `preprocessing`, and `chosen_norm` uses the pipeline's
+#' method names. There is no `normalization:` block; validation rejects one.
+#'
+#' @param sample_norm Pipeline method name: one of "none", "tss", "median",
+#'   "pqn", "eigenms", "eigenms_forced", "bio_factor".
+#' @param transform Transformation: "log2", "log10", "glog10" or "none".
+#' @param scaling Feature scaling: "none", "auto", "pareto" or "range".
+#' @param qc_only TRUE writes `chosen_norm: null` (QC-review mode).
+#' @param bio_factor_col Metadata column for "bio_factor", or NULL. Not written
+#'   when `qc_only` is TRUE: the pipeline attempts biological-factor
+#'   normalization whenever the key is set, so a column not yet in the metadata
+#'   would stop a QC review that never uses it.
+#' @param is_multi_level TRUE adds the relaxed multi-level missingness thresholds.
+#' @return A single string, indented for `modes.metabolomics`.
+metab_preprocessing_yaml <- function(sample_norm, transform, scaling,
+                                     qc_only = FALSE, bio_factor_col = NULL,
+                                     is_multi_level = FALSE) {
+  lines <- c(
+    "    preprocessing:",
+    sprintf("      chosen_norm: %s", if (qc_only) "null" else sprintf('"%s"', sample_norm)),
+    sprintf("      biological_factor_col: %s",
+            if (qc_only || is.null(bio_factor_col)) "null" else sprintf('"%s"', bio_factor_col)),
+    sprintf('      transform: "%s"', transform),
+    sprintf('      scaling: "%s"', scaling),
+    "      pseudocount: 1"
+  )
+  if (is_multi_level) {
+    lines <- c(lines,
+               "      feat_missing_threshold: 0.80",
+               "      sample_missing_threshold: 0.99")
+  }
+  paste(lines, collapse = "\n")
+}
+
+#' Ask for the mummichog settings and return their YAML block
+#'
+#' The MetaboAnalyst-compatible engine needs an ionization mode (and, for mixed
+#' data, the column giving each feature's polarity) and a metabolic model: a
+#' local model JSON (`model_json`) or a published one (`model_ref`, URL +
+#' sha256). An answer that cannot be used is asked again; mummichog is turned
+#' off only when the user chooses that, never because a model is missing.
+#'
+#' @param data_cols Column names of the data file, or `character(0)` when they
+#'   are not known (the polarity column is then not checked).
+#' @return A single string, indented for `modes.metabolomics.enrichment`
+#'   (starting with a newline), or `""` when the user turned mummichog off.
+wizard_mummichog_yaml <- function(data_cols = character(0)) {
+  # A YAML double-quoted scalar: backslash, double quote and line breaks are
+  # escaped, so a column name or path that holds them still reads back exactly.
+  # Character by character, as gsub() replacement strings treat "\\" specially.
+  yq <- function(x) {
+    ch <- strsplit(x, "", fixed = TRUE)[[1]]
+    esc <- c("\\" = "\\\\", "\"" = "\\\"", "\n" = "\\n", "\r" = "\\r", "\t" = "\\t")
+    hit <- ch %in% names(esc)
+    ch[hit] <- esc[ch[hit]]
+    paste0("\"", paste(ch, collapse = ""), "\"")
+  }
+  mode <- c("positive", "negative", "mixed")[ask_choice(
+    "Ionization mode of the features:",
+    c("positive (every feature is a positive ion)",
+      "negative (every feature is a negative ion)",
+      "mixed (both; one joint analysis, polarity read per feature)"),
+    default = 1)]
+  pol_yaml <- ""
+  if (mode == "mixed") {
+    default_col <- if ("Reference Ion" %in% data_cols) "Reference Ion" else NULL
+    repeat {
+      pol_col <- ask("Column giving each feature's polarity (e.g. an ion label such as [M+H]+1)",
+                     default_col)
+      if (length(data_cols) == 0 || pol_col %in% data_cols) break
+      cat(sprintf("  '%s' is not a column of the data file. Columns: %s\n",
+                  pol_col, paste(data_cols, collapse = ", ")))
+    }
+    pol_yaml <- paste0("\n        polarity_column: ", yq(pol_col))
+  }
+
+  cat("Mummichog needs a metabolic model for your organism (its compounds and pathways).\n")
+  model_yaml <- NULL
+  while (is.null(model_yaml)) {
+    src <- ask_choice("Metabolic model:",
+                      c("a model JSON file on this machine (model_json)",
+                        "a published model: URL + sha256 (model_ref)",
+                        "turn Mummichog off"),
+                      default = 1)
+    if (src == 3) {
+      cat("  Mummichog turned off, as chosen. Enable it later in the config (see docs/mummichog.md).\n")
+      return("")
+    }
+    if (src == 1) {
+      path <- validate_file(ask("Path to the model JSON"), "Metabolic model")
+      if (is.null(path)) {
+        cat("  Mummichog needs a readable model file. Choose again.\n")
+      } else {
+        # Forward slashes, as R reads them on every platform; yq() escapes the rest.
+        model_yaml <- paste0("\n        model_json: ", yq(gsub("\\\\", "/", path)))
+      }
+    } else {
+      url <- trimws(ask("Model URL (https://...)"))
+      sha <- tolower(trimws(ask("Model sha256 (64 hexadecimal characters)")))
+      if (!grepl("^https?://", url)) {
+        cat("  The URL must start with http:// or https://. Choose again.\n")
+      } else if (!grepl("^[0-9a-f]{64}$", sha)) {
+        cat("  The sha256 must be 64 hexadecimal characters. Choose again.\n")
+      } else {
+        model_yaml <- paste0("\n        model_ref:\n          url: ", yq(url),
+                             "\n          sha256: ", yq(sha))
+      }
+    }
+  }
+  paste0('
+      mummichog:
+        enabled: true
+        p_cutoff: 0.05
+        tolerance_ppm: 10
+        n_permutations: 100
+        ionization_mode: ', mode, pol_yaml, model_yaml)
+}
+
 wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   # Data input mode: single table vs multi-level directory
   cat("\n--- [METAB] Input Mode ---\n")
@@ -1265,6 +1365,7 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   rt_col <- "RT [min]"
   # For multi-level, use the first file in the directory for column detection
   detect_path <- data_path
+  data_cols <- character(0)
   if (is_multi_level && !is.null(data_dir_path) && dir.exists(data_dir_path)) {
     lf <- list.files(data_dir_path, pattern = level_pattern, full.names = TRUE)
     if (length(lf) > 0) {
@@ -1325,37 +1426,37 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
       "Sum normalization",
       "EigenMS — SVD-based systematic bias removal (NOREVA)",
       "EigenMS-forced — EigenMS retaining a fixed % of eigentrends",
-      "Internal standard — divide each sample by an IS feature",
       "Biological factor — divide each sample by a metadata covariate (e.g. mg protein)",
       "None (data already normalized)"),
     default = 1)
-  sample_norm <- c("pqn", "median", "sum", "eigenms", "eigenms_forced",
-                   "is", "bio_factor", "none")[norm_idx]
+  # Values are the pipeline's chosen_norm names ("tss" = sum normalization).
+  # Internal-standard normalization is not offered: the metabolomics pipeline
+  # has no chosen_norm branch that applies it.
+  sample_norm <- c("pqn", "median", "tss", "eigenms", "eigenms_forced",
+                   "bio_factor", "none")[norm_idx]
 
   # Method-specific follow-ups
-  is_ref_col <- "null"
-  bio_factor_col <- "null"
-  if (sample_norm == "is") {
-    is_ref_col <- ask("Row metadata column with the IS feature flag (e.g. 'is_internal_standard')",
-                      "is_internal_standard")
-    is_ref_col <- sprintf('"%s"', is_ref_col)
-  } else if (sample_norm == "bio_factor") {
+  # Not asked in QC-review mode, where the column is not written (see
+  # metab_preprocessing_yaml()).
+  bio_factor_col <- NULL
+  if (sample_norm == "bio_factor" && !qc_only) {
     bio_factor_col <- ask("Metadata column with per-sample numeric factor to divide by (e.g. 'mg_protein')",
                           "mg_protein")
-    bio_factor_col <- sprintf('"%s"', bio_factor_col)
-  } else if (sample_norm %in% c("eigenms", "eigenms_forced")) {
-    # EigenMS needs the biological factor (treatment group) to model out unwanted variation.
-    # Reuse the group column already collected above — no extra question needed.
-    bio_factor_col <- sprintf('"%s"', group_col)
   }
 
-  transform_idx <- ask_choice("Transformation:",
-                              c("log2 (recommended)",
-                                "log10",
-                                "Generalized log10 (MetaboAnalyst default — handles zeros smoothly)",
-                                "None"),
-                              default = 1)
-  transform <- c("log2", "log10", "glog10", "none")[transform_idx]
+  if (sample_norm %in% metab_log2_only_norms) {
+    transform <- "log2"
+    cat(sprintf("\nTransformation: log2 (the only transformation the pipeline applies with '%s').\n",
+                sample_norm))
+  } else {
+    transform_idx <- ask_choice("Transformation:",
+                                c("log2 (recommended)",
+                                  "log10",
+                                  "Generalized log10 (MetaboAnalyst default — handles zeros smoothly)",
+                                  "None"),
+                                default = 1)
+    transform <- c("log2", "log10", "glog10", "none")[transform_idx]
+  }
   scaling_idx <- ask_choice("Scaling:",
                             c("None (recommended for most workflows)",
                               "Auto-scaling (unit variance)",
@@ -1363,7 +1464,6 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
                               "Range scaling (min-max)"),
                             default = 1)
   scaling <- c("none", "auto", "pareto", "range")[scaling_idx]
-  chosen_norm <- if (qc_only) "null" else sprintf('"%s"', sample_norm)
   # --- Defaults for QC-only (skip downstream questions) ---
   de_method <- "limma"
   p_cutoff <- 0.05
@@ -1371,10 +1471,9 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
   run_rf <- FALSE
   run_plsda <- FALSE
   selected_organism <- "Homo sapiens"
-  kegg_org_code <- "hsa"
   run_enrichment <- FALSE
   gmt_file <- "null"
-  run_mummichog <- FALSE
+  mummichog_yaml <- ""
   commentary_enabled <- FALSE
   commentary_backend <- "none"
   generate_pptx <- FALSE
@@ -1396,37 +1495,34 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
     run_plsda <- ask_yn("Run PLS-DA multivariate analysis?", TRUE)
     # Organism
     cat("\n--- [METAB] Organism ---\n")
-    cat("Used for mummichog pathway analysis (KEGG organism-specific models).\n\n")
+    cat("Used for pathway / enrichment analysis.\n\n")
     org_idx <- ask_choice("Which organism does your data come from?",
                           c("Human (Homo sapiens)",
                             "Mouse (Mus musculus)",
                             "Rat (Rattus norvegicus)",
                             "Zebrafish (Danio rerio)",
                             "C. elegans (Caenorhabditis elegans)",
-                            "Other (type KEGG organism code, e.g. 'ame' for honey bee)"),
+                            "Other (type the organism name)"),
                           default = 1)
-    # Latin names -> KEGG organism codes for mummichog
-    kegg_codes <- c("hsa", "mmu", "rno", "dre", "cel", "other")
     organism_names <- c("Homo sapiens", "Mus musculus", "Rattus norvegicus",
                         "Danio rerio", "Caenorhabditis elegans", "other")
     selected_organism <- organism_names[org_idx]
-    kegg_org_code <- kegg_codes[org_idx]
-    if (kegg_org_code == "other") {
+    if (selected_organism == "other") {
       selected_organism <- ask("Organism name (e.g. 'Apis mellifera')")
-      kegg_org_code <- ask("KEGG organism code (e.g. 'ame' — see https://www.kegg.jp/kegg/catalog/org_list.html)")
     }
     # Enrichment
     cat("\n--- [METAB] Pathway Enrichment ---\n")
     run_enrichment <- ask_yn("Enable pathway enrichment analysis?", FALSE)
     gmt_file <- "null"
-    run_mummichog <- FALSE
     if (run_enrichment) {
       gmt_ans <- ask("Path to GMT file for pathway analysis (or 'none')", "none")
       if (tolower(gmt_ans) != "none") {
         gmt_path <- validate_file(gmt_ans, "GMT file")
         if (!is.null(gmt_path)) gmt_file <- paste0('"', gmt_path, '"')
       }
-      run_mummichog <- ask_yn(sprintf("Enable mummichog pathway analysis? (uses KEGG %s model)", kegg_org_code), FALSE)
+      if (ask_yn("Enable mummichog pathway analysis? (m/z-based)", FALSE)) {
+        mummichog_yaml <- wizard_mummichog_yaml(data_cols)
+      }
     }
     # AI Commentary
     cat("\n--- [METAB] AI Commentary ---\n")
@@ -1588,27 +1684,11 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
     input_yaml <- sprintf('    input:\n      format: "%s"\n      sheet: null',
                           input_format)
   }
-  # Build mummichog section
-  mummichog_yaml <- ""
-  if (run_mummichog) {
-    mummichog_yaml <- sprintf('
-      mummichog:
-        enabled: true
-        organisms:
-          - %s
-        p_cutoff: 0.05
-        tolerance_ppm: 10
-        n_permutations: 100
-        ionization_mode: null', kegg_org_code)
-  }
   # Build preprocessing section (with relaxed thresholds for multi-level)
-  if (is_multi_level) {
-    preproc_yaml <- sprintf(
-      '    preprocessing:\n      chosen_norm: %s\n      feat_missing_threshold: 0.80\n      sample_missing_threshold: 0.99',
-      chosen_norm)
-  } else {
-    preproc_yaml <- sprintf('    preprocessing:\n      chosen_norm: %s', chosen_norm)
-  }
+  preproc_yaml <- metab_preprocessing_yaml(sample_norm, transform, scaling,
+                                           qc_only = qc_only,
+                                           bio_factor_col = bio_factor_col,
+                                           is_multi_level = is_multi_level)
 
 
   # Build report_sections block (only emit non-default toggles to keep YAML clean)
@@ -1668,17 +1748,6 @@ modes:
       rt_col: "%s"
       annotation_cols: null
     organism: "%s"
-    normalization:
-      input_already_normalized: %s
-      sample_norm: "%s"
-      transform: "%s"
-      scaling: "%s"
-      pseudocount: 1
-      na_policy: "keep"
-
-      is_ref_col: %s
-      biological_factor_col: %s
-
     sample_filter:
       enabled: false
       rules:
@@ -1736,11 +1805,6 @@ params:
     files_yaml,
     feature_id_yaml, name_col, mz_col, rt_col,
     selected_organism,
-    tolower(sample_norm == "none"),
-    # eigenms/eigenms_forced/bio_factor are pipeline-level; sample_norm only accepts none/sum/median/pqn/is
-    if (sample_norm %in% c("eigenms", "eigenms_forced", "bio_factor")) "none" else sample_norm,
-    transform, scaling,
-    is_ref_col, bio_factor_col,
     sample_col, group_col,
     de_method, group_col,
     contrasts_yaml,
@@ -2260,10 +2324,19 @@ wizard_multiomics <- function(project_dir, project_name, analyst, round) {
     for (folder in result_folders) {
       rds_files <- list.files(folder, pattern = "shiny_payload_.*\\.rds$",
                               recursive = TRUE, full.names = TRUE)
+      # A rerun leaves the older bare-named payload next to the run-named one, and
+      # the first match per layer wins below. Put the bare names last so a
+      # run-named file is preferred, instead of relying on list.files() order.
+      is_bare <- tools::file_path_sans_ext(basename(rds_files)) %in% names(payload_map)
+      rds_files <- c(rds_files[!is_bare], rds_files[is_bare])
       for (rds in rds_files) {
         base <- tools::file_path_sans_ext(basename(rds))
-        if (base %in% names(payload_map)) {
-          layer_name <- payload_map[[base]]
+        # Current names are "<prefix>_<run_name>"; the older bare "<prefix>" is
+        # still accepted. Matching is per explicit prefix, not a broad pattern.
+        prefix <- names(payload_map)[base == names(payload_map) |
+                                     startsWith(base, paste0(names(payload_map), "_"))]
+        if (length(prefix) == 1) {
+          layer_name <- payload_map[[prefix]]
           if (!layer_name %in% names(layer_configs)) {
             layer_configs[[layer_name]] <- rds
             cat(sprintf("  Found %s: %s\n", layer_name, rds))
@@ -2509,6 +2582,38 @@ wizard_multiomics <- function(project_dir, project_name, analyst, round) {
 }
 
 # --- Pipeline Runner ----------------------------------------------------------
+#' Closing lines of a pipeline run, given the targets that errored
+#'
+#' Targets with \code{error = "continue"} (the omics bundles) can fail while
+#' \code{tar_make()} returns normally, so the run has to say so itself rather
+#' than end on "Pipeline complete.".
+#'
+#' @param errored Names of the errored targets, as \code{targets::tar_errored()}
+#'   returns them.
+#' @param store The run's own targets store. Named in the suggested command
+#'   because the default \code{_targets/} store is not the one this run used.
+#' @return Character vector of lines to print.
+pipeline_completion_lines <- function(errored, store) {
+  errored <- sort(unique(as.character(errored)))
+  if (length(errored) == 0) return("  Pipeline complete.")
+  # Each omics bundle target, with the name its warning uses.
+  bundle_targets <- c(rna_bundle = "RNA", prot_bundle = "proteomics",
+                      metab_bundle = "metabolomics")
+  lines <- character(0)
+  for (tgt in intersect(names(bundle_targets), errored)) {
+    omics <- bundle_targets[[tgt]]
+    lines <- c(lines,
+      sprintf("  WARNING: %s bundle export failed (target %s). No new %s bundle", omics, tgt, omics),
+      "  was written for this run, even if the reports above were generated. Any",
+      sprintf("  %s bundle already listed for this project and round predates this run", omics),
+      "  and does not reflect it. Fix the cause and run again: only the bundle is rebuilt.")
+  }
+  c(lines,
+    sprintf("  Pipeline finished with errored targets: %s", paste(errored, collapse = ", ")),
+    sprintf("  Error messages: targets::tar_meta(fields = error, complete_only = TRUE, store = \"%s\")",
+            store))
+}
+
 run_pipeline <- function(config_path, fresh = FALSE) {
   config_path <- normalizePath(config_path, mustWork = TRUE)
   cat(sprintf("\n  Config: %s\n", config_path))
@@ -2522,14 +2627,22 @@ run_pipeline <- function(config_path, fresh = FALSE) {
     cat(sprintf("  Linked config -> %s\n", root_config))
   }
   Sys.setenv(MULTIOMICS_CONFIG = config_path)
+  # Each run gets its own targets store, named from the config. The shared
+  # _targets.yaml used to decide this, so a run of one project could build
+  # in, or --fresh could destroy, another project's cache. The store is checked
+  # before TAR_CONFIG points at it, and TAR_CONFIG is put back however the run
+  # ends, so an interactive session is not left on this project's store.
+  source(file.path(getwd(), "R", "core", "18_targets_store.R"), local = TRUE)
+  old_tar_config <- Sys.getenv("TAR_CONFIG", unset = NA)
+  on.exit(restore_tar_config(old_tar_config), add = TRUE)
+  store <- use_targets_store(cfg_tmp)
+  cat(sprintf("  Targets store: %s\n", store))
   if (fresh) {
     cat("  Clearing targets cache (fresh run)...\n")
-    # Use tar_destroy(ask = FALSE) — tar_invalidate(everything()) does NOT
-    # work because `everything()` is a tidyselect helper that returns a
-    # selection object, not a character vector. targets reports the
-    # cryptic "names must be a character" error before any target runs.
     targets::tar_destroy(ask = FALSE)
+    dir.create(file.path(store, "scratch"), recursive = TRUE, showWarnings = FALSE)
   }
+  stamp_targets_store(file.path(getwd(), store), cfg_tmp)
   # Quick pre-flight: verify input files exist before starting pipeline
   cfg <- yaml::read_yaml(config_path)
   if (!is.null(cfg$modes$rna)) {
@@ -2596,7 +2709,9 @@ run_pipeline <- function(config_path, fresh = FALSE) {
     cat(sprintf("\n  Proteomics Report: %s\n", prot_report_path))
     cat("  Open in browser to view results.\n")
   }
-  cat("\n  Pipeline complete.\n")
+  # Read from this run's own store, the one tar_make() just built in.
+  errored <- targets::tar_errored(store = store)
+  cat("\n", paste(pipeline_completion_lines(errored, store), collapse = "\n"), "\n", sep = "")
 }
 # --- Main Entry Point ---------------------------------------------------------
 main <- function() {

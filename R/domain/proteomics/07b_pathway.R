@@ -41,10 +41,36 @@ extract_de_table_for_pathway <- function(summary_df, contrast_name, config) {
 
     padj_vals <- as.numeric(summary_df[[padj_col]])
     pval_vals <- as.numeric(summary_df[[pval_col]])
-    lfc_vals  <- signed_fc_to_log2(as.numeric(summary_df[[fc_col]]))
+    lfc_vals  <- resolve_log2fc(summary_df, cn)
 
-    # stat = sign(log2FC) * -log10(pvalue)
-    stat_vals <- sign(lfc_vals) * -log10(pval_vals + 1e-300)
+    # Compute stat based on configured GSEA ranking method
+    ranking <- config$modes$proteomics$pathway$gsea_ranking %||% "stat"
+    if (identical(ranking, "abs_lfc")) {
+        stat_vals <- abs(lfc_vals)
+    } else if (identical(ranking, "lfc")) {
+        stat_vals <- lfc_vals
+    } else {
+        # Default "stat": sign(log2FC) * -log10(pvalue).
+        # linearFC is stored via signif(x, 3), so any ratio in [0.995, 1.005)
+        # rounds to exactly 1, giving sign() == 0 and zeroing the rank whatever
+        # the p-value. Take the direction from the unrounded log2FC when it is
+        # available. Not linearRatio.imputs: the precomputed-input path writes
+        # that as 2^abs(logFC) (R/domain/proteomics/05_de_summary.R), so it is
+        # >= 1 for every feature and would rank downregulated proteins as
+        # upregulated.
+        #
+        # A feature with no direction to take does not get an invented one: NA
+        # stays NA and run_pathway_analysis() drops it from the ranking, while a
+        # genuine zero ranks neutrally. Forcing either to +1 would seat it in the
+        # upregulated tail on the strength of its p-value alone.
+        lfc_col <- paste0("log2FC.imputs.", cn)
+        dir_vals <- if (lfc_col %in% colnames(summary_df)) {
+            sign(as.numeric(summary_df[[lfc_col]]))
+        } else {
+            sign(lfc_vals)
+        }
+        stat_vals <- dir_vals * -log10(pval_vals + 1e-300)
+    }
 
     de_tbl <- data.frame(
         FeatureID       = summary_df[[src_id_col]],
@@ -73,12 +99,24 @@ extract_de_table_for_pathway <- function(summary_df, contrast_name, config) {
 #' Uses the Genes column from summary_df (semicolon-separated,
 #' takes first symbol per protein).
 #'
+#' When several proteins map to one gene symbol, one row is kept per symbol.
+#' \code{priority} decides which: \code{"padj"} (the legacy rule) keeps the
+#' lowest adjusted p-value; \code{"observed"} keeps the protein with the most
+#' observed (pre-imputation) values, then the highest average expression, which
+#' needs \code{n_observed} and \code{AveExpr} columns and is what the
+#' pooled-ranking enrichment uses. Under "observed", a protein with a finite
+#' \code{stat} is preferred over one without, so a gene is not dropped from the
+#' ranking when another of its proteins has a usable statistic.
+#'
 #' @param de_table  DE table with FeatureID column
 #' @param summary_df Original summary data.frame with Genes column
 #' @param config    Full config list
+#' @param priority  "padj" (default) or "observed"; see above.
 #' @return Modified de_table with FeatureID remapped to gene symbols,
 #'         original ID stored in ProteinID
-map_proteins_to_gene_symbols <- function(de_table, summary_df, config) {
+map_proteins_to_gene_symbols <- function(de_table, summary_df, config,
+                                         priority = c("padj", "observed")) {
+    priority <- match.arg(priority)
     cfg <- config$modes$proteomics
     src_id_col <- cfg$de_table$id_col %||% "FeatureID"
 
@@ -105,50 +143,35 @@ map_proteins_to_gene_symbols <- function(de_table, summary_df, config) {
     mapped <- gene_map[de_table$FeatureID]
     de_table$FeatureID <- ifelse(is.na(mapped), de_table$FeatureID, mapped)
 
-    # Remove duplicates (keep lowest padj per gene symbol)
-    de_table <- de_table[order(de_table$padj, na.last = TRUE), ]
+    # Remove duplicates (keep one protein per gene symbol, chosen by priority)
+    ord <- switch(priority,
+        padj     = order(de_table$padj, na.last = TRUE),
+        observed = order(if (is.null(de_table$stat)) logical(nrow(de_table)) else !is.finite(de_table$stat),
+                         -de_table$n_observed, -de_table$AveExpr, na.last = TRUE)
+    )
+    de_table <- de_table[ord, ]
     de_table <- de_table[!duplicated(de_table$FeatureID), ]
 
     de_table
 }
 
 # ==============================================================================
-# ORCHESTRATOR
+# GENE SETS
 # ==============================================================================
 
-#' Run proteomics pathway enrichment (ORA + fGSEA)
+#' Resolve organism, annotation and gene sets for proteomics enrichment
 #'
-#' @param de_res   DE results list (with summary_df)
-#' @param pre      Preprocessed proteomics object
-#' @param config   Full config list
-#' @param out_dir  Output root directory
-#' @return Pathway results list (from run_pathway_analysis)
-run_proteomics_pathway <- function(de_res, pre, config, out_dir) {
+#' Shared by the legacy enrichment (run_proteomics_pathway()) and the
+#' pooled-ranking enrichment, so both test the same collections.
+#'
+#' @param de_tables Named list of per-contrast tables whose FeatureID column
+#'   holds the identifiers the gene sets are matched on.
+#' @param config Full config list.
+#' @return list(organism, annotation, gene_sets), or NULL (with a message) when
+#'   no gene set could be loaded.
+prepare_proteomics_gene_sets <- function(de_tables, config) {
     cfg <- config$modes$proteomics
     pw_cfg <- cfg$pathway %||% list()
-
-    message("=== Proteomics Pathway Enrichment ===")
-
-    summary_df <- de_res$summary_df
-    if (is.null(summary_df)) {
-        message("No summary_df available. Skipping pathway analysis.")
-        return(NULL)
-    }
-
-    # Identify contrasts
-    contrasts <- sub("^padj\\.imputs\\.", "",
-                     grep("^padj\\.imputs\\.", colnames(summary_df), value = TRUE))
-
-    if (length(contrasts) == 0) {
-        message("No contrasts found. Skipping pathway analysis.")
-        return(NULL)
-    }
-
-    # Build per-contrast DE tables with gene symbols
-    de_tables <- lapply(setNames(contrasts, contrasts), function(cn) {
-        tbl <- extract_de_table_for_pathway(summary_df, cn, config)
-        map_proteins_to_gene_symbols(tbl, summary_df, config)
-    })
 
     # ------------------------------------------------------------------
     # Resolve organism from config (no auto-detect for proteomics)
@@ -195,10 +218,17 @@ run_proteomics_pathway <- function(de_res, pre, config, out_dir) {
     # Load gene sets (using SYMBOL keytype — proteomics IDs are gene symbols)
     # ------------------------------------------------------------------
     databases <- pw_cfg$databases %||% c("GO", "KEGG", "Reactome")
+    # gmt_file may be a single path or a list of paths (e.g. GO + KEGG); resolve
+    # each relative entry against the raw data dir, leave absolute ones as-is.
     gmt_file  <- pw_cfg$gmt_file
-    if (!is.null(gmt_file) && nzchar(gmt_file) &&
-        !grepl("^([A-Za-z]:|/|\\\\)", gmt_file)) {
-        gmt_file <- resolve_raw_path(config, gmt_file)
+    if (!is.null(gmt_file)) {
+        gmt_file <- vapply(unlist(gmt_file, use.names = FALSE), function(g) {
+            if (nzchar(g) && !grepl("^([A-Za-z]:|/|\\\\|~)", g)) {
+                resolve_raw_path(config, g)
+            } else {
+                g
+            }
+        }, character(1), USE.NAMES = FALSE)
     }
 
     gene_sets <- tryCatch(
@@ -218,18 +248,76 @@ run_proteomics_pathway <- function(de_res, pre, config, out_dir) {
         return(NULL)
     }
 
+    list(organism = organism, annotation = annotation_df, gene_sets = gene_sets)
+}
+
+# ==============================================================================
+# ORCHESTRATOR
+# ==============================================================================
+
+#' Run proteomics pathway enrichment (ORA + fGSEA)
+#'
+#' @param de_res   DE results list (with summary_df)
+#' @param pre      Preprocessed proteomics object
+#' @param config   Full config list
+#' @param out_dir  Output root directory
+#' @return Pathway results list (from run_pathway_analysis)
+run_proteomics_pathway <- function(de_res, pre, config, out_dir) {
+    cfg <- config$modes$proteomics
+    pw_cfg <- cfg$pathway %||% list()
+
+    message("=== Proteomics Pathway Enrichment ===")
+
+    summary_df <- de_res$summary_df
+    if (is.null(summary_df)) {
+        message("No summary_df available. Skipping pathway analysis.")
+        return(NULL)
+    }
+
+    # Identify contrasts
+    contrasts <- sub("^padj\\.imputs\\.", "",
+                     grep("^padj\\.imputs\\.", colnames(summary_df), value = TRUE))
+
+    if (length(contrasts) == 0) {
+        message("No contrasts found. Skipping pathway analysis.")
+        return(NULL)
+    }
+
+    # Build per-contrast DE tables. When annotation is skipped (non-model runs
+    # whose custom GMT is keyed on the raw Protein.Group FeatureID), do NOT remap
+    # FeatureID to Genes symbols — the DIA-NN Genes column may hold description
+    # text rather than symbols, which would break the FeatureID<->GMT match.
+    skip_symbol_remap <- isTRUE((cfg$annotation %||% list())$skip_annotation)
+    de_tables <- lapply(setNames(contrasts, contrasts), function(cn) {
+        tbl <- extract_de_table_for_pathway(summary_df, cn, config)
+        if (skip_symbol_remap) tbl else map_proteins_to_gene_symbols(tbl, summary_df, config)
+    })
+
+    gs_info <- prepare_proteomics_gene_sets(de_tables, config)
+    if (is.null(gs_info)) return(NULL)
+    organism      <- gs_info$organism
+    annotation_df <- gs_info$annotation
+    gene_sets     <- gs_info$gene_sets
+
     # Run shared pathway analysis
     method   <- pw_cfg$method   %||% "both"
     min_size <- pw_cfg$min_size %||% 10
     max_size <- pw_cfg$max_size %||% 500
 
+    # TODO(simplify-go): GO term simplification was wired here via simplify_go_results
+    # (commit 4564b09, dropped by merge 29ffe3e). Restore via cluster_enrichment_terms()
+    # in R/core/09_enrichment.R, which has correct score/sim_matrix alignment.
+    de_cfg <- cfg$de %||% list()
     pathway_results <- run_pathway_analysis(
-        de_tables  = de_tables,
-        gene_sets  = gene_sets,
-        annotation = annotation_df,
-        method     = method,
-        min_size   = min_size,
-        max_size   = max_size
+        de_tables          = de_tables,
+        gene_sets          = gene_sets,
+        annotation         = annotation_df,
+        method             = method,
+        min_size           = min_size,
+        max_size           = max_size,
+        seed               = config$params$seed %||% 1L,
+        p_cutoff           = de_cfg$p_cutoff %||% 0.05,
+        lfc_cutoff         = log2(de_cfg$linear_fc_cutoff %||% 1.5)
     )
 
     # Save results and plots
@@ -245,6 +333,7 @@ run_proteomics_pathway <- function(de_res, pre, config, out_dir) {
         write.csv(annotation_df, anno_file, row.names = FALSE)
         message("Saved gene annotation to: ", anno_file)
     }
+
 
     # ------------------------------------------------------------------
     # Cluster enrichment terms (rrvgo for GO, Jaccard for KEGG/custom)

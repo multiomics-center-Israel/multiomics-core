@@ -264,7 +264,7 @@ parse_lipidsearch <- function(data_df, cfg, meta = NULL) {
         )
     }
 
-    # Row data (annotations) - include lipid class info
+    # Row data (annotations) — include lipid class info
     row_data <- data_df[, annot_present, drop = FALSE]
     row_data$feature_id <- feat_ids
 

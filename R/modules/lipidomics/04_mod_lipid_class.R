@@ -163,7 +163,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         }
 
         for (ctr in contrasts %||% character(0)) {
-            ctr_label <- make_contrast_label(ctr)
+            ctr_label <- lipid_make_contrast_label(ctr)
             ctr_tbl   <- tryCatch(
                 extract_contrast_table(de_res$summary_df, ctr_label),
                 error = function(e) NULL
