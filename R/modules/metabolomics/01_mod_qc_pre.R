@@ -29,8 +29,17 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   plots <- list()
   files <- character(0)
   
-  # Determine which matrix to use for QC (expr_work = normalized)
-  expr_qc <- pre$expr_work
+  # Matrices for the QC views. pre$qc_full (when present) still holds the
+  # QC/pool samples that the biological matrices (pre$expr_work) dropped after
+  # normalization, so the diagnostics can show With-QC vs Without-QC.
+  qcf          <- pre$qc_full
+  use_qc_full  <- !is.null(qcf) && !is.null(qcf$expr_work) && !is.null(qcf$meta)
+  expr_qc      <- if (use_qc_full) qcf$expr_work else pre$expr_work
+  meta_qc      <- if (use_qc_full) qcf$meta      else pre$meta
+  expr_filt_qc <- if (use_qc_full && !is.null(qcf$expr_filt)) qcf$expr_filt else pre$expr_filt
+  # Same samples, same order, in both matrices.
+  expr_filt_qc <- expr_filt_qc[, intersect(colnames(expr_qc), colnames(expr_filt_qc)),
+                               drop = FALSE]
   
   # ---- Missingness summary ----
   miss_info <- pre$info$missingness
@@ -76,7 +85,7 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   
   # ---- Build sample subsets: "all" and "noQC" ----
   sample_col <- cfg$effects$samples %||% "sample_id"
-  subsets <- build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col)
+  subsets <- build_qc_subsets(expr_qc, expr_filt_qc, meta_qc, sample_col)
   
   # ---- PCA plots ----
   color_config <- cfg$effects$color
@@ -118,17 +127,17 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
       # PCA without QC samples
       if (length(subsets) >= 2) {
         s_noqc_pca <- subsets[[2]]
-        f_pca12 <- file.path(out_qc, paste0("PCA_PC1.vs.PC2", color_suffix, ".png"))
+        f_pca12 <- file.path(out_qc, paste0("PCA_PC1.vs.PC2", color_suffix, "_noQC.png"))
         p12_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 2),
                                    out_file = f_pca12)
         files <- c(files, f_pca12)
-        plots[[paste0("pca_1_2", color_suffix)]] <- p12_noqc
+        plots[[paste0("pca_1_2", color_suffix, "_noQC")]] <- p12_noqc
         
-        f_pca13 <- file.path(out_qc, paste0("PCA_PC1.vs.PC3", color_suffix, ".png"))
+        f_pca13 <- file.path(out_qc, paste0("PCA_PC1.vs.PC3", color_suffix, "_noQC.png"))
         p13_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 3),
                                    out_file = f_pca13)
         files <- c(files, f_pca13)
-        plots[[paste0("pca_1_3", color_suffix)]] <- p13_noqc
+        plots[[paste0("pca_1_3", color_suffix, "_noQC")]] <- p13_noqc
       }
       
       # 3D PCA only for the first color variable, all-samples subset
@@ -350,9 +359,20 @@ build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = 
 
   subsets <- list(all_subset)
 
-  # Identify QC samples via the treatment column
-  if ("treatment" %in% colnames(meta)) {
-    is_qc <- tolower(trimws(as.character(meta$treatment))) == "qc"
+  # Identify QC/pool samples: the is_QC flag when present, else a treatment /
+  # condition value starting with "qc" or "pool" (any case).
+  is_qc <- rep(FALSE, nrow(meta))
+  if ("is_QC" %in% colnames(meta)) {
+    is_qc <- isTRUE_vec(meta[["is_QC"]])
+  } else {
+    for (col in c("treatment", "condition")) {
+      if (col %in% colnames(meta)) {
+        is_qc <- grepl("^(qc|pool)", tolower(trimws(as.character(meta[[col]]))))
+        break
+      }
+    }
+  }
+  {
     if (any(is_qc) && !all(is_qc)) {
       keep_ids <- as.character(meta[[sample_col]][!is_qc])
       subsets[[2]] <- list(

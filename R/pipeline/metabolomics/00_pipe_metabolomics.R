@@ -349,6 +349,13 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           expr_unscaled    = met_corrected$mat_unscaled,
           meta             = met_corrected$meta,
           row_data         = met_corrected$row_data,
+          # With-QC/pool view for the QC diagnostics only: keeps the pools
+          # that phase 2 of the sample filter removed from expr_work.
+          qc_full          = list(
+            expr_work = met_corrected$mat_with_qc,
+            expr_filt = met_filtered$mat,
+            meta      = met_corrected$meta_with_qc
+          ),
           info             = info,
           normalization_eval = NULL
         )

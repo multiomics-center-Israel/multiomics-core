@@ -452,6 +452,12 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     chosen_mat <- scale_metab(chosen_mat, method = scaling_method)
   }
   
+  # Snapshot the normalized matrix and metadata WITH the QC/pool samples, before
+  # phase 2 removes them: the QC diagnostics show the pools even though the
+  # biological matrices drop them.
+  mat_with_qc  <- chosen_mat
+  meta_with_qc <- meta
+
   # Phase 2 of sample filter: remove QC/pool samples AFTER normalization
   # (only when exclude_after_norm = true)
   if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
@@ -536,6 +542,8 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     mat          = final_mat,
     mat_unscaled = mat_unscaled,
     meta         = meta,
+    mat_with_qc  = mat_with_qc,
+    meta_with_qc = meta_with_qc,
     row_data     = logged$row_data,
     info         = list(
       chosen_norm   = chosen_norm,

@@ -147,8 +147,11 @@ generate_metabolomics_pptx <- function(pre, qc_res, de_res, feature_sel_res,
     # ================================================================
     # SLIDE 3: PCA
     # ================================================================
-    pca_png <- file.path(diag_dir, "PCA_PC1.vs.PC2.png")
-    if (file.exists(pca_png)) {
+    # Biological samples only when the QC module made a without-QC PCA.
+    pca_png <- file.path(diag_dir, c("PCA_PC1.vs.PC2_noQC.png", "PCA_PC1.vs.PC2.png",
+                                     "PCA_PC1.vs.PC2_w_qc.png"))
+    pca_png <- pca_png[file.exists(pca_png)][1]
+    if (!is.na(pca_png)) {
         pca_context <- sprintf(
             "PCA plot (PC1 vs PC2). %d samples, groups: %s.", n_samples, groups_str)
         pca_bl <- generate_slide_bottom_line(pca_context, image_path = pca_png, config = config)
