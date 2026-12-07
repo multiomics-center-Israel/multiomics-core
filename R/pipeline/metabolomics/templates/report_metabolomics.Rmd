@@ -2232,6 +2232,20 @@ if (!is.null(rf_res$importance_df)) {
 }
 ```
 
+```{r rf-by-contrast, results='asis', fig.width=9, fig.height=7}
+# Per-contrast fits: one tab per contrast (two groups each).
+if (length(rf_res$by_contrast %||% list()) > 0) {
+  cat("\n### Per Contrast {.tabset}\n\n")
+  cat("Random Forest refitted on the samples of each contrast's two groups only.\n\n")
+  for (.ctr in names(rf_res$by_contrast)) {
+    .r <- rf_res$by_contrast[[.ctr]]
+    cat("\n#### ", .ctr, "\n\n", sep = "")
+    safe_print_plot(.r$plots$rf_importance)
+    cat("\n\n")
+  }
+}
+```
+
 `r if (is.null(rf_res) || !show_fs_rf) "-->"`
 
 `r if (is.null(plsda_res) || !show_fs_plsda) "<!--"`
@@ -2265,6 +2279,22 @@ if (!is.null(plsda_res$vip_df)) {
   vip_col <- if ("VIP" %in% names(vip_df)) "VIP" else grep("^VIP", names(vip_df), value = TRUE)[1]
   vip_df <- vip_df[order(-vip_df[[vip_col]]), ]
   make_dt(head(vip_df, 50), caption = "PLS-DA VIP Scores (top 50)")
+}
+```
+
+```{r plsda-by-contrast, results='asis', fig.width=9, fig.height=7}
+# Per-contrast fits: one tab per contrast (two groups each).
+if (length(plsda_res$by_contrast %||% list()) > 0) {
+  cat("\n### Per Contrast {.tabset}\n\n")
+  cat("PLS-DA refitted on the samples of each contrast's two groups only.\n\n")
+  for (.ctr in names(plsda_res$by_contrast)) {
+    .r <- plsda_res$by_contrast[[.ctr]]
+    cat("\n#### ", .ctr, "\n\n", sep = "")
+    safe_print_plot(.r$plots$plsda_scores)
+    cat("\n\n")
+    safe_print_plot(.r$plots$plsda_vip)
+    cat("\n\n")
+  }
 }
 ```
 

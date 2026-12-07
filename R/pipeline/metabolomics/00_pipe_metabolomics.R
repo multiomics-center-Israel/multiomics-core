@@ -366,9 +366,10 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     tar_target(
       metab_feature_sel_res,
       mod_metabolomics_feature_selection(
-        pre     = metab_pre,
-        config  = config,
-        out_dir = metab_out_dir
+        pre            = metab_pre,
+        config         = config,
+        out_dir        = metab_out_dir,
+        contrast_table = metab_inputs$contrasts
       )
     ),
     # The GMT libraries are not read by met_raw, so a changed library reruns

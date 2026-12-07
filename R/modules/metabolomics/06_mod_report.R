@@ -133,6 +133,19 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
             plsda_res_out <- feature_sel_res$plsda
             plsda_res_out$plots <- fs_plots[grep("^plsda_", names(fs_plots))]
         }
+        # Per-contrast fits (two groups each), shown as extra tabs.
+        by_ctr <- feature_sel_res$by_contrast %||% list()
+        pick <- function(part, prefix) {
+            l <- lapply(by_ctr, function(x) {
+                r <- x[[part]]
+                if (is.null(r)) return(NULL)
+                r$plots <- (x$plots %||% list())[grep(prefix, names(x$plots %||% list()))]
+                r
+            })
+            Filter(Negate(is.null), l)
+        }
+        if (!is.null(rf_res_out))    rf_res_out$by_contrast    <- pick("rf", "^rf_")
+        if (!is.null(plsda_res_out)) plsda_res_out$by_contrast <- pick("plsda", "^plsda_")
     }
 
     # The mummichog sections arrive built (05c / metab_mummichog_sections) and

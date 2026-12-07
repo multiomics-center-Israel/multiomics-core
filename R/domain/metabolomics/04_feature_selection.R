@@ -20,6 +20,49 @@
 }
 
 
+
+# ==== PER-CONTRAST SUBSETTING =================================================
+
+#' Restrict the pre contract to the samples of one contrast's two groups
+#'
+#' Every sample-by-feature matrix in \code{pre} (any matrix whose columns are
+#' sample IDs) keeps only the samples whose group is \code{numerator} or
+#' \code{denominator}; \code{pre$meta} is filtered to the same samples. Used to
+#' fit RF and PLS-DA per contrast, so that each classifier separates just the
+#' two groups being compared, as DE does.
+#'
+#' @param pre         List from the metabolomics preprocessing (pre contract).
+#' @param config      Full config.
+#' @param numerator,denominator Group values of the contrast.
+#' @param group_col   Metadata column holding the groups. Defaults to the DE
+#'   condition column (\code{de$condition_column}, else \code{effects$color}).
+#' @return The restricted pre list.
+subset_pre_for_contrast <- function(pre, config, numerator, denominator,
+                                    group_col = NULL) {
+    cfg <- config$modes$metabolomics
+    group_col  <- group_col %||% cfg$de$condition_column %||%
+                  cfg$effects$color %||% "sample_type"
+    sample_col <- cfg$effects$samples %||% "sample_id"
+    meta <- pre$meta
+    if (!all(c(group_col, sample_col) %in% colnames(meta))) {
+        stop("subset_pre_for_contrast: metadata lacks column '",
+             paste(setdiff(c(group_col, sample_col), colnames(meta)), collapse = "', '"),
+             "'")
+    }
+    in_ctr <- as.character(meta[[group_col]]) %in% c(numerator, denominator)
+    keep   <- as.character(meta[[sample_col]][in_ctr])
+
+    out <- pre
+    for (nm in names(pre)) {
+        m <- pre[[nm]]
+        if (is.matrix(m) && !is.null(colnames(m)) && any(colnames(m) %in% meta[[sample_col]])) {
+            out[[nm]] <- m[, colnames(m) %in% keep, drop = FALSE]
+        }
+    }
+    out$meta <- meta[in_ctr, , drop = FALSE]
+    out
+}
+
 # ==== RANDOM FOREST ==========================================================
 
 # ---- public entry point -----------------------------------------------------
