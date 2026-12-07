@@ -577,6 +577,15 @@ if (!is.null(pre$info$normalization)) {
 }
 
 de_method <- if (!is.null(de_res$method)) de_res$method else "N/A"
+# Paired / blocked design (auto-activated by a valid pair_id column; see
+# .resolve_metab_pairing()). Stated either way so the design is never ambiguous.
+de_design_label <- if (isTRUE(de_res$paired)) {
+  sprintf("Paired / blocked by '%s'%s", de_res$pairing_column %||% "pair",
+          if (!is.null(de_res$n_pairs) && !is.na(de_res$n_pairs))
+            sprintf(" (%d pairs)", de_res$n_pairs) else "")
+} else {
+  "Unpaired (groups treated as independent)"
+}
 
 # DE contrasts
 # Source of truth is names(de_res$de_tables): these labels are what the DE
@@ -805,6 +814,7 @@ settings <- data.frame(
   Parameter = c(
     "Normalization",
     "DE Method",
+    "DE Design",
     pcut_label,
     "Linear FC Cutoff",
     "Random Forest",
@@ -814,6 +824,7 @@ settings <- data.frame(
   Value = c(
     norm_method,
     de_method,
+    de_design_label,
     as.character(metab_cfg$de$p_cutoff %||% 0.05),
     as.character(metab_cfg$de$linear_fc_cutoff %||% 1.5),
     if (!is.null(rf_res)) "Enabled" else "Disabled",
@@ -3424,6 +3435,15 @@ test_desc <- switch(tolower(de_method_s),
 )
 
 cat(test_desc, "\n\n")
+if (isTRUE(de_res$paired)) {
+  cat(sprintf(paste0(
+    "Samples were paired by the metadata column '%s'%s: limma used a blocked ",
+    "design (~ 0 + condition + pair) and the t-tests and Wilcoxon tests were run ",
+    "as paired tests.\n\n"),
+    de_res$pairing_column %||% "pair",
+    if (!is.null(de_res$n_pairs) && !is.na(de_res$n_pairs))
+      sprintf(" (%d pairs)", de_res$n_pairs) else ""))
+}
 
 if (!is.null(padj_sentence_m)) cat(padj_sentence_m, "")
 cat(sprintf(

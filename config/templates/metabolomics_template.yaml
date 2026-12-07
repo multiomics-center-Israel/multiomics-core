@@ -297,6 +297,12 @@ modes:
       # This does not affect enrichment: ORA has its own choice,
       # enrichment.pvalue_column, which defaults to the RAW p-value.
       use_adjusted_pval: true
+      # Paired / blocked design (optional). A metadata column named pair_id
+      # (any case; "pair" or "pairing" also work) is detected automatically:
+      # limma then fits ~ 0 + condition + pair and the t-tests / Wilcoxon run
+      # as paired tests. Used only when every pair appears in >= 2 groups;
+      # otherwise the run stays unpaired. To use another column name:
+      # pairing_column: "mouse_id"
 
     # ---- Clustering ----
     clustering:

@@ -324,6 +324,108 @@ describe_padj_provenance <- function(padj_provenance) {
 }
 
 
+
+# ---- paired / blocked design -------------------------------------------------
+
+#' Resolve the metadata column that defines sample pairing/blocking (or NULL)
+#'
+#' Honors an explicit \code{de$pairing_column} (or \code{de$pair_column});
+#' otherwise auto-detects a column named \code{pair_id} / \code{pair} /
+#' \code{pairing} (ignoring case, spaces, "_" and "-"). Returns NULL when none
+#' is present, which gives the standard unpaired analysis. A column that only
+#' looks like a pairing column (subject, donor, patient, ...) is not used, but
+#' a warning says so instead of silently analysing a paired design as unpaired.
+#'
+#' @param de_cfg The \code{de:} block of the metabolomics config.
+#' @param meta   Sample metadata data.frame.
+#' @return Column name, or NULL.
+resolve_pairing_column_metab <- function(de_cfg, meta) {
+    cols <- colnames(meta)
+    norm <- function(x) gsub("[^a-z0-9]", "", tolower(x))   # Pair_id / pair id / PAIR-ID -> "pairid"
+    explicit <- de_cfg$pairing_column %||% de_cfg$pair_column
+    if (!is.null(explicit) && nzchar(explicit)) {
+        if (explicit %in% cols) return(explicit)
+        ci <- cols[norm(cols) == norm(explicit)]
+        if (length(ci) > 0) return(ci[1])
+        warning("DE: pairing_column '", explicit,
+                "' not found in metadata; running unpaired.", call. = FALSE)
+        return(NULL)
+    }
+    for (cand in c("pairid", "pair", "pairing")) {
+        hit <- cols[norm(cols) == cand]
+        if (length(hit) > 0) return(hit[1])
+    }
+    maybe <- cols[grepl("pair|subject|donor|patient", cols, ignore.case = TRUE)]
+    if (length(maybe) > 0)
+        warning("DE: metadata column(s) '", paste(maybe, collapse = "', '"),
+                "' may define a paired design but are not used for pairing. ",
+                "Name the column pair_id, or set de: pairing_column: \"", maybe[1],
+                "\" in the config. Running unpaired.", call. = FALSE)
+    NULL
+}
+
+#' Is a pairing vector a valid, crossed (non-confounded) block for these groups?
+#'
+#' Requires: no missing pair labels, >= 2 distinct blocks, >= 2 conditions, and
+#' every block present in >= 2 conditions (pairing crossed with condition, not
+#' nested in it). Returns FALSE (=> fall back to unpaired) whenever a paired
+#' design would be invalid, e.g. a run where one group's samples carry no pair
+#' label, or where some samples are unpaired singletons.
+#'
+#' @param pair_vals Pair labels, one per sample.
+#' @param condition Conditions, one per sample.
+#' @return TRUE or FALSE.
+#' @keywords internal
+.pairing_block_valid <- function(pair_vals, condition) {
+    pv <- trimws(as.character(pair_vals))
+    if (any(is.na(pv) | !nzchar(pv))) return(FALSE)
+    if (length(unique(pv)) < 2) return(FALSE)
+    tab <- table(pv, as.character(condition))
+    if (ncol(tab) < 2) return(FALSE)
+    if (any(rowSums(tab > 0) < 2)) return(FALSE)
+    TRUE
+}
+
+#' Resolve the pairing for one DE run (or NULL for unpaired)
+#'
+#' @param de_cfg    The \code{de:} block of the metabolomics config.
+#' @param meta      Metadata of the samples tested, in matrix column order.
+#' @param condition Conditions of those samples.
+#' @return list(column, pair) when a valid paired design is active, else NULL.
+#' @keywords internal
+.resolve_metab_pairing <- function(de_cfg, meta, condition) {
+    pair_col <- resolve_pairing_column_metab(de_cfg, meta)
+    if (is.null(pair_col)) return(NULL)
+    if (!.pairing_block_valid(meta[[pair_col]], condition)) {
+        message(sprintf(paste0(
+            "metabolomics DE: pairing column '%s' present but not a valid ",
+            "crossed block for these groups -> running UNPAIRED."), pair_col))
+        return(NULL)
+    }
+    pair <- factor(make.names(trimws(as.character(meta[[pair_col]]))))
+    message(sprintf("metabolomics DE: PAIRED design via '%s' (%d pairs, %d samples).",
+                    pair_col, nlevels(pair), length(pair)))
+    list(column = pair_col, pair = pair)
+}
+
+#' limma design matrix, with the pairing block added when \code{pair} is given
+#'
+#' \code{~ 0 + condition} puts the condition columns first, so only those are
+#' renamed to the condition levels; the trailing pair columns are nuisance
+#' coefficients (condition effect adjusted for pair).
+#' @keywords internal
+.metab_limma_design <- function(condition, pair = NULL) {
+    if (is.null(pair)) {
+        design <- stats::model.matrix(~ 0 + condition)
+        colnames(design) <- levels(condition)
+    } else {
+        pair_f <- factor(pair)
+        design <- stats::model.matrix(~ 0 + condition + pair_f)
+        colnames(design)[seq_len(nlevels(condition))] <- levels(condition)
+    }
+    design
+}
+
 # ---- public entry point -----------------------------------------------------
 
 #' Resolve the matrix that metabolomics differential abundance tests
@@ -453,6 +555,13 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     meta         <- bio$meta
     condition    <- bio$condition
 
+    # Optional paired / blocked design: a pairing column (e.g. 'pair_id')
+    # switches limma to ~ 0 + condition + pair and the t-tests / Wilcoxon to
+    # their paired variants, but only when the pairing is a valid crossed block
+    # for the groups in this run; otherwise the run stays unpaired.
+    pairing  <- .resolve_metab_pairing(de_cfg, meta, condition)
+    pair_vec <- pairing$pair
+
     # Thresholds for significance flags
     padj_cutoff <- de_cfg$p_cutoff %||% 0.05
 
@@ -525,7 +634,8 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         # One fit for every contrast: the per-contrast tables and the model the
         # Shiny app queries are then the same object, and cannot disagree.
         limma_res <- fit_metab_limma_contrasts(mat_for_test, condition,
-                                               contrasts, contrast_labels)
+                                               contrasts, contrast_labels,
+                                               pair = pair_vec)
         de_tables <- limma_res$de_tables
         de_model  <- limma_res$fit
     } else {
@@ -535,9 +645,12 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
             message("metabolomics DE [", method, "]: ", ctr)
 
             de_tables[[contrast_labels[i]]] <- switch(method,
-                t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-                t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-                wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_raw)
+                t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_raw,
+                                         pair = pair_vec),
+                t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_raw,
+                                               pair = pair_vec),
+                wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_raw,
+                                           pair = pair_vec)
             )
         }
     }
@@ -562,6 +675,10 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         method     = method,
         de_tables  = de_tables,
         de_model   = de_model,
+        # Paired / blocked design (see .resolve_metab_pairing()).
+        paired         = !is.null(pairing),
+        pairing_column = pairing$column,
+        n_pairs        = if (is.null(pairing)) NA_integer_ else nlevels(pair_vec),
         # Every computed method adjusts with BH per contrast (limma's
         # topTable() default, p.adjust() in de_two_group()).
         padj_provenance = data.frame(contrast = names(de_tables),
@@ -609,6 +726,9 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
 #' @param contrasts Character vector of contrast formulas, e.g. \code{"B - A"}.
 #' @param labels    Character vector of contrast names, one per formula, unique.
 #'   They name both the returned tables and the coefficients of the fit.
+#' @param pair      Optional pairing factor, one per column of \code{mat}. When
+#'   given the model is \code{~ 0 + condition + pair} (blocked design); the
+#'   caller checks the block is valid (\code{.pairing_block_valid()}).
 #' @return list(\code{de_tables}, \code{fit}): \code{de_tables} is a list named
 #'   by \code{labels} of data.frames with feature_id, logFC, AveExpr,
 #'   statistic, P.Value and adj.P.Val, in the row order of \code{mat};
@@ -619,7 +739,7 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
 #' res <- fit_metab_limma_contrasts(mat, factor(rep(c("A", "B"), each = 3)),
 #'                                  "B - A", "B_vs_A")
 #' colnames(res$fit$coefficients)
-fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels) {
+fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels, pair = NULL) {
     if (!requireNamespace("limma", quietly = TRUE)) {
         stop("Package 'limma' is required for limma DE.")
     }
@@ -638,9 +758,12 @@ fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels) {
              "condition; got ", ncol(mat), " column(s) and ",
              sum(!is.na(condition)), " condition value(s).")
     }
+    if (!is.null(pair) && length(pair) != ncol(mat)) {
+        stop("limma DE: the pairing has ", length(pair), " value(s) for ",
+             ncol(mat), " sample(s).")
+    }
 
-    design <- stats::model.matrix(~ 0 + condition)
-    colnames(design) <- levels(condition)
+    design <- .metab_limma_design(condition, pair)
 
     fit <- limma::lmFit(mat, design)
     contrast_matrix <- limma::makeContrasts(contrasts = contrasts, levels = design)
@@ -673,15 +796,14 @@ fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels) {
 #' @param condition Factor of conditions.
 #' @param contrast_str  Character, e.g. "B - A".
 #' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val
-de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
+de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL, pair = NULL) {
     if (!requireNamespace("limma", quietly = TRUE)) {
         stop("Package 'limma' is required for limma DE.")
     }
 
     mat_imp <- mat
 
-    design <- stats::model.matrix(~ 0 + condition)
-    colnames(design) <- levels(condition)
+    design <- .metab_limma_design(condition, pair)
 
     fit <- limma::lmFit(mat_imp, design)
     contrast_matrix <- limma::makeContrasts(contrasts = contrast_str,
@@ -730,13 +852,30 @@ de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
 #' @param mat_for_fc   Optional pre-scaling matrix for logFC computation.
 #' @param test_fn      Function(vals_B, vals_A) returning list(statistic, p.value).
 #' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val.
-de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_fn) {
+de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_fn,
+                         pair = NULL) {
     groups <- parse_metab_contrast(contrast_str)
     idx_A <- which(condition == groups$denominator)
     idx_B <- which(condition == groups$numerator)
 
     if (length(idx_A) == 0 || length(idx_B) == 0) {
         stop("No samples for one of the groups in contrast: ", contrast_str)
+    }
+
+    # Paired alignment: order both groups by their shared pair label, so that
+    # sample i of the numerator group is the partner of sample i of the
+    # denominator group (as the paired tests require). Pairs missing from
+    # either group are dropped.
+    if (!is.null(pair)) {
+        pa <- trimws(as.character(pair))[idx_A]
+        pb <- trimws(as.character(pair))[idx_B]
+        common <- intersect(pa, pb)
+        common <- common[!is.na(common) & nzchar(common)]
+        if (length(common) < 2) {
+            stop("paired test: fewer than 2 complete pairs for contrast ", contrast_str)
+        }
+        idx_A <- idx_A[match(common, pa)]
+        idx_B <- idx_B[match(common, pb)]
     }
 
     res <- data.frame(
@@ -788,9 +927,11 @@ de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_f
 # ---- t-test ----------------------------------------------------------------
 
 #' Run Welch t-tests per feature on a single contrast
-de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
+de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL, pair = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::t.test(b, a, var.equal = FALSE))
+                 test_fn = function(b, a) stats::t.test(b, a, var.equal = FALSE,
+                                                        paired = !is.null(pair)),
+                 pair = pair)
 }
 
 
@@ -798,18 +939,22 @@ de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
 
 #' Run equal-variance (Student's) t-tests per feature on a single contrast
 #' (MetaboAnalyst default)
-de_t_test_equal <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
+de_t_test_equal <- function(mat, condition, contrast_str, mat_for_fc = NULL, pair = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::t.test(b, a, var.equal = TRUE))
+                 test_fn = function(b, a) stats::t.test(b, a, var.equal = TRUE,
+                                                        paired = !is.null(pair)),
+                 pair = pair)
 }
 
 
 # ---- wilcoxon --------------------------------------------------------------
 
 #' Run Wilcoxon rank-sum tests per feature on a single contrast
-de_wilcoxon <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
+de_wilcoxon <- function(mat, condition, contrast_str, mat_for_fc = NULL, pair = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::wilcox.test(b, a, exact = FALSE))
+                 test_fn = function(b, a) stats::wilcox.test(b, a, exact = FALSE,
+                                                             paired = !is.null(pair)),
+                 pair = pair)
 }
 
 
