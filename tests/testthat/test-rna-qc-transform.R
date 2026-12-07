@@ -552,9 +552,15 @@ test_that("the report's methods text does not claim normalization for preprocess
 })
 
 test_that("no reader resolves the normalization on its own", {
+    # The PowerPoint builder needs officer and a full run to call, so check its
+    # source: it must take the method from the shared resolver.
+    pptx_src <- paste(deparse(generate_rnaseq_pptx), collapse = "\n")
+    expect_match(pptx_src, "resolve_rna_norm_method(pre$info, norm_cfg)$label", fixed = TRUE)
+
     # No consumer re-implements "what ran, else config" inline.
     readers <- file.path(root_dir, c(
         "R/domain/rnaseq/10_pipeline_summary.R",
+        "R/domain/rnaseq/11_powerpoint.R",
         "R/modules/rnaseq/06_mod_commentary.R",
         "R/domain/rnaseq/report_template.Rmd"))
     for (f in readers) {

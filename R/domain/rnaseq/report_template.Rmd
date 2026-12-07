@@ -197,7 +197,7 @@ rna_input_src <- params$rna_info$input_source
 
 # The normalization that produced expr_work, as recorded at runtime. Which
 # method to report is decided by resolve_rna_norm_method() below, the resolver
-# the pipeline summary and commentary also use.
+# the pipeline summary, PowerPoint and commentary also use.
 rna_norm_ran <- params$rna_info$expr_work_method
 
 # write_rnaseq_datasets_legacy() names the normalized table after the method

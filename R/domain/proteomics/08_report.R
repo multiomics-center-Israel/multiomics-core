@@ -46,7 +46,7 @@ render_proteomics_report <- function(run_dir, config, config_file = NULL, report
 
 
     # Ensure run_dir exists.  The Rmd and its HTML output live in the *parent*
-    # results directory (alongside the pipeline summary), not inside the
+    # results directory (alongside the pptx / pipeline summary), not inside the
     # proteomics/ sub-folder.
     dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
     parent_dir <- if (basename(run_dir) == "proteomics") dirname(run_dir) else run_dir
@@ -190,7 +190,7 @@ render_proteomics_report <- function(run_dir, config, config_file = NULL, report
             "</style></head><body>",
             "<h1>Proteomics report did not render</h1>",
             "<div class='box'>The pipeline finished, but the HTML report template failed to render. ",
-            "All upstream analysis outputs (CSV tables, plots, payloads) are still available under ",
+            "All upstream analysis outputs (CSV tables, plots, PPTX, payloads) are still available under ",
             "the results directory.</div>",
             hint,
             "<p><strong>Render error:</strong></p>",

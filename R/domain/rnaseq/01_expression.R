@@ -147,8 +147,8 @@ compute_tmm_cpm <- function(counts) {
 #' Resolve the RNA-seq normalization to report
 #'
 #' The one reading of which normalization produced \code{expr_work}, shared by
-#' the HTML report, the pipeline summary and the commentary so that all of
-#' them describe the same run. Priority: preprocessed input (the
+#' the HTML report, the pipeline summary, the PowerPoint and the commentary so
+#' that all of them describe the same run. Priority: preprocessed input (the
 #' pipeline normalized nothing), then the method recorded at runtime (a VST
 #' that fails falls back to TMMlogCPM, so the recorded method wins over the
 #' configured one), then the configured method when nothing was recorded.

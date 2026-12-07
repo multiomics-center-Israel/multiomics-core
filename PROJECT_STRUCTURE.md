@@ -94,15 +94,15 @@ in the lowest layer that fits its meaning; don't move omics-specific logic into
 | `07_shiny_contract.R` | The Shiny payload contract (see §7) |
 | `09_clustering.R`, `09_enrichment.R`, `13_gmt_utils.R` | Clustering, generic enrichment (fGSEA/ORA), GMT files |
 | `10_organism_detection.R`, `11_annotation.R` | Organism detection and gene annotation |
-| `15_user_summary.R`, `de_summary_counts.R`, `de_shrinkage_check.R`, `results_fact_sheet.R` | Reporting helpers and result sanity checks |
+| `15_user_summary.R`, `16_pptx_helpers.R`, `de_summary_counts.R`, `de_shrinkage_check.R`, `results_fact_sheet.R` | Reporting helpers and result sanity checks |
 | `18_targets_store.R` | The per-project `{targets}` store that `run.R` uses |
 | `19_batch_correction.R` | Batch correction of a log-scale matrix for display and clustering (`correct_batch_combat()`, `correct_batch_limma()`), with a confounding check |
 
 ### `R/domain/<omics>/`
 
 Numbers follow the analysis flow: `00_inputs.R` loads the inputs, then come
-preprocessing, DE, outputs, enrichment and reports, with Shiny export and
-commentary near the end. `90_config_validate.R`, where a mode
+preprocessing, DE, outputs, enrichment and reports, with Shiny export,
+PowerPoint and commentary near the end. `90_config_validate.R`, where a mode
 has one, holds that mode's config checks and is called by `validate_config()`.
 RMarkdown report templates live next to the code (`R/domain/<omics>/report_template*.Rmd`)
 or under `R/pipeline/<omics>/templates/` (metabolomics, lipidomics).
@@ -267,7 +267,7 @@ These keep the pipeline reproducible and the layers clean.
 
 -   `docs/`: documentation index, contracts, `archive/` for historical plans.
 -   `scripts/`, `utils/`, `tools/`: standalone helper scripts (KEGG/GMT generation,
-    the MOFA bridge, a pandoc installer). Some are called by the
+    deck builders, the MOFA bridge, a pandoc installer). Some are called by the
     pipeline (for example `scripts/run_mofa.py`, `utils/build_feature_ko_map.R`,
     `tools/install_pandoc.R`). Note that `.gitignore` ignores new `scripts/*.R`
     files, although some `.R` files there are tracked.
