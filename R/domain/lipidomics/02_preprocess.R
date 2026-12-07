@@ -385,10 +385,9 @@ filter_features_by_group_missingness <- function(expr, meta, sample_col,
 get_sample_filter_rules_lipid <- function(cfg) {
     sf <- cfg$sample_filter
     if (is.null(sf) || !isTRUE(sf$enabled)) return(NULL)
-    # Configs written by the former web wizard put exclusions (e.g.
-    # exclude_samples) directly under sample_filter rather than nesting them
-    # under sample_filter$rules; fall back to sf itself so those direct rules
-    # are honoured.
+    # The web wizard writes exclusions (e.g. exclude_samples) directly under
+    # sample_filter rather than nesting them under sample_filter$rules; fall
+    # back to sf itself so those direct rules are honoured.
     sf$rules %||% sf
 }
 

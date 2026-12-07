@@ -131,7 +131,7 @@ read_lipid_file <- function(path, sheet = NULL) {
         }
         as.data.frame(df)
     } else if (ext == "tab") {
-        # A lipidomics input can be a .tab file, which read_table_auto()
+        # The lipidomics wizard accepts .tab uploads, which read_table_auto()
         # would parse with read_csv() (single column). Read as tab-delimited.
         as.data.frame(readr::read_tsv(path, show_col_types = FALSE))
     } else {

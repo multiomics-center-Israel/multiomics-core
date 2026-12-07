@@ -1031,7 +1031,7 @@ render_commentary("umap_plot")
 subset_panels <- list_pca_subset_panels(diag_dir)
 if (nrow(subset_panels) > 0) {
     cat("### Subsets\n\n")
-    cat("PCA computed on user-defined subsets of samples (configured in `qc.pca_subsets`). Each plot below uses PC1 vs PC2 restricted to the listed conditions.\n\n")
+    cat("PCA computed on user-defined subsets of samples (configured via the wizard's *PCA Subsets* section). Each plot below uses PC1 vs PC2 restricted to the listed conditions.\n\n")
     for (i in seq_len(nrow(subset_panels))) {
         subset_name <- subset_panels$name[i]
         img_uri <- knitr::image_uri(subset_panels$path[i])

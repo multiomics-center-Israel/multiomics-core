@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Regenerate the synthetic proteomics example data (also used by the e2e tests).
+# Regenerate synthetic proteomics example data used by the wizard.
 # Run this file from the repo root if you ever want to reproduce the fixtures.
 
 set.seed(1234)

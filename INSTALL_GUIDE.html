@@ -162,10 +162,10 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
 <body>
 <div class="container">
 
-  <!-- The configuration wizard has been removed; this guide covers installation only. -->
+  <!-- Deprecation notice: the wizard steps below are kept for now but no longer apply. -->
   <div style="border:2px solid #fbbf24;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
     <strong>The configuration wizard is discontinued.</strong>
-    Installing with <code>install.bat</code> still works; <code>launch_wizard.bat</code> and an existing desktop shortcut only show a notice. To run an analysis, copy a template from <code>config\templates\</code> to your project folder, edit it, and run <code>Rscript run.R --config C:\path\to\config.yaml</code> from the pipeline folder. See <code>README.md</code> and <code>docs\onboarding.md</code> (section 3).
+    Installing with <code>install.bat</code> still works, but it no longer configures the wizard or creates a desktop shortcut, and <code>launch_wizard.bat</code> only shows a notice. Ignore the wizard steps below. To run an analysis, copy a template from <code>config\templates\</code> to your project folder, edit it, and run <code>Rscript run.R --config C:\path\to\config.yaml</code> from the pipeline folder. See <code>README.md</code> and <code>docs\onboarding.md</code> (section 3).
   </div>
 
   <!-- Header -->
@@ -280,14 +280,14 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
 
       <div class="note" style="margin-top:14px;border-left:3px solid var(--accent);">
         <strong>Already have the pipeline? Just pull the latest version.</strong>
-        <p style="font-size:12px;color:var(--text-dim);margin:8px 0 6px;"><strong>First, finish or stop any running analysis</strong> &mdash; a running pipeline locks <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:12px;">run.R</code> so git can&rsquo;t overwrite it. Close only the Command Prompt window hosting that run. Do not terminate unrelated R sessions.</p>
+        <p style="font-size:12px;color:var(--text-dim);margin:8px 0 6px;"><strong>First, close the wizard</strong> if it&rsquo;s running &mdash; the pipeline locks <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:12px;">run.R</code> so git can&rsquo;t overwrite it. Finish or stop the current run first, then close only the Command Prompt window hosting the wizard. Do not terminate unrelated R sessions.</p>
         <p style="font-size:12px;color:var(--text-dim);margin:8px 0 6px;">Then pull the latest code:</p>
         <div class="cmd" onclick="copyCmd(this)">
           cd /d C:\path\to\multiomics-core<br>
           git switch main<br>
           git pull --ff-only origin main
         </div>
-        <p style="font-size:12px;color:var(--text-dim);margin:8px 0 0;">This updates the code in-place &mdash; no need to re-run <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:12px;">install.bat</code> unless the release notes mention new R packages.</p>
+        <p style="font-size:12px;color:var(--text-dim);margin:8px 0 0;">This updates the code in-place &mdash; no need to re-run <code style="background:var(--surface);padding:2px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:12px;">install.bat</code> unless the release notes mention new R packages. Then relaunch the wizard.</p>
       </div>
 
       <div class="checkbox-row" onclick="this.querySelector('input').click()">
@@ -313,7 +313,7 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
         <div style="font-size:36px;">&#x1F4C4;</div>
         <div>
           <div style="font-weight:600;font-size:15px;">install.bat</div>
-          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Installs R packages and pandoc</div>
+          <div style="font-size:12px;color:var(--text-dim);margin-top:2px;">Installs R packages + configures wizard + creates desktop shortcut</div>
         </div>
       </div>
 
@@ -322,6 +322,8 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
         <li>Verify R is installed correctly</li>
         <li>Restore the packages recorded in renv.lock (first installation can take substantial time)</li>
         <li>Download and install <strong>pandoc</strong> (the tool that renders the HTML report) if it's not already on the machine &mdash; ~30 seconds, silent</li>
+        <li>Ask to configure wizard defaults (which analysis modes, default settings, theme)</li>
+        <li>Create a <strong>"Multiomics Pipeline"</strong> shortcut on your desktop</li>
       </ul>
 
       <div class="note warning">
@@ -336,8 +338,8 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
       </div>
 
       <div class="note success">
-        <strong>After it finishes:</strong> copy the template for your analysis from <code>config\templates\</code>
-        to your project folder, edit it, and run <code>Rscript run.R --config C:\path\to\config.yaml</code> from the pipeline folder.
+        <strong>After it finishes:</strong> You'll have a desktop icon called <em>"Multiomics Pipeline"</em>.
+        Double-click it any time to launch the wizard in your browser. That's it!
       </div>
 
       <div class="checkbox-row" onclick="this.querySelector('input').click()">
@@ -352,8 +354,8 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
   <!-- ============================================ -->
   <div class="summary" id="summary-done" style="display:none;">
     <h2>&#x2705; Setup Complete</h2>
-    <p class="big">Copy a template from <code>config\templates\</code>, edit it, and run it with <code>Rscript run.R --config</code>.</p>
-    <p style="margin-top:12px;">See <code>README.md</code> and <code>docs\onboarding.md</code> (section 3).</p>
+    <p class="big">Double-click the <strong>"Multiomics Pipeline"</strong> icon on your desktop to start.</p>
+    <p style="margin-top:12px;">The wizard will open in your browser. Upload your data files, configure the analysis, and click Run.</p>
     <p style="margin-top:6px;">For help or issues, contact: <a href="mailto:bioinfo.multiomics@technion.ac.il" style="color:var(--accent);text-decoration:none;">bioinfo.multiomics@technion.ac.il</a></p>
   </div>
 
@@ -389,6 +391,15 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
     </details>
 
     <details>
+      <summary>The wizard opens but nothing happens when I click "Run"</summary>
+      <div class="detail-body">
+        The "Run Pipeline" button requires the backend server (started by <code>launch_wizard.bat</code>).
+        If you opened the HTML file directly in a browser, the Save/Run buttons won't work &mdash;
+        always launch via the desktop shortcut or <code>launch_wizard.bat</code>.
+      </div>
+    </details>
+
+    <details>
       <summary>How do I update the pipeline later?</summary>
       <div class="detail-body">
         Open Command Prompt, navigate to the pipeline folder, and run:<br>
@@ -397,14 +408,25 @@ details .detail-body code { background: var(--input-bg); padding: 2px 6px; borde
         <code>git pull --ff-only origin main</code><br>
         <code>install.bat</code><br><br>
         This pulls the latest code and installs any new packages (skips what's already installed).
+        Your wizard configuration is preserved across updates.
       </div>
     </details>
 
     <details>
       <summary>Can I move the folder after installation?</summary>
       <div class="detail-body">
-        Yes. The R packages are stored inside the project folder
+        Yes, but you'll need to re-run <code>install.bat</code> to update the desktop shortcut
+        to point to the new location. The R packages are stored inside the project folder
         (in <code>renv/library</code>), so they move with it.
+      </div>
+    </details>
+
+    <details>
+      <summary>How do I change the wizard defaults (available modes, theme, etc.)?</summary>
+      <div class="detail-body">
+        Double-click <code>configure_wizard.bat</code> in the pipeline folder.
+        It lets you choose which analysis modes are visible, set default values for all fields,
+        pick the theme, and more. Changes take effect on the next wizard launch.
       </div>
     </details>
   </div>

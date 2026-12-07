@@ -20,6 +20,7 @@ o	/home/user/multiomics-core/config/templates/metabolomics_template.yaml:186-194
 o	/home/user/multiomics-core/config/templates/rna_config.yaml:79-105 (RNA, not metabolomics)
 o	/home/user/multiomics-core/config/templates/proteins_config.yaml:104-131 (Proteomics, not metabolomics)
 o	/home/user/multiomics-core/config/templates/multiomics_config.yaml:44-51 (RNA section) and 94-101 (Proteomics section)
+o	/home/user/multiomics-core/run.R:626, 1066, 1677 (config generation in wizard)
 Nested keys under de: (metabolomics context):
 •	method (e.g., "limma", "t_test", "wilcoxon")
 •	condition_column (e.g., "condition")

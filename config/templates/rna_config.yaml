@@ -312,7 +312,7 @@ modes:
       #     adaptive_plots: false
 
     # --------------------------------------------------------
-    # Technical report (facility report details, filled in by hand)
+    # Technical report (auto-populated by wizard from facility report)
     # --------------------------------------------------------
     technical_report:
       facility: ""

@@ -8,7 +8,7 @@ apply_custom_annotation <- function(row_data, cfg, config = NULL) {
   mapping_file <- ann_cfg$custom_mapping_file
   if (is.null(mapping_file) || !nzchar(mapping_file)) return(row_data)
   # Resolve relative paths against paths.raw (e.g. "proteomics/x.csv" →
-  # "data/<project>/proteomics/x.csv"), the same layout as the other inputs.
+  # "data/<project>/proteomics/x.csv") so the lookup matches the wizard layout.
   if (!is.null(config) && !grepl("^([A-Za-z]:|/|\\\\)", mapping_file)) {
     mapping_file <- resolve_raw_path(config, mapping_file)
   }

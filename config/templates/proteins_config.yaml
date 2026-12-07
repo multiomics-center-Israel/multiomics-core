@@ -355,7 +355,7 @@ modes:
       random_effects: null
 
     # --------------------------------------------------------
-    # Technical report (facility log file details, filled in by hand)
+    # Technical report (auto-populated by wizard from log file)
     # --------------------------------------------------------
     technical_report:
       facility: ""
