@@ -159,6 +159,7 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
     )
 
 
+    options(multiomics.report_out_dir = normalizePath(results_root, mustWork = FALSE))  # SVG links (00_figure_export.R)
     rmarkdown::render(
         input       = dest_rmd,
         output_file = basename(out_file),
@@ -180,6 +181,7 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
         message("Rendering styled metabolomics report -> ",
                 file.path(results_root, "report_metabolomics.html"))
         tryCatch({
+            options(multiomics.report_out_dir = normalizePath(results_root, mustWork = FALSE))  # SVG links
             rmarkdown::render(
                 input       = dest_rmd,
                 output_file = "report_metabolomics.html",

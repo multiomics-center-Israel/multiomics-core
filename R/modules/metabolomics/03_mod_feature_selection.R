@@ -48,7 +48,7 @@ mod_metabolomics_feature_selection <- function(pre, config, out_dir) {
         f_rf_plot <- file.path(out_qc, "rf_importance.png")
         p_rf <- tryCatch({
             pp <- plot_rf_importance(rf_res$importance_df, top_n = top_n)
-            ggplot2::ggsave(f_rf_plot, pp, width = 8, height = 6, dpi = 300)
+            ggsave_png_svg(f_rf_plot, pp, width = 8, height = 6, dpi = 300)
             pp
         }, error = function(e) {
             warning("RF plot failed: ", e$message)
@@ -82,7 +82,7 @@ mod_metabolomics_feature_selection <- function(pre, config, out_dir) {
         f_scores <- file.path(out_qc, "plsda_scores.png")
         p_scores <- tryCatch({
             ps <- plot_plsda_scores(plsda_res, colors = colors)
-            ggplot2::ggsave(f_scores, ps, width = 8, height = 7, dpi = 300)
+            ggsave_png_svg(f_scores, ps, width = 8, height = 7, dpi = 300)
             ps
         }, error = function(e) {
             warning("PLS-DA scores plot failed: ", e$message)
@@ -97,7 +97,7 @@ mod_metabolomics_feature_selection <- function(pre, config, out_dir) {
         f_vip_plot <- file.path(out_qc, "plsda_vip_scores.png")
         p_vip <- tryCatch({
             pv <- plot_plsda_vip(plsda_res, top_n = vip_top_n, colors = colors)
-            ggplot2::ggsave(f_vip_plot, pv, width = 9, height = 7, dpi = 300)
+            ggsave_png_svg(f_vip_plot, pv, width = 9, height = 7, dpi = 300)
             pv
         }, error = function(e) {
             warning("PLS-DA VIP plot failed: ", e$message)

@@ -492,7 +492,7 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
         }
       )
       if (!is.null(p_drift)) {
-        ggplot2::ggsave(file.path(diag_dir, "drift_correction_pca.png"),
+        ggsave_png_svg(file.path(diag_dir, "drift_correction_pca.png"),
                         plot = p_drift, width = 12, height = 6, dpi = 150)
       }
     }

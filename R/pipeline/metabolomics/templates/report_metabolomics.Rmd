@@ -44,6 +44,10 @@ library(ggplot2)
 library(DT)
 library(htmltools)
 
+# Save every figure also as SVG + "Download SVG" link (R/core/00_figure_export.R)
+if (exists("enable_report_svg_export", mode = "function")) enable_report_svg_export()
+if (!exists("ggsave_png_svg", mode = "function")) ggsave_png_svg <- ggplot2::ggsave
+
 if (requireNamespace("plotly", quietly = TRUE))   library(plotly)
 if (requireNamespace("crosstalk", quietly = TRUE)) library(crosstalk)
 if (requireNamespace("jsonlite", quietly = TRUE))  library(jsonlite)
@@ -2034,7 +2038,7 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
           border_color = NA,
           silent = TRUE
         )
-        ggplot2::ggsave(hm_file, p_hm, width = 10, height = fig_h, dpi = 150)
+        ggsave_png_svg(hm_file, p_hm, width = 10, height = fig_h, dpi = 150)
         TRUE
       }, error = function(e) { message("Heatmap top ", n_top, " failed: ", e$message); FALSE })
       if (hm_ok && file.exists(hm_file)) {
@@ -2079,7 +2083,7 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
           border_color = NA,
           silent = TRUE
         )
-        ggplot2::ggsave(hm_all_file, p_hm_all, width = 10, height = fig_h_all, dpi = 150)
+        ggsave_png_svg(hm_all_file, p_hm_all, width = 10, height = fig_h_all, dpi = 150)
         TRUE
       }, error = function(e) { message("Heatmap all DE failed: ", e$message); FALSE })
       if (hm_all_ok && file.exists(hm_all_file)) {

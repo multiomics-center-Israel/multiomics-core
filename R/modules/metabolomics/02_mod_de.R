@@ -94,7 +94,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
                                    title = paste0("Volcano: ", ctr_label,
                                                   " (", if (ptype == "padj") "adj.P.Val" else "P.Value", ")"),
                                    pvalue_type = ptype)
-                ggplot2::ggsave(f_volcano, pv, width = 8, height = 6, dpi = 300)
+                ggsave_png_svg(f_volcano, pv, width = 8, height = 6, dpi = 300)
                 pv
             }, error = function(e) {
                 # padj must always work; only the raw-pval variant may be skipped
@@ -122,7 +122,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         f_ma <- file.path(out_qc, paste0("MA_", ctr_label, ".png"))
         p_ma <- tryCatch({
             pm <- plot_ma(ctr_tbl, cfg, title = paste0("MA: ", ctr_label))
-            ggplot2::ggsave(f_ma, pm, width = 8, height = 6, dpi = 300)
+            ggsave_png_svg(f_ma, pm, width = 8, height = 6, dpi = 300)
             pm
         }, error = function(e) {
             warning("MA plot failed for ", ctr_label, ": ", e$message)
@@ -137,7 +137,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         f_phist <- file.path(out_qc, paste0("pvalue_hist_", ctr_label, ".png"))
         p_phist <- tryCatch({
             ph <- plot_pvalue_histogram(ctr_tbl, title = paste0("P-value: ", ctr_label))
-            ggplot2::ggsave(f_phist, ph, width = 7, height = 5, dpi = 300)
+            ggsave_png_svg(f_phist, ph, width = 7, height = 5, dpi = 300)
             ph
         }, error = function(e) {
             warning("P-value histogram failed for ", ctr_label, ": ", e$message)

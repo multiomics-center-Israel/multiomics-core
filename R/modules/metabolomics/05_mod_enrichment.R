@@ -522,7 +522,29 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
         stop("the plot could not be put in place at ", path, " (is the file open ",
              "in another program?)", call. = FALSE)
     }
+    .write_metab_enrichment_svg(plot, path, width, height)
     invisible(path)
+}
+
+#' Write an editable SVG copy next to an enrichment PNG (never fails the stage)
+#'
+#' @param plot A ggplot.
+#' @param path Path of the PNG; the SVG gets the same name with .svg.
+#' @param width,height Size in inches.
+#' @return The SVG path invisibly, or NULL if it could not be written.
+.write_metab_enrichment_svg <- function(plot, path, width, height) {
+    if (!exists(".svg_device_fun", mode = "function")) return(invisible(NULL))
+    svg_path <- sub("\\.png$", ".svg", path, ignore.case = TRUE)
+    if (identical(svg_path, path)) return(invisible(NULL))
+    tryCatch({
+        ggplot2::ggsave(svg_path, plot, width = width, height = height,
+                        device = .svg_device_fun())
+        invisible(svg_path)
+    }, error = function(e) {
+        warning("SVG export failed for ", basename(path), ": ",
+                conditionMessage(e), call. = FALSE)
+        invisible(NULL)
+    })
 }
 
 #' Rename a file, reporting success as TRUE or FALSE

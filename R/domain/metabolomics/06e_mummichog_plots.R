@@ -619,7 +619,7 @@ save_mummichog_exports <- function(plot, table, out_dir, contrast_label = NULL,
     out <- character(0)
     for (f in file.path(dest_dir, paste0(stem, suffix, c(".png", ".pdf")))) {
       ok <- tryCatch({
-        ggplot2::ggsave(f, p, width = 11, height = 8, dpi = 300)
+        ggsave_png_svg(f, p, width = 11, height = 8, dpi = 300)
         TRUE
       }, error = function(e) {
         warning("mummichog export failed for ", basename(f), ": ",
