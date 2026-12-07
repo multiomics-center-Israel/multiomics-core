@@ -28,13 +28,17 @@
 #' @param out_dir Output directory for this mode.
 #' @param contrast_table Optional data.frame with Numerator / Denominator
 #'   (optionally Contrast_name and Factor), as \code{inputs$contrasts}.
+#' @param feature_ids Optional feature_ids to restrict every fit to (e.g.
+#'   identification levels 1-2). NULL = all features.
 #' @return list(rf, plsda, plots, files, by_contrast) where rf/plsda may be
 #'   NULL and by_contrast is a named list (by contrast name) of
 #'   list(rf, plsda, plots, files), empty when not run.
 #'   Returns NULL only if both methods are disabled/unavailable.
 mod_metabolomics_feature_selection <- function(pre, config, out_dir,
-                                               contrast_table = NULL) {
+                                               contrast_table = NULL,
+                                               feature_ids = NULL) {
     assert_pre_contract(pre, stage = "metabolomics")
+    pre <- subset_pre_by_features(pre, feature_ids)
 
     dirs   <- create_legacy_output_dirs(out_dir)
     out_qc <- dirs$diagnostic_plots

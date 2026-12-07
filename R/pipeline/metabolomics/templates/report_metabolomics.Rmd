@@ -19,6 +19,7 @@ params:
   pre: NULL
   qc_res: NULL
   de_res: NULL
+  de_res_display: NULL
   rf_res: NULL
   plsda_res: NULL
   enrichment_res: NULL
@@ -539,6 +540,19 @@ if (requireNamespace("plotly", quietly = TRUE)) {
 pre            <- params$pre
 qc_res         <- params$qc_res
 de_res         <- params$de_res
+# Identification-level restricted DE (identification_levels$de_levels): when
+# present the report's DE sections show it; exports keep the full fit.
+de_res_all     <- de_res
+if (!is.null(params$de_res_display) && !is.null(params$de_res_display$summary_df)) {
+  de_res <- params$de_res_display
+}
+de_levels_label <- if (!identical(de_res, de_res_all)) {
+  paste0("Identification levels ",
+         paste(unlist(params$config$modes$metabolomics$identification_levels$de_levels),
+               collapse = ", "),
+         " (", nrow(de_res$summary_df), " of ", nrow(de_res_all$summary_df),
+         " features; own FDR correction)")
+} else "All features"
 rf_res         <- params$rf_res
 plsda_res      <- params$plsda_res
 enrichment_res <- params$enrichment_res
@@ -815,6 +829,7 @@ settings <- data.frame(
     "Normalization",
     "DE Method",
     "DE Design",
+    "DE Features",
     pcut_label,
     "Linear FC Cutoff",
     "Random Forest",
@@ -825,6 +840,7 @@ settings <- data.frame(
     norm_method,
     de_method,
     de_design_label,
+    de_levels_label,
     as.character(metab_cfg$de$p_cutoff %||% 0.05),
     as.character(metab_cfg$de$linear_fc_cutoff %||% 1.5),
     if (!is.null(rf_res)) "Enabled" else "Disabled",

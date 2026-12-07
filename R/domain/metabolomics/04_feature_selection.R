@@ -63,6 +63,26 @@ subset_pre_for_contrast <- function(pre, config, numerator, denominator,
     out
 }
 
+#' Restrict every feature-by-sample matrix of the pre contract to some features
+#'
+#' @param pre         Pre contract list.
+#' @param feature_ids Feature IDs to keep, or NULL (returns \code{pre} as is).
+#' @return The restricted pre list (row_data restricted too).
+subset_pre_by_features <- function(pre, feature_ids) {
+    if (is.null(feature_ids)) return(pre)
+    out <- pre
+    for (nm in names(pre)) {
+        m <- pre[[nm]]
+        if (is.matrix(m) && !is.null(rownames(m)) && any(rownames(m) %in% feature_ids)) {
+            out[[nm]] <- m[rownames(m) %in% feature_ids, , drop = FALSE]
+        }
+    }
+    if (!is.null(pre$row_data)) {
+        out$row_data <- pre$row_data[pre$row_data$feature_id %in% feature_ids, , drop = FALSE]
+    }
+    out
+}
+
 # ==== RANDOM FOREST ==========================================================
 
 # ---- public entry point -----------------------------------------------------

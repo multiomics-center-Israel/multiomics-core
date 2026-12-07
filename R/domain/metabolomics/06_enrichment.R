@@ -115,6 +115,12 @@ read_hmdb_kegg_map <- function(path) {
     stats::setNames(as.character(df$KEGG), as.character(df$HMDB))
 }
 
+#' Identification levels the enrichment is restricted to (NULL = all)
+#' @keywords internal
+.metab_enrichment_levels <- function(config) {
+    config$modes$metabolomics$identification_levels$enrichment_levels
+}
+
 #' Map feature IDs to compound identifiers for enrichment
 #'
 #' Extracts compound names from row_data and optionally maps HMDB to KEGG.
@@ -127,13 +133,23 @@ read_hmdb_kegg_map <- function(path) {
 #'   background matches a KEGG-based GMT's namespace (MetaboAnalyst-style). It is
 #'   a no-op when no KEGG ids are present, so name-only datasets are unaffected.
 #'   Not exposed to config on purpose — this is the fixed, correct default.
+#' @param levels Optional identification levels to restrict to (e.g. c(1, 2),
+#'   from \code{identification_levels$enrichment_levels}); both the tested
+#'   features and the background are restricted. NULL / "all": no restriction.
 #' @return list(expr_mapped, compound_names, feature_map) with remapped rownames,
 #'   plus \code{feature_compounds}: the per-feature record of which step chose
 #'   each compound id (see \code{describe_metab_feature_compounds()}), or a
 #'   \code{metab_provenance_error} if that record could not be built. The record
 #'   is bookkeeping only; nothing in the mapping depends on it.
 map_compounds_for_enrichment <- function(row_data, expr_mat, mapping_file = NULL,
-                                         annotated_only = TRUE) {
+                                         annotated_only = TRUE, levels = NULL) {
+    if (metab_levels_restricted(levels) && !is.null(row_data) &&
+        "identification_level" %in% colnames(row_data)) {
+        keep_ids <- filter_by_level(row_data, rownames(expr_mat), levels)
+        expr_mat <- expr_mat[keep_ids, , drop = FALSE]
+        row_data <- row_data[row_data$feature_id %in% keep_ids, , drop = FALSE]
+    }
+
     # Align the expression matrix to the annotation rows. row_data can be a
     # filtered subset of expr_mat (e.g. missingness filtering drops features, so
     # expr_raw ends up with more rows than row_data); matching by feature id
@@ -453,7 +469,8 @@ run_metabolomics_qea <- function(pre, config) {
     # set is not identical to DE's. Behavior change vs the old expr_raw path:
     # QC/blank samples excluded, values on the log-normalized scale.
     de_in  <- .metab_de_matrix_condition(pre, config, group_col = condition_col)
-    mapped <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file)
+    mapped <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file,
+                                           levels = .metab_enrichment_levels(config))
     if (nrow(mapped$expr_mapped) < 3) {
         message("metabolomics QEA: too few compounds — skipping")
         return(NULL)
@@ -721,7 +738,8 @@ run_metabolomics_ssgsea <- function(pre, config, contrast_groups = NULL,
     # centering), not for scale per se. (GSVA's cross-sample score normalization
     # also makes the sample set matter.)
     de_in    <- .metab_de_matrix_condition(pre, config, group_col = condition_col)
-    mapped   <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file)
+    mapped   <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file,
+                                             levels = .metab_enrichment_levels(config))
     expr_mat <- as.matrix(mapped$expr_mapped)
     if (nrow(expr_mat) < 2) {
         message("metabolomics ssGSEA: too few features — skipping")
@@ -1028,7 +1046,8 @@ run_metabolomics_ora <- function(pre, de_res, config, contrast = NULL) {
     mapping_md5_read <- .metab_prov_md5(mapping_file)
 
     # ---- Build background (all measured features mapped to IDs) ----
-    mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw, mapping_file)
+    mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw, mapping_file,
+                                           levels = .metab_enrichment_levels(config))
     bg_ids <- mapped$compound_names
     if (length(bg_ids) < 5) {
         message("metabolomics ORA: too few background compounds — skipping")
@@ -1248,7 +1267,8 @@ run_metabolomics_gsea <- function(pre, de_res, config, contrast = NULL) {
     de_tbl <- de_res$de_tables[[contrast_name]]
 
     # Map feature IDs to the compound namespace via the aligned per-feature map.
-    mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw, mapping_file)
+    mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw, mapping_file,
+                                           levels = .metab_enrichment_levels(config))
     de_tbl$compound_id <- mapped$feature_map[de_tbl$feature_id]
     de_tbl_mapped <- de_tbl   # provenance: every DE row, before the two filters
     de_tbl <- de_tbl[!is.na(de_tbl$compound_id) & nzchar(de_tbl$compound_id), ]

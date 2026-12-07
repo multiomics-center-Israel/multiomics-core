@@ -304,6 +304,14 @@ modes:
       # otherwise the run stays unpaired. To use another column name:
       # pairing_column: "mouse_id"
 
+    # ---- Identification levels (optional) ----
+    # With a Schymanski level column in the data (Level / Identification Level,
+    # or id_columns.level_col), restrict some steps to the confident levels.
+    # Normalization and mummichog always use every feature.
+    # identification_levels:
+    #   de_levels: [1, 2]          # report DE sections + RF / PLS-DA ("all" = off)
+    #   enrichment_levels: [1, 2]  # ORA / QEA / ssGSEA / GSEA features and background
+
     # ---- Clustering ----
     clustering:
       enabled: true

@@ -494,7 +494,7 @@ metab_de_matrix_name <- function(pre) {
 #'   biological samples it was restricted to; \code{fold_change_from}: the
 #'   matrix the fold changes came from, \code{"expr_filt"} for the non-limma
 #'   methods when it is available).
-run_metabolomics_de <- function(pre, config, contrast_table) {
+run_metabolomics_de <- function(pre, config, contrast_table, feature_subset = NULL) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
 
@@ -541,6 +541,19 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     }
     meta <- pre$meta
     assert_numeric_matrix(mat_for_test, "metab_expr_for_test")
+
+    # Optional feature restriction (e.g. identification levels 1-2 only). This
+    # is a separate fit: the BH correction runs over these features only.
+    if (!is.null(feature_subset)) {
+        keep <- rownames(mat_for_test) %in% feature_subset
+        if (!any(keep)) {
+            stop("run_metabolomics_de: feature_subset matched none of the ",
+                 nrow(mat_for_test), " features.")
+        }
+        message("metabolomics DE: restricted to ", sum(keep), " of ",
+                nrow(mat_for_test), " features")
+        mat_for_test <- mat_for_test[keep, , drop = FALSE]
+    }
 
     # Align metadata to matrix columns
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
@@ -596,8 +609,9 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     }
 
     mat_raw <- pre$expr_filt
-    if (!is.null(mat_raw) && all(colnames(mat_for_test) %in% colnames(mat_raw))) {
-        mat_raw <- mat_raw[, colnames(mat_for_test), drop = FALSE]
+    if (!is.null(mat_raw) && all(colnames(mat_for_test) %in% colnames(mat_raw)) &&
+        all(rownames(mat_for_test) %in% rownames(mat_raw))) {
+        mat_raw <- mat_raw[rownames(mat_for_test), colnames(mat_for_test), drop = FALSE]
     } else {
         mat_raw <- NULL  # fall back to FC from the (already aligned) fit matrix
     }

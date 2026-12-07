@@ -123,11 +123,31 @@ mod_met_raw <- function(inp, config) {
   # Apply optional sample filter (QC/blank exclusion)
   rules <- get_sample_filter_rules_metab(cfg)
   if (!is.null(rules)) {
-    keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, rules, sample_col)
+    # exclude_qc needs an is_QC flag; derive it from the pool/QC detection
+    # when the metadata has none, so the filter and phase 2 (met_corrected)
+    # agree on which samples are pools.
+    if (isTRUE(rules$exclude_qc) && !"is_QC" %in% colnames(meta)) {
+      pools <- .detect_pool_samples(meta, cfg)
+      if (length(pools) > 0) {
+        meta$is_QC <- as.character(meta[[sample_col]]) %in% pools
+        message(sprintf("mod_met_raw: derived is_QC for %d QC/pool sample(s).",
+                        length(pools)))
+      }
+    }
+    # Two-phase filter: with exclude_after_norm, QC/pool samples stay for
+    # normalization and the QC views and are removed in met_corrected (phase
+    # 2). Blanks and explicitly excluded samples (exclude_samples) go now, so
+    # an excluded sample takes no part in filtering or normalization and does
+    # not show up in any QC view.
+    phase1_rules <- rules
+    if (isTRUE(cfg$sample_filter$exclude_after_norm)) phase1_rules$exclude_qc <- FALSE
+    keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, phase1_rules, sample_col)
     if (length(keep_ids) < ncol(expr_raw)) {
       message(sprintf(
-        "mod_met_raw: sample filter removed %d sample(s); retaining %d.",
-        ncol(expr_raw) - length(keep_ids), length(keep_ids)
+        "mod_met_raw: sample filter removed %d sample(s); retaining %d.%s",
+        ncol(expr_raw) - length(keep_ids), length(keep_ids),
+        if (isTRUE(cfg$sample_filter$exclude_after_norm) && isTRUE(rules$exclude_qc))
+          " (QC/pools kept for normalization)" else ""
       ))
       expr_raw <- expr_raw[, keep_ids, drop = FALSE]
       meta     <- meta[meta[[sample_col]] %in% keep_ids, , drop = FALSE]

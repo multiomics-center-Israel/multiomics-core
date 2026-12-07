@@ -302,6 +302,7 @@ parse_cd_raw <- function(data_df, cfg) {
   annot_cols <- setdiff(all_cols[!area_mask], character(0))
   row_data <- data_df[, annot_cols, drop = FALSE]
   row_data$feature_id <- feat_ids
+  row_data <- annotate_identification_level(row_data, id_cfg)
   
   list(
     expr_raw    = expr_raw,
@@ -383,6 +384,7 @@ parse_processed_wide <- function(data_df, cfg, meta) {
   row_data <- data_df[, setdiff(df_cols, sample_cols), drop = FALSE]
   row_data$feature_id  <- feat_ids
   row_data$original_id <- orig_id
+  row_data <- annotate_identification_level(row_data, cfg$id_columns)
   
   list(
     expr_raw   = expr_raw,
@@ -997,4 +999,83 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   }
   
   sample_ids[keep]
+}
+
+
+# ==============================================================================
+# Identification levels (Schymanski 1-5)
+# ==============================================================================
+
+#' Annotate row_data with a per-feature Schymanski identification level
+#'
+#' Detects a level column (Compound Discoverer exports that carry a per-row
+#' identification confidence, Schymanski levels 1-5) and standardizes it into
+#' \code{row_data$identification_level} (integer; NA when absent or not 1-5).
+#' This is the column the multi-level input format already produces (one level
+#' per file), so downstream code treats both input styles the same way.
+#'
+#' A no-op when no level column is found, or when identification_level is
+#' already present.
+#'
+#' @param row_data data.frame with feature annotations.
+#' @param id_cfg   The \code{id_columns} config block; \code{level_col} names
+#'   the level column explicitly. Otherwise a column called Level,
+#'   Identification Level, ID_Level or Schymanski Level (any case) is used.
+#' @return row_data, with identification_level added when a level column is found.
+annotate_identification_level <- function(row_data, id_cfg = NULL) {
+  if (is.null(row_data) || "identification_level" %in% colnames(row_data)) return(row_data)
+
+  level_col <- id_cfg$level_col
+  if (is.null(level_col)) {
+    candidates <- colnames(row_data)[tolower(trimws(colnames(row_data))) %in%
+                                       c("level", "identification level", "identification_level",
+                                         "id_level", "schymanski_level", "schymanski level")]
+    if (length(candidates) == 0) return(row_data)
+    level_col <- candidates[1]
+  }
+  if (!level_col %in% colnames(row_data)) {
+    warning("metabolomics: id_columns$level_col '", level_col,
+            "' not found; identification levels not used.", call. = FALSE)
+    return(row_data)
+  }
+
+  raw <- trimws(as.character(row_data[[level_col]]))
+  # Accept "2", "Level 2", "L2", "2a"/"2b" (Schymanski sub-levels count as 2).
+  num <- suppressWarnings(as.integer(sub("^\\D*(\\d).*$", "\\1", raw)))
+  num[!grepl("\\d", raw)] <- NA_integer_
+  num[!is.na(num) & !(num %in% 1:5)] <- NA_integer_
+
+  message(sprintf(paste0("metabolomics: parsed identification_level from column '%s' ",
+                         "(%d/%d rows with a level 1-5)"),
+                  level_col, sum(!is.na(num)), length(num)))
+  row_data$identification_level <- num
+  row_data
+}
+
+
+#' Keep the feature_ids whose identification level is in \code{levels}
+#'
+#' Central helper for every step that can be restricted to certain
+#' identification levels (e.g. levels 1 and 2 only). A no-op, returning
+#' \code{feature_ids} unchanged, when \code{levels} is NULL or "all", or when
+#' \code{row_data} has no identification_level column.
+#'
+#' @param row_data    data.frame with feature_id and identification_level.
+#' @param feature_ids Character vector of feature IDs.
+#' @param levels      "all" / NULL, or the levels to keep (e.g. \code{c(1, 2)}).
+#' @return The subset of feature_ids, in their original order.
+filter_by_level <- function(row_data, feature_ids, levels) {
+  if (!metab_levels_restricted(levels)) return(feature_ids)
+  if (is.null(row_data) || !"identification_level" %in% colnames(row_data)) return(feature_ids)
+  levels   <- as.integer(unlist(levels))
+  keep_ids <- row_data$feature_id[!is.na(row_data$identification_level) &
+                                    row_data$identification_level %in% levels]
+  feature_ids[feature_ids %in% keep_ids]
+}
+
+#' Does a levels setting restrict anything? (FALSE for NULL / "all")
+#' @keywords internal
+metab_levels_restricted <- function(levels) {
+  !(is.null(levels) || length(levels) == 0 ||
+      any(tolower(as.character(unlist(levels))) == "all"))
 }

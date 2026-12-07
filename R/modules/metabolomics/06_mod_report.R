@@ -73,6 +73,8 @@ mod_met_qc_summary_report <- function(qc_comparison_file, qc_suite_files,
 #' @param clustering_res  List from mod_metabolomics_clustering() (or NULL).
 #' @param feature_sel_res List from mod_metabolomics_feature_selection() (or NULL).
 #' @param enrichment_res  List from mod_metabolomics_enrichment() (or NULL).
+#' @param de_res_display  Optional identification-level restricted DE
+#'   (\code{metab_de_res_display}); when given, the report's DE sections show it.
 #' @param config          Full pipeline config.
 #' @param out_dir         Output directory for this mode.
 #' @param mummichog_sections Per-contrast mummichog sections from
@@ -85,6 +87,7 @@ mod_met_qc_summary_report <- function(qc_comparison_file, qc_suite_files,
 #'   hidden.
 #' @return Character path to the rendered HTML file.
 mod_metabolomics_report <- function(pre, qc_res, de_res,
+                                    de_res_display = NULL,
                                     clustering_res = NULL,
                                     feature_sel_res,
                                     enrichment_res,
@@ -159,6 +162,7 @@ mod_metabolomics_report <- function(pre, qc_res, de_res,
         pre                = pre,
         qc_res             = qc_res,
         de_res             = de_res,
+        de_res_display     = de_res_display,
         clustering_res     = clustering_res,
         rf_res             = rf_res_out,
         plsda_res          = plsda_res_out,

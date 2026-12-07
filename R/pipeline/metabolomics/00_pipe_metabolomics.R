@@ -363,14 +363,48 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         out_dir = metab_out_dir
       )
     ),
+    # Identification-level restricted DE (identification_levels$de_levels,
+    # e.g. [1, 2]): a second, independent fit with its own BH correction, shown
+    # in the report's DE sections. NULL when no restriction is configured or
+    # the data carry no identification_level, and the report then shows
+    # metab_de_res. Exports, enrichment and mummichog keep using metab_de_res.
+    tar_target(
+      metab_de_res_display,
+      {
+        de_levels <- config$modes$metabolomics$identification_levels$de_levels
+        if (!metab_levels_restricted(de_levels) ||
+            !"identification_level" %in% colnames(metab_pre$row_data) ||
+            length(unlist(config$modes$metabolomics$files$de_table)) > 0) {
+          NULL
+        } else {
+          mod_metabolomics_de(
+            pre            = metab_pre,
+            config         = config,
+            inputs         = metab_inputs,
+            out_dir        = metab_out_dir,
+            feature_subset = filter_by_level(metab_pre$row_data,
+                                             rownames(metab_pre$expr_work),
+                                             de_levels),
+            out_subdir     = "identification_levels"
+          )
+        }
+      }
+    ),
     tar_target(
       metab_feature_sel_res,
-      mod_metabolomics_feature_selection(
-        pre            = metab_pre,
-        config         = config,
-        out_dir        = metab_out_dir,
-        contrast_table = metab_inputs$contrasts
-      )
+      {
+        fs_levels <- config$modes$metabolomics$identification_levels$de_levels
+        mod_metabolomics_feature_selection(
+          pre            = metab_pre,
+          config         = config,
+          out_dir        = metab_out_dir,
+          contrast_table = metab_inputs$contrasts,
+          feature_ids    = if (metab_levels_restricted(fs_levels) &&
+                               "identification_level" %in% colnames(metab_pre$row_data))
+            filter_by_level(metab_pre$row_data, rownames(metab_pre$expr_work), fs_levels)
+          else NULL
+        )
+      }
     ),
     # The GMT libraries are not read by met_raw, so a changed library reruns
     # enrichment (and the mummichog sections, below) and leaves met_raw alone.
@@ -618,6 +652,7 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         pre                = metab_pre,
         qc_res             = metab_qc_pre_obj,
         de_res             = metab_de_res,
+        de_res_display     = metab_de_res_display,
         clustering_res     = metab_clustering_obj,
         feature_sel_res    = metab_feature_sel_res,
         enrichment_res     = metab_enrichment_res,

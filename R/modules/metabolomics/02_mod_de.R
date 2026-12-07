@@ -12,9 +12,15 @@
 #' @param pre     List from preprocess_metabolomics().
 #' @param config  Full config.
 #' @param out_dir Output directory for this mode.
+#' @param feature_subset Optional feature_ids to restrict the fit to (e.g.
+#'   identification levels 1-2, see \code{filter_by_level()}); a separate fit
+#'   with its own BH correction. Ignored for pre-computed DE tables.
+#' @param out_subdir Optional sub-folder of the DE plot and table folders, so a
+#'   restricted fit does not overwrite the files of the full one.
 #' @return list conforming to the DE contract: summary_df, method, de_tables,
 #'   de_model, plots, files
-mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
+mod_metabolomics_de <- function(pre, config, inputs, out_dir,
+                                feature_subset = NULL, out_subdir = NULL) {
     stage <- "metabolomics"
     assert_pre_contract(pre, stage = stage)
 
@@ -29,8 +35,13 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
 
     dirs <- create_legacy_output_dirs(out_dir)
     out_qc <- file.path(dirs$diagnostic_plots, "DE_plots")
-    ensure_dir(out_qc)
     out_ds <- dirs$datasets
+    if (!is.null(out_subdir) && nzchar(out_subdir)) {
+        out_qc <- file.path(out_qc, out_subdir)
+        out_ds <- file.path(out_ds, out_subdir)
+        ensure_dir(out_ds)
+    }
+    ensure_dir(out_qc)
 
     # ---- Run DE or load pre-computed ----
     de_table_files <- cfg$files$de_table
@@ -41,7 +52,8 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         message("metabolomics DE: loading pre-computed DE tables")
         de_res <- load_precomputed_metabolomics_de(config)
     } else {
-        de_res <- run_metabolomics_de(pre, config, inputs$contrasts)
+        de_res <- run_metabolomics_de(pre, config, inputs$contrasts,
+                                      feature_subset = feature_subset)
     }
     assert_de_contract(de_res, stage = stage)
 

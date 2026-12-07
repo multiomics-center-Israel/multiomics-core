@@ -533,7 +533,8 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
 #' @param width,height Size in inches.
 #' @return The SVG path invisibly, or NULL if it could not be written.
 .write_metab_enrichment_svg <- function(plot, path, width, height) {
-    if (!exists(".svg_device_fun", mode = "function")) return(invisible(NULL))
+    if (!exists(".svg_device_fun", mode = "function") ||
+        !inherits(plot, "ggplot")) return(invisible(NULL))
     svg_path <- sub("\\.png$", ".svg", path, ignore.case = TRUE)
     if (identical(svg_path, path)) return(invisible(NULL))
     tryCatch({
