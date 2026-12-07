@@ -646,7 +646,7 @@ save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir)
 
   for (nm in names(plot_list)) {
     f_png <- file.path(out_dir, sprintf("cluster_profiles_cluster%s.png", nm))
-    ggplot2::ggsave(f_png, plot = plot_list[[nm]],
+    ggsave_png_svg(f_png, plot = plot_list[[nm]],
                     dpi = 600, width = 3, height = 3, units = "in")
     written <- c(written, f_png)
   }
@@ -663,7 +663,7 @@ save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir)
   ml <- gridExtra::marrangeGrob(
     grobs = plot_list, ncol = ncol_grid, nrow = nrow_grid, top = NULL
   )
-  ggplot2::ggsave(f_pdf, ml, width = 6.99, height = 3.99, dpi = 600)
+  ggsave_png_svg(f_pdf, ml, width = 6.99, height = 3.99, dpi = 600)
   written <- c(written, f_pdf)
 
   list(files = written, plots = plot_list)
@@ -1249,7 +1249,7 @@ save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir)
   # Per-cluster PNGs (source parity: 600 dpi, 3x3 in)
   for (nm in names(plot_list)) {
     f_png <- file.path(out_dir, sprintf("cluster_profiles_cluster%s.png", nm))
-    ggplot2::ggsave(f_png, plot = plot_list[[nm]],
+    ggsave_png_svg(f_png, plot = plot_list[[nm]],
                     dpi = 600, width = 3, height = 3, units = "in")
     written <- c(written, f_png)
   }
@@ -1273,7 +1273,7 @@ save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir)
     nrow = nrow_grid,
     top = NULL
   )
-  ggplot2::ggsave(f_pdf, ml, width = 6.99, height = 3.99, dpi = 600)
+  ggsave_png_svg(f_pdf, ml, width = 6.99, height = 3.99, dpi = 600)
   written <- c(written, f_pdf)
 
   list(files = written, plots = plot_list)

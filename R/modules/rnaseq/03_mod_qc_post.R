@@ -73,7 +73,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
                 pvalue_type = ptype
             )
             f_volcano <- file.path(out_qc_post, sprintf("volcano_%s_%s.png", cn, ptype))
-            ggplot2::ggsave(f_volcano, plot = p_volcano, width = 8, height = 6, dpi = 150)
+            ggsave_png_svg(f_volcano, plot = p_volcano, width = 8, height = 6, dpi = 150)
             files <- c(files, f_volcano)
             plots[[paste0("volcano_", cn, "_", ptype)]] <- p_volcano
         }
@@ -114,7 +114,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
         p_ma <- p_ma + ggplot2::coord_cartesian(ylim = y_lims)
 
         f_ma <- file.path(out_qc_post, sprintf("ma_%s.png", cn))
-        ggplot2::ggsave(f_ma, plot = p_ma, width = 8, height = 6, dpi = 150)
+        ggsave_png_svg(f_ma, plot = p_ma, width = 8, height = 6, dpi = 150)
         files <- c(files, f_ma)
         plots[[paste0("ma_", cn)]] <- p_ma
     }

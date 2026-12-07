@@ -140,7 +140,7 @@ run_auto_filter_pipeline <- function(cpm_mat, meta, sample_col, group_col,
         # Ensure directory exists for plot
         ensure_dir(dirname(output_plot))
 
-        png(output_plot, width = 800, height = 600)
+        png_svg(output_plot, width = 800, height = 600)
 
         log_vals <- c(as.matrix(log2(cpm_mat + 0.1)))
         log_vals <- log_vals[!is.na(log_vals)]
@@ -155,7 +155,7 @@ run_auto_filter_pipeline <- function(cpm_mat, meta, sample_col, group_col,
             pos = 4, col = "red"
         )
 
-        dev.off()
+        dev_off_svg()
         message(paste("QC Plot saved to:", output_plot))
     }
 

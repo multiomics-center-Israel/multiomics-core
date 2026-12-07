@@ -40,12 +40,17 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
                       if (!is.null(pre$expr_filt)) nrow(pre$expr_filt) else NA
     n_features  <- if (!is.null(pre$expr_filt)) nrow(pre$expr_filt) else NA
 
-    group_col <- metab_cfg$de$condition_column %||%
+    group_col  <- metab_cfg$de$condition_column %||%
                  metab_cfg$effects$color %||% "sample_type"
+    sample_col <- metab_cfg$effects$samples %||% "sample_id"
     n_groups <- NA
     groups <- character()
     if (!is.null(pre$meta) && !is.null(group_col) && group_col %in% names(pre$meta)) {
-        groups <- unique(as.character(pre$meta[[group_col]]))
+        meta_bio <- pre$meta
+        if (sample_col %in% names(meta_bio)) {
+            meta_bio <- meta_bio[identify_biological_samples(meta_bio, group_col, sample_col), , drop = FALSE]
+        }
+        groups <- unique(as.character(meta_bio[[group_col]]))
         n_groups <- length(groups)
     }
 

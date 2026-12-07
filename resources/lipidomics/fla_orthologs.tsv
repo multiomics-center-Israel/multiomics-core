@@ -1,0 +1,210 @@
+index	Homo_sapiens	Mus_musculus	Rattus_norvegicus	Canis_lupus_familiaris	Sus_scrofa	Xenopus_tropicalis	Arabidopsis_thaliana	Saccharomyces_cerevisiae	Drosophila_melanogaster	Danio_rerio	Caenorhabditis_elegans
+(LPC+LPE)/PL Index	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+(LPC+LPE)/PL Index	PLA2G4A	Pla2g4a	Pla2g4a	PLA2G4A	PLA2G4A	pla2g4a	T27I15_140	PLB1	NA	pla2g4aa	NA
+(LPC+LPE)/PL Index	PLD1	Pld1	Pld1	PLD1	PLD1	pld1	PLPZETA2	SPO14	Pld	pld1a	pld-1
+AA/DHA Index	ALOX5	Alox5	Alox5	ALOX5	ALOX5	ALOX5	LOX5	NA	NA	alox5a	NA
+AA/DHA Index	CYP1B1	Cyp1b1	Cyp1b1	CYP1B1	CYP1B1	cyp1b1	CYP75B1	ERG11	Cyp18a1	cyp1b1	cyp-33E1
+AA/DHA Index	PLA2G4A	Pla2g4a	Pla2g4a	PLA2G4A	PLA2G4A	pla2g4a	T27I15_140	PLB1	NA	pla2g4aa	NA
+AA/DHA Index	PTGDS	Ptgds	Ptgds	PTGDS	PTGDS	NA	NA	NA	NA	ptgdsb.1	NA
+AA/DHA Index	PTGS2	Ptgs2	Ptgs2	PTGS2	PTGS2	ptgs2	DOX1	NA	CG10211	ptgs2b	C46A5.4
+Acylcarnitine Fraction	CPT1A	Cpt1a	Cpt1a	CPT1A	CPT1A	LOC100490391	NA	CAT2	whd	cpt1ab	cpt-1
+Acylcarnitine Fraction	CPT2	Cpt2	Cpt2	CPT2	CPT2	cpt2	NA	YAT1	CPT2	cpt2	cpt-2
+Acylcarnitine Fraction	SLC25A20	Slc25a20	Slc25a20	SLC25A20	SLC25A20	slc25a20	BOU	CRC1	colt	slc25a20	dif-1
+BMP Fraction	NPC1	Npc1	Npc1	NPC1	NPC1	npc1	F7F22.1	NCR1	Npc1a	npc1	ncr-1
+BMP Fraction	SCARB2	Scarb2	Scarb2	SCARB2	SCARB2	scarb2	NA	NA	emp	scarb2a	scav-3
+BMP Fraction	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+CE/Total Index	CETP	Pltp	Pltp	BPI	PLTP	CETP	MQC12.2-2	NA	NA	cetp	ZC513.2
+CE/Total Index	SOAT1	Soat1	Soat1	SOAT1	SOAT1	soat1	DGAT1	ARE2	CG8112	soat1	mboa-1
+Cardiolipin Fraction	ACAD9	Acad9	Acad9	ACAD9	ACAD9	acads	IVD	POX1	CG7461	acad9	acdh-12
+Cardiolipin Fraction	CRLS1	Crls1	Crls1	NA	CRLS1	crls1	CLS	CRD1	CLS	crls1	crls-1
+Cardiolipin Fraction	TAZ	Taz	Taz	TAZ	TAZ	taz	At1g78690p	TAZ1	Taz	taz	acl-3
+Cer/LPE Index	CERS1	Cers1	Gdf1	GDF3	GDF1	gdf1	NA	NA	gbb	gdf3	dbl-1
+Cer/LPE Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Cer/LPE Index	UGCG	Ugcg	Ugcg	UGCG	UGCG	ugcg	F6F22.9	NA	GlcT	ugcg	cgt-3
+Cer/SM Index	CERS1	Cers1	Gdf1	GDF3	GDF1	gdf1	NA	NA	gbb	gdf3	dbl-1
+Cer/SM Index	CERS2	Cers2	Cers2	CERS2	CERS2	cers2	LAG13	LAG1	schlank	cers2a	hyl-1
+Cer/SM Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Cer/SM Index	SGMS2	Sgms2	Sgms2	SGMS2	SGMS2	sgms2	IPCS3	NA	SMSr	sgms2a	F53B1.2
+Cer/SM Index	SPTLC1	Sptlc1	Sptlc1	SPTLC1	SPTLC1	sptlc1	LCB1	LCB1	Spt-I	sptlc1	sptl-1
+Ceramide Fraction	CERS1	Cers1	Gdf1	GDF3	GDF1	gdf1	NA	NA	gbb	gdf3	dbl-1
+Ceramide Fraction	CERS2	Cers2	Cers2	CERS2	CERS2	cers2	LAG13	LAG1	schlank	cers2a	hyl-1
+Ceramide Fraction	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Ceramide Fraction	SGMS2	Sgms2	Sgms2	SGMS2	SGMS2	sgms2	IPCS3	NA	SMSr	sgms2a	F53B1.2
+Chol/PLmem Index	ABCA1	Abca1	Abca1	ABCA1	ABCA1	ABCA1	ABCA1	YOL075C	ABCA	abca1a	abt-2
+Chol/PLmem Index	HMGCR	Hmgcr	Hmgcr	HMGCR	HMGCR	HMGCR	HMG1	HMG1	Hmgcr	hmgcra	hmgr-1
+Chol/PLmem Index	LCAT	Lcat	Lcat	SLC12A4	LCAT	lcat	LCAT1	LRO1	CG18858	lcat	M05B5.4
+Chol/PLmem Index	LDLR	Ldlr	Ldlr	LDLR	LDLR	ldlr	NA	NA	LpR2	ldlra	T13C2.6
+Chol/PLmem Index	NPC1	Npc1	Npc1	NPC1	NPC1	npc1	F7F22.1	NCR1	Npc1a	npc1	ncr-1
+Chol/PLmem Index	NPC2	Npc2	Npc2	NPC2-2	NPC2	npc2	NA	NA	Npc2a	npc2	NA
+Chol/PLmem Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Chol/PLmem Index	SGMS2	Sgms2	Sgms2	SGMS2	SGMS2	sgms2	IPCS3	NA	SMSr	sgms2a	F53B1.2
+Chol/PLmem Index	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+Chol/PLmem Index	SOAT1	Soat1	Soat1	SOAT1	SOAT1	soat1	DGAT1	ARE2	CG8112	soat1	mboa-1
+Chol/SM Index	ABCA1	Abca1	Abca1	ABCA1	ABCA1	ABCA1	ABCA1	YOL075C	ABCA	abca1a	abt-2
+Chol/SM Index	HMGCR	Hmgcr	Hmgcr	HMGCR	HMGCR	HMGCR	HMG1	HMG1	Hmgcr	hmgcra	hmgr-1
+Chol/SM Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Chol/SM Index	SGMS2	Sgms2	Sgms2	SGMS2	SGMS2	sgms2	IPCS3	NA	SMSr	sgms2a	F53B1.2
+Chol/SM Index	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+DG/PL Index	PLCB1	Plcb1	Plcb1	PLCB1	PLCB1	lipt2	PLC7	PLC1	Plc21C	plcb3	egl-8
+DG/PL Index	PLCD1	Plcd1	Plcd1	PLCD1	PLCD1	plcd1	PLC3	PLC1	Plc21C	plcd1b	plc-4
+DG/PL Index	PLCG1	Plcg1	Plcg1	PLCG1	PLCG1	PLCG1	PLC1	PLC1	sl	plcg1	plc-3
+DG/PL Index	PRKCA	Prkca	Prkca	PRKCA	PRKCA	prkcb	ATPK2	PKC1	Pkc53E	prkcaa	pkc-2
+DG/PL Index	PRKCB	Prkcb	Prkcb	PRKCB	PRKCB	prkcb	ATPK2	PKC1	Pkc53E	prkcbb	pkc-2
+DG/TG Index	ACSL1	Acsl1	Acsl1	ACSL1	ACSL1	acsl1	LACS7	FAA2	CG3961	acsl1a	acs-13
+DG/TG Index	AGPAT2	Agpat2	Agpat2	AGPAT2	AGPAT2	agpat2	LPAT1	SLC1	Agpat1	agpat2	acl-2
+DG/TG Index	DGAT2	Dgat2	Dgat2	DGAT2	LOC110259135	dgat2	DGAT2	DGA1	Dgat2	dgat2	dgtr-1
+DG/TG Index	LCAT	Lcat	Lcat	SLC12A4	LCAT	lcat	LCAT1	LRO1	CG18858	lcat	M05B5.4
+DG/TG Index	LPL	Lpl	Lpl	LPL	LPL	LPL	NA	NA	CG5966	lpl	NA
+DG/TG Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+Double Bond Index	ELOVL5	Elovl5	Elovl5	ELOVL5	ELOVL5	elovl5	F24P17.3	ELO2	CG31522	elovl5	elo-1
+Double Bond Index	FADS1	Fads1	Fads1	FADS1	FADS1	fads1	SLD2	CYB5	CG6870	fads2	fat-3
+Double Bond Index	FADS2	Fads2	Fads2	FADS2	FADS2	fads2	SLD2	CYB5	CG3566	fads2	fat-3
+Double Bond Index	SCD1	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+Energy Load Index	ACSL4	Acsl4	Acsl4	ACSL4	ACSL4	acsl3	LACS8	FAA4	Acsl	acsl4a	acs-17
+Energy Load Index	CPT1A	Cpt1a	Cpt1a	CPT1A	CPT1A	LOC100490391	NA	CAT2	whd	cpt1ab	cpt-1
+Energy Load Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+Energy Load Index	DGAT2	Dgat2	Dgat2	DGAT2	LOC110259135	dgat2	DGAT2	DGA1	Dgat2	dgat2	dgtr-1
+Ether Lipid Fraction	ELOVL1	Elovl1	Elovl1	ELOVL1	ELOVL1	elovl1	F24P17.4	ELO2	ELOVL	elovl1b	elo-6
+Ether Lipid Fraction	GPD1L	Gpd1l	Gpd1l	GPD1L	GPD1L	gpd1l	DHAPRD	GPD1	Gpdh1	gpd1l	gpdh-2
+Ether Lipid Fraction	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+Ether Lipid Fraction	PLA2G4A	Pla2g4a	Pla2g4a	PLA2G4A	PLA2G4A	pla2g4a	T27I15_140	PLB1	NA	pla2g4aa	NA
+Ether Lipid Fraction	PPARA	Ppara	Ppara	PPARA	PPARA	ppara	NA	NA	Eip75B	pparab	sex-1
+Ferroptosis Susceptibility Index	ACSL4	Acsl4	Acsl4	ACSL4	ACSL4	acsl3	LACS8	FAA4	Acsl	acsl4a	acs-17
+Ferroptosis Susceptibility Index	ALOX15	Alox15	Alox15	ALOX12	ALOX15	ALOX5	LOX6	NA	NA	alox12	NA
+Ferroptosis Susceptibility Index	GPX4	Gpx4	Gpx4	GPX8	GPX4	gpx8	GPX7	GPX2	PHGPx	gpx4b	gpx-6
+Ferroptosis Susceptibility Index	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+Ferroptosis Susceptibility Index	NCOA4	Ncoa4	Ncoa4	NCOA4	NCOA4	ncoa4	NA	NA	NA	ncoa4	NA
+Ferroptosis Susceptibility Index	SLC7A11	Slc7a11	Slc7a11	SLC7A11	SLC7A11	SLC7A11	CAT6	MUP1	CG1607	slc7a11	aat-1
+Ferroptosis Susceptibility Index	TFRC	Tfrc	Tfrc	TFRC	TFRC	tfrc-2	LAMP1	VPS70	NA	tfr1a	gcp-2.1
+GM3/GM2 Ratio	HEXA	Hexa	Hexa	HEXA	HEXA	hexb	HEXO3	NA	Hexo2	hexb	hex-1
+GM3/GM2 Ratio	HEXB	Hexb	Hexb	HEXA	HEXB	hexb	HEXO3	NA	Hexo2	hexb	hex-1
+GM3/GM2 Ratio	ST3GAL5	St3gal5	St3gal5	ST3GAL5	ST3GAL5	st3gal5	SIA2	NA	SiaT	st3gal5	NA
+LPC/PC Index	GPAM	Gpam	Gpam	GPAM	GPAM	gpat2	NA	NA	mino	gpam	acl-6
+LPC/PC Index	GPCPD1	Gpcpd1	Gpcpd1	GPCPD1	GPCPD1	gpcpd1	GDPD3	GDE1	CG2818	gpcpd1	gpcp-2
+LPC/PC Index	LCAT	Lcat	Lcat	SLC12A4	LCAT	lcat	LCAT1	LRO1	CG18858	lcat	M05B5.4
+LPC/PC Index	PLA2	Pla2g1b	Pla2g1b	PLA2G1B	PLA2G1B	cdca4-2	NA	NA	CG14507	pla2g1b	C07E3.9
+LPC/PC Index	PLA2	Pla2g6	Pla2g6	PLA2G6	PLA2G6	PLA2G6	PLA1	NAS6	iPLA2-VIA	pla2g6	ipla-3
+LPC/PC Index	PLA2	Pla2g2e	Pla2g2a	PLA2G2D	PLA2G2A	pla2g2e	NA	NA	CG14507	zgc:92162	C03H5.4
+LPC/PC Index	PLD1	Pld1	Pld1	PLD1	PLD1	pld1	PLPZETA2	SPO14	Pld	pld1a	pld-1
+LPE/PE Index	GPCPD1	Gpcpd1	Gpcpd1	GPCPD1	GPCPD1	gpcpd1	GDPD3	GDE1	CG2818	gpcpd1	gpcp-2
+LPE/PE Index	GPD1	Gpd1	Gpd1	GPD1	GPD1	gpd1	DHAPRD	GPD1	Gpdh1	gpd1a	gpdh-2
+LPE/PE Index	LPAAT	Mboat2	Mboat2	MBOAT2	MBOAT2	mboat2	LPLAT1	ALE1	oys	mboat2a	mboa-3
+LPE/PE Index	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+LPE/PE Index	PLD2	Pld2	Pld2	PLD2	PLD2	pld1	PLPZETA2	SPO14	Pld	pld2	pld-1
+Long/Medium Chain	ACADL	Acadl	Acadl	ACADL	ACADL	acadl	IVD	NA	CG6638	acadl	acdh-7
+Long/Medium Chain	ACADM	Acadm	Acadm	ACADM	ACADM	ACADM	IVD	NA	Mcad	acadm	acdh-10
+Long/Medium Chain	CPT1A	Cpt1a	Cpt1a	CPT1A	CPT1A	LOC100490391	NA	CAT2	whd	cpt1ab	cpt-1
+Long/Medium Chain	PDK4	Pdk4	Pdk4	PDK4	PDK4	pdk4	PDK	PKP2	Pdk	pdk4	pdhk-2
+Long/Medium Chain	SOAT2	Soat2	Soat2	SOAT2	SOAT2	soat2	DGAT1	ARE2	CG8112	soat1	mboa-1
+Lyso-O/PL-O (matched)	AGPS	Agps	Agps	AGPS	AGPS	agps	DLD	DLD1	ADPS	agps	ads-1
+Lyso-O/PL-O (matched)	GNPAT	Gnpat	Gnpat	GNPAT	GNPAT	gnpat	NA	NA	Dhap-at	gnpat	acl-7
+Lyso-O/PL-O (matched)	LPCAT2	Lpcat2	Lpcat2	LPCAT2	LPCAT2	lpcat2	LPEAT2	CNB1	LPCAT	lpcat2	acl-4
+Lyso-O/PL-O (matched)	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+Lyso-O/PL-O (matched)	PLA2G6	Pla2g6	Pla2g6	PLA2G6	PLA2G6	PLA2G6	PLA1	NAS6	iPLA2-VIA	pla2g6	ipla-3
+Lyso-O/PL-O (matched)	PLA2G7	Pla2g7	Pla2g7	PLA2G7	PLA2G7	pla2g7	NA	NA	NA	pla2g7	paf-2
+Lyso-P/PL-P (matched)	AGPS	Agps	Agps	AGPS	AGPS	agps	DLD	DLD1	ADPS	agps	ads-1
+Lyso-P/PL-P (matched)	FAR1	Far1	Far1	FAR1	FAR1	far1	FAR6	LYS2	CG5065	far1	fard-1
+Lyso-P/PL-P (matched)	GNPAT	Gnpat	Gnpat	GNPAT	GNPAT	gnpat	NA	NA	Dhap-at	gnpat	acl-7
+Lyso-P/PL-P (matched)	PLA2G6	Pla2g6	Pla2g6	PLA2G6	PLA2G6	PLA2G6	PLA1	NAS6	iPLA2-VIA	pla2g6	ipla-3
+Lyso-P/PL-P (matched)	TMEM189	Tmem189	Tmem189	TMEM189	TMEM189	tmem189	FAD4	NA	Kua	tmem189	Y53C10A.5
+Lyso/PL (matched)	LPCAT1	Lpcat1	Lpcat1	LPCAT1	LPCAT1	lpcat1	LPEAT2	NA	LPCAT	lpcat1	acl-5
+Lyso/PL (matched)	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+Lyso/PL (matched)	MBOAT2	Mboat2	Mboat2	MBOAT2	MBOAT2	mboat2	LPLAT1	ALE1	oys	mboat2a	mboa-3
+Lyso/PL (matched)	PLA2G2A	Pla2g2e	Pla2g2a	PLA2G2D	PLA2G2A	pla2g2e	NA	NA	CG14507	zgc:92162	C03H5.4
+Lyso/PL (matched)	PLA2G4A	Pla2g4a	Pla2g4a	PLA2G4A	PLA2G4A	pla2g4a	T27I15_140	PLB1	NA	pla2g4aa	NA
+Lyso/PL (matched)	PLA2G6	Pla2g6	Pla2g6	PLA2G6	PLA2G6	PLA2G6	PLA1	NAS6	iPLA2-VIA	pla2g6	ipla-3
+Membrane Fluidity Index	CEPT1	Cept1	Cept1	CEPT1	CEPT1	cept1	AAPT1	CPT1	bbc	cept1b	cept-1
+Membrane Fluidity Index	PCYT1A	Pcyt1a	Pcyt1a	PCYT1A	PCYT1A	PCYT1A	CCT2	PCT1	Pcyt1	pcyt1aa	pcyt-1
+Membrane Fluidity Index	PCYT2	Pcyt2	Pcyt2	PCYT2	PCYT2	pcyt2	PECT1	ECT1	Pect	pcyt2	pcyt-2.1
+Membrane Fluidity Index	PEMT	Pemt	Pemt	PEMT	PEMT	pemt	NA	OPI3	NA	pemt	NA
+Membrane Fluidity Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+Membrane Fluidity Index	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+Mono/Poly Ratio	ELOVL5	Elovl5	Elovl5	ELOVL5	ELOVL5	elovl5	F24P17.3	ELO2	CG31522	elovl5	elo-1
+Mono/Poly Ratio	FADS1	Fads1	Fads1	FADS1	FADS1	fads1	SLD2	CYB5	CG6870	fads2	fat-3
+Mono/Poly Ratio	FADS2	Fads2	Fads2	FADS2	FADS2	fads2	SLD2	CYB5	CG3566	fads2	fat-3
+Mono/Poly Ratio	SCD1	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+Mono/Poly Ratio	SCD2	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA
+Neutral/Polar	ABCA1	Abca1	Abca1	ABCA1	ABCA1	ABCA1	ABCA1	YOL075C	ABCA	abca1a	abt-2
+Neutral/Polar	AP2M1	Ap2m1	Ap2m1	AP2M1	AP2M1	ap2m1	AP2M	APM1	AP-2mu	ap2m1b	dpy-23
+Neutral/Polar	FABP4	Fabp4	Fabp4	LOC100686507	FABP4	pmp2	NA	NA	fabp	fabp3	lbp-6
+Neutral/Polar	NPC1	Npc1	Npc1	NPC1	NPC1	npc1	F7F22.1	NCR1	Npc1a	npc1	ncr-1
+Neutral/Polar	NPC2	Npc2	Npc2	NPC2-2	NPC2	npc2	NA	NA	Npc2a	npc2	NA
+Odd/Even Chain	ACAD8	Acad8	Acad8	ACAD8	ACADS	ACAD8	IVD	NA	Arc42	acad8	acdh-9
+Odd/Even Chain	DHDDS	Dhdds	Dhdds	DHDDS	DHDDS	dhdds	CPT1	RER2	CG10778	dhdds	T01G1.4
+Odd/Even Chain	ECHDC1	Echdc1	Echdc1	ECHDC1	ECHDC1	echdc1	ECHIA	NA	CG8778	auh	C32E8.9
+Odd/Even Chain	HACL1	Hacl1	Hacl1	LOC608697	HACL1	hacl1	HACL	PXP1	Hacl	hacl1	B0334.3
+Odd/Even Chain	MBOAT1	Mboat1	Mboat1	MBOAT1	MBOAT1	mboat1	LPLAT1	ALE1	oys	mboat1	mboa-3
+Odd/Even Chain	SOAT2	Soat2	Soat2	SOAT2	SOAT2	soat2	DGAT1	ARE2	CG8112	soat1	mboa-1
+OxPL/PL Index	ALOX15	Alox15	Alox15	ALOX12	ALOX15	ALOX5	LOX6	NA	NA	alox12	NA
+OxPL/PL Index	GPX4	Gpx4	Gpx4	GPX8	GPX4	gpx8	GPX7	GPX2	PHGPx	gpx4b	gpx-6
+OxPL/PL Index	LTA4H	Lta4h	Lta4h	LTA4H	LTA4H	lta4h	LKHA4	LAP2	CG10602	lta4h	ltah-1.2
+OxPL/PL Index	PLA2G4A	Pla2g4a	Pla2g4a	PLA2G4A	PLA2G4A	pla2g4a	T27I15_140	PLB1	NA	pla2g4aa	NA
+OxPL/PL Index	PTGS1	Ptgs1	Ptgs1	PTGS1	PTGS1	ptgs1	DOX1	NA	CG4009	ptgs1	C46A5.4
+PA/PL Index	DGKZ	Dgkz	Dgkz	DGKZ	DGKZ	DGKZ	DGK1	NA	rdgA	dgkza	dgk-5
+PA/PL Index	LPIN1	Lpin1	Lpin1	LPIN1	LPIN1	lpin1	PAH2	PAH1	Lpin	lpin1	lpin-1
+PA/PL Index	MTOR	Mtor	Mtor	MTOR	MTOR	mtor	TOR	TOR2	Tor	mtor	let-363
+PA/PL Index	PLD1	Pld1	Pld1	PLD1	PLD1	pld1	PLPZETA2	SPO14	Pld	pld1a	pld-1
+PA/PL Index	PLD2	Pld2	Pld2	PLD2	PLD2	pld1	PLPZETA2	SPO14	Pld	pld2	pld-1
+PC Unsat/Sat Index	ELOVL5	Elovl5	Elovl5	ELOVL5	ELOVL5	elovl5	F24P17.3	ELO2	CG31522	elovl5	elo-1
+PC Unsat/Sat Index	FADS1	Fads1	Fads1	FADS1	FADS1	fads1	SLD2	CYB5	CG6870	fads2	fat-3
+PC Unsat/Sat Index	FADS2	Fads2	Fads2	FADS2	FADS2	fads2	SLD2	CYB5	CG3566	fads2	fat-3
+PC Unsat/Sat Index	PPARA	Ppara	Ppara	PPARA	PPARA	ppara	NA	NA	Eip75B	pparab	sex-1
+PC Unsat/Sat Index	SCD1	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+PE/PC Index	GPAM	Gpam	Gpam	GPAM	GPAM	gpat2	NA	NA	mino	gpam	acl-6
+PE/PC Index	GPCPD1	Gpcpd1	Gpcpd1	GPCPD1	GPCPD1	gpcpd1	GDPD3	GDE1	CG2818	gpcpd1	gpcp-2
+PE/PC Index	GPX4	Gpx4	Gpx4	GPX8	GPX4	gpx8	GPX7	GPX2	PHGPx	gpx4b	gpx-6
+PE/PC Index	LPCAT3	Lpcat3	Lpcat3	LPCAT3	LPCAT3	LPCAT3	LPLAT2	ALE1	nes	lpcat3	mboa-6
+PE/PC Index	PLD1	Pld1	Pld1	PLD1	PLD1	pld1	PLPZETA2	SPO14	Pld	pld1a	pld-1
+PI/PL Index	INPP5D	Inpp5d	Inpp5d	INPP5D	INPP5D	INPPL1	IP5P8	INP52	Ocrl	inpp5d	unc-26
+PI/PL Index	PIK3CA	Pik3ca	Pik3ca	PIK3CA	PIK3CA	pik3ca	VPS34	VPS34	Pi3K92E	pik3ca	age-1
+PI/PL Index	PIK3CB	Pik3cb	Pik3cb	PIK3CB	PIK3CB	pik3cb	VPS34	VPS34	Pi3K92E	pik3cb	age-1
+PI/PL Index	PLCG1	Plcg1	Plcg1	PLCG1	PLCG1	PLCG1	PLC1	PLC1	sl	plcg1	plc-3
+PI/PL Index	PLCG2	Plcg2	Plcg2	PLCG2	PLCG2	PLCG2	PLC5	PLC1	sl	plcg2	plc-3
+PI/PL Index	PTEN	Pten	Pten	PTEN	PTEN	pten	PTEN2A	TEP1	Pten	ptenb	daf-18
+PL/SM Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+PL/SM Index	SGMS2	Sgms2	Sgms2	SGMS2	SGMS2	sgms2	IPCS3	NA	SMSr	sgms2a	F53B1.2
+PL/SM Index	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+SM/PC Index	CDIPT	Cdipt	Cdipt	CDIPT	CDIPT	cdipt	PIS2	PIS1	Pis	cdipt	pisy-1
+SM/PC Index	FASN	Fasn	Fasn	FASN	FASN	fasn	F18E5.200	CEM1	FASN1	fasn	fasn-1
+SM/PC Index	SCD1	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+SM/PC Index	SGMS1	Sgms1	Sgms1	SGMS1	SGMS1	sgms1	IPCS3	NA	SMSr	sgms1	F53B1.2
+SM/PC Index	SMPD1	Smpd1	Smpd1	SMPD1	SMPD1	SMPD1	NA	PPN1	CG3376	smpd1	asm-2
+Saturation Index	ELOVL5	Elovl5	Elovl5	ELOVL5	ELOVL5	elovl5	F24P17.3	ELO2	CG31522	elovl5	elo-1
+Saturation Index	FADS1	Fads1	Fads1	FADS1	FADS1	fads1	SLD2	CYB5	CG6870	fads2	fat-3
+Saturation Index	FADS2	Fads2	Fads2	FADS2	FADS2	fads2	SLD2	CYB5	CG3566	fads2	fat-3
+Saturation Index	SCD1	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+Saturation Index	SCD2	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA
+Short/Long Chain	ACADM	Acadm	Acadm	ACADM	ACADM	ACADM	IVD	NA	Mcad	acadm	acdh-10
+Short/Long Chain	ACSL1	Acsl1	Acsl1	ACSL1	ACSL1	acsl1	LACS7	FAA2	CG3961	acsl1a	acs-13
+Short/Long Chain	ECHDC1	Echdc1	Echdc1	ECHDC1	ECHDC1	echdc1	ECHIA	NA	CG8778	auh	C32E8.9
+Short/Long Chain	LPL	Lpl	Lpl	LPL	LPL	LPL	NA	NA	CG5966	lpl	NA
+Short/Long Chain	MBOAT1	Mboat1	Mboat1	MBOAT1	MBOAT1	mboat1	LPLAT1	ALE1	oys	mboat1	mboa-3
+Storage Index	ACSL1	Acsl1	Acsl1	ACSL1	ACSL1	acsl1	LACS7	FAA2	CG3961	acsl1a	acs-13
+Storage Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+Storage Index	FASN	Fasn	Fasn	FASN	FASN	fasn	F18E5.200	CEM1	FASN1	fasn	fasn-1
+Storage Index	LPL	Lpl	Lpl	LPL	LPL	LPL	NA	NA	CG5966	lpl	NA
+Storage Index	SOAT1	Soat1	Soat1	SOAT1	SOAT1	soat1	DGAT1	ARE2	CG8112	soat1	mboa-1
+Structural/Energetic	ACADM	Acadm	Acadm	ACADM	ACADM	ACADM	IVD	NA	Mcad	acadm	acdh-10
+Structural/Energetic	CPT1A	Cpt1a	Cpt1a	CPT1A	CPT1A	LOC100490391	NA	CAT2	whd	cpt1ab	cpt-1
+Structural/Energetic	FASN	Fasn	Fasn	FASN	FASN	fasn	F18E5.200	CEM1	FASN1	fasn	fasn-1
+Structural/Energetic	PDK1	Pdk1	Pdk1	PDK1	PDK1	PDK1	PDK	PKP1	Pdk	pdk1	pdhk-2
+Structural/Energetic	SCD	Scd3	Scd	SCD	SCD	scd	ADS3	OLE1	Desat1	scd	fat-6
+TG/CE Index	ACSL1	Acsl1	Acsl1	ACSL1	ACSL1	acsl1	LACS7	FAA2	CG3961	acsl1a	acs-13
+TG/CE Index	ACSL4	Acsl4	Acsl4	ACSL4	ACSL4	acsl3	LACS8	FAA4	Acsl	acsl4a	acs-17
+TG/CE Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+TG/CE Index	DGAT2	Dgat2	Dgat2	DGAT2	LOC110259135	dgat2	DGAT2	DGA1	Dgat2	dgat2	dgtr-1
+TG/CE Index	LPL	Lpl	Lpl	LPL	LPL	LPL	NA	NA	CG5966	lpl	NA
+TG/FA Index	ACSL1	Acsl1	Acsl1	ACSL1	ACSL1	acsl1	LACS7	FAA2	CG3961	acsl1a	acs-13
+TG/FA Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+TG/FA Index	DGAT2	Dgat2	Dgat2	DGAT2	LOC110259135	dgat2	DGAT2	DGA1	Dgat2	dgat2	dgtr-1
+TG/FA Index	LIPE	Lipe	Lipe	LIPE	LIPE	lipe	CXE13	NA	Hsl	lipeb	hosl-1
+TG/FA Index	PNPLA2	Pnpla2	Pnpla2	PNPLA2	PNPLA2	pnpla2	T16O9.13	NA	bmm	pnpla2	atgl-1
+TG/PL Index	DGAT1	Dgat1	Dgat1	DGAT1	DGAT1	DGAT1	DGAT1	ARE2	mdy	dgat1a	mboa-2
+TG/PL Index	DGAT2	Dgat2	Dgat2	DGAT2	LOC110259135	dgat2	DGAT2	DGA1	Dgat2	dgat2	dgtr-1
+TG/PL Index	LPL	Lpl	Lpl	LPL	LPL	LPL	NA	NA	CG5966	lpl	NA
+omega6/omega3 Index	ALOX5	Alox5	Alox5	ALOX5	ALOX5	ALOX5	LOX5	NA	NA	alox5a	NA
+omega6/omega3 Index	ELOVL2	Elovl2	Elovl2	ELOVL2	ELOVL2	elovl2	F24P17.3	ELO2	ELOVL	elovl2	elo-6
+omega6/omega3 Index	ELOVL5	Elovl5	Elovl5	ELOVL5	ELOVL5	elovl5	F24P17.3	ELO2	CG31522	elovl5	elo-1
+omega6/omega3 Index	FADS1	Fads1	Fads1	FADS1	FADS1	fads1	SLD2	CYB5	CG6870	fads2	fat-3
+omega6/omega3 Index	FADS2	Fads2	Fads2	FADS2	FADS2	fads2	SLD2	CYB5	CG3566	fads2	fat-3
+omega6/omega3 Index	SOAT2	Soat2	Soat2	SOAT2	SOAT2	soat2	DGAT1	ARE2	CG8112	soat1	mboa-1

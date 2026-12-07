@@ -330,7 +330,7 @@ plot_batch_analysis <- function(detection, metadata, batch_cols, group_col, batc
                 color = bc
             )
 
-        ggplot2::ggsave(file.path(plots_dir, paste0("pca_by_", bc, ".png")),
+        ggsave_png_svg(file.path(plots_dir, paste0("pca_by_", bc, ".png")),
                         plot = p, width = 10, height = 8, dpi = 150)
     }
 

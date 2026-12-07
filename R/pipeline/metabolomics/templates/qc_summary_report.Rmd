@@ -38,8 +38,9 @@ embed_png <- function(files, pattern, fig_width = "100%") {
   hits <- hits[file.exists(hits)]
   if (length(hits) == 0) return("")
   img_64 <- base64enc::dataURI(file = hits[1], mime = "image/png")
-  sprintf('<img src="%s" style="width:%s; display:block; margin:auto;" />',
-          img_64, fig_width)
+  paste0(sprintf('<img src="%s" style="width:%s; display:block; margin:auto;" />',
+          img_64, fig_width),
+         if (exists("svg_download_link", mode = "function")) svg_download_link(hits[1]) else "")
 }
 
 # ---------------------------------------------------------------------------
@@ -201,6 +202,11 @@ render_dt <- function(df, caption = NULL, pageLength = 10) {
 
 # qc_files is referenced by _qc_normalization_section.Rmd via parent environment.
 qc_files <- params$qc_suite_files %||% character(0)
+```
+
+```{r svg-export-setup, include=FALSE}
+# 2026-10-29: save every figure also as SVG + "Download SVG" link (R/core/00_figure_export.R)
+if (exists("enable_report_svg_export", mode = "function")) enable_report_svg_export()
 ```
 > **Purpose:** Review normalization method performance before interpreting
 > differential expression and enrichment results. The **Benchmark** tab summarizes

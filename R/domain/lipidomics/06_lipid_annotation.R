@@ -158,8 +158,14 @@ annotate_lipid_row_data <- function(row_data) {
     # Add human-readable display name: "Phosphatidylcholine (16:0/18:1)" etc.
     row_data$display_name <- format_lipid_display_name(as.character(row_data$feature_id))
 
-    # Also update the Name column so existing plotting/report code uses full names
-    row_data$Name <- row_data$display_name
+    # Name stays the lipid SHORTHAND (e.g. "PG 20:5_22:6"), which is what the
+    # report, tables and plots show (Ifat, 2026-09-30). The full class name is
+    # kept in display_name / class_full_name. (Previously Name was overwritten
+    # with display_name, so e.g. the PLS-DA VIP table showed
+    # "Phosphatidylglycerol (20:5_22:6)" instead of the shorthand.)
+    if (!"Name" %in% colnames(row_data) || all(is.na(row_data$Name))) {
+        row_data$Name <- as.character(row_data$feature_id)
+    }
 
     row_data
 }

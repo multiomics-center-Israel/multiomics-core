@@ -533,7 +533,7 @@ generate_domain_plots <- function(domain_enrichment, uniprot_features, output_di
                 ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
 
             fig_path <- file.path(plots_dir, "domain_enrichment_dotplot.png")
-            ggplot2::ggsave(fig_path, p, width = 10, height = max(4, nrow(sig_enr) * 0.3 + 2))
+            ggsave_png_svg(fig_path, p, width = 10, height = max(4, nrow(sig_enr) * 0.3 + 2))
             figures$domain_dotplot <- fig_path
         }
     }
@@ -554,7 +554,7 @@ generate_domain_plots <- function(domain_enrichment, uniprot_features, output_di
             ggplot2::theme_minimal()
 
         fig_path <- file.path(plots_dir, "feature_type_barchart.png")
-        ggplot2::ggsave(fig_path, p, width = 8, height = 5)
+        ggsave_png_svg(fig_path, p, width = 8, height = 5)
         figures$feature_types <- fig_path
     }
 

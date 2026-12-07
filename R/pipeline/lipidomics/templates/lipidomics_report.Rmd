@@ -20,6 +20,7 @@ params:
   biomarker_res: NULL
   pathway_res: NULL
   qc_enhanced: NULL
+  pool_cv: NULL
   config: NULL
   commentary_file: NULL
 ---
@@ -153,6 +154,11 @@ render_commentary <- function(figure_id) {
     cat(html)
     cat("</details>\n")
 }
+```
+
+```{r svg-export-setup, include=FALSE}
+# 2026-10-29: save every figure also as SVG + "Download SVG" link (R/core/00_figure_export.R)
+if (exists("enable_report_svg_export", mode = "function")) enable_report_svg_export()
 ```
 
 # Summary {.tabset}
@@ -315,8 +321,8 @@ if (!is.null(params$qc_enhanced$plots$category_donut)) {
 ## Class Correlation
 
 ```{r eqc-class-cor, fig.width=10, fig.height=8, results='asis'}
-if (!is.null(params$qc_enhanced$plots$class_correlation)) {
-  safe_print_plot(params$qc_enhanced$plots$class_correlation)
+if (!is.null(params$class_res$plots$class_correlation)) {
+  safe_print_plot(params$class_res$plots$class_correlation)
   render_commentary("class_correlation")
 }
 ```

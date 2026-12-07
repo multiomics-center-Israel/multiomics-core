@@ -18,7 +18,7 @@
 #' @param pre    List from preprocess_lipidomics() (pre contract).
 #' @param config Full pipeline config.
 #' @return data.frame with columns: feature_id, p_value, AUC, cohens_d,
-#'   power_pct, log2FC, is_candidate.  Sorted by p_value ascending;
+#'   log2FC, fdr, higher_in, is_candidate. Sorted by AUC, |d|, p (2026-09-30);
 #'   top 20 rows are flagged as candidate biomarkers.
 compute_biomarker_metrics <- function(pre, config) {
     cfg <- config$modes$lipidomics
@@ -39,6 +39,12 @@ compute_biomarker_metrics <- function(pre, config) {
         return(NULL)
     }
 
+    # Orient by the configured contrast "A - B": x1 = A (numerator), x2 = B, so
+    # log2FC / Cohen's d > 0 means higher in A (was: alphabetical level order).
+    for (ct in unlist(cfg$de$contrasts)) {
+        pp <- trimws(strsplit(ct, " - ", fixed = TRUE)[[1]])
+        if (length(pp) == 2 && setequal(pp, lvls)) { lvls <- pp; break }
+    }
     idx1 <- which(condition == lvls[1])
     idx2 <- which(condition == lvls[2])
     n1   <- length(idx1)
@@ -46,6 +52,11 @@ compute_biomarker_metrics <- function(pre, config) {
 
     has_pROC <- requireNamespace("pROC", quietly = TRUE)
     has_pwr  <- requireNamespace("pwr",  quietly = TRUE)
+
+    # Fold change must come from the pre-scaling log matrix; expr_work may be
+    # centered/unit-variance scaled (e.g. scaling: auto), which would turn the
+    # group-mean difference into a standardized effect size, not a log2FC.
+    mat_log <- pre$expr_log %||% mat
 
     results <- lapply(seq_len(nrow(mat)), function(i) {
         x1 <- mat[i, idx1]
@@ -60,7 +71,6 @@ compute_biomarker_metrics <- function(pre, config) {
                 p_value    = NA_real_,
                 AUC        = NA_real_,
                 cohens_d   = NA_real_,
-                power_pct  = NA_real_,
                 log2FC     = NA_real_,
                 stringsAsFactors = FALSE
             ))
@@ -97,8 +107,11 @@ compute_biomarker_metrics <- function(pre, config) {
                           (length(x1) + length(x2) - 2))
         d <- if (pooled_sd > 0) (m1 - m2) / pooled_sd else NA_real_
 
-        # --- Power (%) ---
-        power_val <- tryCatch({
+        # --- Power: removed 2026-09-30 ----------------------------------
+        # "Observed power" computed from the observed effect size is a direct
+        # function of the p-value and adds no information (Hoenig & Heisey
+        # 2001), so it is no longer reported.
+        power_val <- if (FALSE) tryCatch({
             if (has_pwr && !is.na(d) && abs(d) > 0) {
                 pw <- pwr::pwr.t2n.test(
                     n1 = length(x1), n2 = length(x2),
@@ -120,29 +133,49 @@ compute_biomarker_metrics <- function(pre, config) {
             }
         }, error = function(e) NA_real_)
 
-        # --- log2 fold change ---
-        log2fc <- m1 - m2   # already log-scale in expr_work
+        # --- log2 fold change (from pre-scaling log matrix) ---
+        l1 <- mat_log[i, idx1]
+        l2 <- mat_log[i, idx2]
+        l1 <- l1[!is.na(l1)]
+        l2 <- l2[!is.na(l2)]
+        log2fc <- if (length(l1) && length(l2)) mean(l1) - mean(l2) else NA_real_
 
         data.frame(
             feature_id = rownames(mat)[i],
             p_value    = pval,
             AUC        = auc_val,
             cohens_d   = round(d, 4),
-            power_pct  = round(power_val, 2),
             log2FC     = round(log2fc, 4),
             stringsAsFactors = FALSE
         )
     })
 
     result_df <- do.call(rbind, results)
-    result_df <- result_df[order(result_df$p_value, na.last = TRUE), ]
+    result_df$fdr <- stats::p.adjust(result_df$p_value, method = "BH")
+    result_df$higher_in <- ifelse(is.na(result_df$cohens_d), NA_character_,
+                                  ifelse(result_df$cohens_d > 0, lvls[1], lvls[2]))
+    # Rank: AUC (separation), then |Cohen's d| (AUC saturates at 1 with small
+    # groups, so effect size breaks the ties), then p.
+    result_df <- result_df[order(-result_df$AUC, -abs(result_df$cohens_d),
+                                 result_df$p_value, na.last = TRUE), ]
     rownames(result_df) <- NULL
 
-    # Add full display names
+    # Full class name kept as an extra column
     result_df$display_name <- format_lipid_display_name(result_df$feature_id)
 
-    # Flag top 20 as candidate biomarkers
-    result_df$is_candidate <- seq_len(nrow(result_df)) <= 20
+    # Candidates: top 20 by the ranking among FDR < 0.05 (or overall if none)
+    ok <- !is.na(result_df$fdr) & result_df$fdr < 0.05
+    pool <- if (any(ok)) which(ok) else seq_len(nrow(result_df))
+    result_df$is_candidate <- seq_len(nrow(result_df)) %in% utils::head(pool, 20)
+
+    # Design / chance reference for the report: with n1 vs n2 samples a random
+    # lipid separates the groups perfectly (AUC = 1) with probability
+    # 2 / choose(n1 + n2, n1).
+    n_tested <- sum(!is.na(result_df$AUC))
+    attr(result_df, "design") <- list(
+        num = lvls[1], den = lvls[2], n_num = n1, n_den = n2, n_tested = n_tested,
+        n_perfect = sum(result_df$AUC >= 0.9999, na.rm = TRUE),
+        expected_perfect = n_tested * 2 / choose(n1 + n2, n1))
 
     result_df
 }
@@ -165,10 +198,10 @@ plot_biomarker_table <- function(biomarker_df, top_n = 20) {
     top_df$rank <- seq_len(nrow(top_df))
 
     # Columns to display
-    display_cols <- c("p_value", "AUC", "cohens_d", "power_pct", "log2FC")
+    display_cols <- c("AUC", "cohens_d", "log2FC", "p_value", "fdr")
 
-    # Use display_name if available, otherwise feature_id
-    label_col <- if ("display_name" %in% colnames(top_df)) "display_name" else "feature_id"
+    # Label with the lipid shorthand (feature_id), not the full class name
+    label_col <- "feature_id"
 
     # Build long-form data for tiles
     long <- do.call(rbind, lapply(display_cols, function(col) {
@@ -188,15 +221,18 @@ plot_biomarker_table <- function(biomarker_df, top_n = 20) {
         else (v - rng[1]) / diff(rng)
     })
 
-    # For p_value, invert so small p = intense colour
-    long$norm_val[long$metric == "p_value"] <-
-        1 - long$norm_val[long$metric == "p_value"]
+    # For p-values, invert so small p = intense colour; for d / log2FC the
+    # magnitude matters, not the sign
+    for (m in c("p_value", "fdr")) long$norm_val[long$metric == m] <- 1 - long$norm_val[long$metric == m]
+    for (m in c("cohens_d", "log2FC")) {
+        v <- abs(long$value[long$metric == m]); r <- range(v, na.rm = TRUE)
+        long$norm_val[long$metric == m] <- if (diff(r) == 0) 0.5 else (v - r[1]) / diff(r)
+    }
 
     # Format display text
     long$label <- ifelse(is.na(long$value), "NA",
-        ifelse(long$metric == "p_value", formatC(long$value, format = "e", digits = 2),
-        ifelse(long$metric == "power_pct", paste0(round(long$value, 1), "%"),
-               round(long$value, 3))))
+        ifelse(long$metric %in% c("p_value", "fdr"), formatC(long$value, format = "e", digits = 2),
+               round(long$value, 3)))
 
     long$lipid  <- factor(long$lipid, levels = rev(top_df[[label_col]]))
     long$metric <- factor(long$metric, levels = display_cols)
@@ -350,7 +386,7 @@ plot_roc_curves <- function(roc_result, top_n = 10) {
     roc_data  <- roc_data[roc_data$feature_id %in% top_feats, ]
 
     # Build legend labels with full names and AUC
-    display_names <- format_lipid_display_name(top_feats)
+    display_names <- top_feats   # shorthand labels (was format_lipid_display_name())
     legend_labels <- paste0(display_names, " (AUC=",
                              round(auc_values[top_feats], 3), ")")
     names(legend_labels) <- top_feats

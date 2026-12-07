@@ -85,6 +85,11 @@ if (!is.null(meta)) {
 }
 ```
 
+```{r svg-export-setup, include=FALSE}
+# 2026-10-29: save every figure also as SVG + "Download SVG" link (R/core/00_figure_export.R)
+if (exists("enable_report_svg_export", mode = "function")) enable_report_svg_export()
+```
+
 # At a Glance
 
 ```{r summary-cards, results='asis'}

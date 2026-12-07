@@ -20,6 +20,83 @@
 }
 
 
+#' Build a contrast-restricted copy of the pre contract for feature selection
+#'
+#' Restricts samples to a single contrast's two groups and (optionally)
+#' features to a configured identification-level subset, so run_metabolomics_rf()
+#' / run_metabolomics_plsda() can be re-run per contrast instead of once
+#' across every group. A shallow copy — only expr_work/expr_log/expr_filt/
+#' meta/row_data are subset; every other pre field is passed through as-is.
+#'
+#' @param pre           List from preprocess_metabolomics() (pre contract).
+#' @param config        Full pipeline config.
+#' @param numerator     Character: one group level to keep.
+#' @param denominator   Character: the other group level to keep.
+#' @param feature_ids   Optional character vector of feature_ids to restrict
+#'                       to (e.g. via filter_by_level()). NULL = all features.
+#' @param mode          config$modes block to read ("metabolomics" / "lipidomics").
+#' @return A pre-contract list restricted to the two groups (and features).
+subset_pre_for_contrast <- function(pre, config, numerator, denominator, feature_ids = NULL,
+                                    mode = "metabolomics") {
+    # `mode` selects the config block (lipidomics reuses this helper, 2026-09-25)
+    cfg <- config$modes[[mode]]
+    condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
+    sample_col    <- cfg$effects$samples %||% "sample_id"
+
+    meta <- pre$meta
+    keep_samples <- as.character(meta[[sample_col]][meta[[condition_col]] %in% c(numerator, denominator)])
+
+    subset_mat <- function(m) {
+        if (is.null(m)) return(NULL)
+        cols <- intersect(colnames(m), keep_samples)
+        rows <- if (is.null(feature_ids)) rownames(m) else intersect(rownames(m), feature_ids)
+        m[rows, cols, drop = FALSE]
+    }
+
+    out <- pre
+    out$expr_work <- subset_mat(pre$expr_work)
+    out$expr_log  <- subset_mat(pre$expr_log)
+    out$expr_filt <- subset_mat(pre$expr_filt)
+    out$expr_norm_lin <- subset_mat(pre$expr_norm_lin)   # lipidomics (NULL-safe)
+    out$meta      <- meta[meta[[sample_col]] %in% keep_samples, , drop = FALSE]
+    if (!is.null(pre$row_data)) {
+        rd_rows <- if (is.null(feature_ids)) rownames(out$expr_work) else
+            intersect(pre$row_data$feature_id, feature_ids)
+        out$row_data <- pre$row_data[pre$row_data$feature_id %in% rd_rows, , drop = FALSE]
+    }
+    out
+}
+
+
+#' Build a feature-restricted copy of the pre contract (no sample subsetting)
+#'
+#' Used by the single-fit feature-selection path (0 or 1 contrast configured)
+#' to apply an identification-level restriction (e.g. levels 1 & 2 only)
+#' without touching which samples/groups are included — unlike
+#' subset_pre_for_contrast(), which restricts both.
+#'
+#' @param pre         List from preprocess_metabolomics() (pre contract).
+#' @param feature_ids Character vector of feature_ids to keep, or NULL (no-op).
+#' @return A pre-contract list restricted to those features.
+subset_pre_by_features <- function(pre, feature_ids) {
+    if (is.null(feature_ids)) return(pre)
+
+    subset_rows <- function(m) {
+        if (is.null(m)) return(NULL)
+        m[intersect(rownames(m), feature_ids), , drop = FALSE]
+    }
+
+    out <- pre
+    out$expr_work <- subset_rows(pre$expr_work)
+    out$expr_log  <- subset_rows(pre$expr_log)
+    out$expr_filt <- subset_rows(pre$expr_filt)
+    if (!is.null(pre$row_data)) {
+        out$row_data <- pre$row_data[pre$row_data$feature_id %in% feature_ids, , drop = FALSE]
+    }
+    out
+}
+
+
 # ==== RANDOM FOREST ==========================================================
 
 # ---- public entry point -----------------------------------------------------
@@ -47,8 +124,13 @@ run_metabolomics_rf <- function(pre, config) {
     meta <- pre$meta
     assert_numeric_matrix(mat, "metab_expr_work")
 
-    # Align and build response
+    # Exclude QC/blank samples before RF
     meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
+    bio  <- filter_to_biological(mat, meta, condition_col, sample_col,
+                                 label = "metabolomics RF")
+    mat  <- bio$mat
+    meta <- bio$meta
+
     condition <- factor(meta[[condition_col]])
 
     # Prepare X: samples (rows) x features (cols)
@@ -106,6 +188,15 @@ run_metabolomics_rf <- function(pre, config) {
     imp_df <- imp_df[order(imp_df$importance, decreasing = TRUE), ]
     rownames(imp_df) <- NULL
 
+    # Annotate with compound names when available
+    if (!is.null(pre$row_data) && "Name" %in% colnames(pre$row_data)) {
+        name_map <- stats::setNames(
+            as.character(pre$row_data$Name),
+            as.character(pre$row_data$feature_id)
+        )
+        imp_df$Name <- name_map[imp_df$feature_id]
+    }
+
     message("metabolomics RF complete: ", nrow(imp_df), " features scored")
 
     list(
@@ -125,12 +216,22 @@ run_metabolomics_rf <- function(pre, config) {
 #' @return ggplot object.
 plot_rf_importance <- function(imp_df, top_n = 20) {
     top_df <- utils::head(imp_df, top_n)
-    # Truncate long compound names so the y-axis doesn't get stretched
-    top_df$feature_id <- .trunc_label(top_df$feature_id, 40)
-    top_df$feature_id <- factor(top_df$feature_id,
-                                 levels = rev(top_df$feature_id))
+    # Use compound Name when available; fall back to feature_id
+    if ("Name" %in% names(top_df)) {
+        labels <- ifelse(
+            !is.na(top_df$Name) & nzchar(as.character(top_df$Name)) &
+                top_df$Name != top_df$feature_id,
+            as.character(top_df$Name),
+            top_df$feature_id
+        )
+    } else {
+        labels <- top_df$feature_id
+    }
+    top_df$display_label <- .trunc_label(labels, 40)
+    top_df$display_label <- factor(top_df$display_label,
+                                    levels = rev(top_df$display_label))
 
-    ggplot2::ggplot(top_df, ggplot2::aes(x = feature_id, y = importance)) +
+    ggplot2::ggplot(top_df, ggplot2::aes(x = display_label, y = importance)) +
         ggplot2::geom_col(fill = "steelblue") +
         ggplot2::coord_flip() +
         ggplot2::labs(
@@ -176,8 +277,13 @@ run_metabolomics_plsda <- function(pre, config) {
     meta <- pre$meta
     assert_numeric_matrix(mat, "metab_expr_work")
 
-    # Align and build response
+    # Exclude QC/blank samples before PLS-DA
     meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
+    bio  <- filter_to_biological(mat, meta, condition_col, sample_col,
+                                 label = "metabolomics PLS-DA")
+    mat  <- bio$mat
+    meta <- bio$meta
+
     condition <- factor(meta[[condition_col]])
 
     # Prepare X: samples (rows) x features (cols)
@@ -198,12 +304,23 @@ run_metabolomics_plsda <- function(pre, config) {
         X <- X[, keep, drop = FALSE]
     }
 
+    # Feature scaling for PLS-DA (config normalization$scaling), applied to X's
+    # columns (features) so it matches the QC PCA scaling while DE stays on
+    # unscaled log2. scale_metab operates on features-in-rows, so transpose in
+    # and out. mixOmics' own scaling is disabled below to avoid double-scaling.
+    # Note: with scaling = "none", PLS-DA is centered-only (no forced autoscale).
+    scaling_method <- tolower(cfg$normalization$scaling %||% "none")
+    if (scaling_method != "none") {
+        X <- t(scale_metab(t(X), method = scaling_method))
+        message("metabolomics PLS-DA: applied '", scaling_method, "' feature scaling")
+    }
+
     # Fit PLS-DA
     ncomp <- min(2, ncol(X), nrow(X) - 1)
     message("metabolomics PLS-DA: fitting ", nrow(X), " samples x ",
             ncol(X), " features, ncomp=", ncomp)
 
-    plsda_model <- mixOmics::plsda(X, condition, ncomp = ncomp)
+    plsda_model <- mixOmics::plsda(X, condition, ncomp = ncomp, scale = FALSE)
     expl_var    <- plsda_model$prop_expl_var$X
     vip_scores  <- mixOmics::vip(plsda_model)
 
@@ -215,13 +332,15 @@ run_metabolomics_plsda <- function(pre, config) {
     )
     if (ncol(vip_scores) >= 2) vip_df$VIP_comp2 <- vip_scores[, 2]
 
-    # Annotate with molecule names from row_data
+    # Annotate with molecule names from row_data; put Name first for readability
     if (!is.null(pre$row_data) && "Name" %in% colnames(pre$row_data)) {
         name_map <- stats::setNames(
             as.character(pre$row_data$Name),
             as.character(pre$row_data$feature_id)
         )
         vip_df$Name <- name_map[vip_df$feature_id]
+        vip_df <- vip_df[, c("feature_id", "Name",
+                              setdiff(names(vip_df), c("feature_id", "Name")))]
     }
 
     vip_df <- vip_df[order(vip_df$VIP_comp1, decreasing = TRUE), ]
@@ -263,11 +382,8 @@ plot_plsda_scores <- function(plsda_res, colors = NULL) {
         stringsAsFactors = FALSE
     )
 
-    default_colors <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3",
-                        "#FF7F00", "#A65628")
-    colors <- colors %||% default_colors
-    n_groups <- nlevels(condition)
-    colors <- colors[seq_len(n_groups)]
+    # by group NAME, so a 2-group (per-contrast) fit keeps each group's colour (2026-11-14)
+    colors <- resolve_group_colors(levels(condition), colors)
 
     p <- ggplot2::ggplot(df, ggplot2::aes(x = Comp1, y = Comp2,
                                            color = condition)) +
@@ -357,11 +473,8 @@ plot_plsda_vip <- function(plsda_res, top_n = 15, colors = NULL) {
         stringsAsFactors = FALSE
     )
 
-    default_colors <- c("#E41A1C", "#377EB8", "#4DAF4A", "#984EA3",
-                        "#FF7F00", "#A65628")
-    colors <- colors %||% default_colors
     n_groups <- length(groups)
-    group_colors <- stats::setNames(colors[seq_len(n_groups)], groups)
+    group_colors <- resolve_group_colors(groups, colors)   # by group name (2026-11-14)
 
     # ---- Left panel: VIP lollipop -------------------------------------------
     p_vip <- ggplot2::ggplot(df, ggplot2::aes(x = VIP, y = feature,

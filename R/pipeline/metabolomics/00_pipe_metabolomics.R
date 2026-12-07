@@ -46,7 +46,7 @@
 pipe_metabolomics <- function(chosen_norm = NULL) {
 
     # -- Validate chosen_norm at plan-definition time --------------------------
-    valid_norms <- c("tss", "median", "pqn", "eigenms", "eigenms_forced")
+    valid_norms <- c("tss", "median", "pqn", "eigenms", "eigenms_forced", "bio_factor")
     if (!is.null(chosen_norm)) {
         chosen_norm <- tolower(chosen_norm)
         if (!chosen_norm %in% valid_norms) {
@@ -94,18 +94,54 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
                 cfg <- config$modes$metabolomics
                 fmt <- cfg$input[["format"]] %||% "cd_raw"
 
+                # Helper: if a source path exists but the expected destination
+                # does not, copy the file to the destination automatically.
+                # This lets users supply full absolute paths (e.g. Dropbox) in
+                # the config without manually copying files each time.
+                ensure_input_file <- function(src) {
+                    dest <- resolve_raw_path(config,
+                                             cfg$files[[
+                                                 if (src == cfg$files[["data"]]) "data"
+                                                 else if (src == cfg$files[["metadata"]]) "metadata"
+                                                 else basename(src)
+                                             ]])
+                    if (!file.exists(dest) && file.exists(src)) {
+                        dir.create(dirname(dest), recursive = TRUE,
+                                   showWarnings = FALSE)
+                        file.copy(src, dest, overwrite = FALSE)
+                        message("Auto-copied input file to: ", dest)
+                    }
+                    dest
+                }
+
                 paths <- if (fmt == "multi_level") {
                     dir_path <- resolve_raw_path(config, cfg$files[["data_dir"]])
                     pattern  <- cfg$input[["level_pattern"]] %||% "\\.xlsx$"
                     sort(list.files(dir_path, pattern = pattern,
                                     full.names = TRUE, recursive = FALSE))
                 } else {
-                    resolve_raw_path(config, cfg$files[["data"]])
+                    raw_data <- cfg$files[["data"]]
+                    dest     <- resolve_raw_path(config, raw_data)
+                    if (!file.exists(dest) && file.exists(raw_data)) {
+                        dir.create(dirname(dest), recursive = TRUE,
+                                   showWarnings = FALSE)
+                        file.copy(raw_data, dest, overwrite = FALSE)
+                        message("Auto-copied data file to: ", dest)
+                    }
+                    dest
                 }
 
                 meta_path <- cfg$files[["metadata"]]
-                if (!is.null(meta_path) && nzchar(meta_path))
-                    paths <- c(paths, resolve_raw_path(config, meta_path))
+                if (!is.null(meta_path) && nzchar(meta_path)) {
+                    dest_meta <- resolve_raw_path(config, meta_path)
+                    if (!file.exists(dest_meta) && file.exists(meta_path)) {
+                        dir.create(dirname(dest_meta), recursive = TRUE,
+                                   showWarnings = FALSE)
+                        file.copy(meta_path, dest_meta, overwrite = FALSE)
+                        message("Auto-copied metadata file to: ", dest_meta)
+                    }
+                    paths <- c(paths, dest_meta)
+                }
 
                 sm_path <- cfg$files[["sample_map"]]
                 if (!is.null(sm_path) && nzchar(sm_path))
@@ -233,6 +269,15 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
         tar_target(
             met_norm_eigenms_forced,
             mod_met_normalize_eigenms_forced(met_filtered, config = config)
+        ),
+
+        # met_norm_bio_factor: divide by a per-sample biological factor
+        # (e.g. cell count) then log2. Returns NULL unless
+        # normalization$biological_factor_col is set, so it is harmless for
+        # runs that use a data-driven normalization instead.
+        tar_target(
+            met_norm_bio_factor,
+            mod_met_normalize_bio_factor(met_filtered, config = config)
         ),
 
         # met_norm_comparison: TSV of RSD + PC1 variance for all methods
@@ -382,7 +427,8 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
                 out_dir             = metab_out_dir,
                 config              = config,
                 norm_eigenms        = met_norm_eigenms,
-                norm_eigenms_forced = met_norm_eigenms_forced
+                norm_eigenms_forced = met_norm_eigenms_forced,
+                norm_bio_factor     = met_norm_bio_factor
             )
         ),
 
@@ -416,13 +462,37 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
                     drift           = met_corrected$info[c("drift_applied", "drift_info")]
                 )
 
+                # met_corrected may drop QC/pool samples (exclude_after_norm),
+                # so its matrix/meta can have fewer samples than the pre-
+                # normalization matrices (expr_raw/expr_filt/expr_log, which are
+                # built before pool removal). Align every matrix to the final
+                # biological sample set so the whole analysis-stage contract is
+                # column-consistent (QC-pre plots, enrichment, shiny export, ...).
+                bio_ids <- colnames(met_corrected$mat)
+                .to_bio <- function(m) {
+                    if (is.null(m)) return(m)
+                    keep <- bio_ids[bio_ids %in% colnames(m)]
+                    m[, keep, drop = FALSE]
+                }
+
                 list(
-                    expr_raw         = met_raw$expr_raw,
-                    expr_filt        = met_filtered$mat,
-                    expr_log         = met_log$mat,
+                    expr_raw         = .to_bio(met_raw$expr_raw),
+                    expr_filt        = .to_bio(met_filtered$mat),
+                    expr_log         = .to_bio(met_log$mat),
                     expr_work        = met_corrected$mat,
                     meta             = met_corrected$meta,
                     row_data         = met_corrected$row_data,
+                    # With-QC/pool view for the QC-diagnostics section only.
+                    # These retain the pool samples (removed from the biological
+                    # matrices above) so the QC section can show With-QC vs
+                    # Without-QC. NULL-safe: when no pools were removed these
+                    # equal the biological matrices.
+                    qc_full          = list(
+                        expr_work = met_corrected$mat_with_qc,
+                        expr_filt = met_filtered$mat,
+                        expr_log  = met_log$mat,
+                        meta      = met_corrected$meta_with_qc
+                    ),
                     info             = info,
                     normalization_eval = NULL
                 )
@@ -450,6 +520,36 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
             )
         ),
 
+        # Stage 2b: second, independent DE fit restricted to configured
+        # identification levels (e.g. levels 1 & 2 only), with its own BH/FDR
+        # correction — feeds report sections 6-8 (Volcano, DE Results,
+        # Metabolite Explorer, Heatmaps, Feature Selection). NULL when no
+        # identification_levels$de_levels restriction is configured, or the
+        # input has no identification_level column — the report then falls
+        # back to metab_de_res (all levels), identical to prior behavior.
+        tar_target(
+            metab_de_res_display,
+            {
+                de_levels <- config$modes$metabolomics$identification_levels$de_levels %||% "all"
+                has_level_col <- "identification_level" %in% colnames(metab_pre$row_data)
+                if (identical(de_levels, "all") || is.null(de_levels) || !has_level_col) {
+                    NULL
+                } else {
+                    subset_ids <- filter_by_level(metab_pre$row_data,
+                                                  rownames(metab_pre$expr_work),
+                                                  de_levels)
+                    mod_metabolomics_de(
+                        pre            = metab_pre,
+                        config         = config,
+                        inputs         = metab_inputs,
+                        out_dir        = metab_out_dir,
+                        feature_subset = subset_ids,
+                        out_subdir     = "levels_display"
+                    )
+                }
+            }
+        ),
+
         # Stage 2: Clustering (hierarchical + optional partition/binary patterns)
         tar_target(
             metab_clustering_obj,
@@ -463,20 +563,57 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
 
         tar_target(
             metab_feature_sel_res,
-            mod_metabolomics_feature_selection(
-                pre     = metab_pre,
-                config  = config,
-                out_dir = metab_out_dir
-            )
+            {
+                fs_levels <- config$modes$metabolomics$identification_levels$de_levels %||% "all"
+                fs_feature_ids <- if (identical(fs_levels, "all") || is.null(fs_levels) ||
+                                     !"identification_level" %in% colnames(metab_pre$row_data)) {
+                    NULL
+                } else {
+                    filter_by_level(metab_pre$row_data, rownames(metab_pre$expr_work), fs_levels)
+                }
+                mod_metabolomics_feature_selection(
+                    pre            = metab_pre,
+                    config         = config,
+                    out_dir        = metab_out_dir,
+                    contrast_table = metab_inputs$contrasts,
+                    feature_ids    = fs_feature_ids
+                )
+            }
+        ),
+
+        # 2026-11-18: mummichog all-signals input. When
+        # enrichment$mummichog$signal_files / signal_dir is set, the Level 1-5
+        # CD exports (Best Candidates) are merged into mummichog_signals.csv,
+        # preprocessed + DE-tested exactly like the main data, and fed to
+        # mummichog only. NULL otherwise (mummichog uses the main data file).
+        # The hash target re-checks the files every run so editing/replacing a
+        # signal file invalidates the signal set.
+        tar_target(
+            metab_mummichog_signal_hash,
+            {
+                .f <- resolve_mummichog_signal_files(config)
+                if (length(.f)) unname(tools::md5sum(.f)) else character(0)
+            },
+            cue = tar_cue(mode = "always")
+        ),
+
+        tar_target(
+            metab_mummichog_signals,
+            {
+                metab_mummichog_signal_hash
+                build_mummichog_signal_set(config, metab_inputs, metab_out_dir)
+            }
         ),
 
         tar_target(
             metab_enrichment_res,
             mod_metabolomics_enrichment(
-                pre     = metab_pre,
-                de_res  = metab_de_res,
-                config  = config,
-                out_dir = metab_out_dir
+                pre            = metab_pre,
+                de_res         = metab_de_res,
+                config         = config,
+                out_dir        = metab_out_dir,
+                contrast_table = metab_inputs$contrasts,
+                signals        = metab_mummichog_signals
             )
         ),
 
@@ -550,6 +687,7 @@ pipe_metabolomics <- function(chosen_norm = NULL) {
                 pre                = metab_pre,
                 qc_res             = metab_qc_pre_obj,
                 de_res             = metab_de_res,
+                de_res_display     = metab_de_res_display,
                 clustering_res     = metab_clustering_obj,
                 feature_sel_res    = metab_feature_sel_res,
                 enrichment_res     = metab_enrichment_res,

@@ -251,6 +251,11 @@ if (!is.null(de_data)) {
 }
 ```
 
+```{r svg-export-setup, include=FALSE}
+# 2026-10-29: save every figure also as SVG + "Download SVG" link (R/core/00_figure_export.R)
+if (exists("enable_report_svg_export", mode = "function")) enable_report_svg_export()
+```
+
 ```{r force-dependencies, include=FALSE}
 # Force DT and Plotly dependencies to be included in the HTML
 DT::datatable(data.frame(x = 1))

@@ -973,7 +973,7 @@ generate_pathway_plots <- function(pathway_results, output_dir) {
 
             plot_file <- file.path(output_dir,
                                    paste0("pathway_", clean_contrast, "_", clean_analysis, ".png"))
-            ggplot2::ggsave(plot_file, p, width = 10, height = 8)
+            ggsave_png_svg(plot_file, p, width = 10, height = 8)
             plot_files[[paste0(clean_contrast, "_", clean_analysis)]] <- plot_file
         }
     }
@@ -1054,7 +1054,7 @@ generate_clustered_dotplots <- function(clustered_dir, output_dir) {
         }
 
         plot_file <- file.path(output_dir, paste0(label_raw, ".png"))
-        ggplot2::ggsave(plot_file, p, width = 10, height = 8)
+        ggsave_png_svg(plot_file, p, width = 10, height = 8)
         plot_files[[label_raw]] <- plot_file
     }
 

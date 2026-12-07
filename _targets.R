@@ -95,7 +95,7 @@ list(
   # downstream targets that depend on `config` receive the defaulted values.
   tar_target(
     config,
-    validate_config(load_config(config_file))
+    assign_group_colors(validate_config(load_config(config_file)))
   ),
 
   # Resolve run output directory
@@ -116,6 +116,17 @@ list(
     format = "file"
   ),
 
+  # Copy the run's input files (data + sample metadata) into <run_dir>/input_used/
+  # with checksums.tsv. Runs every time (cue "always") so the copy always matches
+  # what this run read, even if a data file changed while the config did not.
+  # Nothing depends on it, so it never triggers other targets.
+  tar_target(
+    input_snapshot_files,
+    snapshot_input_files(config = config, run_dir = run_dir),
+    format = "file",
+    cue = tar_cue(mode = "always")
+  ),
+
   # Mode-specific pipelines — only included when the mode is present in config.
   # Read config at plan-definition time so {targets} can detect mode changes.
   {
@@ -129,9 +140,8 @@ list(
         metab_chosen_norm <- cfg_raw$modes$metabolomics$preprocessing$chosen_norm
         mode_targets <- c(mode_targets, pipe_metabolomics(chosen_norm = metab_chosen_norm))
     }
-    # NOTE: Lipidomics and multi-omics integration layers were split into
-    # separate review branches. Restore the pipe_lipidomics() and
-    # pipe_multiomics() target wiring here when those branches are merged back.
+    if (!is.null(cfg_raw$modes$lipidomics))  mode_targets <- c(mode_targets,
+        pipe_lipidomics(qc_only = isTRUE(cfg_raw$modes$lipidomics$qc_only)))
 
     mode_targets
   }

@@ -56,10 +56,16 @@ generate_metabolomics_pptx <- function(pre, qc_res, de_res, feature_sel_res,
     analyst      <- gsub("_", " ", config$project$analyst %||% "")
     date_str     <- format(Sys.Date(), "%B %d, %Y")
     cond_col     <- de_cfg$condition_column %||% metab_cfg$effects$color %||% "sample_type"
+    sample_col   <- metab_cfg$effects$samples %||% "sample_id"
 
-    # Group info
+    # Group info (QC/blank samples excluded -- only relevant to QC diagnostics,
+    # not the group breakdown shown alongside DE results)
     groups <- if (!is.null(pre$meta) && cond_col %in% colnames(pre$meta)) {
-        table(pre$meta[[cond_col]])
+        meta_bio <- pre$meta
+        if (sample_col %in% names(meta_bio)) {
+            meta_bio <- meta_bio[identify_biological_samples(meta_bio, cond_col, sample_col), , drop = FALSE]
+        }
+        table(meta_bio[[cond_col]])
     } else NULL
 
     # DE stats

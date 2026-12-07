@@ -34,7 +34,7 @@ normalize_samples <- function(mat, method = "none", ref_col = NULL, row_data = N
         none           = mat,
         sum            = norm_total_sum(mat),
         median         = norm_median(mat),
-        pqn            = norm_pqn(mat, ref_samples = ref_samples),
+        pqn            = norm_pqn(mat, qc_idx = ref_samples),
         eigenms        = norm_eigenms(mat, groups),
         eigenms_forced = norm_eigenms_forced(mat, groups),
         is             = norm_internal_standard(mat, ref_col, row_data),
@@ -377,6 +377,15 @@ norm_biological_factor <- function(mat, meta, factor_col) {
              "samples: ", paste(utils::head(bad, 5), collapse = ", "))
     }
 
+    # Scale the factors to a mean of 1 so the normalization is SCALE-PRESERVING.
+    # Dividing by the raw biomass (e.g. millions of cells) would shrink every
+    # intensity to a tiny number, after which the downstream log2 pseudocount
+    # would dominate and distort the low end. Using a relative factor
+    # (biomass_i / mean(biomass)) keeps intensities on their original scale.
+    # This is only a global constant (mean(biomass)) different from dividing by
+    # the raw count, so all group differences / fold-changes are identical.
+    factors <- factors / mean(factors)
+
     sweep(mat, 2, factors, FUN = "/")
 }
 
@@ -462,3 +471,40 @@ scale_metab <- function(mat, method = "none") {
 }
 
 
+# ==== 4. PIPELINE WRAPPER =====================================================
+
+#' Run the full three-step normalization pipeline
+#'
+#' Chains normalize_samples -> transform_metab -> scale_metab in order.
+#'
+#' @param mat       Numeric matrix (features x samples).
+#' @param norm_cfg  Named list with fields: sample_norm, transform, scaling,
+#'                  pseudocount, is_ref_col, biological_factor_col.
+#' @param row_data  data.frame of feature metadata (passed to normalize_samples).
+#' @param groups    Optional group labels per sample (needed by eigenms).
+#' @param meta      Optional sample metadata (needed by bio_factor).
+#' @return List with `expr_norm` (processed matrix) and `applied` (config used).
+apply_normalization_pipeline <- function(mat, norm_cfg, row_data = NULL,
+                                         groups = NULL, meta = NULL) {
+    sample_norm  <- norm_cfg$sample_norm  %||% "none"
+    transform    <- norm_cfg$transform    %||% "none"
+    scaling      <- norm_cfg$scaling      %||% "none"
+    pseudocount  <- norm_cfg$pseudocount  %||% 1
+    ref_col      <- norm_cfg$is_ref_col
+    bio_col      <- norm_cfg$biological_factor_col
+
+    mat <- normalize_samples(mat, method = sample_norm,
+                             ref_col = ref_col, row_data = row_data,
+                             groups = groups, meta = meta,
+                             bio_factor_col = bio_col)
+    mat <- transform_metab(mat, method = transform, pseudocount = pseudocount)
+    mat <- scale_metab(mat, method = scaling)
+
+    list(
+        expr_norm = mat,
+        applied   = list(sample_norm = sample_norm,
+                         transform   = transform,
+                         scaling     = scaling,
+                         pseudocount = pseudocount)
+    )
+}

@@ -48,3 +48,86 @@ write_lipidomics_outputs <- function(pre, config, out_dir) {
     message("lipidomics outputs: wrote ", length(written), " files to ", out_ds)
     written
 }
+
+
+#' Write lipidomics final results (TSV + Excel)
+#'
+#' Same deliverable as the metabolomics pipeline: one table per lipid with the
+#' annotations (name, class, formula, m/z, RT, ...), the normalized intensities,
+#' and the DE statistics of every contrast.
+#' - Datasets/Final_results_lipidomics.tsv
+#' - Final_results_ALL_P_*.xlsx (all lipids; sample annotation rows on top,
+#'   statistics grouped by contrast, Cutoffs sheet with live up/down formulas)
+#' - Final_results_DE_P_*.xlsx (significant lipids only, with hierarchical order
+#'   from the clustering module and z-scores)
+#'
+#' @param pre Preprocessing results (expr_work, meta, row_data).
+#' @param de_res DE results from mod_lipidomics_de().
+#' @param config Full config.
+#' @param out_dir Output directory of the lipidomics mode.
+#' @param clustering_res Optional clustering results (row order of the DE sheet).
+#' @return Character vector of written file paths.
+write_lipidomics_final_results <- function(pre, de_res, config, out_dir,
+                                           clustering_res = NULL) {
+    if (is.null(de_res) || is.null(de_res$summary_df)) {
+        message("lipidomics final_results: skipped (no DE results)")
+        return(character(0))
+    }
+
+    dirs  <- create_legacy_output_dirs(out_dir)
+    files <- character(0)
+
+    contrast_labels <- names(de_res$de_tables)
+    if (is.null(contrast_labels) || length(contrast_labels) == 0)
+        stop("lipidomics final_results: no contrast labels found in de_res$de_tables")
+
+    # build_final_results_generic() matches annotations by rownames
+    rd <- pre$row_data
+    if (!is.null(rd) && "feature_id" %in% colnames(rd))
+        rownames(rd) <- as.character(rd$feature_id)
+
+    final_results <- build_final_results_metabolomics(
+        pre             = pre,
+        summary_df      = de_res$summary_df,
+        contrast_labels = contrast_labels,
+        row_data        = rd,
+        feature_id_col  = "feature_id"
+    )
+
+    files <- c(files, save_tsv(final_results, dirs$datasets,
+                               "Final_results_lipidomics.tsv"))
+
+    # The lipidomics DE flags a lipid on the ADJUSTED p-value (build_de_summary),
+    # so the Cutoffs sheet / live up-down formulas must use FDR as well.
+    cfg_x <- config
+    cfg_x$modes$lipidomics$de$use_adj_for_pass1 <- TRUE
+
+    excel_cfg     <- config$modes$lipidomics$excel %||% list()
+    sample_id_col <- config$modes$lipidomics$effects$samples %||% "sample_id"
+
+    excel_files <- tryCatch(
+        write_final_results_excels_legacy_generic(
+            final_results     = final_results,
+            config            = cfg_x,
+            out_dir           = out_dir,
+            mode              = "lipidomics",
+            id_col            = "feature_id",
+            expr_for_de       = pre$expr_work,
+            with_cutoffs      = TRUE,
+            clustering_res    = clustering_res,
+            sample_meta       = pre$meta,
+            sample_id_col     = sample_id_col,
+            annotation_rows   = excel_cfg$annotation_rows,
+            sample_label_cols = excel_cfg$sample_label_cols
+        ),
+        error = function(e) {
+            warning("Excel export failed: ", e$message)
+            character(0)
+        }
+    )
+    files <- c(files, excel_files)
+
+    message("lipidomics final_results: wrote ", length(files), " files (",
+            nrow(final_results), " lipids)")
+    unique(files)
+}

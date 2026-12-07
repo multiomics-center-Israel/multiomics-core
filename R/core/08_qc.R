@@ -106,17 +106,32 @@ qc_pca_scatter <- function(expr_mat, meta, cfg, pcs = c(1, 2), out_file = NULL) 
     }
   }
 
+  # Only build an explicit color map when an override is configured. Levels
+  # not named in the override (e.g. a "QC" group present in with-QC views but
+  # absent from a project's ASD/Control override) fall back to ggplot2's own
+  # default hue palette, so they render with a normal distinct color instead
+  # of NA/grey.
+  color_override <- unlist(eff$colors)
+  colors_arg <- NULL
+  if (!is.null(color_override)) {
+    color_levels <- levels(as.factor(scores[[color_col]]))
+    colors_arg <- stats::setNames(scales::hue_pal()(length(color_levels)), color_levels)
+    matched <- intersect(names(color_override), color_levels)
+    colors_arg[matched] <- color_override[matched]
+  }
+
   p <- plot_pca_scatter(
     scores    = scores,
     color_col = color_col,
     shape_col = shape_col,
     pc_x      = pc_x,
     pc_y      = pc_y,
-    pc_labels = pc_labels
+    pc_labels = pc_labels,
+    colors    = colors_arg
   )
 
   if (!is.null(out_file)) {
-    ggplot2::ggsave(out_file, plot = p, width = 6, height = 5)
+    ggsave_png_svg(out_file, plot = p, width = 6, height = 5)
   }
 
   # Attach PCA results as attributes (backward compatible - plot is still returned)
@@ -189,15 +204,23 @@ qc_pca_3d <- function(expr_mat, meta, cfg, out_file = NULL) {
   
   scores[[color_col]] <- as.factor(meta_sub[[color_col]])
   color_levels <- levels(scores[[color_col]])
-  default_colors <- c(
-    "#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A",
-    "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"
-  )
+  # Build the default palette for all levels first, then overlay any named
+  # override only onto the levels it names — e.g. a "QC" group present in
+  # with-QC views but absent from a project's ASD/Control override keeps its
+  # default color instead of being folded into a red/blue interpolation.
+  color_override <- unlist(eff$colors)
   color_map <- stats::setNames(
-    default_colors[seq_along(color_levels)],
+    safe_palette(length(color_levels), base = c(
+      "#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A",
+      "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"
+    )),
     color_levels
   )
-  
+  if (!is.null(color_override)) {
+    matched <- intersect(names(color_override), color_levels)
+    color_map[matched] <- color_override[matched]
+  }
+
   plotly_symbols <- c("circle", "square", "diamond", "cross",
                       "x", "triangle-up", "triangle-down", "star")
   if (has_shape) {
@@ -406,11 +429,13 @@ to_long_format <- function(prep_data) {
 #' @param cfg Mode config with effects$color, effects$samples
 #' @param out_file Optional output file path
 #' @param title Optional custom title (default: "Normalized expression boxplots")
-norm_boxplot <- function(expr_norm, meta, cfg, out_file = NULL, title = NULL) {
+norm_boxplot <- function(expr_norm, meta, cfg, out_file = NULL, title = NULL,
+                         y_label = NULL) {
   d <- prepare_qc_data(expr_norm, meta, cfg)
   norm_expr_long <- to_long_format(d)
 
   if (is.null(title)) title <- "Normalized expression boxplots"
+  if (is.null(y_label)) y_label <- "log2(normalized intensity)"
 
   plot_title <- title %||% "Normalized expression boxplots"
 
@@ -422,7 +447,7 @@ norm_boxplot <- function(expr_norm, meta, cfg, out_file = NULL, title = NULL) {
     ggplot2::labs(
       title  = plot_title,
       x      = "Sample",
-      y      = "log2(normalized intensity)",
+      y      = y_label,
       colour = d$color_col
     ) +
     ggplot2::theme_bw() +
@@ -431,7 +456,7 @@ norm_boxplot <- function(expr_norm, meta, cfg, out_file = NULL, title = NULL) {
     )
 
   if (!is.null(out_file)) {
-    ggplot2::ggsave(out_file, plot = p, width = 8, height = 5)
+    ggsave_png_svg(out_file, plot = p, width = 8, height = 5)
   }
 
   invisible(p)
@@ -480,7 +505,7 @@ qc_rle_boxplot <- function(expr_norm, meta, cfg, out_file = NULL) {
     )
 
   if (!is.null(out_file)) {
-    ggplot2::ggsave(out_file, plot = p, width = 8, height = 5)
+    ggsave_png_svg(out_file, plot = p, width = 8, height = 5)
   }
 
   invisible(p)
@@ -507,7 +532,7 @@ norm_histogram_summary <- function(expr_norm, meta, cfg, out_file = NULL) {
     ggplot2::theme_minimal()
 
   if (!is.null(out_file)) {
-    ggplot2::ggsave(out_file, plot = p, width = 8, height = 4)
+    ggsave_png_svg(out_file, plot = p, width = 8, height = 4)
   }
 
   invisible(p)
@@ -695,7 +720,7 @@ qc_omic_density <- function(expr_mat, meta, cfg, out_file = NULL,
     if (!grepl("\\.png$", out_file, ignore.case = TRUE)) {
       out_file <- paste0(out_file, ".png")
     }
-    ggplot2::ggsave(out_file, p, width = 10, height = 6, dpi = 150)
+    ggsave_png_svg(out_file, p, width = 10, height = 6, dpi = 150)
   }
 
   invisible(p)
@@ -719,7 +744,7 @@ qc_imputation_summary <- function(imputed, imputed_flag, cfg = NULL, out_file = 
     if (!grepl("\\.png$", out_file, ignore.case = TRUE)) {
       out_file <- paste0(out_file, ".png")
     }
-    ggplot2::ggsave(out_file, plot = p, width = 12, height = 8, dpi = 150)
+    ggsave_png_svg(out_file, plot = p, width = 12, height = 8, dpi = 150)
   }
 
   invisible(p)
@@ -736,7 +761,7 @@ write_imputation_histograms_per_sample <- function(expr_mat, imputed_flag, out_d
   for (s in sample_ids) {
     p <- plot_imputation_histogram_one_sample(expr_mat, imputed_flag, s)
     f <- file.path(out_dir, paste0("X", s, ".png"))
-    ggplot2::ggsave(filename = f, plot = p, width = 3.33, height = 6, dpi = 150)
+    ggsave_png_svg(filename = f, plot = p, width = 3.33, height = 6, dpi = 150)
     files <- c(files, f)
     plots[[paste0("sample_", s)]] <- p
   }

@@ -19,7 +19,9 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
                                    clustering_res = NULL,
                                    biomarker_res = NULL, pathway_res = NULL,
                                    qc_enhanced = NULL,
-                                   commentary_file = NULL) {
+                                   pool_cv = NULL,
+                                   commentary_file = NULL,
+                                   fla_res = NULL) {
     if (!requireNamespace("rmarkdown", quietly = TRUE)) {
         warning("rmarkdown not available -- skipping report generation")
         return(character(0))
@@ -34,8 +36,6 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
 
     out_file <- file.path(out_dir, "lipidomics_report.html")
     ensure_dir(dirname(out_file))
-
-    message("Rendering lipidomics report -> ", out_file)
 
     # Attach module-level plots to sub-results
     rf_res_out    <- NULL
@@ -63,18 +63,28 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
         biomarker_res   = biomarker_res,
         pathway_res     = pathway_res,
         qc_enhanced     = qc_enhanced,
+        pool_cv         = pool_cv,
         config          = config,
         commentary_file = commentary_file
     )
 
-    rmarkdown::render(
-        input       = template,
-        output_file = basename(out_file),
-        output_dir  = dirname(out_file),
-        params      = render_params,
-        envir       = new.env(parent = globalenv()),
-        quiet       = TRUE
-    )
+    # Legacy report (lipidomics/lipidomics_report.html): OFF by default since
+    # 2026-09-30 -- it no longer received fixes and was easily confused with the
+    # styled report. Re-enable with modes.lipidomics.outputs.legacy_report: true
+    if (isTRUE(config$modes$lipidomics$outputs$legacy_report)) {
+        message("Rendering legacy lipidomics report -> ", out_file)
+        options(multiomics.report_out_dir = normalizePath(dirname(out_file), mustWork = FALSE))  # SVG links (00_figure_export.R)
+        rmarkdown::render(
+            input       = template,
+            output_file = basename(out_file),
+            output_dir  = dirname(out_file),
+            params      = render_params,
+            envir       = new.env(parent = globalenv()),
+            quiet       = TRUE
+        )
+    } else if (file.exists(out_file)) {
+        unlink(out_file)   # stale legacy report from an earlier run of this round
+    }
 
     # Also render the styled report (matching RNA/proteomics/metabolomics look)
     # Place it at the Results root (parent of mode dir), with Rmd alongside
@@ -87,18 +97,31 @@ mod_lipidomics_report <- function(pre, qc_res, de_res, feature_sel_res,
         message("Rendering styled lipidomics report -> ",
                 file.path(results_root, "report_lipidomics.html"))
         tryCatch({
+            # Styled report: per-contrast feature selection when available
+            # (named lists, "All Groups" first -- see mod_lipidomics_feature_selection()
+            # and render_feature_selection()); the legacy template above keeps the
+            # single all-groups fit.
+            styled_params <- render_params
+            styled_params$fs_per_contrast <- !is.null(feature_sel_res$by_contrast)
+            styled_params$fla_res <- fla_res      # styled template only (2026-10-01)
+            if (styled_params$fs_per_contrast) {
+                styled_params$rf_res    <- feature_sel_res$by_contrast$rf
+                styled_params$plsda_res <- feature_sel_res$by_contrast$plsda
+            }
+            options(multiomics.report_out_dir = normalizePath(results_root, mustWork = FALSE))  # SVG links (00_figure_export.R)
             rmarkdown::render(
                 input       = dest_rmd,
                 output_file = "report_lipidomics.html",
                 output_dir  = results_root,
-                params      = render_params,
+                params      = styled_params,
                 envir       = new.env(parent = globalenv()),
                 quiet       = TRUE
             )
         }, error = function(e) {
-            warning("Styled report rendering failed: ", e$message,
-                    "\nOriginal report was generated successfully.")
+            # The styled report is THE report now -- fail loudly.
+            stop("Lipidomics report rendering failed: ", conditionMessage(e))
         })
+        out_file <- file.path(results_root, "report_lipidomics.html")
     }
 
     out_file

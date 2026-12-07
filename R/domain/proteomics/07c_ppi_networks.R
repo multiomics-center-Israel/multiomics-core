@@ -854,7 +854,7 @@ plot_ppi_network <- function(graph, community_results, da_results, plots_dir) {
     layout <- igraph::layout_with_fr(graph)
 
     fig_path <- file.path(plots_dir, "ppi_network.png")
-    grDevices::png(fig_path, width = 12, height = 10, units = "in", res = 150)
+    png_svg(fig_path, width = 12, height = 10, units = "in", res = 150)
     par(mar = c(0, 0, 2, 0))
     plot(graph, layout = layout, vertex.color = node_colors, vertex.size = node_sizes,
          vertex.label = if (igraph::vcount(graph) <= 50) node_names else NA,
@@ -863,7 +863,7 @@ plot_ppi_network <- function(graph, community_results, da_results, plots_dir) {
          main = "Protein-Protein Interaction Network")
     legend("bottomleft", legend = c("Down-regulated", "No change", "Up-regulated"),
            fill = c("blue", "white", "red"), border = "black", title = "log2FC", cex = 0.8)
-    grDevices::dev.off()
+    dev_off_svg()
     fig_path
 }
 
@@ -887,7 +887,7 @@ plot_network_topology <- function(topology_results, plots_dir) {
     }
 
     fig_path <- file.path(plots_dir, "network_topology.png")
-    ggplot2::ggsave(fig_path, combined, width = 12, height = 5)
+    ggsave_png_svg(fig_path, combined, width = 12, height = 5)
     fig_path
 }
 
@@ -906,14 +906,14 @@ plot_community_network <- function(graph, community_results, plots_dir) {
     node_colors <- palette[(node_communities %% length(palette)) + 1]
 
     fig_path <- file.path(plots_dir, "network_communities.png")
-    grDevices::png(fig_path, width = 12, height = 10, units = "in", res = 150)
+    png_svg(fig_path, width = 12, height = 10, units = "in", res = 150)
     par(mar = c(0, 0, 2, 0))
     plot(graph, layout = igraph::layout_with_fr(graph), vertex.color = node_colors,
          vertex.size = 5, vertex.label = NA, vertex.frame.color = NA,
          edge.width = 0.3, edge.color = grDevices::adjustcolor("grey50", alpha.f = 0.3),
          main = paste0("Network Communities (n=", n_comm,
                        ", modularity=", round(community_results$modularity, 3), ")"))
-    grDevices::dev.off()
+    dev_off_svg()
     fig_path
 }
 
@@ -935,7 +935,7 @@ plot_hub_proteins <- function(topology_results, da_results, plots_dir) {
         ggplot2::theme_minimal()
 
     fig_path <- file.path(plots_dir, "hub_proteins.png")
-    ggplot2::ggsave(fig_path, p, width = 8, height = 6)
+    ggsave_png_svg(fig_path, p, width = 8, height = 6)
     fig_path
 }
 
@@ -953,7 +953,7 @@ plot_subcellular_enrichment <- function(subcell_results, plots_dir) {
         ggplot2::theme_minimal()
 
     fig_path <- file.path(plots_dir, "subcellular_enrichment.png")
-    ggplot2::ggsave(fig_path, p, width = 10, height = 8)
+    ggsave_png_svg(fig_path, p, width = 10, height = 8)
     fig_path
 }
 

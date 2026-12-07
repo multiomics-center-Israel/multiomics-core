@@ -1,0 +1,68 @@
+3-(4-hydroxyphenyl)pyruvate biosynthesis	3-(4-hydroxyphenyl)pyruvate biosynthesis	C00026	C01179	C00025	C00082	C01536
+3-phosphoinositide biosynthesis	3-phosphoinositide biosynthesis	C00008	C00002	C00055	C00080	C00137	C00009
+3-phosphoinositide degradation	3-phosphoinositide degradation	C00009
+ATP biosynthesis	ATP biosynthesis	C00008	C00002	C00080	C00009
+Ac/N-end rule pathway	Ac/N-end rule pathway	C00024	C00010	C00080	C00073
+CDP-diacylglycerol biosynthesis I	CDP-diacylglycerol biosynthesis I	C00010	C00063	C00013	C00111	C00080	C00093
+CMP phosphorylation	CMP phosphorylation	C00008	C00002	C00112	C00055	C00063
+D-myo-inositol (1,4,5)-trisphosphate biosynthesis	D-myo-inositol (1,4,5)-trisphosphate biosynthesis	C00008	C00002	C00055	C01245	C00080	C00137
+L-alanine biosynthesis II	L-alanine biosynthesis II	C00026	C00041	C00025	C00022
+L-alanine degradation III	L-alanine degradation III	C00026	C00041	C00025	C00022
+L-arginine degradation V (arginine deiminase pathway)	L-arginine degradation V (arginine deiminase pathway)	C00008	C00014	C01342	C00002	C01563	C00169	C00011	C00080	C00062	C00327	C00077	C00009
+L-aspartate biosynthesis	L-aspartate biosynthesis	C00026	C00049	C00025	C00036
+L-aspartate degradation I	L-aspartate degradation I	C00026	C00049	C00025	C00036
+L-citrulline degradation	L-citrulline degradation	C00008	C00014	C01342	C00002	C01563	C00169	C00011	C00080	C00327	C00077	C00009
+L-glutamine degradation I	L-glutamine degradation I	C00014	C01342	C00080	C00025	C00064	C00303
+L-isoleucine biosynthesis I (from threonine)	L-isoleucine biosynthesis I (from threonine)	C17234	C00671	C04104	C06007	C00659	C06006	C20905	C00109	C00026	C00014	C01342	C00011	C00080	C00025	C00407	C16434	C00188	C00006	C00005	C00022
+N6-L-threonylcarbamoyladenosine37-modified tRNA biosynthesis	N6-L-threonylcarbamoyladenosine37-modified tRNA biosynthesis	C20641	C00020	C00002	C00013	C00080	C00288	C01353	C00188
+NAD salvage pathway V (PNC V cycle)	NAD salvage pathway V (PNC V cycle)	C20658	C00119	C00008	C00014	C01342	C00020	C00002	C01185	C00013	C00080	C00025	C00064	C00303	C00003	C00153	C00253	C00857	C00009
+NADH repair (eukaryotes)	NADH repair (eukaryotes)	C20482	C04856	C00008	C00002	C00080	C00004	C00009
+NADP biosynthesis	NADP biosynthesis	C00008	C00002	C00080	C00003	C00006
+NADPH repair (eukaryotes)	NADPH repair (eukaryotes)	C20483	C04899	C00008	C00002	C00080	C00005	C00009
+PRPP biosynthesis	PRPP biosynthesis	C00119	C00020	C00002	C00080
+UDP-&alpha;-D-galactose biosynthesis	UDP-&alpha;-D-galactose biosynthesis	C00052	C00029
+UDP-&alpha;-D-glucose biosynthesis	UDP-&alpha;-D-glucose biosynthesis	C00103	C01231	C00013	C00080	C00029	C00075
+UDP-N-acetyl-D-galactosamine biosynthesis II	UDP-N-acetyl-D-galactosamine biosynthesis II	C00024	C00008	C00352	C00668	C00014	C01342	C00002	C00085	C05345	C00010	C00013	C00080	C04256	C04501	C18055	C00203	C00043	C00075
+UDP-N-acetyl-D-glucosamine biosynthesis II	UDP-N-acetyl-D-glucosamine biosynthesis II	C00024	C00008	C00668	C00002	C00085	C05345	C00010	C00013	C00080	C00025	C00064	C00303	C04256	C04501	C18055	C00043	C00075
+UTP and CTP de novo biosynthesis	UTP and CTP de novo biosynthesis	C00008	C00014	C01342	C00002	C00063	C00080	C00025	C00064	C00303	C00009	C00015	C00105	C00075
+UTP and CTP dephosphorylation I	UTP and CTP dephosphorylation I	C00008	C00014	C01342	C00002	C00112	C00055	C00063	C00475	C00080	C00025	C00064	C00303	C00009	C00015	C00105	C00299	C00075
+acetate and ATP formation from acetyl-CoA II	acetate and ATP formation from acetyl-CoA II	C00033	C00024	C00008	C00002	C00010	C00009
+adenosine deoxyribonucleotides de novo biosynthesis I	adenosine deoxyribonucleotides de novo biosynthesis I	C00008	C00002	C00206	C00131
+adenosine ribonucleotides de novo biosynthesis	adenosine ribonucleotides de novo biosynthesis	C00008	C00020	C00002	C00122	C00035	C00044	C00080	C00130	C00049	C03794	C00009
+biotin-carboxyl carrier protein assembly	biotin-carboxyl carrier protein assembly	C00024	C00008	C00020	C00002	C00120	C05921	C00013	C00080	C00288	C01353	C00083	C00009
+flavin salvage	flavin salvage	C00008	C00002	C00013	C00016	C00080	C00255
+geranyl diphosphate biosynthesis	geranyl diphosphate biosynthesis	C00129	C00013	C00341	C00235
+glutathione biosynthesis	glutathione biosynthesis	C00008	C00002	C00669	C00051	C00037	C00080	C00097	C00025	C00009
+glycine biosynthesis III	glycine biosynthesis III	C00037	C00048	C00041	C00022
+glycolysis III (from glucose)	glycolysis III (from glucose)	C01159	C03339	C00631	C00197	C00597	C00236	C00008	C00668	C00002	C00354	C05378	C00085	C05345	C00118	C00111	C00080	C00003	C00004	C00009	C00074	C00022
+guanine and guanosine salvage II	guanine and guanosine salvage II	C00119	C00013	C00144	C00242	C00387
+guanosine deoxyribonucleotides de novo biosynthesis I	guanosine deoxyribonucleotides de novo biosynthesis I	C00008	C00002	C00361	C00286	C00035
+guanosine ribonucleotides de novo biosynthesis	guanosine ribonucleotides de novo biosynthesis	C00008	C00014	C01342	C00020	C00002	C00013	C00035	C00144	C00044	C00080	C00130	C00025	C00064	C00303	C00003	C00004	C00655
+hypusine biosynthesis	hypusine biosynthesis	C15853	C00007	C00080	C00003	C00004	C00986	C00315
+inositol diphosphates biosynthesis	inositol diphosphates biosynthesis	C20690	C11174	C11526	C00008	C00002	C01284	C00080	C01204
+long-chain fatty acid activation	long-chain fatty acid activation	C00020	C00002	C00010	C00013
+methylglyoxal degradation III	methylglyoxal degradation III	C02917	C00080	C05235	C00546	C00003	C00004	C00006	C00005
+molybdenum cofactor sulfulylation (eukaryotes)	molybdenum cofactor sulfulylation (eukaryotes)	C00041	C00097
+myo-inositol biosynthesis	myo-inositol biosynthesis	C04006	C00137	C00009
+ophthalmate biosynthesis	ophthalmate biosynthesis	C02356	C00109	C00026	C00008	C00002	C21015	C00037	C00080	C00025	C21016	C00009
+pentose phosphate pathway (non-oxidative branch) II	pentose phosphate pathway (non-oxidative branch) II	C00085	C05345	C00279	C00118	C00199	C00447	C00231	C00013	C00111	C00080	C00009
+pentose phosphate pathway (oxidative branch) I	pentose phosphate pathway (oxidative branch) I	C01236	C00011	C00345	C00199	C00080	C00006	C00005
+phosphate acquisition	phosphate acquisition	C00009
+phosphatidate biosynthesis (yeast)	phosphatidate biosynthesis (yeast)	C03630	C00010	C00111	C00080	C00003	C00004	C00006	C00005	C00510	C00093
+phosphatidylcholine resynthesis via glycerophosphocholine	phosphatidylcholine resynthesis via glycerophosphocholine	C00307	C00114	C00055	C00080	C00670	C00093
+phosphatidylinositol biosynthesis II (eukaryotes)	phosphatidylinositol biosynthesis II (eukaryotes)	C00055	C00080	C00137
+phospholipid remodeling (phosphatidate, yeast)	phospholipid remodeling (phosphatidate, yeast)	C00010	C00080	C00712	C00510
+phospholipid remodeling (phosphatidylcholine, yeast)	phospholipid remodeling (phosphatidylcholine, yeast)	C00010	C00080	C00249	C00154
+phospholipid remodeling (phosphatidylethanolamine, yeast)	phospholipid remodeling (phosphatidylethanolamine, yeast)	C00010	C00189	C00080	C00712	C00510	C01233	C00093
+polyphosphate metabolism	polyphosphate metabolism	C00008	C00002	C00009
+protein N-glycosylation initial phase (eukaryotic)	protein N-glycosylation initial phase (eukaryotic)	C00035	C00096	C00080	C00015	C00029	C00043	C00105
+protein ubiquitination	protein ubiquitination	C00020	C00002	C00013	C00080
+putrescine biosynthesis III	putrescine biosynthesis III	C00011	C00080	C00062	C00077	C00134	C00086
+pyrimidine deoxyribonucleotide phosphorylation	pyrimidine deoxyribonucleotide phosphorylation	C00008	C00002	C00705	C00239	C00458	C00363	C00364	C00459
+pyrimidine ribonucleosides salvage I	pyrimidine ribonucleosides salvage I	C00008	C00014	C01342	C00002	C00055	C00475	C00080	C00105	C00299
+superpathway of adenosine nucleotides de novo biosynthesis I	superpathway of adenosine nucleotides de novo biosynthesis I	C00008	C00020	C00002	C00206	C00131	C00122	C00035	C00044	C00080	C00130	C00049	C03794	C00009
+superpathway of guanosine nucleotides de novo biosynthesis I	superpathway of guanosine nucleotides de novo biosynthesis I	C00008	C00014	C01342	C00020	C00002	C00361	C00286	C00013	C00035	C00144	C00044	C00080	C00130	C00025	C00064	C00303	C00003	C00004	C00655
+tRNA charging	tRNA charging	C00020	C00002	C00013	C00037	C00041	C00062	C00152	C00049	C00097	C00025	C00064	C00303	C00135	C00768	C00407	C16434	C00123	C16439	C00047	C16440	C00073	C00079	C00148	C16435	C00065	C00188	C00078	C00806	C00082	C01536	C00183	C16436
+thioredoxin pathway	thioredoxin pathway	C00080	C00006	C00005
+trans, trans-farnesyl diphosphate biosynthesis	trans, trans-farnesyl diphosphate biosynthesis	C00448	C00129	C00013	C00341	C00235
+xanthine and xanthosine salvage	xanthine and xanthosine salvage	C00119	C00620	C00013	C00009	C01762	C00655

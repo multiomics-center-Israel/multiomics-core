@@ -9,12 +9,22 @@
 
 #' Metabolomics differential expression module
 #'
-#' @param pre     List from preprocess_metabolomics().
-#' @param config  Full config.
-#' @param out_dir Output directory for this mode.
+#' @param pre             List from preprocess_metabolomics().
+#' @param config          Full config.
+#' @param out_dir         Output directory for this mode.
+#' @param feature_subset  Optional character vector of feature_ids to restrict
+#'                         the DE fit to (see run_metabolomics_de()). Used to
+#'                         produce a second, independent fit restricted to
+#'                         specific identification levels — its own BH/FDR
+#'                         correction, separate from the unrestricted fit.
+#' @param out_subdir      Optional subdirectory name under the standard
+#'                         DE_plots/datasets dirs, so a restricted-subset fit's
+#'                         outputs don't overwrite the unrestricted fit's files
+#'                         when both are run in the same pipeline.
 #' @return list conforming to the DE contract: summary_df, method, de_tables,
 #'   de_model, plots, files
-mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
+mod_metabolomics_de <- function(pre, config, inputs, out_dir,
+                                 feature_subset = NULL, out_subdir = NULL) {
     stage <- "metabolomics"
     assert_pre_contract(pre, stage = stage)
 
@@ -29,8 +39,13 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
 
     dirs <- create_legacy_output_dirs(out_dir)
     out_qc <- file.path(dirs$diagnostic_plots, "DE_plots")
-    ensure_dir(out_qc)
     out_ds <- dirs$datasets
+    if (!is.null(out_subdir) && nzchar(out_subdir)) {
+        out_qc <- file.path(out_qc, out_subdir)
+        out_ds <- file.path(out_ds, out_subdir)
+    }
+    ensure_dir(out_qc)
+    ensure_dir(out_ds)
 
     # ---- Run DE or load pre-computed ----
     de_table_files <- cfg$files$de_table
@@ -41,7 +56,8 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         message("metabolomics DE: loading pre-computed DE tables")
         de_res <- load_precomputed_metabolomics_de(config)
     } else {
-        de_res <- run_metabolomics_de(pre, config, inputs$contrasts)
+        de_res <- run_metabolomics_de(pre, config, inputs$contrasts,
+                                       feature_subset = feature_subset)
     }
     assert_de_contract(de_res, stage = stage)
 
@@ -71,7 +87,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
                                    title = paste0("Volcano: ", ctr_label,
                                                   " (", if (ptype == "padj") "adj.P.Val" else "P.Value", ")"),
                                    pvalue_type = ptype)
-                ggplot2::ggsave(f_volcano, pv, width = 8, height = 6, dpi = 300)
+                ggsave_png_svg(f_volcano, pv, width = 8, height = 6, dpi = 300)
                 pv
             }, error = function(e) {
                 warning("Volcano plot (", ptype, ") failed for ", ctr_label, ": ", e$message)
@@ -87,6 +103,8 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         f_padj   <- file.path(out_qc, paste0("volcano_", ctr_label, "_padj.png"))
         if (file.exists(f_padj) && !file.exists(f_legacy)) {
             file.copy(f_padj, f_legacy, overwrite = TRUE)
+            f_svg <- sub("[.]png$", ".svg", f_padj)   # keep the SVG twin too (2026-11-14)
+            if (file.exists(f_svg)) file.copy(f_svg, sub("[.]png$", ".svg", f_legacy), overwrite = TRUE)
             files <- c(files, f_legacy)
             plots[[paste0("volcano_", ctr_label)]] <- plots[[paste0("volcano_", ctr_label, "_padj")]]
         }
@@ -95,7 +113,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         f_ma <- file.path(out_qc, paste0("MA_", ctr_label, ".png"))
         p_ma <- tryCatch({
             pm <- plot_ma(ctr_tbl, cfg, title = paste0("MA: ", ctr_label))
-            ggplot2::ggsave(f_ma, pm, width = 8, height = 6, dpi = 300)
+            ggsave_png_svg(f_ma, pm, width = 8, height = 6, dpi = 300)
             pm
         }, error = function(e) {
             warning("MA plot failed for ", ctr_label, ": ", e$message)
@@ -110,7 +128,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         f_phist <- file.path(out_qc, paste0("pvalue_hist_", ctr_label, ".png"))
         p_phist <- tryCatch({
             ph <- plot_pvalue_histogram(ctr_tbl, title = paste0("P-value: ", ctr_label))
-            ggplot2::ggsave(f_phist, ph, width = 7, height = 5, dpi = 300)
+            ggsave_png_svg(f_phist, ph, width = 7, height = 5, dpi = 300)
             ph
         }, error = function(e) {
             warning("P-value histogram failed for ", ctr_label, ": ", e$message)

@@ -57,6 +57,7 @@ render_rnaseq_report <- function(run_dir, config, config_file = NULL) {
     message("Rendering RNA-seq report to: ", out_html)
 
     tryCatch({
+        options(multiomics.report_out_dir = normalizePath(parent_dir, mustWork = FALSE))  # SVG links (00_figure_export.R)
         rmarkdown::render(
             input       = dest_rmd,
             output_file = out_html,
@@ -69,6 +70,7 @@ render_rnaseq_report <- function(run_dir, config, config_file = NULL) {
                 "\nTemplate: ", dest_rmd,
                 "\nCheck the Rmd for errors.")
     })
+    options(multiomics.report_out_dir = normalizePath(run_dir, mustWork = FALSE))  # SVG links (00_figure_export.R)
     rmarkdown::render(
         input       = dest_rmd,
         output_file = out_html,

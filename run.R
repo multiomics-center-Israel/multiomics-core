@@ -1343,6 +1343,10 @@ wizard_metabolomics <- function(project_dir, project_name, analyst, round) {
     bio_factor_col <- ask("Metadata column with per-sample numeric factor to divide by (e.g. 'mg_protein')",
                           "mg_protein")
     bio_factor_col <- sprintf('"%s"', bio_factor_col)
+  } else if (sample_norm %in% c("eigenms", "eigenms_forced")) {
+    # EigenMS needs the biological factor (treatment group) to model out unwanted variation.
+    # Reuse the group column already collected above — no extra question needed.
+    bio_factor_col <- sprintf('"%s"', group_col)
   }
 
   transform_idx <- ask_choice("Transformation:",
@@ -1733,7 +1737,9 @@ params:
     feature_id_yaml, name_col, mz_col, rt_col,
     selected_organism,
     tolower(sample_norm == "none"),
-    sample_norm, transform, scaling,
+    # eigenms/eigenms_forced/bio_factor are pipeline-level; sample_norm only accepts none/sum/median/pqn/is
+    if (sample_norm %in% c("eigenms", "eigenms_forced", "bio_factor")) "none" else sample_norm,
+    transform, scaling,
     is_ref_col, bio_factor_col,
     sample_col, group_col,
     de_method, group_col,
@@ -2641,26 +2647,68 @@ main <- function() {
       }, error = function(e) NULL)
     }
     # Parse multipart form data (minimal implementation)
+    # Byte-safe multipart parser. Uploaded files are NOT guaranteed to be
+    # valid UTF-8 (chemical nomenclature routinely uses Windows-1252/Latin-1
+    # bytes like "±", "°", Greek letters, etc.), so this must never convert
+    # the whole request body to an R character string — a single invalid
+    # byte anywhere in a 750KB file would previously poison rawToChar() /
+    # strsplit() for the ENTIRE body, silently dropping every field
+    # (including "file") and producing a misleading "No file uploaded" error
+    # even though the request was fine. grepRaw() operates directly on raw
+    # vectors and never performs an encoding conversion, so it can't fail
+    # this way regardless of the file's encoding or content.
     parse_multipart <- function(body_raw, content_type) {
       boundary <- sub(".*boundary=", "", content_type)
-      body_str <- rawToChar(body_raw)
-      parts <- strsplit(body_str, paste0("--", boundary))[[1]]
-      parts <- parts[nchar(trimws(parts)) > 4]  # skip empty/closing
+      boundary_marker <- charToRaw(paste0("--", boundary))
+      crlf2 <- as.raw(c(0x0d, 0x0a, 0x0d, 0x0a))
+
+      positions <- grepRaw(boundary_marker, body_raw, fixed = TRUE, all = TRUE, value = FALSE)
       result <- list()
-      for (part in parts) {
-        if (!grepl("Content-Disposition", part)) next
-        name_match <- regmatches(part, regexpr('name="([^"]+)"', part))
+      if (length(positions) < 2) return(result)
+
+      for (i in seq_len(length(positions) - 1)) {
+        part_start <- positions[i] + length(boundary_marker)
+        part_end   <- positions[i + 1] - 1
+        if (part_end < part_start) next
+        part_raw <- body_raw[part_start:part_end]
+
+        # Strip the CRLF immediately following the boundary marker
+        if (length(part_raw) >= 2 && part_raw[1] == as.raw(0x0d) && part_raw[2] == as.raw(0x0a)) {
+          part_raw <- part_raw[-(1:2)]
+        }
+
+        # Split headers from body on the blank-line separator, in raw bytes
+        sep_pos <- grepRaw(crlf2, part_raw, fixed = TRUE, all = TRUE, value = FALSE)
+        if (length(sep_pos) == 0) next
+        header_raw    <- part_raw[seq_len(sep_pos[1] - 1)]
+        body_part_raw <- part_raw[(sep_pos[1] + 4):length(part_raw)]
+
+        # Strip the trailing CRLF before the next boundary marker
+        n <- length(body_part_raw)
+        if (n >= 2 && body_part_raw[n - 1] == as.raw(0x0d) && body_part_raw[n] == as.raw(0x0a)) {
+          body_part_raw <- body_part_raw[seq_len(n - 2)]
+        }
+
+        # Multipart headers (Content-Disposition/Content-Type) are always
+        # plain ASCII per RFC 7578 — safe to convert just this small chunk.
+        header_str <- rawToChar(header_raw)
+        if (!grepl("Content-Disposition", header_str, fixed = TRUE)) next
+        name_match <- regmatches(header_str, regexpr('name="([^"]+)"', header_str))
         if (length(name_match) == 0) next
         name <- sub('name="', '', sub('"$', '', name_match))
-        fname_match <- regmatches(part, regexpr('filename="([^"]*)"', part))
-        # Extract body after double newline
-        body_part <- sub("^.*?\r?\n\r?\n", "", part)
-        body_part <- sub("\r?\n--$", "", sub("\r?\n$", "", body_part))
+        fname_match <- regmatches(header_str, regexpr('filename="([^"]*)"', header_str))
+
         if (length(fname_match) > 0) {
           fname <- sub('filename="', '', sub('"$', '', fname_match))
-          result[[name]] <- list(filename = fname, data = body_part)
+          # File content stays RAW — never round-tripped through a character
+          # string, so arbitrary bytes (any encoding, or genuinely binary
+          # data like .xlsx) survive intact.
+          result[[name]] <- list(filename = fname, data = body_part_raw)
         } else {
-          result[[name]] <- body_part
+          # Plain text form fields (project_name, mode, file_role) are
+          # expected to be simple ASCII/UTF-8; fall back to an empty string
+          # on a stray bad byte rather than aborting the whole upload.
+          result[[name]] <- tryCatch(rawToChar(body_part_raw), error = function(e) "")
         }
       }
       result
@@ -2716,17 +2764,28 @@ main <- function() {
                         body = '{"error":"No file uploaded"}'))
           }
           # Save file — sanitize project name to match YAML path generation
-          proj_name_safe <- gsub("[^a-zA-Z0-9_-]", "", tolower(proj_name))
+          proj_name_safe <- gsub("[^a-zA-Z0-9_-]", "", gsub("\\s+", "_", tolower(proj_name)))
           sub_dir <- file.path(project_dir, "data", proj_name_safe, mode)
           dir.create(sub_dir, recursive = TRUE, showWarnings = FALSE)
           dest <- file.path(sub_dir, file_part$filename)
           # Write in binary mode to preserve exact bytes — writeLines in text
           # mode on Windows doubles \r\n into \r\r\n, corrupting large CSVs.
+          # file_part$data is already raw (see parse_multipart) -- write it
+          # directly rather than round-tripping through charToRaw()/a string,
+          # which would fail (or corrupt) on non-UTF-8 file content.
           con <- file(dest, "wb")
-          writeBin(charToRaw(file_part$data), con)
+          writeBin(file_part$data, con)
           close(con)
-          # Detect columns from first line
-          first_line <- strsplit(file_part$data, "\r?\n")[[1]][1]
+          # Detect columns from the first line only — extracted from the raw
+          # bytes so a non-UTF-8 byte later in the file can't break this.
+          nl_pos <- grepRaw(as.raw(0x0a), file_part$data, fixed = TRUE, all = TRUE, value = FALSE)
+          first_line_raw <- if (length(nl_pos) > 0) file_part$data[seq_len(nl_pos[1] - 1)] else file_part$data
+          n_fl <- length(first_line_raw)
+          if (n_fl > 0 && first_line_raw[n_fl] == as.raw(0x0d)) first_line_raw <- first_line_raw[seq_len(n_fl - 1)]
+          first_line <- tryCatch(
+            rawToChar(first_line_raw),
+            error = function(e) paste(rawToChar(first_line_raw, multiple = TRUE), collapse = "")
+          )
           sep <- if (grepl("\t", first_line)) "\t" else ","
           cols <- trimws(gsub('["\']', '', strsplit(first_line, sep)[[1]]))
           # Return the relative path (for YAML) and columns
@@ -2875,7 +2934,72 @@ main <- function() {
                       headers = c(cors, list("Content-Type" = "application/json")),
                       body = resp))
         }
+        # API: native "Open file" dialog -> full path of the chosen file.
+        # A browser <input type=file> never exposes the real path, so the dialog
+        # is opened here (server side). Body (JSON, optional):
+        #   kind: "gmt" (default) -- starts in <project>/gmt, *.gmt filter
+        #   initial_dir: override start folder
+        # Returns {"path": "C:/.../x.gmt"} or {"cancelled": true}.
+        if (path == "/api/browse-file" && method == "POST") {
+          body_raw <- req$rook.input$read()
+          body <- if (length(body_raw)) tryCatch(jsonlite::fromJSON(rawToChar(body_raw)),
+                                                 error = function(e) list()) else list()
+          kind <- body$kind %||% "gmt"
+          init_dir <- body$initial_dir %||% switch(kind, gmt = file.path(project_dir, "gmt"), project_dir)
+          if (!dir.exists(init_dir)) init_dir <- project_dir
+          filter <- switch(kind,
+            gmt = "GMT files (*.gmt)|*.gmt|All files (*.*)|*.*",
+            "All files (*.*)|*.*")
+          chosen <- tryCatch({
+            if (.Platform$OS.type == "windows") {
+              ps1 <- tempfile(fileext = ".ps1")
+              writeLines(c(
+                "Add-Type -AssemblyName System.Windows.Forms",
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+                "$d = New-Object System.Windows.Forms.OpenFileDialog",
+                sprintf("$d.InitialDirectory = '%s'", gsub("'", "''", normalizePath(init_dir, winslash = "\\"))),
+                sprintf("$d.Filter = '%s'", filter),
+                "$d.Title = 'Select file'",
+                "$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}",
+                "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }"
+              ), ps1)
+              out <- suppressWarnings(system2("powershell",
+                c("-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", shQuote(ps1)),
+                stdout = TRUE, stderr = FALSE))
+              unlink(ps1)
+              out <- paste(out, collapse = "")
+              Encoding(out) <- "UTF-8"
+              out
+            } else if (requireNamespace("tcltk", quietly = TRUE)) {
+              f <- tcltk::tk_choose.files(default = file.path(init_dir, ""), multi = FALSE)
+              if (length(f)) f else ""
+            } else ""
+          }, error = function(e) "")
+          resp <- if (nzchar(chosen)) {
+            jsonlite::toJSON(list(path = gsub("\\\\", "/", chosen)), auto_unbox = TRUE)
+          } else '{"cancelled":true}'
+          return(list(status = 200L,
+                      headers = c(cors, list("Content-Type" = "application/json")),
+                      body = resp))
+        }
         # API: list saved configs
+        # API: list KEGG organism codes that already have a GMT in gmt/
+        # (2026-10-29: lets the wizard offer organisms built on earlier runs)
+        if (path == "/api/list-gmt-organisms" && method == "GET") {
+          gmt_dir <- file.path(project_dir, "gmt")
+          gf <- if (dir.exists(gmt_dir)) list.files(gmt_dir, pattern = "\\.gmt$") else character(0)
+          gf <- gf[!grepl("_NOT_", gf)]
+          codes <- c(
+            sub("^kegg_compounds_([a-z]{3,4})(_.*)?\\.gmt$", "\\1",
+                gf[grepl("^kegg_compounds_[a-z]{3,4}(_.*)?\\.gmt$", gf)]),
+            sub("^kegg_([a-z]{3,4})_compound.*\\.gmt$", "\\1",
+                gf[grepl("^kegg_[a-z]{3,4}_compound.*\\.gmt$", gf)]))
+          codes <- sort(unique(codes))
+          resp <- if (length(codes)) jsonlite::toJSON(list(codes = codes)) else '{"codes":[]}'
+          return(list(status = 200L,
+                      headers = c(cors, list("Content-Type" = "application/json")),
+                      body = as.character(resp)))
+        }
         if (path == "/api/list-configs" && method == "GET") {
           config_dir <- file.path(project_dir, "config")
           files <- if (dir.exists(config_dir)) {
@@ -2901,7 +3025,44 @@ main <- function() {
                         body = '{"error":"Config not found"}'))
           }
           yaml_text <- paste(readLines(config_path, warn = FALSE), collapse = "\n")
-          resp <- jsonlite::toJSON(list(yaml = yaml_text), auto_unbox = TRUE)
+          # 2026-12-06: also return the parsed config and the header / metadata
+          # text of the files it points to, so the wizard can fill its form
+          # (and the contrast picker) from a saved config instead of only
+          # running it verbatim.
+          parsed <- tryCatch(yaml::read_yaml(config_path), error = function(e) NULL)
+          file_info <- list()
+          if (!is.null(parsed) && is.list(parsed$modes)) {
+            raw_dir <- parsed$paths$raw %||% ""
+            resolve_fp <- function(p) {
+              if (is.null(p) || !nzchar(p)) return(NA_character_)
+              cands <- c(p, file.path(project_dir, raw_dir, p), file.path(project_dir, p))
+              hit <- cands[file.exists(cands)]
+              if (length(hit)) normalizePath(hit[1], winslash = "/") else NA_character_
+            }
+            peek <- function(p, full_text = FALSE) {
+              fp <- resolve_fp(p)
+              if (is.na(fp)) return(list(path = p, found = FALSE, columns = list(), text = ""))
+              if (grepl("\\.xlsx?$", fp, ignore.case = TRUE)) {
+                cols <- tryCatch(names(readxl::read_excel(fp, n_max = 0)), error = function(e) character(0))
+                return(list(path = fp, found = TRUE, columns = as.list(cols), text = ""))
+              }
+              lines <- readLines(fp, n = if (full_text) -1L else 1L, warn = FALSE, encoding = "latin1")
+              lines <- iconv(lines, "latin1", "UTF-8", sub = "")
+              first <- lines[1] %||% ""
+              sep <- if (grepl("\t", first)) "\t" else ","
+              cols <- trimws(gsub('["\']', "", strsplit(first, sep)[[1]]))
+              list(path = fp, found = TRUE, columns = as.list(cols),
+                   text = if (full_text) paste(lines, collapse = "\n") else "")
+            }
+            for (m in names(parsed$modes)) {
+              f <- parsed$modes[[m]]$files
+              if (is.null(f)) next
+              file_info[[m]] <- list(data = peek(f$data %||% ""),
+                                     metadata = peek(f$metadata %||% "", full_text = TRUE))
+            }
+          }
+          resp <- jsonlite::toJSON(list(yaml = yaml_text, parsed = parsed, files = file_info),
+                                   auto_unbox = TRUE, null = "null", na = "null")
           return(list(status = 200L,
                       headers = c(cors, list("Content-Type" = "application/json")),
                       body = resp))
@@ -2928,14 +3089,29 @@ main <- function() {
         # API: run pipeline (launch as background child, keep server alive for log streaming)
         if (path == "/api/run-pipeline" && method == "POST") {
           body_raw <- req$rook.input$read()
-          body <- jsonlite::fromJSON(rawToChar(body_raw))
-          yaml_content <- body$yaml
-          filename <- body$filename %||% "config.yaml"
-          fresh <- isTRUE(body$fresh)
-          config_dir <- file.path(project_dir, "config")
-          dir.create(config_dir, showWarnings = FALSE)
-          config_path <- file.path(config_dir, filename)
-          writeLines(yaml_content, config_path)
+          # 2026-11-13: return the real error as JSON instead of httpuv's
+          # plain "An exception occurred" (which the browser can't parse).
+          step <- "reading request"
+          prep_err <- tryCatch({
+            body <- jsonlite::fromJSON(rawToChar(body_raw))
+            yaml_content <- body$yaml
+            filename <- body$filename %||% "config.yaml"
+            fresh <- isTRUE(body$fresh)
+            config_dir <- file.path(project_dir, "config")
+            dir.create(config_dir, showWarnings = FALSE)
+            config_path <- file.path(config_dir, filename)
+            step <- paste("writing", config_path, "(is it open in another program?)")
+            con_y <- file(config_path, open = "w", encoding = "UTF-8")
+            writeLines(enc2utf8(yaml_content), con_y)
+            close(con_y)
+            NULL
+          }, error = function(e) paste0("Error while ", step, ": ", conditionMessage(e)))
+          if (!is.null(prep_err)) {
+            cat("  ", prep_err, "\n")
+            return(list(status = 500L,
+                        headers = c(cors, list("Content-Type" = "application/json")),
+                        body = as.character(jsonlite::toJSON(list(error = prep_err), auto_unbox = TRUE))))
+          }
           # Reject if a run is already in progress (keeps UI state sane).
           if (!is.null(.wizard_state$child) && .wizard_state$child$is_alive()) {
             return(list(status = 409L,
@@ -2955,14 +3131,21 @@ main <- function() {
           }
           r_args <- c("--vanilla", "run.R", "--config", config_path)
           if (isTRUE(fresh)) r_args <- c(r_args, "--fresh")
-          child <- processx::process$new(
+          child <- tryCatch(processx::process$new(
             command = "Rscript",
             args    = r_args,
             stdout  = log_path,
             stderr  = "2>&1",
             wd      = project_dir,
             cleanup = TRUE
-          )
+          ), error = function(e) e)
+          if (inherits(child, "error")) {
+            msg <- paste("Could not start Rscript:", conditionMessage(child))
+            cat("  ", msg, "\n")
+            return(list(status = 500L,
+                        headers = c(cors, list("Content-Type" = "application/json")),
+                        body = as.character(jsonlite::toJSON(list(error = msg), auto_unbox = TRUE))))
+          }
           .wizard_state$child       <- child
           .wizard_state$log_path    <- log_path
           .wizard_state$config_path <- config_path

@@ -77,8 +77,15 @@ load_metabolomics_inputs <- function(config) {
     inputs$data <- read_metab_file(abs_data, sheet = cfg$input[["sheet"]])
   }
   
-  # group-row handling stays here
-  if (isTRUE(cfg$input$has_group_row) && nrow(inputs$data) > 0) {
+  # group-row handling stays here. Since 2026-10-01 the row is detected from
+  # the data (first cell "Label"/"Group"/...) instead of trusting
+  # has_group_row: with the flag set on a file without that row, the first
+  # feature used to be dropped silently. Groups come from the metadata.
+  .fc <- if (nrow(inputs$data) > 0) trimws(as.character(inputs$data[1, 1])) else ""
+  .has_grp <- isTRUE(grepl("^(label|group|class|condition)s?$", .fc, ignore.case = TRUE))
+  if (isTRUE(cfg$input$has_group_row) && !.has_grp)
+    message("metabolomics: has_group_row is set but row 1 is a feature ('", .fc, "') -- kept as data")
+  if (.has_grp && nrow(inputs$data) > 0) {
     group_row <- inputs$data[1, , drop = FALSE]
     inputs$data <- inputs$data[-1, , drop = FALSE]
     rownames(inputs$data) <- NULL
@@ -111,9 +118,10 @@ load_metabolomics_inputs <- function(config) {
       condition_col <- cfg$de$condition_column %||%
                        cfg$effects$color %||% "condition"
       rows <- lapply(ctr_strs, function(s) {
-        # Split on the FIRST " - " — group names themselves may contain hyphens
-        # ("HFD-Control" etc.), so we don't split on bare "-".
-        parts <- strsplit(s, "\\s*-\\s*", fixed = FALSE)[[1]]
+        # Split only on a hyphen surrounded by whitespace (" - "). Group names
+        # themselves may contain bare hyphens ("Ctrl_Anti-Oligo", "HFD-Control"),
+        # so the delimiter is disambiguated by the required surrounding spaces.
+        parts <- strsplit(s, "\\s+-\\s+", fixed = FALSE)[[1]]
         if (length(parts) < 2) return(NULL)
         num <- trimws(parts[1]); den <- trimws(parts[length(parts)])
         data.frame(
@@ -179,7 +187,8 @@ validate_metabolomics_config <- function(cfg) {
     norm <- cfg$normalization
     if (!is.null(norm)) {
         assert_one_of(norm$sample_norm, "normalization$sample_norm",
-                      c("none", "sum", "median", "pqn", "is"),
+                      c("none", "sum", "median", "pqn", "is",
+                        "eigenms", "eigenms_forced", "bio_factor"),
                       allow_null = TRUE)
         assert_one_of(norm$transform, "normalization$transform",
                       c("none", "log2", "log10"),
@@ -298,6 +307,7 @@ parse_cd_raw <- function(data_df, config) {
     row_data <- data_df[, annot_cols, drop = FALSE]
     row_data$feature_id <- feat_ids
     row_data <- annotate_hmdb_names(row_data, config)
+    row_data <- annotate_identification_level(row_data, id_cfg)
 
     list(
         expr_raw    = expr_raw,
@@ -381,6 +391,7 @@ parse_processed_wide <- function(data_df, config, meta) {
     row_data$feature_id  <- feat_ids
     row_data$original_id <- orig_id
     row_data <- annotate_hmdb_names(row_data, config)
+    row_data <- annotate_identification_level(row_data, cfg$id_columns)
 
     list(
         expr_raw   = expr_raw,
@@ -817,6 +828,58 @@ get_sample_filter_rules_metab <- function(cfg) {
 }
 
 
+#' Resolve effective metabolomics sample-filter settings (mode-aware defaults)
+#'
+#' Policy (project requirement): QC/pool samples must appear in the QC
+#' diagnostics but not in the biological report.  The mechanism is the two-phase
+#' filter (keep pools through normalization + QC, drop them from
+#' \code{met_corrected} onward).  Because the web wizard writes fixed,
+#' non-editable placeholders (\code{sample_filter.enabled: false},
+#' \code{rules.exclude_qc: false}, and no \code{exclude_after_norm}), those
+#' defaults are decided here in code instead:
+#'
+#' \itemize{
+#'   \item \strong{Full Analysis} (\code{preprocessing$chosen_norm} set to a real
+#'         method): \code{exclude_after_norm = TRUE} and \code{exclude_qc = TRUE}
+#'         — pools kept for normalization + QC diagnostics, then removed.
+#'   \item \strong{QC-Only / Review} (\code{chosen_norm} is null/"null"/"none"):
+#'         both \code{FALSE} — pools retained everywhere in the QC report.
+#' }
+#'
+#' \code{exclude_blanks} defaults to TRUE, and any \code{exclude_samples} list is
+#' preserved.  Filtering is always treated as enabled so these defaults take
+#' effect regardless of the wizard's \code{enabled: false} placeholder.
+#'
+#' @param cfg_mode The metabolomics mode config
+#'   (\code{config$modes$metabolomics}).
+#' @return list(enabled = TRUE, exclude_after_norm = <logical>, rules = <list>).
+resolve_sample_filter_metab <- function(cfg_mode) {
+  sf    <- cfg_mode$sample_filter %||% list()
+  rules <- sf$rules %||% list()
+
+  cn <- cfg_mode$preprocessing$chosen_norm
+  qc_only <- is.null(cn) ||
+    (is.character(cn) && tolower(trimws(cn)) %in% c("", "null", "none", "na"))
+
+  if (qc_only) {
+    exclude_after_norm <- FALSE
+    rules$exclude_qc   <- FALSE
+  } else {
+    exclude_after_norm <- TRUE
+    rules$exclude_qc   <- TRUE
+  }
+
+  if (is.null(rules$exclude_blanks)) rules$exclude_blanks <- TRUE
+
+  message(sprintf(
+    "resolve_sample_filter_metab: mode=%s -> exclude_after_norm=%s, exclude_qc=%s",
+    if (qc_only) "QC-Only" else "Full", exclude_after_norm, rules$exclude_qc
+  ))
+
+  list(enabled = TRUE, exclude_after_norm = exclude_after_norm, rules = rules)
+}
+
+
 #' Apply simple sample filtering
 #'
 #' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE.
@@ -839,6 +902,73 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   
   sample_ids[keep]
 }
+
+#' Annotate row_data with a per-feature Schymanski identification level
+#'
+#' Detects a "Level" column (Compound Discoverer exports that carry per-row
+#' identification confidence, e.g. Schymanski levels 1-5) and standardizes it
+#' into \code{row_data$identification_level} (integer, NA when absent/unparseable).
+#' This is the same column name already produced for the "multi_level" input
+#' format (one level per file, derived from the filename) — using the same
+#' name here means every downstream consumer (filter_by_level(), the report,
+#' DE, enrichment) can treat both input styles identically.
+#'
+#' A no-op (identification_level left absent) when no level column is found —
+#' existing configs without a Level column are completely unaffected.
+#'
+#' @param row_data data.frame with feature annotations.
+#' @param id_cfg   id_columns sub-config (may contain \code{level_col} override).
+#' @return row_data, with identification_level added when a level column is found.
+annotate_identification_level <- function(row_data, id_cfg) {
+  if ("identification_level" %in% colnames(row_data)) return(row_data)
+
+  level_col <- id_cfg$level_col
+  if (is.null(level_col)) {
+    candidates <- colnames(row_data)[tolower(colnames(row_data)) %in%
+                                        c("level", "identification level", "id_level",
+                                          "schymanski_level", "schymanski level")]
+    if (length(candidates) == 0) return(row_data)
+    level_col <- candidates[1]
+  }
+  if (!level_col %in% colnames(row_data)) return(row_data)
+
+  raw <- suppressWarnings(as.integer(trimws(as.character(row_data[[level_col]]))))
+  n_total <- length(raw)
+  n_valid <- sum(!is.na(raw) & raw %in% 1:5)
+  raw[!is.na(raw) & !(raw %in% 1:5)] <- NA_integer_
+
+  message(sprintf("metabolomics: parsed identification_level from column '%s' (%d/%d rows valid, levels 1-5)",
+                  level_col, n_valid, n_total))
+
+  row_data$identification_level <- raw
+  row_data
+}
+
+
+#' Filter a vector of feature_ids down to a set of identification levels
+#'
+#' Central helper used by every report section / DE call that needs to
+#' restrict analysis to specific Schymanski identification levels (e.g.
+#' levels 1 & 2 only). When \code{row_data} has no identification_level
+#' column (older inputs, or configs without a Level column), this is a no-op
+#' and returns \code{feature_ids} unchanged — restricting by level is only
+#' possible when the data actually carries that information.
+#'
+#' @param row_data    data.frame with feature_id + identification_level columns.
+#' @param feature_ids Character vector of feature IDs to filter.
+#' @param levels      "all" / NULL (no filtering), or an integer vector of
+#'                     levels to keep (e.g. \code{c(1, 2)}).
+#' @return Character vector: the subset of feature_ids passing the filter,
+#'         in their original relative order.
+filter_by_level <- function(row_data, feature_ids, levels) {
+  if (is.null(levels) || identical(levels, "all")) return(feature_ids)
+  if (is.null(row_data) || !"identification_level" %in% colnames(row_data)) return(feature_ids)
+
+  levels <- as.integer(unlist(levels))
+  keep_ids <- row_data$feature_id[row_data$identification_level %in% levels]
+  feature_ids[feature_ids %in% keep_ids]
+}
+
 
 #' Annotate row_data with metabolite names from HMDB lookup table
 #'

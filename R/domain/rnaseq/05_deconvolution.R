@@ -308,7 +308,7 @@ generate_deconvolution_plots <- function(xcell_results, diff_comp, metadata, gro
             score_mat_scaled <- t(scale(t(score_mat)))
 
             fig_path <- file.path(plots_dir, "xcell2_heatmap.png")
-            grDevices::png(fig_path, width = 12, height = 10, units = "in", res = 150)
+            png_svg(fig_path, width = 12, height = 10, units = "in", res = 150)
             ht <- ComplexHeatmap::Heatmap(
                 t(score_mat_scaled),
                 name = "z-score",
@@ -316,7 +316,7 @@ generate_deconvolution_plots <- function(xcell_results, diff_comp, metadata, gro
                 column_title = "Cell Type Enrichment Scores"
             )
             ComplexHeatmap::draw(ht)
-            grDevices::dev.off()
+            dev_off_svg()
             figures$heatmap <- fig_path
         }, error = function(e) {
             message("  Heatmap generation failed: ", e$message)
@@ -350,7 +350,7 @@ generate_deconvolution_plots <- function(xcell_results, diff_comp, metadata, gro
                 ggplot2::theme(legend.position = "right")
 
             fig_path <- file.path(plots_dir, "celltype_stacked_bar.png")
-            ggplot2::ggsave(fig_path, p, width = 10, height = 8)
+            ggsave_png_svg(fig_path, p, width = 10, height = 8)
             figures$stacked_bar <- fig_path
         }
     }, error = function(e) {

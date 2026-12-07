@@ -125,6 +125,7 @@ render_proteomics_report <- function(run_dir, config, config_file = NULL) {
     render_err      <- NULL
     render_err_full <- NULL
     tryCatch({
+        options(multiomics.report_out_dir = normalizePath(parent_dir, mustWork = FALSE))  # SVG links (00_figure_export.R)
         rmarkdown::render(
             input       = dest_rmd,
             output_file = out_html,

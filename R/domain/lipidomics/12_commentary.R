@@ -280,8 +280,8 @@ discover_lipidomics_figures <- function(out_dir, config = NULL) {
                   "Predicted", "Actual")
 
     add_if_exists("class_correlation", "lipid_class_correlation.png", diag_dir,
-                  "heatmap", "Enhanced QC", "Lipid Class Correlation",
-                  "Correlation matrix of mean intensities between lipid classes",
+                  "heatmap", "Lipid Class Analysis", "Lipid Class Correlation",
+                  "Correlation between lipid classes (log2 totals of sample-normalised intensities) across samples",
                   "Lipid Class", "Lipid Class")
 
     add_if_exists("category_donut", "lipid_category_donut.png", diag_dir,

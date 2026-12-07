@@ -85,3 +85,14 @@ _targets.yaml
 # Test output artifacts
 tests/testthat/test_outputs/
 
+
+# Ifat's local working files (not code; keep out of the repo)
+output/
+Claude outputs/
+Lipidomics Resources/
+*.bak_*
+*.bak
+/nul
+/*.xlsx
+/config*.yaml
+/run_*.bat

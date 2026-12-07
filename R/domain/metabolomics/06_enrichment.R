@@ -81,15 +81,65 @@ make_pathway_labels <- function(ids, desc_map) {
 #' @param row_data     data.frame with feature annotations.
 #' @param expr_mat     Expression matrix (features x samples).
 #' @param mapping_file Optional path to HMDB-to-KEGG mapping TSV.
+#' @param levels       Optional identification levels to restrict to (e.g.
+#'                      c(1, 2)) via filter_by_level() — both the significant
+#'                      feature set AND the enrichment background are
+#'                      restricted, since level-3/4/5 features are typically
+#'                      unnamed and would never map to a compound ID anyway,
+#'                      and could collide on ambiguous names across compounds.
+#'                      "all"/NULL (default) — no restriction, prior behavior.
 #' @return list(expr_mapped, compound_names) with remapped rownames.
-map_compounds_for_enrichment <- function(row_data, expr_mat, mapping_file = NULL) {
-    # Extract compound names from row_data
+map_compounds_for_enrichment <- function(row_data, expr_mat, mapping_file = NULL, levels = NULL) {
+    if (!is.null(levels) && !identical(levels, "all")) {
+        keep_ids <- filter_by_level(row_data, rownames(expr_mat), levels)
+        expr_mat <- expr_mat[keep_ids, , drop = FALSE]
+        row_data <- row_data[match(keep_ids, row_data$feature_id), , drop = FALSE]
+    }
+
+    # Align expr_mat rows 1:1 with row_data (both keyed by feature_id). The raw
+    # matrix (pre$expr_raw) can still carry features that missingness filtering
+    # dropped from row_data; without this the logical row-index `valid` below is
+    # sized to row_data and misaligns expr_mat, raising
+    # "length of 'dimnames' [1] not equal to array extent".
+    if (!is.null(row_data$feature_id) && !is.null(rownames(expr_mat))) {
+        common   <- intersect(as.character(row_data$feature_id), rownames(expr_mat))
+        row_data <- row_data[match(common, row_data$feature_id), , drop = FALSE]
+        expr_mat <- expr_mat[common, , drop = FALSE]
+    }
+
+    orig_ids <- rownames(expr_mat)  # original feature IDs (e.g. RT2.388_MZ257.07787)
+
+    # Use KEGG IDs directly when available in row_data — most reliable for
+    # KEGG-based GMT files (C-numbers like C00022).
+    kegg_col <- intersect(c("KEGG_ID", "KEGG", "kegg_id", "kegg"), colnames(row_data))[1]
+    if (!is.na(kegg_col)) {
+        kegg_ids <- as.character(row_data[[kegg_col]])
+        valid_kegg <- grepl("^C[0-9]{5}$", kegg_ids)
+        if (sum(valid_kegg) > 0) {
+            compound_names <- ifelse(valid_kegg, kegg_ids, NA_character_)
+            message("enrichment: using ", sum(valid_kegg), " direct KEGG IDs from column '",
+                    kegg_col, "'")
+            valid     <- !is.na(compound_names)
+            mat_use   <- expr_mat[valid, , drop = FALSE]
+            names_use <- compound_names[valid]
+            dup       <- duplicated(names_use)
+            mat_use   <- mat_use[!dup, , drop = FALSE]
+            rownames(mat_use) <- names_use[!dup]
+            # id_map: original feature ID → compound ID (NA for unmapped features)
+            id_map <- stats::setNames(compound_names, orig_ids)
+            return(list(expr_mapped    = mat_use,
+                        compound_names = names_use[!dup],
+                        id_map         = id_map))
+        }
+    }
+
+    # Fall back to compound names from row_data
     if ("Name" %in% colnames(row_data)) {
         compound_names <- as.character(row_data$Name)
     } else if ("Molecule" %in% colnames(row_data)) {
         compound_names <- as.character(row_data$Molecule)
     } else {
-        compound_names <- rownames(expr_mat)
+        compound_names <- orig_ids
     }
 
     # HMDB-to-KEGG mapping: replace compound names with KEGG IDs when a
@@ -99,16 +149,13 @@ map_compounds_for_enrichment <- function(row_data, expr_mat, mapping_file = NULL
                                         col_types = readr::cols(),
                                         show_col_types = FALSE)
 
-        # Locate HMDB IDs — try dedicated column first, then parse feature_id
         hmdb_ids <- NULL
         if ("HMDB" %in% colnames(row_data)) {
             hmdb_ids <- as.character(row_data$HMDB)
         } else if ("feature_id" %in% colnames(row_data)) {
-            # Try extracting HMDB from feature_id (HMDB|Name format)
             hmdb_ids <- sub("\\|.*$", "", as.character(row_data$feature_id))
         }
 
-        # Vectorised lookup: build named vector HMDB->KEGG then index
         if (!is.null(hmdb_ids) &&
             "HMDB" %in% colnames(mapping_df) &&
             "KEGG" %in% colnames(mapping_df)) {
@@ -120,19 +167,19 @@ map_compounds_for_enrichment <- function(row_data, expr_mat, mapping_file = NULL
         }
     }
 
-    # Filter valid compound names
-    valid <- !is.na(compound_names) & nzchar(compound_names) & compound_names != "NA"
+    valid     <- !is.na(compound_names) & nzchar(compound_names) & compound_names != "NA"
     mat_use   <- expr_mat[valid, , drop = FALSE]
     names_use <- compound_names[valid]
-
-    # Deduplicate (keep first occurrence)
-    dup <- duplicated(names_use)
-    mat_use <- mat_use[!dup, , drop = FALSE]
+    dup       <- duplicated(names_use)
+    mat_use   <- mat_use[!dup, , drop = FALSE]
     rownames(mat_use) <- names_use[!dup]
+
+    id_map <- stats::setNames(compound_names, orig_ids)
 
     list(
         expr_mapped    = mat_use,
-        compound_names = names_use[!dup]
+        compound_names = names_use[!dup],
+        id_map         = id_map
     )
 }
 
@@ -183,8 +230,17 @@ translate_gmt_hmdb_to_kegg <- function(gmt_list, mapping_file) {
 #'
 #' @param pre     Preprocessing results (must include expr_raw, meta, row_data).
 #' @param config  Full pipeline config (reads modes$metabolomics$enrichment).
+#' @param contrast       Optional label used only for messages (e.g. the
+#'                        contrast name), purely cosmetic.
+#' @param condition_pair Optional character(2) of condition values
+#'                        (e.g. c(Numerator, Denominator)).  When given,
+#'                        samples are restricted to just these two groups
+#'                        before testing, so the global test is a strict
+#'                        pairwise comparison instead of an all-groups
+#'                        omnibus test.  NULL runs on every condition found
+#'                        (prior behavior).
 #' @return list(table, per_library_tables, method) or NULL if disabled/unavailable.
-run_metabolomics_qea <- function(pre, config) {
+run_metabolomics_qea <- function(pre, config, contrast = NULL, condition_pair = NULL) {
     cfg      <- config$modes$metabolomics
     enr_cfg  <- cfg$enrichment %||% list()
 
@@ -237,7 +293,8 @@ run_metabolomics_qea <- function(pre, config) {
     # Map features to compound IDs and transpose into the samples-by-compounds
     # layout expected by globaltest. The result is written to a temp TSV.
     mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw,
-                                            mapping_file)
+                                            mapping_file,
+                                            levels = cfg$identification_levels$enrichment_levels)
     if (nrow(mapped$expr_mapped) < 3) {
         message("metabolomics QEA: too few compounds — skipping")
         return(NULL)
@@ -248,6 +305,18 @@ run_metabolomics_qea <- function(pre, config) {
     meta <- pre$meta
     mat_t <- as.data.frame(t(mapped$expr_mapped), check.names = FALSE)
     conditions <- meta[[condition_col]][match(rownames(mat_t), meta[[sample_col]])]
+
+    if (!is.null(condition_pair)) {
+        keep <- as.character(conditions) %in% condition_pair
+        if (sum(keep) < 4) {
+            message("metabolomics QEA (", contrast %||% "?",
+                    "): too few samples in condition pair — skipping")
+            return(NULL)
+        }
+        mat_t      <- mat_t[keep, , drop = FALSE]
+        conditions <- conditions[keep]
+    }
+
     df_t <- cbind(
         data.frame(Sample = rownames(mat_t), Group = as.character(conditions),
                    stringsAsFactors = FALSE),
@@ -284,7 +353,9 @@ run_metabolomics_qea <- function(pre, config) {
 
     for (lib in libraries) {
         result <- tryCatch(
-            run_qea_gmt_internal(data_file, gmt_lookup[[lib]], mapping_file),
+            run_qea_gmt_internal(
+                data_file, gmt_lookup[[lib]], mapping_file,
+                min_size = config$modes$metabolomics$enrichment$min_pathway_size %||% 3L),
             error = function(e) {
                 warning("QEA failed for ", lib, ": ", e$message)
                 NULL
@@ -317,7 +388,8 @@ run_metabolomics_qea <- function(pre, config) {
     list(
         table              = combined_df,
         per_library_tables = all_results,
-        method             = "globaltest_qea"
+        method             = "globaltest_qea",
+        contrast           = contrast
     )
 }
 
@@ -334,7 +406,7 @@ run_metabolomics_qea <- function(pre, config) {
 #' @param gmt_file     Path to GMT file defining pathway sets.
 #' @param mapping_file Path to HMDB-to-KEGG mapping TSV (or NULL).
 #' @return data.frame(pathway, raw_p, hits) or NULL if no testable pathways.
-run_qea_gmt_internal <- function(data_file, gmt_file, mapping_file) {
+run_qea_gmt_internal <- function(data_file, gmt_file, mapping_file, min_size = 3L) {
     if (!requireNamespace("globaltest", quietly = TRUE)) {
         stop("Package 'globaltest' required for GMT enrichment.")
     }
@@ -358,7 +430,7 @@ run_qea_gmt_internal <- function(data_file, gmt_file, mapping_file) {
     response <- factor(df$Group)
     X <- as.matrix(df[, -c(1, 2), drop = FALSE])
 
-    # Keep only pathways where at least 2 members are present in the data.
+    # Keep only pathways where at least `min_size` members are present in the data.
     # Match case-insensitively so "GLUCOSE" in data matches "Glucose" in GMT.
     avail_lower <- tolower(colnames(X))
     avail_map   <- stats::setNames(colnames(X), avail_lower)
@@ -366,16 +438,16 @@ run_qea_gmt_internal <- function(data_file, gmt_file, mapping_file) {
         matched <- avail_map[tolower(cpds)]
         unname(matched[!is.na(matched)])
     })
-    keep <- vapply(subsets, length, integer(1)) >= 2L
+    keep <- vapply(subsets, length, integer(1)) >= min_size
     subsets <- subsets[keep]
 
     if (length(subsets) == 0) {
-        message("QEA GMT: no pathways with >= 2 matching compounds")
+        message("QEA GMT: no pathways with >= ", min_size, " matching compounds")
         return(NULL)
     }
 
     message("QEA GMT: ", length(subsets), " / ", length(gmt_list),
-            " pathways with >= 2 matching compounds")
+            " pathways with >= ", min_size, " matching compounds")
 
     # Run the global test: tests whether compound profiles in each pathway
     # are collectively associated with the condition factor.
@@ -408,8 +480,22 @@ run_qea_gmt_internal <- function(data_file, gmt_file, mapping_file) {
 #'
 #' @param pre     Preprocessing results (must include expr_raw, meta, row_data).
 #' @param config  Full pipeline config (reads modes$metabolomics$enrichment).
+#' @param condition_pair Optional character(2) of condition values
+#'                        (e.g. c(Numerator, Denominator)).  When given, the
+#'                        Wilcoxon significance test is restricted to just
+#'                        these two groups instead of requiring the whole
+#'                        dataset to have exactly two condition levels — so a
+#'                        4-condition study can still get a per-contrast
+#'                        table instead of silently returning table = NULL.
+#' @param precomputed Optional list(scores = <pathway x sample matrix>) from
+#'                        a prior call.  When supplied, the (expensive) GSVA
+#'                        scoring step is skipped and only the significance
+#'                        test below is (re)run — used to test multiple
+#'                        condition pairs against the same score matrix
+#'                        without recomputing it each time.
 #' @return list(table, scores, method) or NULL if disabled/unavailable.
-run_metabolomics_ssgsea <- function(pre, config) {
+run_metabolomics_ssgsea <- function(pre, config, condition_pair = NULL,
+                                    precomputed = NULL) {
     cfg     <- config$modes$metabolomics
     enr_cfg <- cfg$enrichment %||% list()
 
@@ -419,92 +505,112 @@ run_metabolomics_ssgsea <- function(pre, config) {
         return(NULL)
     }
 
-    # Guard: skip when GSVA is not installed
-    if (!requireNamespace("GSVA", quietly = TRUE)) {
-        message("metabolomics ssGSEA: GSVA not available — skipping")
-        return(NULL)
-    }
-
     # Resolve condition and sample columns (same cascade as QEA)
     condition_col <- enr_cfg$condition_column %||%
                      cfg$de$condition_column %||%
                      cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
-    mapping_file <- enr_cfg$mapping_file
 
-    # ---- Build expression matrix with compound IDs ----
-    # Map features to enrichment-ready IDs (Name/HMDB/KEGG)
-    mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw,
-                                            mapping_file)
-    expr_mat <- as.matrix(mapped$expr_mapped)
-    if (nrow(expr_mat) < 2) {
-        message("metabolomics ssGSEA: too few features — skipping")
-        return(NULL)
-    }
-
-    # ---- Load gene sets from GMT files ----
-    # Parse each GMT, translate IDs, label pathways, and accumulate
-    gene_sets <- list()
-    gmt_files <- unlist(enr_cfg$gmt_file)
-    if (!is.null(gmt_files)) {
-        for (gf in gmt_files) {
-            if (!file.exists(gf)) next
-            gmt_parsed <- read_gmt_list(gf, include_descriptions = TRUE)
-            gmt <- gmt_parsed$sets
-            desc_map <- gmt_parsed$descriptions
-            gmt <- translate_gmt_hmdb_to_kegg(gmt, mapping_file)
-            names(gmt) <- make_pathway_labels(names(gmt), desc_map)
-            gene_sets <- c(gene_sets, gmt)
-            message("ssGSEA: loaded ", length(gmt), " sets from ", basename(gf))
+    if (!is.null(precomputed) && !is.null(precomputed$scores)) {
+        scores <- precomputed$scores
+    } else {
+        # Guard: skip when GSVA is not installed
+        if (!requireNamespace("GSVA", quietly = TRUE)) {
+            message("metabolomics ssGSEA: GSVA not available — skipping")
+            return(NULL)
         }
+
+        mapping_file <- enr_cfg$mapping_file
+
+        # ---- Build expression matrix with compound IDs ----
+        # Map features to enrichment-ready IDs (Name/HMDB/KEGG)
+        mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw,
+                                                mapping_file,
+                                                levels = cfg$identification_levels$enrichment_levels)
+        expr_mat <- as.matrix(mapped$expr_mapped)
+        if (nrow(expr_mat) < 2) {
+            message("metabolomics ssGSEA: too few features — skipping")
+            return(NULL)
+        }
+
+        # ---- Load gene sets from GMT files ----
+        # Parse each GMT, translate IDs, label pathways, and accumulate
+        gene_sets <- list()
+        gmt_files <- unlist(enr_cfg$gmt_file)
+        if (!is.null(gmt_files)) {
+            for (gf in gmt_files) {
+                if (!file.exists(gf)) next
+                gmt_parsed <- read_gmt_list(gf, include_descriptions = TRUE)
+                gmt <- gmt_parsed$sets
+                desc_map <- gmt_parsed$descriptions
+                gmt <- translate_gmt_hmdb_to_kegg(gmt, mapping_file)
+                names(gmt) <- make_pathway_labels(names(gmt), desc_map)
+                gene_sets <- c(gene_sets, gmt)
+                message("ssGSEA: loaded ", length(gmt), " sets from ", basename(gf))
+            }
+        }
+
+        if (length(gene_sets) == 0) {
+            message("metabolomics ssGSEA: no gene sets available — skipping")
+            return(NULL)
+        }
+
+        # Discard pathway sets with fewer than `min_size` members present in the
+        # data (case-insensitive match)
+        min_size <- config$modes$metabolomics$enrichment$min_pathway_size %||% 3L
+        avail_map <- stats::setNames(rownames(expr_mat), tolower(rownames(expr_mat)))
+        gene_sets <- lapply(gene_sets, function(cpds) {
+            m <- avail_map[tolower(cpds)]
+            unname(m[!is.na(m)])
+        })
+        gene_sets <- gene_sets[vapply(gene_sets, length, integer(1)) >= min_size]
+
+        if (length(gene_sets) == 0) {
+            message("ssGSEA: no gene sets with >= ", min_size, " matching compounds")
+            return(NULL)
+        }
+        message("ssGSEA: ", length(gene_sets), " gene sets with >= ", min_size, " members")
+
+        # ---- Run ssGSEA ----
+        # Try the new ssgseaParam API first (GSVA >= 1.50); fall back to the
+        # legacy gsva() interface for older versions.
+        scores <- tryCatch({
+            param <- GSVA::ssgseaParam(expr_mat, gene_sets)
+            GSVA::gsva(param)
+        }, error = function(e1) {
+            tryCatch(
+                GSVA::gsva(expr_mat, gene_sets, method = "ssgsea", verbose = FALSE),
+                error = function(e2) { warning("ssGSEA failed: ", e2$message); NULL }
+            )
+        })
+
+        if (is.null(scores) || nrow(scores) == 0) {
+            message("ssGSEA: no results")
+            return(NULL)
+        }
+        message("ssGSEA: computed scores for ", nrow(scores), " pathways x ",
+                ncol(scores), " samples")
     }
 
-    if (length(gene_sets) == 0) {
-        message("metabolomics ssGSEA: no gene sets available — skipping")
-        return(NULL)
-    }
-
-    # Discard pathway sets with fewer than 2 members present in the data
-    # (case-insensitive match)
-    avail_map <- stats::setNames(rownames(expr_mat), tolower(rownames(expr_mat)))
-    gene_sets <- lapply(gene_sets, function(cpds) {
-        m <- avail_map[tolower(cpds)]
-        unname(m[!is.na(m)])
-    })
-    gene_sets <- gene_sets[vapply(gene_sets, length, integer(1)) >= 2L]
-
-    if (length(gene_sets) == 0) {
-        message("ssGSEA: no gene sets with >= 2 matching compounds")
-        return(NULL)
-    }
-    message("ssGSEA: ", length(gene_sets), " gene sets with >= 2 members")
-
-    # ---- Run ssGSEA ----
-    # Try the new ssgseaParam API first (GSVA >= 1.50); fall back to the
-    # legacy gsva() interface for older versions.
-    scores <- tryCatch({
-        param <- GSVA::ssgseaParam(expr_mat, gene_sets)
-        GSVA::gsva(param)
-    }, error = function(e1) {
-        tryCatch(
-            GSVA::gsva(expr_mat, gene_sets, method = "ssgsea", verbose = FALSE),
-            error = function(e2) { warning("ssGSEA failed: ", e2$message); NULL }
-        )
-    })
-
-    if (is.null(scores) || nrow(scores) == 0) {
-        message("ssGSEA: no results")
-        return(NULL)
-    }
-    message("ssGSEA: computed scores for ", nrow(scores), " pathways x ",
-            ncol(scores), " samples")
-
-    # ---- Wilcoxon test per pathway ----
+    # ---- Wilcoxon test per pathway (optionally restricted to a pair) ----
     # Align condition labels to score matrix columns via sample IDs
     meta <- pre$meta
-    conditions <- factor(meta[[condition_col]][
+    conditions_all <- factor(meta[[condition_col]][
         match(colnames(scores), meta[[sample_col]])
     ])
+
+    if (!is.null(condition_pair)) {
+        keep <- as.character(conditions_all) %in% condition_pair
+        if (sum(keep) < 4) {
+            message("ssGSEA: too few samples in condition pair — skipping test")
+            return(list(table = NULL, scores = scores, method = "ssgsea"))
+        }
+        scores_t   <- scores[, keep, drop = FALSE]
+        conditions <- factor(as.character(conditions_all[keep]), levels = condition_pair)
+    } else {
+        scores_t   <- scores
+        conditions <- conditions_all
+    }
     cond_levels <- levels(conditions)
 
     # Wilcoxon rank-sum requires exactly two groups; return raw scores otherwise
@@ -519,28 +625,27 @@ run_metabolomics_ssgsea <- function(pre, config) {
     grp2_idx <- which(conditions == cond_levels[2])
 
     # Test each pathway independently; NA on failure (e.g. tied ranks)
-    pvalues <- vapply(seq_len(nrow(scores)), function(i) {
+    pvalues <- vapply(seq_len(nrow(scores_t)), function(i) {
         tryCatch(
-            stats::wilcox.test(scores[i, grp1_idx], scores[i, grp2_idx])$p.value,
+            stats::wilcox.test(scores_t[i, grp1_idx], scores_t[i, grp2_idx])$p.value,
             error = function(e) NA_real_
         )
     }, numeric(1))
 
     # FDR correction across all pathways and per-group mean scores
     fdr   <- stats::p.adjust(pvalues, method = "fdr")
-    mean1 <- rowMeans(scores[, grp1_idx, drop = FALSE], na.rm = TRUE)
-    mean2 <- rowMeans(scores[, grp2_idx, drop = FALSE], na.rm = TRUE)
+    mean1 <- rowMeans(scores_t[, grp1_idx, drop = FALSE], na.rm = TRUE)
+    mean2 <- rowMeans(scores_t[, grp2_idx, drop = FALSE], na.rm = TRUE)
 
     # Assemble result table with significance flag and per-condition means
     results_df <- data.frame(
-        pathway    = rownames(scores),
+        pathway    = rownames(scores_t),
         p_value    = pvalues,
         FDR        = fdr,
         score_diff = mean2 - mean1,
         significant = !is.na(fdr) & fdr < 0.05,
         stringsAsFactors = FALSE
     )
-    colnames(results_df)[colnames(results_df) == "score_diff"] <- "score_diff"
     results_df[[paste0("mean_", cond_levels[1])]] <- mean1
     results_df[[paste0("mean_", cond_levels[2])]] <- mean2
     results_df <- results_df[order(results_df$p_value), ]
@@ -570,7 +675,7 @@ run_metabolomics_ssgsea <- function(pre, config) {
 #' @param de_res  DE results from run_metabolomics_de() (must contain de_tables).
 #' @param config  Full pipeline config.
 #' @return list(table, method) or NULL.
-run_metabolomics_ora <- function(pre, de_res, config) {
+run_metabolomics_ora <- function(pre, de_res, config, contrast = NULL) {
     cfg     <- config$modes$metabolomics
     enr_cfg <- cfg$enrichment %||% list()
 
@@ -587,7 +692,8 @@ run_metabolomics_ora <- function(pre, de_res, config) {
 
     # ---- Build background (all measured features mapped to IDs) ----
     mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw,
-                                            mapping_file)
+                                            mapping_file,
+                                            levels = cfg$identification_levels$enrichment_levels)
     bg_ids <- mapped$compound_names
     if (length(bg_ids) < 5) {
         message("metabolomics ORA: too few background compounds — skipping")
@@ -601,7 +707,8 @@ run_metabolomics_ora <- function(pre, de_res, config) {
         return(NULL)
     }
 
-    contrast_name <- names(de_res$de_tables)[1]
+    contrast_name <- if (!is.null(contrast) && contrast %in% names(de_res$de_tables))
+        contrast else names(de_res$de_tables)[1]
     de_tbl <- de_res$de_tables[[contrast_name]]
 
     sig_mask <- !is.na(de_tbl$adj.P.Val) & de_tbl$adj.P.Val < p_cutoff &
@@ -614,11 +721,11 @@ run_metabolomics_ora <- function(pre, de_res, config) {
         return(NULL)
     }
 
-    # Map significant feature IDs to the same compound namespace as bg_ids.
-    orig_names <- rownames(pre$expr_raw)
-    name_map   <- stats::setNames(bg_ids, orig_names[seq_along(bg_ids)])
-    fg_ids     <- unique(na.omit(name_map[sig_features]))
-    fg_ids     <- fg_ids[fg_ids %in% bg_ids]
+    # Map significant feature IDs → compound IDs using the id_map returned by
+    # map_compounds_for_enrichment. This correctly handles the case where only
+    # a subset of features have valid KEGG/compound IDs.
+    fg_ids <- unique(na.omit(mapped$id_map[sig_features]))
+    fg_ids <- fg_ids[fg_ids %in% bg_ids]
 
     message("ORA: ", length(fg_ids), " foreground / ", length(bg_ids),
             " background compounds (contrast: ", contrast_name, ")")
@@ -655,13 +762,14 @@ run_metabolomics_ora <- function(pre, de_res, config) {
         return(NULL)
     }
 
-    # Filter to sets with >= 2 members in background (case-insensitive)
+    # Filter to sets with >= min_size members in background (case-insensitive)
+    min_size <- config$modes$metabolomics$enrichment$min_pathway_size %||% 3L
     bg_map <- stats::setNames(bg_ids, tolower(bg_ids))
     gene_sets_filt <- lapply(gene_sets, function(cpds) {
         m <- bg_map[tolower(cpds)]
         unname(m[!is.na(m)])
     })
-    keep <- vapply(gene_sets_filt, length, integer(1)) >= 2L
+    keep <- vapply(gene_sets_filt, length, integer(1)) >= min_size
     gene_sets_filt <- gene_sets_filt[keep]
     gene_sets      <- gene_sets[keep]
 
@@ -734,7 +842,7 @@ run_metabolomics_ora <- function(pre, de_res, config) {
 #' @param de_res  DE results from run_metabolomics_de().
 #' @param config  Full pipeline config.
 #' @return list(table, ranks, contrast, method) or NULL.
-run_metabolomics_gsea <- function(pre, de_res, config) {
+run_metabolomics_gsea <- function(pre, de_res, config, contrast = NULL) {
     cfg     <- config$modes$metabolomics
     enr_cfg <- cfg$enrichment %||% list()
 
@@ -757,17 +865,15 @@ run_metabolomics_gsea <- function(pre, de_res, config) {
     mapping_file <- enr_cfg$mapping_file
 
     # ---- Build ranked list from DE log2FC ----
-    contrast_name <- names(de_res$de_tables)[1]
+    contrast_name <- if (!is.null(contrast) && contrast %in% names(de_res$de_tables))
+        contrast else names(de_res$de_tables)[1]
     de_tbl <- de_res$de_tables[[contrast_name]]
 
-    # Map feature IDs to compound namespace
+    # Map feature IDs to compound namespace using id_map (orig_id → compound_id)
     mapped <- map_compounds_for_enrichment(pre$row_data, pre$expr_raw,
-                                            mapping_file)
-    orig_names <- rownames(pre$expr_raw)
-    name_map   <- stats::setNames(mapped$compound_names,
-                                   orig_names[seq_along(mapped$compound_names)])
-
-    de_tbl$compound_id <- name_map[de_tbl$feature_id]
+                                            mapping_file,
+                                            levels = cfg$identification_levels$enrichment_levels)
+    de_tbl$compound_id <- mapped$id_map[de_tbl$feature_id]
     de_tbl <- de_tbl[!is.na(de_tbl$compound_id) & nzchar(de_tbl$compound_id), ]
     de_tbl <- de_tbl[!is.na(de_tbl$logFC), ]
 
@@ -817,19 +923,20 @@ run_metabolomics_gsea <- function(pre, de_res, config) {
         return(NULL)
     }
 
-    # Filter to sets with >= 2 members present in ranked list
+    # Filter to sets with >= min_size members present in ranked list
     # (case-insensitive match — map GMT compound names to actual ranks keys)
+    min_size <- config$modes$metabolomics$enrichment$min_pathway_size %||% 3L
     avail_map <- stats::setNames(names(ranks), tolower(names(ranks)))
     gene_sets_filt <- lapply(gene_sets, function(cpds) {
         m <- avail_map[tolower(cpds)]
         unname(m[!is.na(m)])
     })
-    keep <- vapply(gene_sets_filt, length, integer(1)) >= 2L
+    keep <- vapply(gene_sets_filt, length, integer(1)) >= min_size
     gene_sets_filt <- gene_sets_filt[keep]
     gene_sets      <- gene_sets[keep]
 
     if (length(gene_sets_filt) == 0) {
-        message("GSEA: no pathways with >= 2 matching compounds in ranked list")
+        message("GSEA: no pathways with >= ", min_size, " matching compounds in ranked list")
         return(NULL)
     }
     message("GSEA: testing ", length(gene_sets_filt), " pathways")
@@ -837,7 +944,7 @@ run_metabolomics_gsea <- function(pre, de_res, config) {
     # ---- Run fgsea ----
     fgsea_res <- tryCatch(
         fgsea::fgsea(pathways = gene_sets_filt, stats = ranks,
-                     minSize = 2, maxSize = 500, nPermSimple = 10000),
+                     minSize = min_size, maxSize = 500, nPermSimple = 10000),
         error = function(e) {
             warning("fgsea failed: ", e$message)
             NULL

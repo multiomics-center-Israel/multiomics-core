@@ -325,7 +325,7 @@ plot_imputation_histogram_one_sample <- function(expr_mat,
     )
 }
 plot_pca_scatter <- function(scores, color_col, shape_col = NULL,
-                             pc_x, pc_y, pc_labels) {
+                             pc_x, pc_y, pc_labels, colors = NULL) {
   # Resolve PC column names (e.g., PC1, PC2)
   x_col <- paste0("PC", pc_x)
   y_col <- paste0("PC", pc_y)
@@ -355,6 +355,9 @@ plot_pca_scatter <- function(scores, color_col, shape_col = NULL,
       shape  = if (!is.null(shape_col)) shape_col else NULL
     ) +
     ggplot2::theme_minimal()
+  if (!is.null(colors)) {
+    p <- p + ggplot2::scale_color_manual(values = colors)
+  }
   p
 }
 plot_cluster_profiles_legacy_style <- function(group_means, clusters, x_label = "Group") {
@@ -576,10 +579,13 @@ save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_di
 #' @param cfg Config list (sections de$p_cutoff, de$linear_fc_cutoff)
 #' @param title Plot title
 #' @param pvalue_type Character; "padj" (default, use adj.P.Val) or "pval" (use raw P.Value).
-#'   When "padj" is requested but adj.P.Val is absent, falls back to raw P.Value.
+#'   The y-axis, the significance colouring and the horizontal threshold all use the
+#'   chosen p-value (raw p uses \code{de$pval_cutoff}, falling back to \code{de$p_cutoff}).
+#'   When "pval" is requested but the raw p-value column is absent, falls back to adjusted.
 #' @param ... Ignored
 #' @return ggplot object
-plot_volcano <- function(de_tbl, cfg, title = NULL, ...) {
+plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pval"), ...) {
+  pvalue_type <- match.arg(pvalue_type)
   # 1. Flexible Column Mapping
   # Try to find the logFC column
   lfc_col <- intersect(c("log2FoldChange", "logFC"), colnames(de_tbl))[1]
@@ -587,7 +593,7 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, ...) {
   padj_col <- intersect(c("padj", "adj.P.Val", "fdr"), colnames(de_tbl))[1]
   # Try to find the raw P-value column
   pval_col <- intersect(c("pvalue", "P.Value", "p.value"), colnames(de_tbl))[1]
-  
+
   # Validation check
   if (is.na(lfc_col) || is.na(padj_col)) {
     stop(paste0(
@@ -595,22 +601,26 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, ...) {
       "Available: ", paste(colnames(de_tbl), collapse = ", ")
     ))
   }
-  
+
+  # Which p-value drives the plot
+  use_raw <- identical(pvalue_type, "pval") && !is.na(pval_col)
+  p_col   <- if (use_raw) pval_col else padj_col
+
   # 2. Thresholds from config
-  p_cut <- cfg$de$p_cutoff %||% 0.05
+  p_cut <- if (use_raw) (cfg$de$pval_cutoff %||% cfg$de$p_cutoff %||% 0.05) else (cfg$de$p_cutoff %||% 0.05)
   lin_fc_cut <- cfg$de$linear_fc_cutoff %||% 1.5
   log2fc_cut <- log2(lin_fc_cut)
-  
+
   # 3. Prepare Data
   # We create a local 'plot_df' so we don't mess with the original de_tbl
   plot_df <- as.data.frame(de_tbl)
   plot_df$.logFC <- as.numeric(plot_df[[lfc_col]])
-  plot_df$.padj <- as.numeric(plot_df[[padj_col]])
-  
+  plot_df$.padj <- as.numeric(plot_df[[p_col]])
+
   # Handle NAs (important for DESeq2)
   plot_df$.padj_plot <- ifelse(is.na(plot_df$.padj), 1, plot_df$.padj)
   plot_df$.neglog10p <- -log10(pmax(plot_df$.padj_plot, 1e-300))
-  
+
   # 4. Define Significance & Direction
   is_sig <- !is.na(plot_df$.logFC) & (plot_df$.padj_plot <= p_cut) & (abs(plot_df$.logFC) >= log2fc_cut)
   
@@ -634,9 +644,11 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, ...) {
     ggplot2::geom_hline(yintercept = -log10(p_cut), linetype = "dashed", color = "grey50") +
     ggplot2::labs(
       title = title %||% "Volcano Plot",
-      subtitle = paste("Using:", padj_col, "and", lfc_col),
+      subtitle = sprintf("Using: %s (%s %s %s) and %s", p_col,
+                         if (use_raw) "raw p" else "adjusted p", "≤", format(p_cut), lfc_col),
       x = "log2 Fold Change",
-      y = paste0("-log10(", padj_col, ")")
+      y = paste0("-log10(", p_col, ")"),
+      color = "Regulation"
     ) +
     ggplot2::theme_minimal()
 }
@@ -734,8 +746,8 @@ save_heatmap_to_file <- function(pheatmap_obj, out_file,
   dir.create(dirname(out_file), showWarnings = FALSE, recursive = TRUE)
   if (!grepl("\\.png$", out_file, ignore.case = TRUE)) out_file <- paste0(out_file, ".png")
   # Task 3: Increase size to prevent legend cutoff with multi-column annotations
-  grDevices::png(filename = out_file, width = width, height = height, res = res)
-  on.exit(grDevices::dev.off(), add = TRUE)
+  png_svg(filename = out_file, width = width, height = height, res = res)
+  on.exit(dev_off_svg(), add = TRUE)
   grid::grid.newpage()
   grid::grid.draw(pheatmap_obj$gtable)
   out_file

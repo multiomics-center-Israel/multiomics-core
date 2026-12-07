@@ -1,0 +1,99 @@
+pathway	name	full_size	org_reactions	filtered_size	kept
+kpn00010	Glycolysis / Gluconeogenesis	31	33	30	TRUE
+kpn00020	Citrate cycle (TCA cycle)	20	19	20	TRUE
+kpn00030	Pentose phosphate pathway	37	33	29	TRUE
+kpn00040	Pentose and glucuronate interconversions	61	30	36	TRUE
+kpn00051	Fructose and mannose metabolism	56	30	29	TRUE
+kpn00052	Galactose metabolism	48	32	35	TRUE
+kpn00053	Ascorbate and aldarate metabolism	57	13	17	TRUE
+kpn00500	Starch and sucrose metabolism	37	31	22	TRUE
+kpn00620	Pyruvate metabolism	32	44	28	TRUE
+kpn00630	Glyoxylate and dicarboxylate metabolism	67	31	37	TRUE
+kpn00640	Propanoate metabolism	42	27	28	TRUE
+kpn00650	Butanoate metabolism	47	24	26	TRUE
+kpn00660	C5-Branched dibasic acid metabolism	35	7	10	TRUE
+kpn00562	Inositol phosphate metabolism	50	14	17	TRUE
+kpn00190	Oxidative phosphorylation	12	0	0	FALSE
+kpn00710	Carbon fixation by Calvin cycle	21	19	21	TRUE
+kpn00720	Other carbon fixation pathways	44	26	30	TRUE
+kpn00680	Methane metabolism	88	27	33	TRUE
+kpn00910	Nitrogen metabolism	20	11	10	TRUE
+kpn00920	Sulfur metabolism	45	15	22	TRUE
+kpn00061	Fatty acid biosynthesis	58	50	46	TRUE
+kpn00071	Fatty acid degradation	50	33	41	TRUE
+kpn00074	Mycolic acid biosynthesis	34	3	5	TRUE
+kpn00561	Glycerolipid metabolism	38	14	18	TRUE
+kpn00564	Glycerophospholipid metabolism	56	23	24	TRUE
+kpn00565	Ether lipid metabolism	25	2	4	TRUE
+kpn00600	Sphingolipid metabolism	36	4	6	TRUE
+kpn00592	alpha-Linolenic acid metabolism	67	5	8	TRUE
+kpn01040	Biosynthesis of unsaturated fatty acids	74	1	2	FALSE
+kpn00230	Purine metabolism	101	93	81	TRUE
+kpn00240	Pyrimidine metabolism	66	67	49	TRUE
+kpn00250	Alanine, aspartate and glutamate metabolism	28	28	22	TRUE
+kpn00260	Glycine, serine and threonine metabolism	51	38	38	TRUE
+kpn00270	Cysteine and methionine metabolism	71	55	47	TRUE
+kpn00280	Valine, leucine and isoleucine degradation	42	14	24	TRUE
+kpn00290	Valine, leucine and isoleucine biosynthesis	23	20	23	TRUE
+kpn00300	Lysine biosynthesis	35	15	16	TRUE
+kpn00310	Lysine degradation	56	17	23	TRUE
+kpn00220	Arginine biosynthesis	24	18	18	TRUE
+kpn00330	Arginine and proline metabolism	71	35	32	TRUE
+kpn00340	Histidine metabolism	49	15	19	TRUE
+kpn00350	Tyrosine metabolism	77	27	31	TRUE
+kpn00360	Phenylalanine metabolism	51	30	36	TRUE
+kpn00380	Tryptophan metabolism	80	6	10	TRUE
+kpn00400	Phenylalanine, tyrosine and tryptophan biosynthesis	35	25	24	TRUE
+kpn00410	beta-Alanine metabolism	32	9	12	TRUE
+kpn00430	Taurine and hypotaurine metabolism	24	7	11	TRUE
+kpn00440	Phosphonate and phosphinate metabolism	58	6	10	TRUE
+kpn00450	Selenocompound metabolism	27	14	16	TRUE
+kpn00460	Cyanoamino acid metabolism	45	10	18	TRUE
+kpn00470	D-Amino acid metabolism	71	17	25	TRUE
+kpn00480	Glutathione metabolism	38	20	22	TRUE
+kpn00520	Amino sugar and nucleotide sugar metabolism	73	35	33	TRUE
+kpn00541	Biosynthesis of various nucleotide sugars	122	27	32	TRUE
+kpn00511	Other glycan degradation	0	0	0	FALSE
+kpn00540	Lipopolysaccharide biosynthesis	43	27	35	TRUE
+kpn00542	O-Antigen repeat unit biosynthesis	0	0	0	FALSE
+kpn00550	Peptidoglycan biosynthesis	27	15	18	TRUE
+kpn00552	Teichoic acid biosynthesis	12	2	2	FALSE
+kpn00543	Exopolysaccharide biosynthesis	0	0	0	FALSE
+kpn00730	Thiamine metabolism	31	19	24	TRUE
+kpn00740	Riboflavin metabolism	24	18	18	TRUE
+kpn00750	Vitamin B6 metabolism	29	17	13	TRUE
+kpn00760	Nicotinate and nicotinamide metabolism	57	25	15	TRUE
+kpn00770	Pantothenate and CoA biosynthesis	30	19	22	TRUE
+kpn00780	Biotin metabolism	29	19	20	TRUE
+kpn00785	Lipoic acid metabolism	44	20	29	TRUE
+kpn00790	Folate biosynthesis	58	38	37	TRUE
+kpn00670	One carbon pool by folate	26	28	23	TRUE
+kpn00860	Porphyrin metabolism	148	48	55	TRUE
+kpn00130	Ubiquinone and other terpenoid-quinone biosynthesis	74	26	26	TRUE
+kpn00900	Terpenoid backbone biosynthesis	47	16	18	TRUE
+kpn00907	Pinene, camphor and geraniol degradation	55	8	14	TRUE
+kpn00523	Polyketide sugar unit biosynthesis	58	4	5	TRUE
+kpn01053	Biosynthesis of siderophore group nonribosomal peptides	13	4	5	TRUE
+kpn00946	Degradation of flavonoids	42	4	8	TRUE
+kpn00966	Glucosinolate metabolism	69	6	11	TRUE
+kpn00332	Carbapenem biosynthesis	35	2	3	TRUE
+kpn00261	Monobactam biosynthesis	39	5	8	TRUE
+kpn00521	Streptomycin biosynthesis	24	9	12	TRUE
+kpn00525	Acarbose and validamycin biosynthesis	36	2	3	TRUE
+kpn00401	Novobiocin biosynthesis	32	2	3	TRUE
+kpn00975	Biosynthesis of various siderophores	74	5	10	TRUE
+kpn00999	Biosynthesis of various plant secondary metabolites	159	4	8	TRUE
+kpn00362	Benzoate degradation	77	29	36	TRUE
+kpn00627	Aminobenzoate degradation	91	7	11	TRUE
+kpn00364	Fluorobenzoate degradation	32	13	15	TRUE
+kpn00625	Chloroalkane and chloroalkene degradation	43	2	4	TRUE
+kpn00361	Chlorocyclohexane and chlorobenzene degradation	83	9	16	TRUE
+kpn00623	Toluene degradation	47	9	15	TRUE
+kpn00622	Xylene degradation	38	19	23	TRUE
+kpn00633	Nitrotoluene degradation	27	3	3	TRUE
+kpn00643	Styrene degradation	24	2	4	TRUE
+kpn00930	Caprolactam degradation	26	3	5	TRUE
+kpn00621	Dioxin degradation	66	4	7	TRUE
+kpn00626	Naphthalene degradation	60	2	4	TRUE
+kpn00984	Steroid degradation	49	5	11	TRUE
+kpn00970	Aminoacyl-tRNA biosynthesis	52	23	45	TRUE

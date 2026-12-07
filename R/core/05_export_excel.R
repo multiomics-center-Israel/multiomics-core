@@ -40,6 +40,46 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
     invisible(TRUE)
 }
 
+#' Remove dangling drawing relationships from an openxlsx workbook before saving
+#'
+#' The openxlsx build used here lists, for EVERY worksheet, a relationship to
+#' xl/drawings/drawingN.xml and xl/drawings/vmlDrawingN.vml (and an Override for
+#' drawingN.xml in [Content_Types].xml) even when the sheet has no drawing or
+#' comment -- the parts themselves are never written. The result is a file that
+#' openpyxl / pandas cannot read and that Excel may offer to "repair". The
+#' worksheet XML never references them, so dropping the entries from the
+#' workbook object before saveWorkbook() gives a clean package. Sheets that DO
+#' have drawings (images/charts) or comments keep their entries.
+#'
+#' @param wb An openxlsx Workbook (modified in place; also returned invisibly).
+fix_openxlsx_dangling_drawings <- function(wb) {
+    n <- length(wb$worksheets_rels)
+    drop_ct <- character(0)
+    for (i in seq_len(n)) {
+        has_drawing <- length(wb$drawings) >= i && length(wb$drawings[[i]]) > 0
+        has_vml     <- length(wb$vml) >= i && length(wb$vml[[i]]) > 0
+        rels <- wb$worksheets_rels[[i]]
+        keep <- rep(TRUE, length(rels))
+        if (!has_drawing) {
+            is_dr <- grepl("relationships/drawing\"", rels, fixed = TRUE)
+            keep  <- keep & !is_dr
+            drop_ct <- c(drop_ct, sprintf("/xl/drawings/drawing%d.xml", i))
+        }
+        if (!has_vml) {
+            keep <- keep & !grepl("relationships/vmlDrawing\"", rels, fixed = TRUE)
+        }
+        wb$worksheets_rels[[i]] <- rels[keep]
+    }
+    if (length(drop_ct) > 0) {
+        ct <- wb$Content_Types
+        is_dangling <- vapply(ct, function(x)
+            any(vapply(drop_ct, function(p) grepl(sprintf("PartName=\"%s\"", p), x, fixed = TRUE),
+                       logical(1))), logical(1))
+        wb$Content_Types <- ct[!is_dangling]
+    }
+    invisible(wb)
+}
+
 #' Get p-value cutoff tag for filename (generic for any mode)
 p_tag_generic <- function(config, mode, default = "NA") {
     p <- config$modes[[mode]]$de$p_cutoff
@@ -291,6 +331,7 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
                                                  mode = mode,
                                                  start_row = data_start_row + 1)
         }
+        fix_openxlsx_dangling_drawings(wb)
         openxlsx::saveWorkbook(wb, path, overwrite = TRUE)
         path
     }
@@ -414,12 +455,12 @@ get_contrast_cols <- function(contrast, mode = "proteomics") {
 
     # Proteomics DE summary strips spaces from contrast names;
     # RNA-seq and metabolomics keep them as-is.  Only normalize for proteomics.
-    if (!mode %in% c("rna", "metabolomics")) {
+    if (!mode %in% c("rna", "metabolomics", "lipidomics")) {
         contrast <- normalize_contrast_name(contrast)
     }
 
-    # RNA and metabolomics use identical column naming (no .imputs. infix)
-    if (mode %in% c("rna", "metabolomics")) {
+    # RNA, metabolomics and lipidomics use identical column naming (no .imputs. infix)
+    if (mode %in% c("rna", "metabolomics", "lipidomics")) {
         list(
             fc     = paste0("linearFC.", contrast),
             p      = paste0("pvalue.", contrast),
@@ -427,16 +468,6 @@ get_contrast_cols <- function(contrast, mode = "proteomics") {
             pass   = paste0("pass.", contrast),
             updown = paste0("upDown.", contrast),
             manual = paste0("manual_cutoffs.", contrast)
-        )
-    } else if (mode %in% c("metabolomics", "lipidomics")) {
-        # Metabolomics/lipidomics use linearFC., P.Value., adj.P.Val. dot naming
-        list(
-            fc     = paste0("linearFC.", contrast_safe),
-            p      = paste0("P.Value.", contrast_safe),
-            padj   = paste0("adj.P.Val.", contrast_safe),
-            pass   = paste0("pass.", contrast_safe),
-            updown = paste0("upDown.", contrast_safe),
-            manual = paste0("manual_cutoffs.", contrast_safe)
         )
     } else {
         # Proteomics (uses imputation naming)
@@ -593,12 +624,13 @@ build_final_results_generic <- function(
                 } else {
                     matched_vals <- row_data[[src_col]][match(base[[feature_id_col]], rownames(row_data))]
 
-                    # Check match rate
-                    match_rate <- sum(!is.na(matched_vals)) / length(matched_vals)
+                    # Check match rate (share of feature IDs found in row_data; an
+                    # annotation column that is mostly NA, e.g. CD "Warnings", is not a mismatch)
+                    match_rate <- mean(base[[feature_id_col]] %in% rownames(row_data))
                     if (match_rate < 0.95) {
                         warning(sprintf(
                             "Low match rate for annotation '%s': %.1f%% (%d/%d features matched). Check that row_data rownames match feature IDs.",
-                            out_col, match_rate * 100, sum(!is.na(matched_vals)), length(matched_vals)
+                            out_col, match_rate * 100, sum(base[[feature_id_col]] %in% rownames(row_data)), length(matched_vals)
                         ))
                     }
 

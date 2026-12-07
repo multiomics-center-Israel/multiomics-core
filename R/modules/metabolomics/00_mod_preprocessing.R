@@ -47,6 +47,40 @@
 }
 
 
+#' Ensure metadata carries a logical is_QC flag
+#'
+#' The QC/pool machinery (sample filter's exclude_qc, the QC suite's with_qc vs
+#' no_qc split, PQN reference selection, and the report's biological-sample mask)
+#' all key off an \code{is_QC} column.  Users who define groups only through the
+#' web UI may have a \code{condition}/group value of "QC" or "Pool" but no
+#' explicit \code{is_QC} column.  When \code{is_QC} is absent, derive it from the
+#' group column (case-insensitive match on a leading "qc"/"pool") so every
+#' downstream consumer behaves consistently.  A no-op when \code{is_QC} already
+#' exists or when no group value looks like a QC/pool.
+#'
+#' @param meta     Metadata data.frame.
+#' @param cfg_mode metabolomics mode config.
+#' @return meta, with a logical \code{is_QC} column when one could be established.
+.ensure_is_qc_flag <- function(meta, cfg_mode) {
+  if ("is_QC" %in% colnames(meta)) return(meta)
+
+  group_col <- cfg_mode$effects$color %||%
+    cfg_mode$de$condition_column %||% "condition"
+  if (is.null(group_col) || !group_col %in% colnames(meta)) return(meta)
+
+  grp <- tolower(trimws(as.character(meta[[group_col]])))
+  is_qc <- grepl("^(qc|pool)", grp)
+  if (!any(is_qc)) return(meta)
+
+  meta$is_QC <- is_qc
+  message(sprintf(
+    "mod_met_raw: derived is_QC from '%s' for %d QC/pool sample(s).",
+    group_col, sum(is_qc)
+  ))
+  meta
+}
+
+
 # ==============================================================================
 # mod_met_raw — load, parse, apply sample filter, align metadata
 # ==============================================================================
@@ -120,17 +154,28 @@ mod_met_raw <- function(inp, config) {
   expr_raw <- align_matrix_to_meta(expr_raw, meta, sample_col)
   meta <- align_meta_to_matrix(colnames(expr_raw), meta, sample_col)
 
+  # Guarantee a logical is_QC flag (derive from the group column when absent) so
+  # the sample filter, QC suite, PQN reference, and report all agree on which
+  # samples are QC/pools.
+  meta <- .ensure_is_qc_flag(meta, cfg)
+
   # Apply optional sample filter (QC/blank exclusion)
   # If exclude_after_norm is true, only remove blanks now; QC/named samples
   # are kept for normalization and removed later (in met_corrected).
-  rules <- get_sample_filter_rules_metab(cfg)
-  exclude_after_norm <- isTRUE(cfg$sample_filter$exclude_after_norm)
+  # Defaults are mode-aware (Full vs QC-Only) — see resolve_sample_filter_metab.
+  sf_eff <- resolve_sample_filter_metab(cfg)
+  rules <- sf_eff$rules
+  exclude_after_norm <- sf_eff$exclude_after_norm
   if (!is.null(rules)) {
     if (exclude_after_norm) {
-      # Phase 1: only exclude blanks; keep QC/pool for normalization
+      # Phase 1: exclude blanks AND explicitly named samples (exclude_samples)
+      # now; keep only QC/pool samples for normalization (removed in phase 2,
+      # met_corrected). Named samples used to be kept until phase 2 too, so
+      # they still took part in feature filtering / normalization and showed
+      # up in every QC-Diagnostics view (Sara AO2, 2026-09-25) -- a sample the
+      # user excluded must not appear anywhere.
       blanks_only_rules <- rules
       blanks_only_rules$exclude_qc <- FALSE
-      blanks_only_rules$exclude_samples <- NULL
       keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, blanks_only_rules, sample_col)
     } else {
       keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, rules, sample_col)
@@ -379,7 +424,8 @@ mod_met_norm_comparison <- function(norm_tss, norm_median, norm_pqn,
 mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
                               logged, meta, out_dir, config,
                               norm_eigenms = NULL,
-                              norm_eigenms_forced = NULL) {
+                              norm_eigenms_forced = NULL,
+                              norm_bio_factor = NULL) {
   cfg_mode <- config$modes$metabolomics
   pre_cfg  <- cfg_mode$preprocessing %||% list()
   norm_cfg <- cfg_mode$normalization  %||% list()
@@ -392,21 +438,38 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     pqn            = norm_pqn$mat,
     eigenms        = if (!is.null(norm_eigenms)) norm_eigenms$mat else stop("EigenMS target not available"),
     eigenms_forced = if (!is.null(norm_eigenms_forced)) norm_eigenms_forced$mat else stop("EigenMS_forced target not available"),
+    bio_factor     = if (!is.null(norm_bio_factor)) norm_bio_factor$mat else stop(
+                       "mod_met_corrected: chosen_norm = 'bio_factor' but no biological factor was computed. ",
+                       "Set normalization$biological_factor_col to a numeric metadata column."),
     stop(sprintf("mod_met_corrected: unknown chosen_norm '%s'. ",
-                 "Valid options: tss, median, pqn, eigenms, eigenms_forced.", chosen_norm))
+                 "Valid options: tss, median, pqn, eigenms, eigenms_forced, bio_factor.", chosen_norm))
   )
 
-  # Apply scaling if configured
+  # Feature scaling (center/auto/pareto/range) is intentionally NOT applied to
+  # the analysis matrix here: on expr_work it would distort limma fold-changes
+  # and leak into DE / GSEA / RF. It is applied instead inside the multivariate
+  # views that actually benefit from it — the QC PCA (mod_metabolomics_qc_pre)
+  # and PLS-DA (run_metabolomics_plsda) — so the config `scaling` value now means
+  # "scaling for PCA & PLS-DA only".
   scaling_method <- tolower(norm_cfg$scaling %||% "none")
   if (scaling_method != "none") {
-    message(sprintf("mod_met_corrected: applying '%s' scaling", scaling_method))
-    chosen_mat <- scale_metab(chosen_mat, method = scaling_method)
+    message(sprintf(
+      "mod_met_corrected: '%s' scaling deferred to PCA/PLS-DA only (expr_work left unscaled).",
+      scaling_method))
   }
 
+  # Snapshot the normalized matrix + metadata WITH the QC/pool samples still
+  # present (i.e. before the phase-2 removal below). The QC-diagnostics section
+  # uses this to show pools even though the biological matrix `mat` drops them.
+  mat_with_qc  <- chosen_mat
+  meta_with_qc <- meta
+
   # Phase 2 of sample filter: remove QC/pool samples AFTER normalization
-  # (only when exclude_after_norm = true)
-  if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
-    rules <- get_sample_filter_rules_metab(cfg_mode)
+  # (only when exclude_after_norm = true). Mode-aware defaults are resolved by
+  # resolve_sample_filter_metab (Full Analysis -> TRUE; QC-Only -> FALSE).
+  sf_eff <- resolve_sample_filter_metab(cfg_mode)
+  if (isTRUE(sf_eff$exclude_after_norm)) {
+    rules <- sf_eff$rules
     if (!is.null(rules)) {
       sample_col <- cfg_mode$effects$samples %||% "sample_id"
       all_ids <- colnames(chosen_mat)
@@ -443,7 +506,7 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
         }
       )
       if (!is.null(p_drift)) {
-        ggplot2::ggsave(file.path(diag_dir, "drift_correction_pca.png"),
+        ggsave_png_svg(file.path(diag_dir, "drift_correction_pca.png"),
                         plot = p_drift, width = 12, height = 6, dpi = 150)
       }
     }
@@ -458,9 +521,11 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
   )
 
   list(
-    mat      = final_mat,
-    meta     = meta,
-    row_data = logged$row_data,
+    mat          = final_mat,
+    meta         = meta,
+    mat_with_qc  = mat_with_qc,
+    meta_with_qc = meta_with_qc,
+    row_data     = logged$row_data,
     info     = list(
       chosen_norm   = chosen_norm,
       drift_applied = drift_result$applied,
@@ -554,6 +619,49 @@ mod_met_normalize_linear <- function(data, method, config) {
   )
 
   mat_log <- transform_metab(mat_norm, method = "log2", pseudocount = pseudocount)
+
+  list(
+    mat      = mat_log,
+    meta     = data$meta,
+    row_data = data$row_data
+  )
+}
+
+
+# ==============================================================================
+# mod_met_normalize_bio_factor — divide by a per-sample biological factor
+#   (e.g. cell count / protein), then log2. Linear-scale in, Log2-scale out
+#   (same contract as mod_met_normalize_linear).
+# ==============================================================================
+
+#' Normalize each sample by a per-sample biological factor, then log2
+#'
+#' Divides every sample column of the linear matrix by its value in
+#' \code{config$modes$metabolomics$normalization$biological_factor_col}
+#' (a numeric column in the sample metadata), giving per-unit-biomass
+#' abundances, then applies log2. Returns \code{NULL} when the factor column
+#' is not configured, so the target can be built harmlessly for runs that do
+#' not use it; \code{mod_met_corrected()} raises the error only if bio_factor
+#' is actually the chosen normalization.
+#'
+#' @param data   List returned by \code{mod_met_filtered()} (Linear scale).
+#' @param config Full pipeline config list.
+#' @return list with \code{mat} (Log2), \code{meta}, \code{row_data}; or NULL.
+mod_met_normalize_bio_factor <- function(data, config) {
+  norm_cfg    <- config$modes$metabolomics$normalization %||% list()
+  pseudocount <- norm_cfg$pseudocount %||% 1
+  bio_col     <- norm_cfg$biological_factor_col
+
+  if (is.null(bio_col) || !nzchar(bio_col)) {
+    return(NULL)  # not configured: harmless unless bio_factor is selected
+  }
+  chosen_norm <- tolower(config$modes$metabolomics$preprocessing$chosen_norm %||% "")
+  if (!identical(chosen_norm, "bio_factor")) {
+    return(NULL)  # only computed when bio_factor is the chosen normalization
+  }
+
+  mat_norm <- norm_biological_factor(data$mat, data$meta, bio_col)
+  mat_log  <- transform_metab(mat_norm, method = "log2", pseudocount = pseudocount)
 
   list(
     mat      = mat_log,

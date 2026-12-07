@@ -18,7 +18,12 @@ validate_config <- function(config) {
 
     if (!is.null(config$modes$proteomics)) validate_proteomics_config(config$modes$proteomics)
     if (!is.null(config$modes$rna)) validate_rna_config(config$modes$rna)
-    if (!is.null(config$modes$metabolomics)) validate_metabolomics_config(config$modes$metabolomics)
+    if (!is.null(config$modes$metabolomics)) {
+        validate_metabolomics_config(config$modes$metabolomics)
+        # gmt_file: "auto" -> KEGG compound GMT of the organism (13_gmt_utils.R)
+        if (exists("resolve_auto_gmt_config", mode = "function"))
+            config <- resolve_auto_gmt_config(config)
+    }
     if (!is.null(config$modes$multiomics)) {
         # validate_multiomics_config() applies defaults and returns the modified
         # section — capture the return value so defaults actually persist.
@@ -41,6 +46,25 @@ get_mode_cfg <- function(config, mode) {
 #' Extract primary color column name from config
 #'
 #' Handles both scalar and array config formats for effects$color.
+#' Return n visually distinct, non-white colors from a base palette.
+#'
+#' When n exceeds the palette length, colors are interpolated via
+#' colorRampPalette so no group ever receives NA or white.
+#'
+#' @param n      Number of colors needed.
+#' @param base   Starting palette (character vector of hex colors).
+#' @return Character vector of length n, guaranteed non-NA and non-white.
+safe_palette <- function(n, base = c(
+    "#E41A1C", "#377EB8", "#4DAF4A", "#984EA3", "#FF7F00",
+    "#A65628", "#F781BF", "#8DD3C7", "#BEBADA", "#FB8072",
+    "#80B1D3", "#FDB462", "#B3DE69", "#FCCDE5", "#BC80BD",
+    "#CCEBC5", "#FFED6F", "#1B9E77", "#D95F02", "#7570B3"
+)) {
+    if (n <= 0) return(character(0))
+    if (n <= length(base)) return(base[seq_len(n)])
+    grDevices::colorRampPalette(base)(n)
+}
+
 #' Returns NULL if color config is missing.
 #'
 #' @param cfg Mode config list (e.g., config$modes$proteomics)
@@ -181,7 +205,140 @@ write_execution_info <- function(config, run_dir, config_path = NULL, manifest_d
     written_files
 }
 
+#' Copy the input files a run reads into its output folder (2026-12-07)
+#'
+#' For every metabolomics / lipidomics / proteomics / rna mode in the config,
+#' copies files$data and files$metadata, as they are at the start of the run,
+#' to <run_dir>/input_used/<mode>/, and the mummichog signal exports
+#' (enrichment$mummichog$signal_files + everything in signal_dir) to
+#' <run_dir>/input_used/<mode>/mummichog_signals/, and writes <run_dir>/input_used/checksums.tsv
+#' (mode, role, original path, copied file, bytes, md5). The output folder then
+#' holds the raw (pre-normalisation) values and the sample sheet the results
+#' came from, so it is a complete, self-contained record of the run (the BCF
+#' Data Hub ingests it from there). Never fails the run: a file that cannot be
+#' found or copied is listed in checksums.tsv with a note, and a warning is given.
+snapshot_input_files <- function(config, run_dir) {
+    snap_dir <- file.path(run_dir, "input_used")
+    dir.create(snap_dir, recursive = TRUE, showWarnings = FALSE)
+    rows <- list()
+    written <- character(0)
+    for (m in names(config$modes)) {
+        files <- config$modes[[m]]$files
+        if (is.null(files)) next
+        # (role, configured path, sub-folder under input_used/<mode>/)
+        todo <- list()
+        for (role in c("data", "metadata")) {
+            rel <- files[[role]]
+            if (is.null(rel) || !nzchar(as.character(rel)[1])) next
+            todo[[length(todo) + 1]] <- list(role = role, rel = as.character(rel)[1], sub = "")
+        }
+        # Mummichog signal exports (Compound Discoverer Level 1-5 files). Every
+        # configured file is kept, and every file in signal_dir -- including the
+        # "All Candidates" exports the mummichog module itself skips.
+        mcfg <- config$modes[[m]]$enrichment$mummichog
+        if (!is.null(mcfg)) {
+            sf <- as.character(unlist(mcfg$signal_files %||% character(0)))
+            sd <- mcfg$signal_dir
+            if (!is.null(sd) && length(sd) && nzchar(as.character(sd)[1])) {
+                sd <- as.character(sd)[1]
+                d <- if (dir.exists(sd)) sd else tryCatch(resolve_raw_path(config, sd), error = function(e) sd)
+                if (dir.exists(d))
+                    sf <- c(sf, list.files(d, pattern = "\\.(xlsx|xls|csv|tsv|txt)$",
+                                           full.names = TRUE, ignore.case = TRUE))
+            }
+            sf <- unique(sf[!is.na(sf) & nzchar(trimws(sf))])
+            for (f in sf)
+                todo[[length(todo) + 1]] <- list(role = "mummichog_signal", rel = f, sub = "mummichog_signals")
+        }
+        for (item in todo) {
+            role <- item$role
+            rel  <- item$rel
+            src <- tryCatch(resolve_raw_path(config, rel), error = function(e) rel)
+            if (is.null(src) || !file.exists(src)) src <- rel
+            note <- ""
+            dest_rel <- NA_character_
+            bytes <- NA_real_
+            md5 <- NA_character_
+            if (!file.exists(src)) {
+                note <- "not found"
+                warning(sprintf("input_used: %s %s not found: %s", m, role, rel))
+            } else {
+                rel_dir <- if (nzchar(item$sub)) file.path(m, item$sub) else m
+                mode_dir <- file.path(snap_dir, rel_dir)
+                dir.create(mode_dir, recursive = TRUE, showWarnings = FALSE)
+                dest <- file.path(mode_dir, basename(src))
+                ok <- tryCatch(file.copy(src, dest, overwrite = TRUE, copy.date = TRUE),
+                               error = function(e) FALSE)
+                if (isTRUE(ok)) {
+                    dest_rel <- file.path(rel_dir, basename(src))
+                    bytes <- file.size(dest)
+                    md5 <- unname(tools::md5sum(dest))
+                    written <- c(written, dest)
+                } else {
+                    note <- "copy failed"
+                    warning(sprintf("input_used: could not copy %s %s: %s", m, role, src))
+                }
+            }
+            rows[[length(rows) + 1]] <- data.frame(
+                mode = m, role = role,
+                original_path = normalizePath(src, winslash = "/", mustWork = FALSE),
+                copied_file = dest_rel, bytes = bytes, md5 = md5, note = note,
+                stringsAsFactors = FALSE
+            )
+        }
+    }
+    manifest <- file.path(snap_dir, "checksums.tsv")
+    tab <- if (length(rows)) do.call(rbind, rows) else data.frame(
+        mode = character(0), role = character(0), original_path = character(0),
+        copied_file = character(0), bytes = numeric(0), md5 = character(0),
+        note = character(0), stringsAsFactors = FALSE)
+    utils::write.table(tab, manifest, sep = "\t", quote = FALSE, row.names = FALSE, na = "")
+    c(written, manifest)
+}
+
 # Helper for %||%
 `%||%` <- function(x, y) {
     if (is.null(x)) y else x
+}
+
+
+# ==== Group colours (2026-11-14) =============================================
+#' Fix one colour per experimental group for the whole run
+#'
+#' Reads the metadata of each lipidomics / metabolomics mode once, and stores a
+#' complete name -> colour map in config$modes$<mode>$effects$colors (colours
+#' the user configured are kept). Every plot that honours effects$colors by
+#' NAME then shows a group in the same colour, including 2-group (per-contrast)
+#' plots. QC pools / blanks are grey. See resolve_group_colors()
+#' (R/core/18_report_shared.R). Never fails: on any problem the config is
+#' returned unchanged.
+assign_group_colors <- function(config, modes = c("lipidomics", "metabolomics")) {
+    for (m in intersect(modes, names(config$modes))) {
+        mc <- config$modes[[m]]
+        res <- tryCatch({
+            meta_rel <- mc$files$metadata
+            if (is.null(meta_rel) || !nzchar(meta_rel)) stop("no metadata")
+            f <- resolve_raw_path(config, meta_rel)
+            if (!file.exists(f)) f <- meta_rel
+            meta <- read_table_auto(f)
+            cond_col <- mc$de$condition_column %||% as.character(unlist(mc$effects$color))[1]
+            if (is.null(cond_col) || !cond_col %in% names(meta)) stop("no group column")
+            g <- trimws(as.character(meta[[cond_col]]))
+            qc_col <- intersect(c("is_QC", "isQC", "is_qc"), names(meta))
+            is_q <- if (length(qc_col))
+                toupper(trimws(as.character(meta[[qc_col[1]]]))) %in% c("TRUE", "T", "1", "YES")
+            else rep(FALSE, length(g))
+            # a level counts as QC only if ALL its samples are flagged QC
+            qc_lv <- unique(g[is_q])
+            qc_lv <- qc_lv[vapply(qc_lv, function(l) all(is_q[g == l]), logical(1))]
+            lv <- sort(unique(g[!is.na(g) & nzchar(g)]))
+            resolve_group_colors(lv, mc$effects$colors, qc_levels = qc_lv)
+        }, error = function(e) NULL)
+        if (length(res)) {
+            config$modes[[m]]$effects$colors <- as.list(res)
+            message(sprintf("%s: group colours fixed for %d group(s): %s", m, length(res),
+                            paste(sprintf("%s=%s", names(res), res), collapse = ", ")))
+        }
+    }
+    config
 }

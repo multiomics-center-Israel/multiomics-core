@@ -180,6 +180,7 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
     for (var r = 0; r < radios.length; r++) {
       radios[r].addEventListener("change", function() {
         currentPtype = this.value;
+        syncPtypeControls();
         debouncedUpdate();
       });
     }
@@ -189,6 +190,26 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(updateAllPlots, 100);
   }
+
+  // --- Keep the panel radios and the per-plot toggles (data-cp-ptype) in step ---
+  function syncPtypeControls() {
+    var all = document.querySelectorAll("input[type=radio][data-cp-ptype]");
+    for (var q = 0; q < all.length; q++) {
+      all[q].checked = (all[q].value === currentPtype);
+    }
+    var main = document.querySelectorAll("input[name=\'cp-ptype\']");
+    for (var m = 0; m < main.length; m++) {
+      main[m].checked = (main[m].value === currentPtype);
+    }
+  }
+
+  // Called by the toggles placed next to each interactive plot
+  window.__cutoffSetPtype = function(v) {
+    if (v !== "pval" && v !== "padj") return;
+    currentPtype = v;
+    syncPtypeControls();
+    updateAllPlots();
+  };
 
   // --- Get the p-value for a point based on current ptype ---
   function getPval(data, idx) {
@@ -366,6 +387,31 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
       }
     }
 
+    // Executive Summary cards (when present): "DE (FDR-adj.)" always counts adjusted-p
+    // hits and "DE (raw p)" raw-p hits, both at the current |log2FC| / p thresholds and
+    // de-duplicated across contrasts (same feature = same row index in every contrast).
+    var execEl    = document.getElementById("exec-de-count");
+    var execRawEl = document.getElementById("exec-de-count-raw");
+    if (execEl || execRawEl) {
+      var unionPadj = {}, unionPval = {};
+      for (var pid in window.__cutoffPlots) {
+        var rg = window.__cutoffPlots[pid];
+        if (rg.plotType !== "volcano") continue;
+        var dd = rg.data;
+        for (var kk = 0; kk < dd.name.length; kk++) {
+          var l2 = dd.logFC[kk];
+          if (l2 === null || isNaN(l2)) continue;
+          var pf2 = (dd.passFlag && dd.passFlag[kk] !== undefined) ? dd.passFlag[kk] : undefined;
+          if (dd.adjPval && dd.adjPval[kk] !== null &&
+              classify(l2, dd.adjPval[kk], currentLfc, currentPval, pf2) !== "NS") unionPadj[kk] = 1;
+          if (dd.pval[kk] !== null &&
+              classify(l2, dd.pval[kk], currentLfc, currentPval, pf2) !== "NS") unionPval[kk] = 1;
+        }
+      }
+      if (execEl)    execEl.textContent    = Object.keys(unionPadj).length.toLocaleString();
+      if (execRawEl) execRawEl.textContent = Object.keys(unionPval).length.toLocaleString();
+    }
+
     // Update global summary line
     var summEl = document.getElementById("cp-global-summary");
     if (summEl) {
@@ -405,11 +451,8 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
       pvalNum.value = currentPval < 0.01 ? currentPval : currentPval;
       syncLinearFromLog();
     }
-    // Reset radio buttons
-    var radios = document.querySelectorAll("input[name=\'cp-ptype\']");
-    for (var r = 0; r < radios.length; r++) {
-      radios[r].checked = (radios[r].value === DEFAULT_PTYPE);
-    }
+    // Reset radio buttons (panel + per-plot toggles)
+    syncPtypeControls();
     updateAllPlots();
   };
 
@@ -518,4 +561,30 @@ cutoff_summary_span <- function(contrast_name, n_up, n_down, entity = "features"
            '</span>'),
     htmltools::htmlEscape(contrast_name), n_up, n_down, total, entity
   )
+}
+
+
+#' Per-plot "Raw P-value / Adjusted P-value (FDR)" switch
+#'
+#' Rendered right above an interactive plot so the choice is visible where the
+#' plot is. It drives the same global setting as the "Significance metric"
+#' radios of the DE Cutoff Controls panel (window.__cutoffSetPtype keeps all
+#' of them in step), so every registered volcano / MA plot updates together.
+#'
+#' @param id           Character; unique suffix (radio-group name per plot).
+#' @param default_ptype "pval" or "padj"; must match the panel default.
+#' @return Raw HTML string
+cutoff_ptype_toggle_html <- function(id, default_ptype = "pval") {
+  ptype <- match.arg(default_ptype, c("pval", "padj"))
+  sprintf(paste0(
+    '<div class="cp-local-toggle" style="margin:6px 0 12px 0;font-size:14px;">',
+    '<strong>Significance:</strong>',
+    '<label style="margin-left:12px;"><input type="radio" name="cp-local-%s" value="pval" data-cp-ptype="1" %s ',
+    'onchange="window.__cutoffSetPtype(this.value)"> Raw P-value</label>',
+    '<label style="margin-left:12px;"><input type="radio" name="cp-local-%s" value="padj" data-cp-ptype="1" %s ',
+    'onchange="window.__cutoffSetPtype(this.value)"> Adjusted P-value (FDR)</label>',
+    '<span style="color:#8b949e;margin-left:14px;">same setting as <em>DE Cutoff Controls</em> above; ',
+    'changes colouring, y-axis and counts</span></div>
+'),
+    id, if (ptype == "pval") "checked" else "", id, if (ptype == "padj") "checked" else "")
 }

@@ -61,7 +61,7 @@ mod_proteomics_qc_post <- function(pre, de_res, config, out_dir, de_source = c("
                 )
                 f_volcano <- file.path(out_qc_post,
                                        sprintf("volcano_%s_%s_%s.png", cn, de_source, ptype))
-                ggplot2::ggsave(f_volcano, plot = p_volcano, width = 8, height = 6, dpi = 150)
+                ggsave_png_svg(f_volcano, plot = p_volcano, width = 8, height = 6, dpi = 150)
                 plots[[paste0("volcano_", cn, "_", ptype)]] <- p_volcano
                 files <- c(files, f_volcano)
             }
@@ -90,7 +90,7 @@ mod_proteomics_qc_post <- function(pre, de_res, config, out_dir, de_source = c("
                 use_adj = TRUE
             )
             f_ma <- file.path(out_qc_post, sprintf("ma_%s_%s.png", cn, de_source))
-            ggplot2::ggsave(f_ma, plot = p_ma, width = 8, height = 6, dpi = 150)
+            ggsave_png_svg(f_ma, plot = p_ma, width = 8, height = 6, dpi = 150)
 
             plots[[paste0("ma_", cn)]] <- p_ma
             files <- c(files, f_ma)

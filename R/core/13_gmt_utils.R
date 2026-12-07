@@ -449,3 +449,74 @@ gmt_summary <- function(pathways) {
 
     datasets[[organism]]
 }
+
+
+# ==== Automatic KEGG compound GMT per organism (2026-10-01) ===================
+#
+# The metabolomics enrichment needs a pathway -> compound set file (GMT). With
+# `enrichment: gmt_file: "auto"` (wizard default) the file is chosen from the
+# organism instead of being browsed for:
+#   "auto"     -> gmt/kegg_compounds_<org>_metabolism_only.gmt  (KEGG maps < 01100:
+#                 the metabolic pathways; no global maps, no signalling / disease)
+#   "auto:all" -> gmt/kegg_compounds_<org>.gmt  (all pathways of the organism that
+#                 contain compounds, global overview maps 011xx/012xx removed)
+# An existing file is used as is (also the older names kegg_hsa_compound*.gmt);
+# a missing one is built once from the KEGG REST API (two requests) and saved
+# in gmt/ for later runs. The organism comes from enrichment$organism, else the
+# mummichog organism, else global$organism; names / codes are resolved by
+# resolve_kegg_org() (R/domain/lipidomics/09c_lipid_enzymes.R).
+
+#' Build (or find) the KEGG compound GMT of one organism
+#' @return path of the GMT file, or NULL when KEGG is not reachable.
+kegg_compound_gmt <- function(org, scope = c("metabolism_only", "all"), gmt_dir = "gmt") {
+    scope <- match.arg(scope)
+    sfx <- if (scope == "all") "" else "_metabolism_only"
+    cand <- file.path(gmt_dir, c(paste0("kegg_compounds_", org, sfx, ".gmt"),
+                                 paste0("kegg_", org, "_compound", sfx, ".gmt")))
+    hit <- cand[file.exists(cand)]
+    if (length(hit)) return(hit[1])
+    rd <- function(path) tryCatch(readLines(url(paste0("https://rest.kegg.jp/", path)), warn = FALSE),
+                                  error = function(e) NULL)
+    pw <- rd(paste0("list/pathway/", org))
+    lk <- rd("link/compound/pathway")
+    if (is.null(pw) || !length(pw) || is.null(lk) || !length(lk)) {
+        warning("auto GMT: KEGG not reachable or no pathways for organism '", org, "'")
+        return(NULL)
+    }
+    pw <- do.call(rbind, strsplit(pw, "\t"))
+    ids <- sub("^path:", "", pw[, 1])
+    num <- sub("^[a-z]+", "", ids)
+    nms <- sub(" - [^-]*$", "", pw[, 2])                   # drop " - Organism (common)"
+    keep <- if (scope == "all") !grepl("^01[12]", num) else as.integer(num) < 1100
+    lk <- do.call(rbind, strsplit(lk, "\t"))
+    map_num <- sub("^path:map", "", lk[, 1]); cpd <- sub("^cpd:", "", lk[, 2])
+    sets <- split(cpd, map_num)
+    lines <- character(0)
+    for (i in which(keep)) {
+        s <- unique(sets[[num[i]]])
+        if (length(s) >= 2) lines <- c(lines, paste(c(ids[i], nms[i], s), collapse = "\t"))
+    }
+    if (!length(lines)) { warning("auto GMT: no compound pathways for '", org, "'"); return(NULL) }
+    dir.create(gmt_dir, showWarnings = FALSE, recursive = TRUE)
+    writeLines(lines, cand[1])
+    message("auto GMT: built ", length(lines), " KEGG compound sets for '", org, "' -> ", cand[1])
+    cand[1]
+}
+
+#' Resolve "auto" entries of enrichment$gmt_file to real paths
+resolve_auto_gmt_config <- function(config) {
+    enr <- config$modes$metabolomics$enrichment
+    if (is.null(enr) || is.null(enr$gmt_file)) return(config)
+    g <- unlist(enr$gmt_file)
+    if (!any(grepl("^auto", g))) return(config)
+    org_raw <- enr$organism %||% unlist(enr$mummichog$organisms)[1] %||% config$global$organism %||% "hsa"
+    org <- if (exists("resolve_kegg_org", mode = "function")) resolve_kegg_org(org_raw) else org_raw
+    out <- unlist(lapply(g, function(x) {
+        if (!grepl("^auto", x)) return(x)
+        kegg_compound_gmt(org, if (identical(x, "auto:all")) "all" else "metabolism_only")
+    }))
+    config$modes$metabolomics$enrichment$gmt_file <- if (length(out)) as.list(out) else NULL
+    if (length(out)) message("metabolomics enrichment: GMT for organism '", org, "': ",
+                             paste(basename(out), collapse = ", "))
+    config
+}

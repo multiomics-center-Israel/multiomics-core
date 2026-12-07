@@ -17,10 +17,59 @@ resolve_project_path <- function(config, ...) {
     file.path(root, ...)
 }
 
-#' Resolve a path relative to the 'raw' data directory
+#' Resolve a path relative to the 'raw' data directory.
+#' If rel_path is already an absolute path that exists, it is returned as-is.
+#' This allows the wizard to supply full Dropbox/network paths without needing
+#' to copy files into the project data folder first.
 resolve_raw_path <- function(config, rel_path) {
+    if (!is.null(rel_path) && nzchar(rel_path) && file.exists(rel_path)) {
+        return(normalizePath(rel_path, mustWork = FALSE))
+    }
     base <- config$paths$raw %||% "data"
-    resolve_project_path(config, base, rel_path)
+    candidate <- resolve_project_path(config, base, rel_path)
+    if (file.exists(candidate)) return(candidate)
+
+    root      <- config$project$dir %||% "."
+    data_root <- file.path(root, "data")
+
+    # Fallback 1: case-insensitive project folder name.
+    # Handles files uploaded before the server started lowercasing names
+    # (e.g. "Nile_1" folder exists but YAML says "nile_1").
+    base_parts <- strsplit(base, "[/\\\\]")[[1]]
+    if (dir.exists(data_root) && length(base_parts) >= 2) {
+        proj_folder <- base_parts[2]
+        actual_dirs <- list.dirs(data_root, recursive = FALSE, full.names = FALSE)
+        match_i <- which(tolower(actual_dirs) == tolower(proj_folder))
+        if (length(match_i) == 1) {
+            alt_base <- paste(c(base_parts[1], actual_dirs[match_i],
+                                base_parts[-c(1, 2)]), collapse = "/")
+            alt_candidate <- resolve_project_path(config, alt_base, rel_path)
+            if (file.exists(alt_candidate)) {
+                message("resolve_raw_path: case-insensitive folder match '",
+                        actual_dirs[match_i], "' for '", proj_folder, "'")
+                return(alt_candidate)
+            }
+
+            # Fallback 2: file was uploaded flat (no mode/ subdirectory).
+            # e.g. "data/Nile_1/metadata - Nile.csv" instead of
+            #      "data/nile_1/metabolomics/metadata - Nile.csv"
+            rel_parts <- strsplit(rel_path, "[/\\\\]")[[1]]
+            if (length(rel_parts) >= 2) {
+                flat_rel <- paste(rel_parts[-1], collapse = "/")
+                flat_candidate <- resolve_project_path(
+                    config,
+                    paste(c(base_parts[1], actual_dirs[match_i]), collapse = "/"),
+                    flat_rel
+                )
+                if (file.exists(flat_candidate)) {
+                    message("resolve_raw_path: found flat upload '",
+                            basename(flat_candidate), "' (no mode subdir)")
+                    return(flat_candidate)
+                }
+            }
+        }
+    }
+    candidate
 }
 
 #' Resolve a path relative to the 'outputs' directory

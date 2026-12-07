@@ -331,6 +331,14 @@ compute_lipid_pathway_scores <- function(pre, config, de_res = NULL,
         return(NULL)
     }
 
+    # Orient by the configured contrast "A - B": groups[2] = A (numerator), so a
+    # positive Z / "activated" means a higher product/reactant ratio in A.
+    # (Before 2026-09-30 the direction followed the order of the data columns.)
+    for (ct in unlist(cfg$de$contrasts)) {
+        pp <- trimws(strsplit(ct, " - ", fixed = TRUE)[[1]])
+        if (length(pp) == 2 && setequal(pp, groups)) { groups <- c(pp[2], pp[1]); break }
+    }
+
     # Identify group indices
     g1_idx <- which(condition == groups[1])
     g2_idx <- which(condition == groups[2])
@@ -778,6 +786,17 @@ plot_enzyme_network <- function(network_result, enzyme_predictions) {
     if (is.null(enzyme_predictions) || nrow(enzyme_predictions) == 0) {
         return(NULL)
     }
+
+    # gene labels may list several genes ("hyl-1, hyl-2 | x [alt. route]",
+    # 09c_lipid_enzymes.R) -> one row per gene symbol, as sent to STRING
+    sym <- lapply(enzyme_predictions$gene_symbol, function(lbl) {
+        s <- trimws(unlist(strsplit(gsub("\\[alt\\. route\\]|\\[by EC\\]|\\(.*?\\)", "", lbl), "[,|]")))
+        s[nzchar(s) & s != "..." & !grepl("^no annotated", s)]
+    })
+    rep_i <- rep(seq_len(nrow(enzyme_predictions)), lengths(sym))
+    if (length(rep_i) == 0) return(NULL)
+    enzyme_predictions <- enzyme_predictions[rep_i, , drop = FALSE]
+    enzyme_predictions$gene_symbol <- unlist(sym)
 
     # Unique enzymes with their activation state (take strongest z-score)
     genes <- unique(enzyme_predictions$gene_symbol)

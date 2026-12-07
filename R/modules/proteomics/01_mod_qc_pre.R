@@ -157,7 +157,7 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
         )
         if (!is.null(umap_res) && !is.null(umap_res$plot)) {
             f_umap <- file.path(out_qc, "UMAP.png")
-            ggplot2::ggsave(f_umap, plot = umap_res$plot, width = 8, height = 6, dpi = 150)
+            ggsave_png_svg(f_umap, plot = umap_res$plot, width = 8, height = 6, dpi = 150)
             files <- c(files, f_umap)
             plots$umap <- umap_res$plot
         }

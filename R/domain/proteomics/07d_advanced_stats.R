@@ -576,7 +576,7 @@ plot_effect_size_forest <- function(effect_df, plots_dir) {
         ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
 
     fig_path <- file.path(plots_dir, "effect_size_forest_plot.png")
-    ggplot2::ggsave(fig_path, p, width = 10, height = 12)
+    ggsave_png_svg(fig_path, p, width = 10, height = 12)
     fig_path
 }
 
@@ -606,7 +606,7 @@ plot_power_curves <- function(power_results, plots_dir) {
         ggplot2::theme_minimal()
 
     fig_path <- file.path(plots_dir, "power_analysis.png")
-    ggplot2::ggsave(fig_path, p1, width = 10, height = 6)
+    ggsave_png_svg(fig_path, p1, width = 10, height = 6)
     fig_path
 }
 
@@ -624,7 +624,7 @@ plot_mtc_comparison <- function(mtc_df, plots_dir) {
         ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))
 
     fig_path <- file.path(plots_dir, "mtc_comparison.png")
-    ggplot2::ggsave(fig_path, p, width = 10, height = 6)
+    ggsave_png_svg(fig_path, p, width = 10, height = 6)
     fig_path
 }
 
@@ -640,7 +640,7 @@ plot_icc_distribution <- function(mixed_df, plots_dir) {
         ggplot2::theme_minimal()
 
     fig_path <- file.path(plots_dir, "icc_distribution.png")
-    ggplot2::ggsave(fig_path, p, width = 8, height = 6)
+    ggsave_png_svg(fig_path, p, width = 8, height = 6)
     fig_path
 }
 

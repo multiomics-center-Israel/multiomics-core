@@ -862,8 +862,44 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
     <div class="toggle-row"><input type="checkbox" id="metab_enrichment"><label class="toggle-label" for="metab_enrichment">Pathway enrichment</label></div>
   </div>
   <div class="field conditional" id="metab_gmt_field">
-    <label>GMT file path <span class="hint">(for pathway enrichment)</span></label>
-    <input type="text" id="metab_gmt_file" placeholder="/path/to/pathways.gmt or leave empty">
+    <label>Pathway sets <span class="hint">(for pathway enrichment; organism from section 06)</span></label>
+    <select id="metab_gmt_mode" onchange="toggleMetabGmtMode()">
+      <option value="auto" selected>Automatic from organism - KEGG metabolic pathways (recommended)</option>
+      <option value="auto:all">Automatic from organism - all KEGG pathways with compounds</option>
+      <option value="custom">Custom GMT file (Browse)</option>
+    </select>
+    <p class="hint" style="font-size:12px;margin:4px 0 8px;">Automatic: uses gmt/kegg_compounds_&lt;KEGG code&gt;_metabolism_only.gmt, built from KEGG on the first run for a new organism and saved in gmt/.</p>
+    <div class="file-detect" id="metab_gmt_custom" style="display:none;">
+      <input type="text" id="metab_gmt_file" placeholder="Browse... or type path to a .gmt (leave empty for none)">
+      <button type="button" class="btn btn-primary" onclick="browseFile('metab_gmt_file', 'gmt')">Browse...</button>
+    </div>
+  </div>
+  <div class="field conditional" id="metab_gmt_field2">
+    <div class="toggle-row" style="margin-top:8px;">
+      <input type="checkbox" id="metab_mummichog" onchange="toggleMummichog()">
+      <label class="toggle-label" for="metab_mummichog">Run Mummichog (m/z-based pathway analysis)</label>
+    </div>
+  </div>
+  <div class="field conditional" id="metab_mummichog_field" style="display:none;padding-left:16px;border-left:2px solid var(--border);margin-top:6px;">
+    <label>Ionization mode</label>
+    <select id="metab_mummichog_ion">
+      <option value="mixed">Mixed (positive + negative, uses adduct column)</option>
+      <option value="pos_default">Positive (default)</option>
+      <option value="neg_default">Negative (default)</option>
+      <option value="pos_waters">Positive (Waters)</option>
+      <option value="neg_waters">Negative (Waters)</option>
+    </select>
+    <!-- 2026-11-18: all-signals input for mummichog only -->
+    <label style="margin-top:12px;display:block;">All-signals files for Mummichog <span class="hint">(optional &mdash; Level 1 Compounds, Level 2&ndash;4 &hellip; Best Candidates, Level 5 Compounds if present; you can select several at once. &quot;All Candidates&quot; files are ignored. Leave empty to run Mummichog on the main data file.)</span></label>
+    <div class="file-detect" style="align-items:flex-start;">
+      <textarea id="metab_mummichog_signals" rows="5" placeholder="Upload, or one full path per line" style="flex:1;font-family:monospace;font-size:12px;"></textarea>
+      <div class="btn btn-primary" style="position:relative;overflow:hidden;">
+        Upload
+        <input type="file" multiple accept=".xlsx,.xls,.csv,.tsv,.txt" style="position:absolute;inset:0;opacity:0;cursor:pointer;" onchange="uploadMummichogSignals(this)">
+      </div>
+    </div>
+    <p class="hint" style="font-size:12px;margin:4px 0 0;">The pipeline merges these into <code>mummichog_signals.csv</code> (one row per signal, with its Level; signals found in more than one level are kept once, at the best level), normalises and tests them like the main data, and uses them only for Mummichog. All other analyses use the main (validated) data file.</p>
+    <div class="upload-status" id="metab_mummichog_signals_status"></div>
   </div>
 
   <!-- Report Section Toggles -->
@@ -930,7 +966,7 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
       <label>Input format</label>
       <select id="lipid_input_format">
         <option value="lipidsearch">LipidSearch export</option>
-        <option value="translated_csv">Translated CSV (with group row)</option>
+        <option value="translated_csv">Translated table (Name_Shorthand column; group row optional)</option>
         <option value="processed_wide">Already-processed wide table</option>
       </select>
     </div>
@@ -1041,7 +1077,7 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
   <div style="margin-top:14px;">
     <div class="toggle-row"><input type="checkbox" id="lipid_rf" checked><label class="toggle-label" for="lipid_rf">Random Forest feature importance</label></div>
     <div class="toggle-row"><input type="checkbox" id="lipid_plsda" checked><label class="toggle-label" for="lipid_plsda">PLS-DA multivariate analysis</label></div>
-    <div class="toggle-row"><input type="checkbox" id="lipid_has_group_row" checked><label class="toggle-label" for="lipid_has_group_row">First data row contains group labels</label></div>
+    <p class="hint" style="font-size:12px;">Groups are taken from the metadata file. An old-style group row in the data (first cell "Label") is detected and removed automatically.</p>
   </div>
 
   <!-- Report Section Toggles -->
@@ -1054,12 +1090,26 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
       <div class="toggle-row"><input type="checkbox" id="lipid_show_clustering" checked><label class="toggle-label" for="lipid_show_clustering">Clustering</label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_class" checked><label class="toggle-label" for="lipid_show_class">Lipid Class Analysis</label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_fs" checked><label class="toggle-label" for="lipid_show_fs">Feature Selection</label></div>
-      <div class="toggle-row"><input type="checkbox" id="lipid_show_biomarker" checked><label class="toggle-label" for="lipid_show_biomarker">Biomarker Discovery</label></div>
+      <div class="toggle-row"><input type="checkbox" id="lipid_show_biomarker"><label class="toggle-label" for="lipid_show_biomarker">Biomarker Discovery <span class="hint">(off by default)</span></label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_pathway" checked><label class="toggle-label" for="lipid_show_pathway">Lipid Pathway</label></div>
+      <div class="toggle-row"><input type="checkbox" id="lipid_show_fla" checked><label class="toggle-label" for="lipid_show_fla">Functional Lipid Analysis (LipidOne FLA)</label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_methods" checked><label class="toggle-label" for="lipid_show_methods">Methods</label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_session" checked><label class="toggle-label" for="lipid_show_session">Session Info</label></div>
       <div class="toggle-row"><input type="checkbox" id="lipid_show_technical" checked><label class="toggle-label" for="lipid_show_technical">Technical Summary</label></div>
     </div>
+    <div class="field" style="margin-top:12px;">
+      <label>Functional Lipid Analysis - index input <span class="hint">(42 LipidOne functional indices)</span></label>
+      <select id="lipid_fla_scale">
+        <option value="linear" selected>Sample-normalised intensities (recommended: indices = ratios of lipid amounts)</option>
+        <option value="lipidone">As LipidOne web: log10(raw + 1), sterols removed (reproduces LipidOne numbers)</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Run QC-only mode (compare all sample normalizations) -->
+  <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:14px;">
+    <div class="toggle-row"><input type="checkbox" id="lipid_qc_only"><label class="toggle-label" for="lipid_qc_only"><strong>QC-only run</strong> <span class="hint">&mdash; compare all normalizations (log2 only, sum, median, PQN, EigenMS), skip DE and all downstream analysis</span></label></div>
+    <p class="hint" style="font-size:12px;">Produces a Normalization QC Review report (benchmark table, PCA, density, RLE, heatmaps per normalization). Pooled QC samples in the data/metadata are used for the RSD benchmark. Use it to choose the sample normalization above, then run again without QC-only.</p>
   </div>
 </div>
 
@@ -1112,16 +1162,24 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
         <option value="auto" class="rna-only-opt">Auto-detect (RNA-seq)</option>
         <option value="Homo sapiens">Human (Homo sapiens)</option>
         <option value="Mus musculus">Mouse (Mus musculus)</option>
-        <option value="Caenorhabditis elegans" class="rna-only-opt">C. elegans</option>
+        <option value="Caenorhabditis elegans">C. elegans</option>
         <option value="Rattus norvegicus">Rat (Rattus norvegicus)</option>
         <option value="Danio rerio">Zebrafish (Danio rerio)</option>
         <option value="Giardia lamblia">Giardia lamblia</option>
+        <option value="Oreochromis niloticus">Nile tilapia (Oreochromis niloticus)</option>
+        <option value="Canis lupus familiaris">Dog (Canis lupus familiaris)</option>
+        <option value="Sus scrofa">Pig (Sus scrofa)</option>
+        <option value="Xenopus tropicalis">Xenopus tropicalis</option>
+        <option value="Drosophila melanogaster">Fruit fly (Drosophila melanogaster)</option>
+        <option value="Saccharomyces cerevisiae">Yeast (Saccharomyces cerevisiae)</option>
+        <option value="Arabidopsis thaliana">Arabidopsis thaliana</option>
+        <option value="Plasmodium falciparum">Malaria (Plasmodium falciparum)</option>
         <option value="other">Other (type below)</option>
       </select>
     </div>
     <div class="field conditional" id="organism_other_field">
-      <label>Organism name <span class="hint">(Latin binomial)</span></label>
-      <input type="text" id="organism_other" placeholder="e.g. Saccharomyces cerevisiae">
+      <label>Organism name <span class="hint">(Latin binomial or KEGG organism code, e.g. gla = Giardia lamblia; see kegg.jp/kegg/catalog/org_list.html)</span></label>
+      <input type="text" id="organism_other" placeholder="e.g. Schizosaccharomyces pombe or spo">
     </div>
   </div>
   <div class="conditional" id="non_model_fields">
@@ -1132,7 +1190,10 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
     </div>
     <div class="field">
       <label>Custom GMT file <span class="hint">(for pathway analysis, optional)</span></label>
-      <input type="text" id="custom_gmt_file" placeholder="/path/to/pathways.gmt or leave empty">
+      <div class="file-detect">
+        <input type="text" id="custom_gmt_file" placeholder="Browse... or type path to a .gmt (leave empty for none)">
+        <button type="button" class="btn btn-primary" onclick="browseFile('custom_gmt_file', 'gmt')">Browse...</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1518,9 +1579,45 @@ function uploadTechReport(fileInput) {
     .catch(function(e) { if (statusDiv) { statusDiv.textContent = 'Upload failed: ' + e.message; statusDiv.className = 'upload-status visible error'; } });
 }
 
+// Native "Open file" dialog via the local server (/api/browse-file), which
+// returns the FULL path -- a browser file input can't. kind 'gmt' starts in
+// <project>/gmt with a *.gmt filter. The dialog may open behind the browser.
+function browseFile(inputId, kind) {
+  var el = document.getElementById(inputId);
+  showToast('Opening file dialog... (check the taskbar if it does not appear in front)', 'info', 4000);
+  fetch('/api/browse-file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: kind || 'gmt' })
+  })
+    .then(function(r) { return r.json(); })
+    .then(function(res) {
+      if (res && res.path) {
+        el.value = res.path;
+        el.dispatchEvent(new Event('change'));
+        showToast('Selected: ' + res.path.split('/').pop(), 'success', 3000);
+      }
+    })
+    .catch(function() {
+      showToast('File dialog needs the wizard server (launch_wizard) -- type the path instead.', 'error', 6000);
+    });
+}
+
+// 2026-11-13: snapshot the file in memory first. When the picked file is the
+// same file the server writes to (data/<project>/<mode>/<name>), the server
+// overwrites it during upload and Chrome then refuses to read the original
+// File object (NotReadableError) -> metadata rows never parsed -> no contrasts.
 function uploadFile(fileInput, prefix, mode, fileRole) {
-  var file = fileInput.files[0];
-  if (!file) return;
+  var orig = fileInput.files[0];
+  if (!orig) return;
+  orig.arrayBuffer().then(function(buf) {
+    _uploadFileImpl(new File([buf], orig.name, { type: orig.type, lastModified: orig.lastModified }), prefix, mode, fileRole);
+  }).catch(function(e) {
+    showToast('Could not read ' + orig.name + ': ' + e.message + ' (is it open in Excel?)', 'error', 8000);
+  });
+}
+
+function _uploadFileImpl(file, prefix, mode, fileRole) {
 
   var statusDiv = document.getElementById(prefix + '_status');
 
@@ -1541,8 +1638,8 @@ function uploadFile(fileInput, prefix, mode, fileRole) {
           if (statusDiv) { statusDiv.textContent = 'Error: ' + data.error; statusDiv.className = 'upload-status visible error'; }
           return;
         }
-        // Set path in text input (relative path for YAML)
-        document.getElementById(prefix + '_path').value = data.path;
+        // Use absolute server path — avoids mismatch if project name changes after upload
+        document.getElementById(prefix + '_path').value = data.full_path || data.path;
         // Populate column dropdowns
         if (data.columns && data.columns.length > 0) {
           detectedColumns[prefix] = data.columns;
@@ -1552,6 +1649,13 @@ function uploadFile(fileInput, prefix, mode, fileRole) {
             colsDiv.classList.add('visible');
           }
           populateSelects(prefix, data.columns);
+          if (prefix === 'lipid_data') autoDetectLipidFormat(data.columns, file);
+          // Auto-detect metabolomics input format from column names
+          if (prefix === 'metab_data') {
+            var hasAreaCols = data.columns.some(function(c) { return /^area:/i.test(c); });
+            var fmtSel = document.getElementById('metab_input_format');
+            if (fmtSel) fmtSel.value = hasAreaCols ? 'cd_raw' : 'processed_wide';
+          }
         }
         // Also parse full metadata for contrast builder (backend only returns columns, not rows)
         if (prefix === 'rna_metadata' || prefix === 'prot_metadata' || prefix === 'metab_metadata' || prefix === 'lipid_metadata') {
@@ -1568,6 +1672,42 @@ function uploadFile(fileInput, prefix, mode, fileRole) {
   } else {
     // No backend — just detect columns locally
     detectColsLocal(file, prefix);
+  }
+}
+
+// 2026-10-01: lipid input format from the file itself (Ifat: a translated
+// table with Name_Shorthand and no group row was configured as processed_wide
+// with name column "Metabolite" -> "none of the metadata sample IDs found").
+function autoDetectLipidFormat(cols, file) {
+  var fmt = document.getElementById('lipid_input_format');
+  var nameIn = document.getElementById('lipid_name_col');
+  var hgr = document.getElementById('lipid_has_group_row');
+  var msg = '';
+  if (cols.indexOf('Name_Shorthand') >= 0) {
+    if (fmt) fmt.value = 'translated_csv';
+    if (nameIn) nameIn.value = 'Name_Shorthand';
+    msg = 'Translated table (name column Name_Shorthand)';
+  } else if (cols.some(function(c) { return /^(LipidIon|LipidGroup|Area\[|ARatio|Grade\[)/.test(c); })) {
+    if (fmt) fmt.value = 'lipidsearch';
+    msg = 'LipidSearch export';
+  } else if (cols.indexOf('Metabolite') >= 0) {
+    if (nameIn) nameIn.value = 'Metabolite';
+  }
+  // group row = second line starts with "Label" / "Group" (text files only)
+  if (file && /\.(csv|tsv|txt|tab)$/i.test(file.name)) {
+    var rd = new FileReader();
+    rd.onload = function(e) {
+      var lines = e.target.result.split(/\r?\n/);
+      var sep = lines[0].indexOf('\t') >= 0 ? '\t' : ',';
+      var first = (lines[1] || '').split(sep)[0].replace(/^["']|["']$/g, '').trim();
+      var isGroup = /^(label|group|class|condition)$/i.test(first);
+      if (hgr) hgr.checked = isGroup;
+      showToast('Lipid file detected: ' + (msg || 'wide table') + (isGroup ? ', with group row' : ', no group row') +
+                '. Check section 04 if this is not right.', 'success', 7000);
+    };
+    rd.readAsText(file.slice(0, 200000));
+  } else if (msg) {
+    showToast('Lipid file detected: ' + msg + '. Check section 04 if this is not right.', 'success', 7000);
   }
 }
 
@@ -1588,6 +1728,13 @@ function detectColsLocal(file, prefix) {
       colsDiv.classList.add('visible');
     }
     populateSelects(prefix, cols);
+    if (prefix === 'lipid_data') autoDetectLipidFormat(cols, file);
+    // Auto-detect metabolomics input format from column names
+    if (prefix === 'metab_data') {
+      var hasAreaCols = cols.some(function(c) { return /^area:/i.test(c); });
+      var fmtSel = document.getElementById('metab_input_format');
+      if (fmtSel) fmtSel.value = hasAreaCols ? 'cd_raw' : 'processed_wide';
+    }
   };
   var blob = file.slice(0, 8192);
   reader.readAsText(blob);
@@ -1637,6 +1784,13 @@ function populateSelects(prefix, cols) {
     // Restore previous selection if still valid
     if (prevVal && cols.indexOf(prevVal) >= 0) {
       sel.value = prevVal;
+    } else if (/_group_col$/.test(selId)) {
+      // 2026-11-13: default to a grouping column, not the first column (sample_id)
+      var g = cols.filter(function(c) { return /^(condition|group|groups|class|treatment|genotype)$/i.test(c); })[0];
+      if (g) sel.value = g;
+    } else if (/_sample_col$/.test(selId)) {
+      var sc = cols.filter(function(c) { return /^sample[ _]?(id|name)?$/i.test(c); })[0];
+      if (sc) sel.value = sc;
     }
 
     // Hook up contrast builder and PCA subset conditions when group column changes
@@ -1702,8 +1856,102 @@ function toggleGseaRanking() {
 }
 
 function toggleMetabEnrichment() {
+  var on = document.getElementById('metab_enrichment') && document.getElementById('metab_enrichment').checked;
   var field = document.getElementById('metab_gmt_field');
-  if (field) field.classList.toggle('visible', document.getElementById('metab_enrichment') && document.getElementById('metab_enrichment').checked);
+  if (field) field.classList.toggle('visible', on);
+  var field2 = document.getElementById('metab_gmt_field2');
+  if (field2) field2.classList.toggle('visible', on);
+  if (!on) {
+    var mf = document.getElementById('metab_mummichog_field');
+    if (mf) mf.style.display = 'none';
+    var mc = document.getElementById('metab_mummichog');
+    if (mc) mc.checked = false;
+  }
+}
+
+function toggleMetabGmtMode() {
+  var m = document.getElementById('metab_gmt_mode');
+  var c = document.getElementById('metab_gmt_custom');
+  if (m && c) c.style.display = (m.value === 'custom') ? 'flex' : 'none';
+}
+
+// 2026-11-18: upload the CD level exports (Best Candidates) used as the
+// all-signals input for mummichog. Files go to data/<project>/metabolomics/
+// mummichog_signals/ so they never overwrite the main data file.
+function uploadMummichogSignals(fileInput) {
+  var files = Array.prototype.slice.call(fileInput.files || []);
+  var ta = document.getElementById('metab_mummichog_signals');
+  var statusDiv = document.getElementById('metab_mummichog_signals_status');
+  if (!files.length || !ta) return;
+  var skipped = files.filter(function(f) { return /all[ _.-]*candidates/i.test(f.name); });
+  files = files.filter(function(f) { return !/all[ _.-]*candidates/i.test(f.name); });
+  if (skipped.length) showToast('Skipped (All Candidates): ' + skipped.map(function(f){return f.name;}).join(', '), 'info', 6000);
+  if (!hasBackend) {
+    if (statusDiv) { statusDiv.textContent = 'Upload needs the wizard server -- type the full paths instead (one per line).'; statusDiv.className = 'upload-status visible error'; }
+    return;
+  }
+  var addPath = function(p) {
+    var lines = ta.value.split(/\r?\n/).map(function(x){return x.trim();}).filter(function(x){return x;});
+    if (lines.indexOf(p) < 0) lines.push(p);
+    ta.value = lines.join('\n');
+  };
+  var done = 0, errors = [];
+  if (statusDiv) { statusDiv.textContent = 'Uploading ' + files.length + ' file(s)...'; statusDiv.className = 'upload-status visible success'; }
+  var next = function(i) {
+    if (i >= files.length) {
+      if (statusDiv) {
+        statusDiv.textContent = 'Uploaded ' + done + ' file(s)' + (errors.length ? ' -- errors: ' + errors.join('; ') : '');
+        statusDiv.className = 'upload-status visible ' + (errors.length ? 'error' : 'success');
+      }
+      fileInput.value = '';
+      return;
+    }
+    var f = files[i];
+    f.arrayBuffer().then(function(buf) {
+      var fd = new FormData();
+      fd.append('file', new File([buf], f.name, { type: f.type }));
+      fd.append('project_name', v('project_name') || 'project');
+      fd.append('mode', 'metabolomics/mummichog_signals');
+      fd.append('file_role', 'mummichog_signal');
+      return fetch('/api/upload-file', { method: 'POST', body: fd }).then(function(r) { return r.json(); });
+    }).then(function(d) {
+      if (d.error) errors.push(f.name + ': ' + d.error);
+      else { addPath(d.full_path || d.path); done++; }
+    }).catch(function(e) {
+      errors.push(f.name + ': ' + e.message);
+    }).then(function() { next(i + 1); });
+  };
+  next(0);
+}
+
+function toggleMummichog() {
+  var on = document.getElementById('metab_mummichog') && document.getElementById('metab_mummichog').checked;
+  var field = document.getElementById('metab_mummichog_field');
+  if (field) field.style.display = on ? 'block' : 'none';
+}
+
+// Map organism display name to KEGG organism code for mummichog
+var KEGG_ORG_MAP = {
+    'Homo sapiens': 'hsa',
+    'Mus musculus': 'mmu',
+    'Rattus norvegicus': 'rno',
+    'Danio rerio': 'dre',
+    // 2026-10-01: 'oni' is Oscillatoria nigro-viridis (a cyanobacterium) and 'gl'
+    // is KEGG "glycans" -- correct codes are onl (Nile tilapia) and gla (Giardia).
+    'Oreochromis niloticus': 'onl',
+    'Caenorhabditis elegans': 'cel',
+    'Giardia lamblia': 'gla',
+    'Canis lupus familiaris': 'cfa',
+    'Sus scrofa': 'ssc',
+    'Xenopus tropicalis': 'xtr',
+    'Drosophila melanogaster': 'dme',
+    'Saccharomyces cerevisiae': 'sce',
+    'Arabidopsis thaliana': 'ath',
+    'Plasmodium falciparum': 'pfa'
+};
+function getKeggOrgCode() {
+  var org = getOrganism();
+  return KEGG_ORG_MAP[org] || org;
 }
 
 function toggleMetabIdCols() {
@@ -1900,14 +2148,27 @@ function updateContrastBuilder(prefix) {
     return;
   }
 
-  // Extract unique levels
+  // Extract unique levels — skip groups where any sample is flagged as QC
+  var qcGroups = [];
+  data.rows.forEach(function(row) {
+    var qcVal = (row['is_QC'] || row['isQC'] || '').toString().trim().toLowerCase();
+    if (qcVal === 'true' || qcVal === '1' || qcVal === 'yes') {
+      var grp = row[groupCol];
+      if (grp && qcGroups.indexOf(grp) < 0) qcGroups.push(grp);
+    }
+  });
   var levels = [];
   data.rows.forEach(function(row) {
     var val = row[groupCol];
-    if (val && levels.indexOf(val) < 0) levels.push(val);
+    if (val && levels.indexOf(val) < 0 && qcGroups.indexOf(val) < 0) levels.push(val);
   });
   levels.sort();
 
+  // 2026-11-13: every value unique -> this is an ID column, not a group column
+  if (levels.length > 2 && levels.length === data.rows.filter(function(r) { return r[groupCol] && qcGroups.indexOf(r[groupCol]) < 0; }).length) {
+    picker.innerHTML = '<span style="font-size:12px;color:var(--accent-red);">Every sample has its own value in "' + groupCol + '" &mdash; choose the group column (e.g. condition) above.</span>';
+    return;
+  }
   if (levels.length < 2) {
     picker.innerHTML = '<span style="font-size:12px;color:var(--text-dim);">Need at least 2 groups in "' + groupCol + '".</span>';
     return;
@@ -1972,7 +2233,11 @@ function generateContrastsCSV(prefix) {
 // ============================================================
 function v(id) { return (document.getElementById(id) || {}).value || ''; }
 function checked(id) { return (document.getElementById(id) || {}).checked || false; }
-function yamlStr(s) { return s.indexOf('"') >= 0 ? "'" + s + "'" : '"' + s + '"'; }
+function yamlStr(s) {
+  // Forward-slash paths are safe in YAML double-quoted strings; backslashes need escaping.
+  var safe = s.replace(/\\/g, '/');
+  return safe.indexOf('"') >= 0 ? "'" + safe + "'" : '"' + safe + '"';
+}
 function yamlBool(b) { return b ? 'true' : 'false'; }
 
 function getOrganism() {
@@ -2018,9 +2283,9 @@ function generateRNAYaml() {
   var contrastsPath = v('rna_contrasts_path');
   var sampleMapPath = v('rna_sample_map_path');
 
-  var countsDest = countsPath ? 'rna/' + countsPath.split(/[/\\]/).pop() : '';
-  var metaDest = metaPath ? 'rna/' + metaPath.split(/[/\\]/).pop() : '';
-  var contrastsDest = contrastsPath ? 'rna/' + contrastsPath.split(/[/\\]/).pop() : '';
+  var countsDest = toModePath(countsPath, 'rna');
+  var metaDest = toModePath(metaPath, 'rna');
+  var contrastsDest = toModePath(contrastsPath, 'rna');
   // Auto-generate contrasts file if built via contrast builder
   var rnaContrastsCSV = '';
   if (!contrastsDest) {
@@ -2182,9 +2447,9 @@ function generateProtYaml() {
   var contrastsPath = v('prot_contrasts_path');
   var sampleMapPath = v('prot_sample_map_path');
 
-  var protDest = protPath ? 'proteomics/' + protPath.split(/[/\\]/).pop() : '';
-  var metaDest = metaPath ? 'proteomics/' + metaPath.split(/[/\\]/).pop() : '';
-  var contrastsDest = contrastsPath ? 'proteomics/' + contrastsPath.split(/[/\\]/).pop() : '';
+  var protDest = toModePath(protPath, 'proteomics');
+  var metaDest = toModePath(metaPath, 'proteomics');
+  var contrastsDest = toModePath(contrastsPath, 'proteomics');
   // Auto-generate contrasts file if built via contrast builder
   var protContrastsCSV = '';
   if (!contrastsDest) {
@@ -2418,6 +2683,19 @@ function generateProtYaml() {
 }
 
 // ============================================================
+// Returns path suitable for YAML files: absolute paths pass through unchanged,
+// bare filenames get the mode/ prefix, relative mode/file paths pass through.
+function toModePath(rawPath, mode) {
+  if (!rawPath) return '';
+  // Absolute Windows path (C:\... or C:/...)
+  if (/^[A-Za-z]:[/\\]/.test(rawPath)) return rawPath.replace(/\\/g, '/');
+  // Absolute Unix path
+  if (rawPath.charAt(0) === '/') return rawPath;
+  // Already has a directory component
+  if (rawPath.indexOf('/') >= 0 || rawPath.indexOf('\\') >= 0) return rawPath.replace(/\\/g, '/');
+  // Bare filename — prepend mode subfolder
+  return mode + '/' + rawPath;
+}
 // YAML Generation — Metabolomics
 // ============================================================
 function generateMetaboYaml() {
@@ -2433,8 +2711,8 @@ function generateMetaboYaml() {
   var dataPath = v('metab_data_path');
   var metaPath = v('metab_metadata_path');
 
-  var dataDest = dataPath ? 'metabolomics/' + dataPath.split(/[/\\]/).pop() : '';
-  var metaDest = metaPath ? 'metabolomics/' + metaPath.split(/[/\\]/).pop() : '';
+  var dataDest = toModePath(dataPath, 'metabolomics');
+  var metaDest = toModePath(metaPath, 'metabolomics');
 
   var userNotes = v('user_notes');
   var techReportFile = v('tech_report_file');
@@ -2484,10 +2762,17 @@ function generateMetaboYaml() {
   yaml += '      cd_sample_regex: null\n';
 
   yaml += '\n    id_columns:\n';
-  yaml += '      feature_id_col: ' + (featureIdCol ? yamlStr(featureIdCol) : 'null') + '\n';
-  yaml += '      name_col: "Name"\n';
-  yaml += '      mz_col: "m/z"\n';
-  yaml += '      rt_col: "RT [min]"\n';
+  if (inputFormat === 'processed_wide') {
+    yaml += '      feature_id_col: ' + (featureIdCol ? yamlStr(featureIdCol) : '"feature_id"') + '\n';
+    yaml += '      name_col: null\n';
+    yaml += '      mz_col: null\n';
+    yaml += '      rt_col: null\n';
+  } else {
+    yaml += '      feature_id_col: null\n';
+    yaml += '      name_col: "Name"\n';
+    yaml += '      mz_col: "m/z"\n';
+    yaml += '      rt_col: "RT [min]"\n';
+  }
   yaml += '      annotation_cols: null\n';
 
   var sampleNorm = v('metab_sample_norm') || 'pqn';
@@ -2513,13 +2798,23 @@ function generateMetaboYaml() {
 
   yaml += '\n    normalization:\n';
   yaml += '      input_already_normalized: ' + (sampleNorm === 'none' ? 'true' : 'false') + '\n';
-  yaml += '      sample_norm: ' + yamlStr(sampleNorm) + '\n';
+  // eigenms/eigenms_forced are pipeline-level normalizations controlled by chosen_norm above.
+  // sample_norm only accepts: none, sum, median, pqn, is — map the others to 'none'.
+  var yamlSampleNorm = ['eigenms', 'eigenms_forced', 'bio_factor'].indexOf(sampleNorm) >= 0 ? 'none' : sampleNorm;
+  yaml += '      sample_norm: ' + yamlStr(yamlSampleNorm) + '\n';
   yaml += '      transform: ' + yamlStr(transform) + '\n';
   yaml += '      scaling: ' + yamlStr(scaling) + '\n';
   yaml += '      pseudocount: 1\n';
   yaml += '      na_policy: "keep"\n';
   yaml += '      is_ref_col: ' + (sampleNorm === 'is' && isRefCol ? yamlStr(isRefCol) : 'null') + '\n';
-  yaml += '      biological_factor_col: ' + (sampleNorm === 'bio_factor' && bioFactorCol ? yamlStr(bioFactorCol) : 'null') + '\n';
+  // eigenms/eigenms_forced take groups from effects$color, not from biological_factor_col.
+  var bioFactorYaml;
+  if (sampleNorm === 'bio_factor' && bioFactorCol) {
+    bioFactorYaml = yamlStr(bioFactorCol);
+  } else {
+    bioFactorYaml = 'null';
+  }
+  yaml += '      biological_factor_col: ' + bioFactorYaml + '\n';
 
   var metabExcludeBoxes = document.querySelectorAll('.metab_exclude_sample:checked');
   yaml += '\n    sample_filter:\n';
@@ -2563,9 +2858,33 @@ function generateMetaboYaml() {
   yaml += '\n    enrichment:\n';
   yaml += '      run_enrichment: ' + yamlBool(checked('metab_enrichment')) + '\n';
   yaml += '      libraries: []\n';
-  var gmtFile = v('metab_gmt_file');
+  // 2026-10-01: GMT chosen from the organism ("auto"; resolved in R,
+  // 13_gmt_utils.R) unless a custom file is browsed for
+  var gmtMode = v('metab_gmt_mode') || 'auto';
+  var gmtFile = gmtMode === 'custom' ? v('metab_gmt_file') : gmtMode;
   yaml += '      gmt_file: ' + (gmtFile ? yamlStr(gmtFile) : 'null') + '\n';
+  yaml += '      organism: ' + yamlStr(getKeggOrgCode()) + '\n';
   yaml += '      mapping_file: null\n';
+  if (checked('metab_mummichog')) {
+    var ionMode = v('metab_mummichog_ion') || 'pos_default';
+    var keggOrg = getKeggOrgCode();
+    yaml += '      mummichog:\n';
+    yaml += '        enabled: true\n';
+    yaml += '        organisms:\n';
+    yaml += '          - ' + keggOrg + '\n';
+    yaml += '        ionization_mode: ' + ionMode + '\n';
+    yaml += '        p_cutoff: 0.05\n';
+    yaml += '        n_permutations: 100\n';
+    yaml += '        tolerance_ppm: 10\n';
+    // 2026-11-18: all-signals input (Level 1-5 exports) for mummichog only
+    var sigFiles = v('metab_mummichog_signals').split(/\r?\n/)
+      .map(function(x){ return x.trim().replace(/^["']|["']$/g, ''); })
+      .filter(function(x){ return x; });
+    if (sigFiles.length) {
+      yaml += '        signal_files:\n';
+      sigFiles.forEach(function(f) { yaml += '          - ' + yamlStr(f) + '\n'; });
+    }
+  }
 
   yaml += '\n    commentary:\n';
   yaml += '      enabled: ' + yamlBool(commentaryEnabled) + '\n';
@@ -2622,8 +2941,8 @@ function generateLipidYaml() {
   var dataPath = v('lipid_data_path');
   var metaPath = v('lipid_metadata_path');
 
-  var dataDest = dataPath ? 'lipidomics/' + dataPath.split(/[/\\]/).pop() : '';
-  var metaDest = metaPath ? 'lipidomics/' + metaPath.split(/[/\\]/).pop() : '';
+  var dataDest = toModePath(dataPath, 'lipidomics');
+  var metaDest = toModePath(metaPath, 'lipidomics');
 
   var hasGroupRow = checked('lipid_has_group_row');
 
@@ -2655,10 +2974,15 @@ function generateLipidYaml() {
 
   yaml += '\nmodes:\n  lipidomics:\n';
 
+  // QC-only run: compare all normalizations, skip DE and downstream analysis
+  yaml += '\n    qc_only: ' + yamlBool(checked('lipid_qc_only')) + '\n';
+
   yaml += '\n    input:\n';
   yaml += '      format: ' + yamlStr(inputFormat) + '\n';
   yaml += '      sheet: null\n';
-  yaml += '      has_group_row: ' + yamlBool(hasGroupRow) + '\n';
+  // 2026-10-01: groups come from the metadata; the pipeline detects and drops
+  // an old-style "Label" row itself (no checkbox any more)
+  yaml += '      has_group_row: false\n';
 
   yaml += '\n    files:\n';
   yaml += '      data: ' + yamlStr(dataDest) + '\n';
@@ -2720,18 +3044,26 @@ function generateLipidYaml() {
 
   // Pathway (lipidomics)
   var organism = getOrganism();
-  var stringOrg = {'Homo sapiens': 9606, 'Mus musculus': 10090, 'Rattus norvegicus': 10116}[organism] || 9606;
+  // KEGG organism code; genes (KEGG Orthology) and the STRING taxonomy id are
+  // resolved by the pipeline for any organism (09c_lipid_enzymes.R)
   yaml += '\n    pathway:\n';
   yaml += '      enabled: true\n';
-  yaml += '      organism: ' + yamlStr(organism) + '\n';
+  yaml += '      organism: ' + yamlStr(getKeggOrgCode()) + '\n';
   yaml += '      p_threshold: 0.05\n';
   yaml += '      string_network: true\n';
-  yaml += '      string_organism: ' + stringOrg + '\n';
 
   yaml += '\n    commentary:\n';
   yaml += '      enabled: ' + yamlBool(commentaryEnabled) + '\n';
   yaml += '      backend: ' + yamlStr(commentaryBackend) + '\n';
   yaml += '      claude_code_model: "sonnet"\n      max_tokens: 1500\n      max_retries: 2\n';
+
+  // Functional Lipid Analysis (LipidOne FLA, 2026-10-01)
+  // 2026-11-14: Biomarker Discovery is off by default -- only computed when ticked
+  if (checked('lipid_show_biomarker')) yaml += '\n    biomarker:\n      enabled: true\n';
+  yaml += '\n    fla:\n';
+  yaml += '      enabled: ' + yamlBool(checked('lipid_show_fla')) + '\n';
+  yaml += '      scale: ' + yamlStr(v('lipid_fla_scale') || 'linear') + '\n';
+  yaml += '      p_cutoff: 0.05\n      lfc_cutoff: 1\n      r_cutoff: 0.85\n';
 
   yaml += '\n    outputs:\n';
   yaml += '      generate_pptx: ' + yamlBool(checked('generate_pptx')) + '\n';
@@ -2746,6 +3078,7 @@ function generateLipidYaml() {
   if (!checked('lipid_show_fs'))            lipRsLines.push('      feature_selection: false');
   if (!checked('lipid_show_biomarker'))     lipRsLines.push('      biomarker: false');
   if (!checked('lipid_show_pathway'))       lipRsLines.push('      pathway: false');
+  if (!checked('lipid_show_fla'))           lipRsLines.push('      fla: false');
   if (!checked('lipid_show_methods'))       lipRsLines.push('      methods: false');
   if (!checked('lipid_show_session'))       lipRsLines.push('      session_info: false');
   if (!checked('lipid_show_technical'))     lipRsLines.push('      technical_summary: false');
@@ -2947,6 +3280,10 @@ function getCurrentYaml() {
 }
 
 function getConfigFilename() {
+  // 2026-12-06: after "Load", keep saving to the loaded file while the
+  // project name is unchanged; renaming the project saves under a new file.
+  if (_formFromConfig && _formFromConfig.project === getProjectName() && _formFromConfig.mode === currentMode)
+    return _formFromConfig.fname;
   var name = getProjectName().toLowerCase().replace(/[^a-z0-9_]/g, '_');
   var prefixes = { 'rna': 'rna_', 'proteomics': 'prot_', 'metabolomics': 'metab_', 'lipidomics': 'lipid_', 'multi': 'multi_', 'combination': 'combo_' };
   var prefix = prefixes[currentMode] || 'rna_';
@@ -3102,6 +3439,7 @@ function saveConfig() {
 // ============================================================
 var _loadedConfigYaml = null;
 var _loadedConfigFilename = null;
+var _formFromConfig = null;   // {fname, project, mode} when the form was filled from a saved config
 
 function refreshExistingConfigs() {
   fetch('/api/list-configs')
@@ -3126,6 +3464,16 @@ function loadExistingConfig() {
     .then(function(r) { return r.json(); })
     .then(function(d) {
       if (d.error) { showToast(d.error, 'error'); return; }
+      // 2026-12-06: metabolomics / lipidomics configs now fill the form
+      // (files, columns, normalization, contrasts incl. direction, ...), so a
+      // saved config can be loaded, tweaked and re-run / saved under a new name.
+      var filled = false;
+      try { filled = populateFormFromConfig(d, fname); }
+      catch (e) { console.error('populateFormFromConfig failed', e); filled = false; }
+      if (filled) {
+        clearLoadedConfig(true);
+        return;
+      }
       _loadedConfigYaml = d.yaml;
       _loadedConfigFilename = fname;
 
@@ -3148,16 +3496,266 @@ function loadExistingConfig() {
     .catch(function(e) { showToast('Load failed: ' + e.message, 'error'); });
 }
 
-function clearLoadedConfig() {
+function clearLoadedConfig(silent) {
   _loadedConfigYaml = null;
   _loadedConfigFilename = null;
   var b = document.getElementById('loaded_config_banner');
   if (b) b.remove();
-  showToast('Reverted to wizard state', 'success');
+  if (!silent) showToast('Reverted to wizard state', 'success');
+}
+
+// ------------------------------------------------------------
+// 2026-12-06: fill the wizard form from a saved config.
+// d = /api/load-config response {yaml, parsed, files}. Returns true when the
+// form was filled (metabolomics / lipidomics), false -> caller falls back to
+// the old "run the saved YAML as-is" behaviour (RNA, proteomics, multi).
+// ------------------------------------------------------------
+function populateFormFromConfig(d, fname) {
+  var cfg = d && d.parsed;
+  if (!cfg || !cfg.modes) return false;
+  var modeKeys = Object.keys(cfg.modes);
+  if (modeKeys.length !== 1) return false;
+  var mode = modeKeys[0];
+  var prefix = mode === 'metabolomics' ? 'metab' : (mode === 'lipidomics' ? 'lipid' : null);
+  if (!prefix) return false;
+  var m = cfg.modes[mode] || {};
+  var finfo = (d.files && d.files[mode]) || {};
+  var warnings = [];
+
+  function el(id) { return document.getElementById(id); }
+  function has(x) { return x !== null && x !== undefined && x !== ''; }
+  function setVal(id, val) {
+    var e = el(id);
+    if (!e || !has(val)) return;
+    val = String(val);
+    if (e.tagName === 'SELECT' && !Array.prototype.some.call(e.options, function(o) { return o.value === val; })) {
+      var o = document.createElement('option'); o.value = val; o.textContent = val; e.appendChild(o);
+    }
+    e.value = val;
+    e.dispatchEvent(new Event('change'));
+  }
+  function setChk(id, val) {
+    var e = el(id);
+    if (!e || val === null || val === undefined) return;
+    e.checked = (val === true || val === 'true' || val === 'yes');
+    e.dispatchEvent(new Event('change'));
+  }
+
+  setMode(mode);
+
+  // ---- project / general ----
+  var pj = cfg.project || {};
+  setVal('project_name', pj.name);
+  setVal('analyst', pj.analyst);
+  setVal('round', pj.analysis_round);
+  if (has(pj.user_notes)) setVal('user_notes', pj.user_notes);
+  if (has(pj.technical_report_file)) setVal('tech_report_file', pj.technical_report_file);
+  var com = m.commentary || {};
+  if (has(com.backend)) setVal('commentary_backend', com.backend);
+  if (m.outputs && m.outputs.generate_pptx !== undefined) setChk('generate_pptx', m.outputs.generate_pptx);
+
+  // organism: KEGG code -> species name in the dropdown, else "other"
+  var orgCode = (m.enrichment && m.enrichment.organism) || (m.pathway && m.pathway.organism) || null;
+  if (has(orgCode)) {
+    var orgName = null;
+    Object.keys(KEGG_ORG_MAP).forEach(function(k) { if (KEGG_ORG_MAP[k] === orgCode) orgName = k; });
+    var orgSel = el('organism');
+    var opt = orgSel && Array.prototype.find.call(orgSel.options, function(o) { return o.value === (orgName || orgCode); });
+    if (opt) { orgSel.value = opt.value; }
+    else if (orgSel) { orgSel.value = 'other'; setVal('organism_other', orgCode); }
+    if (typeof toggleNonModel === 'function') toggleNonModel();
+  }
+
+  // ---- input files + detected columns + metadata rows ----
+  var inp = m.input || {};
+  if (has(inp.format)) setVal(prefix + '_input_format', inp.format);
+  var files = m.files || {};
+  function applyFile(role, path, info) {
+    var key = prefix + '_' + role;
+    var p = (info && info.found && info.path) || path;
+    if (has(p)) el(key + '_path').value = p;
+    var statusDiv = el(key + '_status');
+    if (info && info.found && info.columns && info.columns.length) {
+      detectedColumns[key] = info.columns;
+      var colsDiv = el(key + '_cols');
+      if (colsDiv) {
+        colsDiv.textContent = 'Detected ' + info.columns.length + ' columns: ' +
+          info.columns.slice(0, 8).join(', ') + (info.columns.length > 8 ? '...' : '');
+        colsDiv.classList.add('visible');
+      }
+      populateSelects(key, info.columns);
+      if (statusDiv) { statusDiv.textContent = 'From config: ' + p; statusDiv.className = 'upload-status visible success'; }
+    } else if (has(path)) {
+      warnings.push(role + ' file not found: ' + path);
+      if (statusDiv) { statusDiv.textContent = 'File in config not found: ' + path; statusDiv.className = 'upload-status visible error'; }
+    }
+  }
+  applyFile('data', files.data, finfo.data);
+  applyFile('metadata', files.metadata, finfo.metadata);
+  if (finfo.metadata && finfo.metadata.text) {
+    var lines = finfo.metadata.text.split(/\r?\n/).filter(function(l) { return l.trim().length > 0; });
+    if (lines.length >= 2) {
+      var sep = lines[0].indexOf('\t') >= 0 ? '\t' : ',';
+      var header = lines[0].split(sep).map(function(c) { return c.replace(/^["']|["']$/g, '').trim(); });
+      var rows = [];
+      for (var i = 1; i < lines.length; i++) {
+        var vals = lines[i].split(sep).map(function(c) { return c.replace(/^["']|["']$/g, '').trim(); });
+        var row = {};
+        for (var j = 0; j < header.length; j++) row[header[j]] = vals[j] || '';
+        rows.push(row);
+      }
+      metadataRows[prefix + '_metadata'] = { header: header, rows: rows };
+    }
+  }
+
+  // ---- columns ----
+  var idc = m.id_columns || {};
+  if (prefix === 'metab' && has(idc.feature_id_col)) setVal('metab_feature_id_col', idc.feature_id_col);
+  if (prefix === 'lipid' && has(idc.name_col)) setVal('lipid_name_col', idc.name_col);
+  var eff = m.effects || {};
+  var de = m.de || {};
+  setVal(prefix + '_sample_col', eff.samples);
+  setVal(prefix + '_group_col', de.condition_column || eff.color);
+
+  // ---- normalization ----
+  var nm = m.normalization || {};
+  if (prefix === 'metab') {
+    var pre = m.preprocessing || {};
+    var chosen = pre.chosen_norm;
+    setChk('metab_qc_only', chosen === null || chosen === undefined);
+    var sn;
+    if (nm.input_already_normalized === true) sn = 'none';
+    else if (has(nm.biological_factor_col)) sn = 'bio_factor';
+    else if (chosen === 'eigenms' || chosen === 'eigenms_forced') sn = chosen;
+    else sn = nm.sample_norm || chosen;
+    setVal('metab_sample_norm', sn);
+  } else {
+    setChk('lipid_qc_only', m.qc_only);
+    setVal('lipid_sample_norm', has(nm.biological_factor_col) ? 'bio_factor' : nm.sample_norm);
+    setVal('lipid_na_policy', nm.na_policy);
+  }
+  setVal(prefix + '_transform', nm.transform);
+  setVal(prefix + '_scaling', nm.scaling);
+  setVal(prefix + '_bio_factor_col', nm.biological_factor_col);
+  setVal(prefix + '_is_ref_col', nm.is_ref_col);
+  if (prefix === 'metab' && typeof updateMetabNormCondFields === 'function') updateMetabNormCondFields();
+
+  // ---- DE settings ----
+  setVal(prefix + '_de_method', de.method);
+  setVal(prefix + '_p_cutoff', has(de.p_cutoff) ? de.p_cutoff : de.pval_cutoff);
+  setVal(prefix + '_fc_cutoff', de.linear_fc_cutoff);
+  if (m.rf) setChk(prefix + '_rf', m.rf.run_rf);
+  if (m.plsda) setChk(prefix + '_plsda', m.plsda.run_plsda);
+
+  // ---- contrast picker: tick exactly the saved contrasts, with their direction ----
+  if (typeof updateContrastBuilder === 'function') updateContrastBuilder(prefix);
+  var saved = de.contrasts || [];
+  if (typeof saved === 'string') saved = [saved];
+  if (saved.length) {
+    var cbs = document.querySelectorAll('.' + prefix + '_contrast_cb');
+    cbs.forEach(function(cb) { cb.checked = false; });
+    saved.forEach(function(ctr) {
+      var parts = String(ctr).split(/\s+-\s+/);
+      if (parts.length !== 2) { warnings.push('contrast not understood: ' + ctr); return; }
+      var num = parts[0].trim(), den = parts[1].trim(), found = false;
+      cbs.forEach(function(cb) {
+        if (found) return;
+        if (cb.dataset.num === num && cb.dataset.den === den) { cb.checked = true; found = true; }
+        else if (cb.dataset.num === den && cb.dataset.den === num) { swapContrast(cb.id); cb.checked = true; found = true; }
+      });
+      if (!found) warnings.push('contrast groups not in metadata: ' + ctr);
+    });
+  }
+
+  // ---- sample exclusion ----
+  if (typeof populateSampleExclusion === 'function') populateSampleExclusion(prefix);
+  var sf = m.sample_filter || {};
+  var excl = (sf.rules && sf.rules.exclude_samples) || sf.exclude_samples || [];
+  if (typeof excl === 'string') excl = [excl];
+  if (sf.enabled && excl.length) {
+    document.querySelectorAll('.' + prefix + '_exclude_sample').forEach(function(cb) {
+      if (excl.indexOf(cb.value) >= 0) cb.checked = true;
+    });
+  }
+
+  // ---- enrichment / mummichog (metabolomics) ----
+  if (prefix === 'metab' && m.enrichment) {
+    var en = m.enrichment;
+    setChk('metab_enrichment', en.run_enrichment);
+    var gmt = en.gmt_file;
+    if (gmt === 'auto' || gmt === 'auto:all') setVal('metab_gmt_mode', gmt);
+    else if (has(gmt)) { setVal('metab_gmt_mode', 'custom'); setVal('metab_gmt_file', gmt); }
+    var mu = en.mummichog;
+    setChk('metab_mummichog', !!(mu && mu.enabled));
+    if (mu && mu.enabled) {
+      setVal('metab_mummichog_ion', mu.ionization_mode);
+      var sigs = mu.signal_files || [];
+      if (typeof sigs === 'string') sigs = [sigs];
+      if (el('metab_mummichog_signals')) el('metab_mummichog_signals').value = sigs.join('\n');
+    }
+  }
+  // ---- lipidomics extras ----
+  if (prefix === 'lipid') {
+    if (m.fla) { setChk('lipid_show_fla', m.fla.enabled); setVal('lipid_fla_scale', m.fla.scale); }
+    setChk('lipid_show_biomarker', !!(m.biomarker && m.biomarker.enabled));
+  }
+
+  // ---- report sections (YAML only lists the ones switched off) ----
+  var rsMap = prefix === 'metab'
+    ? { qc: 'qc', de: 'de', de_heatmaps: 'de_heatmaps', clustering: 'clustering', feature_selection: 'fs',
+        enrichment: 'enrichment', network: 'network', mummichog: 'mummichog', methods: 'methods',
+        session_info: 'session', technical_summary: 'technical' }
+    : { qc: 'qc', de: 'de', de_heatmaps: 'de_heatmaps', clustering: 'clustering', class_analysis: 'class',
+        feature_selection: 'fs', biomarker: 'biomarker', pathway: 'pathway', fla: 'fla', methods: 'methods',
+        session_info: 'session', technical_summary: 'technical' };
+  var rs = m.report_sections || {};
+  Object.keys(rsMap).forEach(function(k) {
+    if (prefix === 'lipid' && (k === 'fla' || k === 'biomarker')) return;  // set above
+    setChk(prefix + '_show_' + rsMap[k], rs[k] === undefined ? true : rs[k]);
+  });
+
+  if (typeof updateYamlPreview === 'function') { try { updateYamlPreview(); } catch (e) {} }
+
+  _formFromConfig = { fname: fname, project: getProjectName(), mode: mode };
+  var nTicked = document.querySelectorAll('.' + prefix + '_contrast_cb:checked').length;
+  var msg = 'Form filled from ' + fname + ' (' + nTicked + ' contrasts). Edit what you need; Run Pipeline uses the form.' +
+            ' Saving / running writes back to ' + fname + ' unless you change the project name; change the round to keep the earlier results.';
+  if (warnings.length) {
+    showToast(msg + ' Check: ' + warnings.join('; '), 'error', 12000);
+  } else {
+    showToast(msg, 'success', 9000);
+  }
+  return true;
 }
 
 // Populate dropdown on page load
 document.addEventListener('DOMContentLoaded', function() { refreshExistingConfigs(); });
+// 2026-10-29: add organisms that already have a GMT in gmt/ (built on an
+// earlier run) but are missing from the static list above.
+var GMT_ORG_NAMES = { pfa: 'Plasmodium falciparum', ehi: 'Entamoeba histolytica',
+                      cre: 'Chlamydomonas reinhardtii' };
+function loadGmtOrganisms() {
+  if (!hasBackend) return;
+  fetch('/api/list-gmt-organisms').then(function(r) { return r.json(); }).then(function(d) {
+    var sel = document.getElementById('organism');
+    if (!sel || !d || !d.codes) return;
+    var known = {};
+    Array.prototype.forEach.call(sel.options, function(o) {
+      known[o.value] = 1; known[getKeggOrgCodeFor(o.value)] = 1;
+    });
+    var other = sel.querySelector('option[value="other"]');
+    d.codes.forEach(function(code) {
+      if (known[code]) return;
+      var opt = document.createElement('option');
+      opt.value = code;
+      opt.textContent = (GMT_ORG_NAMES[code] ? GMT_ORG_NAMES[code] + ' - ' : '') +
+                        code + ' (GMT found in gmt/)';
+      sel.insertBefore(opt, other);
+    });
+  }).catch(function() {});
+}
+function getKeggOrgCodeFor(name) { return KEGG_ORG_MAP[name] || name; }
+document.addEventListener('DOMContentLoaded', loadGmtOrganisms);
 
 // ============================================================
 // Load Example Dataset (bundled synthetic proteomics data)

@@ -1,0 +1,88 @@
+category	lipidsearch	shorthand	full_name	description	structure	note
+Glycerophospholipids	CL	CL	Cardiolipin	Four acyl chains on a dimeric glycerophosphate backbone; mitochondrial membrane marker.	cardiolipin	
+Glycerophospholipids	DLCL	DLCL	Di-lyso cardiolipin	Cardiolipin missing two acyl chains; oxidative remodeling product.	cardiolipin	
+Glycerophospholipids	MLCL	MLCL	Mono-lyso cardiolipin	Cardiolipin missing one acyl chain.	cardiolipin	
+Glycerophospholipids	LPA	LPA	Lysophosphatidic acid	PA with a single acyl chain; bioactive signaling lipid.	lyso	
+Glycerophospholipids	PA	PA	Phosphatidic acid	Simplest glycerophospholipid; precursor to most others.	glycerophospholipid	
+Glycerophospholipids	LPC	LPC	Lysophosphatidylcholine	PC with one acyl chain removed.	lyso	
+Glycerophospholipids	PC	PC	Phosphatidylcholine	Most abundant membrane phospholipid; choline head group.	glycerophospholipid	
+Glycerophospholipids	LPE	LPE	Lysophosphatidylethanolamine	PE with one acyl chain removed.	lyso	
+Glycerophospholipids	PE	PE	Phosphatidylethanolamine	Major inner-leaflet membrane lipid; ethanolamine head.	glycerophospholipid	
+Glycerophospholipids	LPG	LPG	Lysophosphatidylglycerol	PG with one acyl chain removed.	lyso	
+Glycerophospholipids	PG	PG	Phosphatidylglycerol	Precursor to cardiolipin; abundant in bacteria and surfactant.	glycerophospholipid	
+Glycerophospholipids	LPI	LPI	Lysophosphatidylinositol	PI with one acyl chain removed.	lyso	
+Glycerophospholipids	PI	PI	Phosphatidylinositol	Inositol head group; precursor to phosphoinositide signaling.	glycerophospholipid	
+Glycerophospholipids	LPS	LPS	Lysophosphatidylserine	PS with one acyl chain removed.	lyso	
+Glycerophospholipids	PS	PS	Phosphatidylserine	Apoptosis marker when externalized; inner-leaflet lipid.	glycerophospholipid	
+Glycerophospholipids	PIP1	PIP	Phosphatidylinositol phosphate	Mono-phosphorylated PI; membrane signaling.	glycerophospholipid	
+Glycerophospholipids	PIP2	PIP2	Phosphatidylinositol diphosphate	Di-phosphorylated PI; PLC substrate.	glycerophospholipid	
+Glycerophospholipids	PIP3	PIP3	Phosphatidylinositol triphosphate	Tri-phosphorylated PI; PI3K product, AKT signaling.	glycerophospholipid	
+Fatty acyls and other lipids	AcCa	CAR	Acyl carnitine	Fatty acid esterified to carnitine; mitochondrial transport.	fatty_acyl	
+Fatty acyls and other lipids	AEA	NAE	N-Acylethanolamine	Fatty acid amide of ethanolamine; includes anandamide.	fatty_acyl	
+Fatty acyls and other lipids	Co	Co (e.g. Co(Q10), coenzyme Q)	Coenzyme Q	Ubiquinone; electron transport chain.	other	
+Fatty acyls and other lipids	cPA	cPA	Cyclic phosphatidic acid	PA with a cyclic phosphate headgroup.	lyso	
+Fatty acyls and other lipids	FA	FA	Fatty acid	Free (non-esterified) fatty acid.	fatty_acyl	
+Fatty acyls and other lipids	LPEt	LPEtOH	Lyso phosphatidylethanol	Ethanol-conjugated lyso lipid.	lyso	
+Fatty acyls and other lipids	LPMe	LPMeOH	Lyso phosphatidylmethanol	Methanol-conjugated lyso lipid.	lyso	
+Fatty acyls and other lipids	OAHFA	FAHFA (O-acyl hydroxy fatty acid)	O-Acyl-(γ-hydroxy) FA	Fatty acid esterified to another hydroxy fatty acid; meibum lipid.	fatty_acyl	
+Fatty acyls and other lipids	PAF	PC O- (e.g. PC O-16:0/2:0 = PAF C16)	Platelet-activating factor	Ether-linked PC analog; potent inflammatory mediator.	ether	Ether-linked PC with a 2:0 (acetyl) chain at sn-2.
+Fatty acyls and other lipids	PEt	PEtOH	Phosphatidylethanol	PC analog formed during ethanol exposure.	glycerophospholipid	
+Fatty acyls and other lipids	PMe	PMeOH	Phosphatidylmethanol	Methanol-based analog.	glycerophospholipid	
+Fatty acyls and other lipids	SL	SL	Semino lipid	Galactosyl diacylglycerol sulfate.	glyceroglycolipid	
+Fatty acyls and other lipids	WE	WE	Wax esters	Fatty acid esterified to fatty alcohol.	fatty_acyl	
+Sphingolipids	Cer	Cer	Ceramide	Sphingoid base + fatty acid; core of sphingolipid metabolism.	sphingolipid	
+Sphingolipids	CerP	CerP (also written Cer1P)	Ceramide phosphate	Phosphorylated ceramide; signaling lipid.	sphingolipid	
+Sphingolipids	CerPE	PE-Cer (also EPC)	Ceramide phosphoethanolamine	Sphingomyelin analog with PE head.	sphingolipid	
+Sphingolipids	Hex1SPH	HexSph (HexSPB)	Hexosyl sphingosine	Glycosylated sphingoid base.	sphingoid_base	
+Sphingolipids	Hex1Cer	HexCer	Hexosyl ceramide	Ceramide with one hexose (e.g., GlcCer, GalCer).	sphingolipid	
+Sphingolipids	Hex2Cer	Hex2Cer	Dihexosyl ceramide	Ceramide with two hexose units.	sphingolipid	
+Sphingolipids	Hex3Cer	Hex3Cer	Trihexosyl ceramide	Ceramide with three hexose units.	sphingolipid	
+Sphingolipids	CerG2GNAc1	CerG2GNAc1	Dihexosyl N-acetylhexosyl ceramide	Complex glycosphingolipid.	sphingolipid	
+Sphingolipids	CerG3GNAc1	CerG3GNAc1	Trihexosyl N-acetylhexosyl ceramide	Globo-series precursor.	sphingolipid	
+Sphingolipids	CerG3GNAc2	CerG3GNAc2	Trihexosyl di-N-acetylhexosyl ceramide	Extended glycosphingolipid.	sphingolipid	
+Sphingolipids	GM3	GM3	Ganglioside, monosialo dihexosyl ceramide	Simplest ganglioside.	sphingolipid	
+Sphingolipids	GM2	GM2	Ganglioside, monosialo trihexosyl ceramide	Tay-Sachs disease lipid.	sphingolipid	
+Sphingolipids	GM1	GM1	Ganglioside, monosialo tetrahexosyl ceramide	Cholera toxin receptor.	sphingolipid	
+Sphingolipids	GD1a	GD1a	Ganglioside, disialo tetrahexosyl ceramide	Major brain ganglioside.	sphingolipid	
+Sphingolipids	GD1b	GD1b	Ganglioside, disialo tetrahexosyl ceramide	Brain ganglioside isomer.	sphingolipid	
+Sphingolipids	GD2	GD2	Ganglioside, disialo trihexosyl ceramide	Neuroblastoma marker.	sphingolipid	
+Sphingolipids	GD3	GD3	Ganglioside, disialo dihexosyl ceramide	Melanoma-associated.	sphingolipid	
+Sphingolipids	GT1a	GT1a	Ganglioside, trisialo tetrahexosyl ceramide	Trisialoganglioside.	sphingolipid	
+Sphingolipids	GT1b	GT1b	Ganglioside, trisialo tetrahexosyl ceramide	Brain trisialoganglioside.	sphingolipid	
+Sphingolipids	GT1c	GT1c	Ganglioside, trisialo tetrahexosyl ceramide	Minor trisialoganglioside.	sphingolipid	
+Sphingolipids	GT2	GT2	Ganglioside, trisialo trihexosyl ceramide	Trisialo trihexosyl form.	sphingolipid	
+Sphingolipids	GT3	GT3	Ganglioside, trisialo dihexosyl ceramide	Simplest trisialoganglioside.	sphingolipid	
+Sphingolipids	GQ1b	GQ1b	Ganglioside, tetrasialo tetrahexosyl ceramide	Tetrasialoganglioside; Miller-Fisher antigen.	sphingolipid	
+Sphingolipids	LSM	LSM (SPBPC)	Lyso-sphingomyelin	SM missing N-acyl chain.	sphingoid_base	
+Sphingolipids	phSM	SM with a ;O3 base (e.g. SM 18:0;O3/24:0)	Sphingomyelin, phytosphingosine	SM with phytosphingosine base.	sphingolipid	Phytosphingosine (t18:0) base.
+Sphingolipids	SM	SM	Sphingomyelin	Phosphocholine on ceramide; myelin component.	sphingolipid	
+Sphingolipids	SPH	SPB (e.g. SPB 18:1;O2 = sphingosine)	Sphingosine bases	Free sphingoid backbones.	sphingoid_base	LipidSearch d18:1 = LIPID MAPS 18:1;O2.
+Sphingolipids	SPHP	SPBP (e.g. SPBP 18:1;O2 = S1P)	Sphingosine phosphate	S1P; signaling lipid.	sphingoid_base	
+Sphingolipids	ST	SHexCer (sulfatide)	Sulfatide	Galactosyl ceramide sulfate; myelin marker.	sphingolipid	Caution: in LipidSearch ST = sulfatide, in LIPID MAPS shorthand ST = sterol (e.g. ST 27:1;O = cholesterol).
+Glyceroglycolipids (plant lipids)	MGMG	MGMG	Monogalactosyl monoacylglycerol	Plant thylakoid lyso-lipid.	glyceroglycolipid	
+Glyceroglycolipids (plant lipids)	MGDG	MGDG	Monogalactosyl diacylglycerol	Most abundant plant membrane lipid.	glyceroglycolipid	
+Glyceroglycolipids (plant lipids)	DGMG	DGMG	Digalactosyl monoacylglycerol	Lyso form of DGDG.	glyceroglycolipid	
+Glyceroglycolipids (plant lipids)	DGDG	DGDG	Digalactosyl diacylglycerol	Plant chloroplast lipid.	glyceroglycolipid	
+Glyceroglycolipids (plant lipids)	SQMG	SQMG	Sulfoquinovosyl monoacylglycerol	Lyso form of SQDG.	glyceroglycolipid	
+Glyceroglycolipids (plant lipids)	SQDG	SQDG	Sulfoquinovosyl diacylglycerol	Sulfur-containing plant lipid.	glyceroglycolipid	
+Neutral lipids and sterols	AcHexSiE	ASG, sitosterol	Acyl Hexosyl Sitosterol ester	Plant sterol glycoside ester.	sterol_ester	
+Neutral lipids and sterols	AcHexStE	ASG, stigmasterol	Acyl Hexosyl Stigmasterol ester	Plant sterol glycoside ester.	sterol_ester	
+Neutral lipids and sterols	AcHexZyE	ASG, zymosterol	Acyl Hexosyl Zymosterol ester	Fungal sterol glycoside ester.	sterol_ester	
+Neutral lipids and sterols	AcHexCmE	ASG, campesterol	Acyl Hexosyl Campesterol ester	Plant sterol glycoside ester.	sterol_ester	
+Neutral lipids and sterols	AcHexChE	ASG (acyl steryl glycoside), cholesterol	Acyl Hexosyl Cholesterol ester	Glycosylated cholesterol ester.	sterol_ester	
+Neutral lipids and sterols	ChE	CE (= SE 27:1/x; e.g. CE 18:1)	Cholesterol ester	Cholesterol + fatty acid; LDL core.	sterol_ester	
+Neutral lipids and sterols	d7ChE	CE (deuterated standard)	Deuterated cholesterol ester	Internal standard.	sterol_ester	
+Neutral lipids and sterols	CmE	SE 28:1/x (campesteryl ester)	Campesterol ester	Plant sterol ester.	sterol_ester	
+Neutral lipids and sterols	DG	DG	Diglyceride	Two acyl chains on glycerol; signaling lipid.	glycerolipid	
+Neutral lipids and sterols	d5DG	DG (deuterated standard)	Deuterated diglyceride	Internal standard.	glycerolipid	
+Neutral lipids and sterols	MG	MG	Monoglyceride	Single acyl chain on glycerol.	glycerolipid	
+Neutral lipids and sterols	SiE	SE 29:1/x (sitosteryl ester)	Sitosterol ester	Plant sterol ester.	sterol_ester	
+Neutral lipids and sterols	StE	SE 29:2/x (stigmasteryl ester)	Stigmasterol ester	Plant sterol ester.	sterol_ester	
+Neutral lipids and sterols	TG	TG	Triglyceride	Three acyl chains on glycerol; storage lipid.	glycerolipid	
+Neutral lipids and sterols	d5TG	TG (deuterated standard)	Deuterated triglyceride	Internal standard.	glycerolipid	
+Neutral lipids and sterols	ZyE	SE 27:2/x (zymosteryl ester)	Zymosterol ester	Fungal sterol ester.	sterol_ester	
+Neutral lipids and sterols	Ch	ST 27:1;O	Cholesterol (free)	Free cholesterol; LIPID MAPS sterol class ST (27 C, 1 C=C, one O).	other	LipidSearch writes free cholesterol as Ch(); the pipeline translates it to ST 27:1;O (LIPID MAPS shorthand).
+Neutral lipids and sterols	-	SE	Steryl ester (generic)	Sterol esterified to a fatty acid; SE 27:1/18:1 = cholesteryl oleate (= CE 18:1).	sterol_ester	
+Sphingolipids	-	dhCer / dhSM	Dihydroceramide / dihydrosphingomyelin	Saturated sphingoid base (sphinganine, 18:0;O2); precursor of ceramide in de novo synthesis (DEGS1).	sphingolipid	Used as separate subclasses in the Lipid Pathway (BioPAN) analysis.
+Glycerophospholipids	-	PC O- / PE O- (O-PC, O-PE)	Ether (plasmanyl) phospholipids	sn-1 chain ether-linked (alkyl); peroxisomal synthesis.	ether	See annotation syntax: O- vs P-.
+Glycerophospholipids	-	PC P- / PE P- (P-PC, P-PE)	Plasmalogens (plasmenyl phospholipids)	sn-1 vinyl-ether (alkenyl) chain; antioxidant, abundant in brain and heart.	ether	P-18:0 is isobaric with O-18:1.

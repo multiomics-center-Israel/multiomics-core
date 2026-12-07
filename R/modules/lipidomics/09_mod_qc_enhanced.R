@@ -28,38 +28,17 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     plots <- list()
     files <- character(0)
 
-    # ---- PCA Loading Plot ----
+    # ---- PCA Loading + Scree (shared: qc_pca_extras(), R/core/19_qc_multivariate.R) ----
     pca_obj <- qc_res$objects$norm_log_counts_pca
-    if (!is.null(pca_obj)) {
-        f_loading <- file.path(out_qc, "pca_loading_plot.png")
-        p_loading <- tryCatch({
-            pl <- plot_pca_loading(pca_obj, pcs = c(1, 2), top_n = 20)
-            ggplot2::ggsave(f_loading, pl, width = 9, height = 8, dpi = 300)
-            pl
-        }, error = function(e) {
-            warning("PCA loading plot failed: ", e$message)
-            NULL
-        })
-        if (!is.null(p_loading)) {
-            files <- c(files, f_loading)
-            plots$pca_loading <- p_loading
-        }
-
-        # ---- PCA Scree Plot ----
-        f_scree <- file.path(out_qc, "pca_scree_plot.png")
-        p_scree <- tryCatch({
-            ps <- plot_pca_scree(pca_obj)
-            ggplot2::ggsave(f_scree, ps, width = 8, height = 5, dpi = 300)
-            ps
-        }, error = function(e) {
-            warning("PCA scree plot failed: ", e$message)
-            NULL
-        })
-        if (!is.null(p_scree)) {
-            files <- c(files, f_scree)
-            plots$pca_scree <- p_scree
-        }
-    }
+    rd <- pre$row_data
+    name_col <- intersect(c("Name", "display_name"), colnames(rd %||% data.frame()))[1]
+    load_labels <- if (!is.na(name_col)) {
+        stats::setNames(as.character(rd[[name_col]]), as.character(rd$feature_id))
+    } else NULL
+    extras <- qc_pca_extras(pca_obj, mat = NULL, condition = NULL, labels = load_labels,
+                            out_qc = out_qc, out_ds = out_ds)
+    plots <- c(plots, extras$plots)
+    files <- c(files, extras$files)
 
     # ---- PLS-DA Cross-Validation ----
     plsda_res <- if (!is.null(feature_sel_res)) feature_sel_res$plsda else NULL
@@ -75,7 +54,7 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
             f_cv <- file.path(out_qc, "plsda_cross_validation.png")
             p_cv <- tryCatch({
                 pc <- plot_plsda_cv(cv_result)
-                ggplot2::ggsave(f_cv, pc, width = 8, height = 5, dpi = 300)
+                ggsave_png_svg(f_cv, pc, width = 8, height = 5, dpi = 300)
                 pc
             }, error = function(e) {
                 warning("PLS-DA CV plot failed: ", e$message)
@@ -99,7 +78,7 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
             f_cm <- file.path(out_qc, "plsda_confusion_matrix.png")
             p_cm <- tryCatch({
                 pcm <- plot_plsda_confusion(confusion)
-                ggplot2::ggsave(f_cm, pcm, width = 6, height = 5, dpi = 300)
+                ggsave_png_svg(f_cm, pcm, width = 6, height = 5, dpi = 300)
                 pcm
             }, error = function(e) {
                 warning("PLS-DA confusion plot failed: ", e$message)
@@ -112,25 +91,8 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
         }
     }
 
-    # ---- Lipid Class Correlation Heatmap ----
-    f_class_cor <- file.path(out_qc, "lipid_class_correlation.png")
-    p_class_cor <- tryCatch({
-        pc <- plot_lipid_class_correlation(pre, config)
-        # pheatmap saves directly; check if file was made
-        if (!is.null(pc)) {
-            grDevices::png(f_class_cor, width = 800, height = 700, res = 150)
-            print(pc)
-            grDevices::dev.off()
-        }
-        pc
-    }, error = function(e) {
-        warning("Lipid class correlation failed: ", e$message)
-        NULL
-    })
-    if (!is.null(p_class_cor) && file.exists(f_class_cor)) {
-        files <- c(files, f_class_cor)
-        plots$class_correlation <- p_class_cor
-    }
+    # Lipid class correlation moved to mod_lipidomics_class_analysis()
+    # (04_mod_lipid_class.R) -- it is class analysis, not QC (2026-09-25).
 
     # ---- Category Donut Charts (one per condition) ----
     cat_data <- tryCatch(
@@ -144,7 +106,7 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
             f_donut_grp <- file.path(out_qc, paste0("lipid_category_donut_", grp, ".png"))
             p_donut_grp <- tryCatch({
                 pd <- plot_lipid_category_donut(cat_data, group = grp)
-                ggplot2::ggsave(f_donut_grp, pd, width = 9, height = 9, dpi = 300)
+                ggsave_png_svg(f_donut_grp, pd, width = 9, height = 9, dpi = 300)
                 pd
             }, error = function(e) {
                 warning("Category donut chart failed for ", grp, ": ", e$message)
@@ -171,12 +133,7 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
         }
     )
     if (!is.null(permanova)) {
-        perm_df <- data.frame(
-            statistic = c("F", "R2", "p_value"),
-            value = c(permanova$F_statistic, permanova$R2, permanova$p_value),
-            stringsAsFactors = FALSE
-        )
-        f_perm <- save_tsv(perm_df, out_ds, "permanova_result.tsv")
+        f_perm <- save_tsv(permanova_table(permanova), out_ds, "permanova_result.tsv")
         files <- c(files, f_perm)
     }
 
