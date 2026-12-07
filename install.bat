@@ -5,7 +5,7 @@
 :: What this does:
 ::   1. Checks that R is installed
 ::   2. Installs all required R packages (via renv)
-::   3. Checks pandoc (the wizard setup steps are skipped: it is discontinued)
+::   3. Creates a desktop shortcut for the wizard
 ::
 :: Prerequisites:
 ::   - R 4.5+ installed (https://cran.r-project.org/bin/windows/base/)
@@ -96,22 +96,31 @@ if errorlevel 1 (
 )
 echo.
 
-:: Steps 3 and 4 configured the wizard and created its desktop shortcut.
-:: The wizard is discontinued, so both are skipped.
-echo [3/4] Wizard configuration - skipped (the wizard is discontinued).
-echo [4/4] Desktop shortcut - skipped (the wizard is discontinued).
+:: Step 3: Configure wizard defaults
+echo [3/4] Configuring wizard defaults...
+echo.
+echo   You can customize which analysis modes are available,
+echo   default settings, theme, etc. for this installation.
+echo.
+set /p CONFIGURE="  Run configuration wizard? [Y/n]: "
+if /i "%CONFIGURE%"=="n" (
+    echo   Skipping - using defaults. Run configure_wizard.bat anytime to change.
+) else (
+    Rscript configure_wizard.R
+)
+echo.
+
+:: Step 4: Create desktop shortcut
+echo [4/4] Creating desktop shortcut...
+cscript //nologo "%~dp0create_shortcut.vbs"
 echo.
 
 echo ===========================================================
 echo   Setup complete!
 echo.
-echo   To run an analysis:
-echo     1. Copy the template for your analysis from config\templates\
-echo        to your project folder and edit it.
-echo     2. From this folder, run:
-echo          Rscript run.R --config C:\path\to\config.yaml
-echo.
-echo   See README.md and docs\onboarding.md (section 3).
+echo   You can now launch the wizard by:
+echo     - Double-clicking the "Multiomics Pipeline" icon on your desktop
+echo     - Or double-clicking launch_wizard.bat in this folder
 echo ===========================================================
 echo.
 pause

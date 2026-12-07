@@ -68,6 +68,7 @@ EXPOSE 8080
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Default: print the CLI usage. The wizards are discontinued; run a config with
-# `docker run ... Rscript run.R --config /app/data/user/<config>.yaml`.
-CMD ["Rscript", "run.R", "--help"]
+# Default: HTML wizard on port 8080. Override with `docker run ... <cmd>`
+# to use the CLI wizard (`Rscript run.R --new`) or run an existing config
+# (`Rscript run.R --config /app/config/foo.yaml`).
+CMD ["Rscript", "run.R", "--wizard"]

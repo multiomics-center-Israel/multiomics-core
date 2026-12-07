@@ -233,19 +233,6 @@ select { cursor: pointer; appearance: none; background-image: url("data:image/sv
 </head>
 <body>
 
-<!-- The wizard is discontinued. This notice covers the page, and
-     wizardDeprecated() stops every action that would build, save or run a
-     config. The wizard itself is kept below for now. -->
-<div id="wizard_deprecated" style="position:fixed;inset:0;z-index:100000;background:#0a0e17;color:#e2e8f0;display:flex;align-items:center;justify-content:center;padding:24px;font-family:sans-serif;">
-  <div style="max-width:640px;line-height:1.6;">
-    <h1 style="font-size:24px;margin:0 0 16px;color:#e2e8f0;background:none;-webkit-text-fill-color:#e2e8f0;">The configuration wizard is discontinued</h1>
-    <p>This page no longer builds, saves or runs pipeline configs.</p>
-    <p>To set up a project, copy the template for your analysis from <code>config/templates/</code> to your project folder, edit it, and run it from the repository root:</p>
-    <pre style="background:#111827;padding:12px;border-radius:8px;overflow-x:auto;">Rscript run.R --config /path/to/config.yaml</pre>
-    <p>See <code>README.md</code> and <code>docs/onboarding.md</code> (section 3).</p>
-  </div>
-</div>
-
 <button class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark theme" id="theme_toggle">&#9790;</button>
 
 <div class="container">
@@ -2972,14 +2959,7 @@ function getConfigFilename() {
   return prefix + name + '.yaml';
 }
 
-// Called first by every action that builds, saves or runs a config.
-function wizardDeprecated() {
-  alert('The configuration wizard is discontinued.\n\nCopy a template from config/templates/, edit it, and run it with:\nRscript run.R --config /path/to/config.yaml');
-  return true;
-}
-
 function generateAndPreview() {
-  if (wizardDeprecated()) return;
   if (!checkMetabBioFactorCol()) return;
   var yaml = getCurrentYaml();
   var preview = document.getElementById('yaml_preview');
@@ -3032,7 +3012,6 @@ function getAutoContrastsCSV_prot() {
 // Download (browser-only, always works)
 // ============================================================
 function downloadYAML() {
-  if (wizardDeprecated()) return;
   if (!validateForm()) return;
   var yaml = getCurrentYaml();
   var filename = getConfigFilename();
@@ -3076,7 +3055,6 @@ function downloadYAML() {
 // Save Config (via backend)
 // ============================================================
 function saveConfig() {
-  if (wizardDeprecated()) return;
   if (!_loadedConfigYaml && !checkMetabBioFactorCol()) return;
   var yaml = _loadedConfigYaml || getCurrentYaml();
   var filename = _loadedConfigFilename || getConfigFilename();
@@ -3455,7 +3433,6 @@ var _runState = { offset: 0, startTs: 0, poller: null, elapsedTimer: null,
                   reportPath: null, done: false };
 
 function runPipeline() {
-  if (wizardDeprecated()) return;
   if (!_loadedConfigYaml && !checkMetabBioFactorCol()) return;
   if (!confirm('This will save the config and start the pipeline.\nProgress will appear in a window above the form.\n\nContinue?')) return;
 

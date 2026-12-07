@@ -12,7 +12,7 @@ Open these when you need them; you don't have to read them up front.
 
 | Document | What it covers |
 |---|---|
-| [DOCKER.md](../DOCKER.md) | Running the pipeline in Docker (the config wizard is discontinued) |
+| [DOCKER.md](../DOCKER.md) | Running the pipeline and the config wizard in Docker |
 | [mofa2_setup.md](mofa2_setup.md) | One-time Python setup for MOFA2 in multi-omics bundle mode (Windows and macOS), checks, and what happens when it is missing |
 | [mummichog.md](mummichog.md) | Optional mummichog pathway analysis for metabolomics: models, outputs, and migrating from the removed python engine |
 | [R/domain/multiomics/README.md](../R/domain/multiomics/README.md) | Multi-omics integration: the legacy and bundle routes, config, data flow, troubleshooting (some legacy output paths and file names are out of date) |

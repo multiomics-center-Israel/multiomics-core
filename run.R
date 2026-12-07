@@ -3,15 +3,13 @@
 # multiomics-core Pipeline Runner
 #
 # Usage:
+#   Rscript run.R --new              # Interactive wizard for new project
 #   Rscript run.R --config path.yaml # Run with existing config
 #   Rscript run.R                    # Re-run last config (with caching)
 #   Rscript run.R --fresh            # Full re-run (invalidate cache)
 #   Rscript run.R --help             # Show this help message
 #
 # In RStudio: source("run.R") runs interactively
-#
-# The configuration wizards (--wizard, --new) are discontinued: both stop with
-# a message pointing to config/templates/. Their code is kept for now.
 # =============================================================================
 # --- Fast-start: if launched with --vanilla, add renv library path manually ---
 # Also propagate the library path + disable renv's autoloader in any child
@@ -54,21 +52,6 @@ check_dependencies <- function(mode = "cli") {
         paste0('"', missing, '"', collapse = ", "), "))\n\n")
     stop("Missing dependencies. See above.", call. = FALSE)
   }
-}
-# --- Wizard deprecation ------------------------------------------------------
-# Called first at every wizard entry point in main(), so no wizard code runs.
-# To re-enable a wizard, remove its call.
-stop_wizard_deprecated <- function() {
-  cat("\n")
-  cat("  The configuration wizards (--wizard, --new) are discontinued.\n\n")
-  cat("  To set up a project:\n")
-  cat("    1. Copy the template for your analysis from config/templates/\n")
-  cat("       to your project folder and edit it.\n")
-  cat("    2. Run it:  Rscript run.R --config /path/to/config.yaml\n\n")
-  cat("  See README.md and docs/onboarding.md (section 3).\n\n")
-  stop("The configuration wizards are discontinued. Copy a template from ",
-       "config/templates/ and run it with: Rscript run.R --config <path>",
-       call. = FALSE)
 }
 # --- Helpers ------------------------------------------------------------------
 cli_header <- function() {
@@ -2737,16 +2720,15 @@ main <- function() {
   if ("--help" %in% args || "-h" %in% args) {
     cli_header()
     cat("Usage:\n")
+    cat("  Rscript run.R --wizard           # Open HTML wizard in browser (GUI)\n")
+    cat("  Rscript run.R --new              # Interactive wizard for new project (CLI)\n")
     cat("  Rscript run.R --config path.yaml # Run with existing config\n")
     cat("  Rscript run.R                    # Re-run last config (with caching)\n")
     cat("  Rscript run.R --fresh            # Full re-run (invalidate cache)\n")
     cat("  Rscript run.R --help             # Show this help message\n\n")
-    cat("To set up a project, copy a template from config/templates/, edit it,\n")
-    cat("and run it with --config. The wizards (--wizard, --new) are discontinued.\n\n")
     return(invisible())
   }
   if ("--wizard" %in% args) {
-    stop_wizard_deprecated()
     check_dependencies("wizard")
     # Serve HTML wizard via httpuv with API backend
     wizard_path <- file.path(project_dir, "wizard.html")
@@ -3243,7 +3225,6 @@ main <- function() {
     }
     return(invisible(NULL))
   } else if ("--new" %in% args) {
-    stop_wizard_deprecated()
     check_dependencies("cli")
     # Interactive wizard
     config_path <- wizard_new_project(project_dir)
@@ -3271,7 +3252,7 @@ main <- function() {
       configs <- list.files(file.path(project_dir, "config"),
                             pattern = "\\.yaml$", full.names = TRUE)
       configs <- configs[!grepl("templates", configs)]
-      if (length(configs) == 0) stop("No config files found. Copy a template from config/templates/ and run it with --config.")
+      if (length(configs) == 0) stop("No config files found. Run with --new first.")
       config_path <- configs[which.max(file.mtime(configs))]
       cat(sprintf("  Using most recent config: %s\n", basename(config_path)))
     }
@@ -3282,13 +3263,12 @@ main <- function() {
       cli_header()
       cat("What would you like to do?\n")
       choice <- ask_choice("",
-                           c("Set up a new project (wizard, discontinued)",
+                           c("Set up a new project (interactive wizard)",
                              "Run with an existing config file",
                              "Re-run last project (with caching)",
                              "Re-run last project (fresh, no cache)"),
-                           default = 2)
+                           default = 1)
       if (choice == 1) {
-        stop_wizard_deprecated()
         config_path <- wizard_new_project(project_dir)
         run_now <- ask_yn("\nRun the pipeline now?", TRUE)
         if (run_now) run_pipeline(config_path, fresh = TRUE)
@@ -3297,7 +3277,7 @@ main <- function() {
                               pattern = "\\.yaml$", full.names = TRUE)
         configs <- configs[!grepl("templates", configs)]
         if (length(configs) == 0) {
-          cat("No config files found. Copy a template from config/templates/ into config/ first.\n")
+          cat("No config files found. Run with option 1 first.\n")
           return(invisible())
         }
         cat("\nAvailable configs:\n")
@@ -3332,7 +3312,7 @@ main <- function() {
         configs <- list.files(file.path(project_dir, "config"),
                               pattern = "\\.yaml$", full.names = TRUE)
         configs <- configs[!grepl("templates", configs)]
-        if (length(configs) == 0) stop("No config files found. Copy a template from config/templates/ and run it with --config.")
+        if (length(configs) == 0) stop("No config files found. Run with --new first.")
         config_path <- configs[which.max(file.mtime(configs))]
       }
       run_pipeline(config_path, fresh = FALSE)
