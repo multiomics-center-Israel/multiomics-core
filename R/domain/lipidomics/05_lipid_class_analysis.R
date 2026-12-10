@@ -366,10 +366,15 @@ lipid_class_ora_by_contrast <- function(de_res, annotation, contrasts, min_class
 #'
 #' Classes with at least \code{min_class} placed lipids and at least one
 #' changed lipid are kept, the \code{max_classes} with most changed lipids when
-#' there are more. "Changed" is the DE pass flag of the contrast, as in
-#' \code{lipid_class_ora_by_contrast()}.
+#' there are more.
 #'
-#' @param de_res     DE result with \code{summary_df}.
+#' Two things are read from differential analysis, each from where it is kept
+#' exactly, and joined by \code{feature_id} rather than by row position: the
+#' log2 fold change from the contrast's DE table (the summary only holds a
+#' linear fold change rounded to three significant digits), and "changed" from
+#' the pass flag of the summary, as in \code{lipid_class_ora_by_contrast()}.
+#'
+#' @param de_res     DE result with \code{de_tables} and \code{summary_df}.
 #' @param label      Contrast label (a name of \code{de_res$de_tables}).
 #' @param row_data   Feature annotations with feature_id, total_carbons,
 #'   total_double_bonds (summed over all chains of the lipid).
@@ -383,17 +388,19 @@ lipid_structure_map_data <- function(de_res, label, row_data, annotation,
     if (is.null(row_data) || !all(need %in% colnames(row_data))) return(NULL)
     sdf  <- de_res$summary_df
     pass <- sdf[[paste0("pass.", label)]]
-    if (is.null(pass)) {
-        stop("lipid structure map: the DE summary has no pass column for contrast '",
-             label, "'.", call. = FALSE)
+    tbl  <- de_res$de_tables[[label]]
+    if (is.null(pass) || is.null(tbl) || !all(c("feature_id", "logFC") %in% colnames(tbl))) {
+        stop("lipid structure map: differential analysis has no pass flag or no DE table ",
+             "(feature_id, logFC) for contrast '", label, "'.", call. = FALSE)
     }
-    tbl <- extract_contrast_table(sdf, label)
-    idx <- match(tbl$feature_id, row_data$feature_id)
+    ids <- as.character(tbl$feature_id)
+    pass <- pass[match(ids, as.character(sdf$feature_id))]
+    in_row_data <- match(ids, as.character(row_data$feature_id))
     df <- data.frame(
-        feature_id         = tbl$feature_id,
-        lipid_class        = annotation$lipid_class[match(tbl$feature_id, annotation$feature_id)],
-        total_carbons      = row_data$total_carbons[idx],
-        total_double_bonds = row_data$total_double_bonds[idx],
+        feature_id         = ids,
+        lipid_class        = annotation$lipid_class[match(ids, annotation$feature_id)],
+        total_carbons      = row_data$total_carbons[in_row_data],
+        total_double_bonds = row_data$total_double_bonds[in_row_data],
         logFC              = tbl$logFC,
         changed            = !is.na(pass) & pass == 1,
         stringsAsFactors   = FALSE)

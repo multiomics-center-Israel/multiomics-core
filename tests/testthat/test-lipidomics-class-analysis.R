@@ -533,8 +533,10 @@ test_that("the structure map takes 'changed' from the DE pass flag", {
   # must not re-derive significance from them.
   sdf[["pvalue.B_vs_A"]]  <- 1e-6
   sdf[["padj.B_vs_A"]]    <- 1e-6
-  sdf[["AveExpr.B_vs_A"]] <- 10
-  de_res <- list(summary_df = sdf)
+  fc <- sdf[["linearFC.B_vs_A"]]
+  de_res <- list(summary_df = sdf, de_tables = list(B_vs_A = data.frame(
+    feature_id = sdf$feature_id, logFC = sign(fc) * log2(abs(fc)),
+    P.Value = 1e-6, adj.P.Val = 1e-6, stringsAsFactors = FALSE)))
   row_data <- data.frame(feature_id = sdf$feature_id,
                          total_carbons = c(32, 34, 36, 38, 40, 34, 36, 38, 40, 50, 52, NA),
                          total_double_bonds = c(0, 1, 2, 4, 6, 1, 2, 4, 6, 1, 2, 3),
@@ -551,6 +553,39 @@ test_that("the structure map takes 'changed' from the DE pass flag", {
   expect_s3_class(p, "ggplot")
   expect_identical(attr(p, "n_panels"), 2L)
   expect_null(plot_lipid_structure_map(NULL))
+})
+
+test_that("the structure map keeps the full-precision logFC and joins by feature_id", {
+  ids <- paste0("PC", 1:4)
+  # Log2 fold changes that three significant digits of a linear fold change
+  # cannot carry, in a DE table whose rows are in another order than the
+  # summary and the annotations.
+  exact <- stats::setNames(c(1.23456789, -0.98765432, 0.31415926, -2.71828182), ids)
+  linear <- signif(ifelse(exact >= 0, 2^exact, -(2^abs(exact))), 3)
+  expect_gt(max(abs(sign(linear) * log2(abs(linear)) - exact)), 1e-4)
+
+  de_res <- list(
+    summary_df = data.frame(feature_id = ids, `linearFC.B_vs_A` = unname(linear),
+                            `pass.B_vs_A` = c(1, 0, 0, 1), check.names = FALSE,
+                            stringsAsFactors = FALSE),
+    de_tables = list(B_vs_A = data.frame(feature_id = rev(ids), logFC = unname(rev(exact)),
+                                         stringsAsFactors = FALSE)))
+  shuffled <- c(3, 1, 4, 2)
+  row_data <- data.frame(feature_id = ids[shuffled], total_carbons = c(36, 32, 38, 34),
+                         total_double_bonds = c(2, 0, 4, 1), stringsAsFactors = FALSE)
+  annotation <- data.frame(feature_id = ids[c(2, 4, 1, 3)], lipid_class = "PC",
+                           stringsAsFactors = FALSE)
+
+  map <- lipid_structure_map_data(de_res, "B_vs_A", row_data, annotation)
+  by_id <- function(col) stats::setNames(map[[col]], map$feature_id)[ids]
+  expect_identical(by_id("logFC"), exact)
+  expect_identical(by_id("changed"), stats::setNames(c(TRUE, FALSE, FALSE, TRUE), ids))
+  expect_identical(by_id("total_carbons"), stats::setNames(c(32, 34, 36, 38), ids))
+  expect_identical(by_id("total_double_bonds"), stats::setNames(c(0, 1, 2, 4), ids))
+
+  # A DE summary without the contrast's table is refused, not approximated.
+  expect_error(lipid_structure_map_data(list(summary_df = de_res$summary_df), "B_vs_A",
+                                        row_data, annotation), "B_vs_A")
 })
 
 
