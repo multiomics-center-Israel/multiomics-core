@@ -60,4 +60,14 @@ test_that("isTRUE_vec handles NA and non-logical inputs", {
   expect_equal(isTRUE_vec(c(TRUE, FALSE, NA)), c(TRUE, FALSE, FALSE))
   expect_equal(isTRUE_vec(c(1, 0, NA)), c(TRUE, FALSE, FALSE))
   expect_equal(isTRUE_vec(c("TRUE", "FALSE", NA)), c(TRUE, FALSE, FALSE))
+  # Text 1/0 is the same flag as numeric 1/0.
+  expect_equal(isTRUE_vec(c("1", "0", "yes")), c(TRUE, FALSE, FALSE))
+})
+
+test_that("a QC flag written as text 1 takes the sample out of the test", {
+  mat  <- matrix(1:8, nrow = 2, dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
+  meta <- data.frame(sample_id = paste0("s", 1:4), group = c("A", "A", "B", "B"),
+                     is_QC = c("0", "0", "0", "1"), stringsAsFactors = FALSE)
+  res <- suppressMessages(filter_to_biological(mat, meta, "group", "sample_id"))
+  expect_identical(colnames(res$mat), c("s1", "s2", "s3"))
 })

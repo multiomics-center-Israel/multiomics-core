@@ -12,41 +12,6 @@
 # Inlined helpers (previously in deleted files):
 #   filter_by_missingness()  — threshold-based feature + sample filtering
 
-#' Detect QC pool sample names from metadata
-#'
-#' Looks for samples where is_QC == TRUE/1/"yes", or Group/sample_type contains
-#' "Pool"/"QC", or sample name starts with "Pool".
-#'
-#' @param meta     Metadata data.frame.
-#' @param cfg_mode metabolomics mode config.
-#' @return Character vector of pool sample names (may be empty).
-.detect_pool_samples <- function(meta, cfg_mode) {
-  sample_col <- cfg_mode$effects$samples %||% "sample_id"
-  ids <- as.character(meta[[sample_col]])
-  
-  # Check is_QC column
-  if ("is_QC" %in% colnames(meta)) {
-    qc_flag <- meta$is_QC
-    is_pool <- !is.na(qc_flag) & (qc_flag %in% c(TRUE, 1, "1", "yes", "Yes", "TRUE"))
-    if (any(is_pool)) return(ids[is_pool])
-  }
-  
-  # Check group/condition column for "Pool" or "QC"
-  group_col <- cfg_mode$effects$color %||% cfg_mode$de$condition_column
-  if (!is.null(group_col) && group_col %in% colnames(meta)) {
-    grp <- as.character(meta[[group_col]])
-    is_pool <- grepl("(?i)^(pool|qc)", grp)
-    if (any(is_pool)) return(ids[is_pool])
-  }
-  
-  # Fallback: sample names starting with "Pool"
-  is_pool <- grepl("(?i)^pool", ids)
-  if (any(is_pool)) return(ids[is_pool])
-  
-  character(0)
-}
-
-
 # ==============================================================================
 # mod_met_raw — load, parse, apply sample filter, align metadata
 # ==============================================================================
@@ -123,6 +88,11 @@ mod_met_raw <- function(inp, config) {
   # Apply optional sample filter (QC/blank exclusion)
   rules <- get_sample_filter_rules_metab(cfg)
   if (!is.null(rules)) {
+    # Two-phase filter: with exclude_after_norm the QC samples stay for the
+    # missingness filter, normalization and drift correction, and
+    # mod_met_corrected() removes them afterwards. Blanks and exclude_samples
+    # always go here, so an excluded sample never shapes the normalization.
+    if (isTRUE(cfg$sample_filter$exclude_after_norm)) rules$exclude_qc <- FALSE
     keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, rules, sample_col)
     if (length(keep_ids) < ncol(expr_raw)) {
       message(sprintf(
@@ -389,7 +359,10 @@ mod_met_norm_comparison <- function(norm_tss, norm_median, norm_pqn,
 #'   \code{preprocessing.scaling} is set; becomes \code{expr_work}),
 #'   \code{mat_unscaled} (the same samples and features without feature
 #'   scaling; the matrix differential abundance tests, becomes
-#'   \code{expr_unscaled}), \code{meta}, \code{row_data}, \code{info}.
+#'   \code{expr_unscaled}), \code{meta}, \code{row_data}, \code{info}, and
+#'   \code{with_qc}: \code{list(mat, meta)} holding the working matrix and
+#'   metadata before \code{sample_filter.exclude_after_norm} removed the QC
+#'   samples, for the QC diagnostics; NULL when that filter removed nothing.
 #'
 mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
                               logged, meta, out_dir, config,
@@ -430,27 +403,6 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
   if (scaling_method != "none") {
     message(sprintf("mod_met_corrected: applying '%s' scaling", scaling_method))
     chosen_mat <- scale_metab(chosen_mat, method = scaling_method)
-  }
-  
-  # Phase 2 of sample filter: remove QC/pool samples AFTER normalization
-  # (only when exclude_after_norm = true)
-  if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
-    rules <- get_sample_filter_rules_metab(cfg_mode)
-    if (!is.null(rules)) {
-      sample_col <- cfg_mode$effects$samples %||% "sample_id"
-      all_ids <- colnames(chosen_mat)
-      keep_ids <- apply_sample_filter_metab(all_ids, meta, rules, sample_col)
-      if (length(keep_ids) < length(all_ids)) {
-        removed <- setdiff(all_ids, keep_ids)
-        message(sprintf(
-          "mod_met_corrected: post-normalization filter removed %d sample(s): %s",
-          length(removed), paste(removed, collapse = ", ")
-        ))
-        chosen_mat   <- chosen_mat[, keep_ids, drop = FALSE]
-        unscaled_mat <- unscaled_mat[, keep_ids, drop = FALSE]
-        meta <- meta[meta[[sample_col]] %in% keep_ids, , drop = FALSE]
-      }
-    }
   }
   
   drift_result <- apply_drift_correction(chosen_mat, meta, cfg_mode)
@@ -498,6 +450,32 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     }
   }
   
+  # Phase 2 of the sample filter (only with exclude_after_norm): remove the QC
+  # samples that mod_met_raw() kept. It runs after drift correction because
+  # LOESS is fitted on those samples; removing them first would skip the
+  # correction. The matrices as they were with the QC samples are kept for the
+  # QC diagnostics (with_qc), which is NULL when nothing was removed.
+  with_qc <- NULL
+  if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
+    rules <- get_sample_filter_rules_metab(cfg_mode)
+    if (!is.null(rules)) {
+      sample_col <- cfg_mode$effects$samples %||% "sample_id"
+      all_ids <- colnames(final_mat)
+      keep_ids <- apply_sample_filter_metab(all_ids, meta, rules, sample_col)
+      if (length(keep_ids) < length(all_ids)) {
+        removed <- setdiff(all_ids, keep_ids)
+        message(sprintf(
+          "mod_met_corrected: post-normalization filter removed %d sample(s): %s",
+          length(removed), paste(removed, collapse = ", ")
+        ))
+        with_qc      <- list(mat = final_mat, meta = meta)
+        final_mat    <- final_mat[, keep_ids, drop = FALSE]
+        mat_unscaled <- mat_unscaled[, keep_ids, drop = FALSE]
+        meta <- meta[meta[[sample_col]] %in% keep_ids, , drop = FALSE]
+      }
+    }
+  }
+
   norm_info <- list(
     sample_norm   = chosen_norm,
     transform     = norm_cfg$transform %||% "log2",
@@ -516,6 +494,7 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     mat          = final_mat,
     mat_unscaled = mat_unscaled,
     meta         = meta,
+    with_qc      = with_qc,
     row_data     = logged$row_data,
     info         = list(
       chosen_norm   = chosen_norm,
@@ -578,8 +557,8 @@ mod_met_normalize_linear <- function(data, method, config) {
         stop(sprintf(paste0(
           "mod_met_normalize_linear: preprocessing.pqn_reference = \"pooled_qc\" ",
           "needs at least 2 pooled QC samples, but QC flag column '%s' marks %d. ",
-          "Values are read as logical: TRUE / \"TRUE\" / \"true\" count, while ",
-          "\"yes\", \"1\" or \"qc\" do not. Fix the column, or set ",
+          "Values are read as flags: TRUE / \"TRUE\" / \"true\" / 1 count, while ",
+          "\"yes\" or \"qc\" do not. Fix the column, or set ",
           "pqn_reference: \"all_samples\"."), qc_col, length(idx)))
       }
       qc_idx <- idx

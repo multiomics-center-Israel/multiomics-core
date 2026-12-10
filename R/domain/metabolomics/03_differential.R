@@ -15,10 +15,34 @@
 
 # ---- local helpers -----------------------------------------------------------
 
-#' Vectorised logical coercion (NA -> FALSE)
+#' Read a TRUE/FALSE metadata flag column
+#'
+#' The one reader of the flag columns (\code{is_QC}, \code{is_blank}, the
+#' drift-correction QC flag). Logical and numeric values are read as R reads
+#' them. Text is read ignoring case and surrounding spaces: "true", "t", "1"
+#' are TRUE and "false", "f", "0" are FALSE, so a column holds the same flags
+#' whether a spreadsheet exported it as numbers or as text.
+#'
+#' @param x A flag column (logical, numeric, character or factor).
+#' @return Logical vector; NA where the value is missing or is not a flag
+#'   (e.g. "yes", "qc").
+#' @keywords internal
+read_flag <- function(x) {
+    if (is.logical(x) || is.numeric(x)) return(as.logical(x))
+    v <- tolower(trimws(as.character(x)))
+    out <- rep(NA, length(v))
+    out[v %in% c("true", "t", "1")]  <- TRUE
+    out[v %in% c("false", "f", "0")] <- FALSE
+    out
+}
+
+#' Is a flag set? (\code{read_flag()} with missing / unreadable -> FALSE)
+#'
+#' @param x A flag column.
+#' @return Logical vector without NA.
 #' @keywords internal
 isTRUE_vec <- function(x) {
-    out <- as.logical(x)
+    out <- read_flag(x)
     out[is.na(out)] <- FALSE
     out
 }
@@ -45,8 +69,8 @@ is_biological_sample <- function(meta, condition_col, sample_col,
   condition_vals <- trimws(as.character(meta[[condition_col]]))
   sample_vals    <- trimws(as.character(meta[[sample_col]]))
 
-  # QC/blank/pool tokens. Mirrors .detect_pool_samples(): condition/group values
-  # that contain or start with qc/blank/pool, and sample IDs starting QC/Pool.
+  # QC/blank/pool tokens: condition/group values that contain or start with
+  # qc/blank/pool, and sample IDs starting QC/Pool.
   qc_token_re <- "(^|_)(qc|blank|blanks|pool|pooled)($|_)|^(qc|pool)"
   is_qc_or_blank_condition <- grepl(qc_token_re, condition_vals, ignore.case = TRUE)
   is_qc_sample             <- grepl("^(qc|pool)", sample_vals, ignore.case = TRUE)

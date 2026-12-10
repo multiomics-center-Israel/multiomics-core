@@ -192,8 +192,22 @@ modes:
     # ==============================================================================
     # exclude_blanks / exclude_qc act on TRUE/FALSE metadata columns named
     # is_blank / is_QC; exclude_samples is a list of sample ids.
+    # Flag columns (is_QC, is_blank, the drift-correction QC flag) are read the
+    # same way everywhere: TRUE/FALSE, 1/0, or the text "TRUE"/"FALSE"/"1"/"0".
+    # A rule here stops the run if its column has a missing or other value,
+    # rather than keep a sample it cannot classify.
+    #
+    # exclude_after_norm: true keeps the QC samples (exclude_qc) through the
+    # missingness filter, normalization and LOESS drift correction, and removes
+    # them afterwards, so they are in the QC plots "with QC samples" but not in
+    # any analysis. Use it when the QC samples are needed by a step
+    # (pqn_reference: "pooled_qc", drift correction) but must not be analysed.
+    # Blanks and exclude_samples are always removed when the data is loaded.
+    # Note that the QC samples then count in the feature missingness filter and
+    # in every normalization that uses all samples.
     sample_filter:
       enabled: false
+      exclude_after_norm: false
       rules:
         exclude_blanks: true
         exclude_qc: false
