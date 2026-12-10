@@ -219,7 +219,7 @@ compute_lipid_category_composition <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col    <- cfg$effects$samples %||% "sample_id"
 
-    mat      <- pre$expr_filt
+    mat      <- lipid_abundance_matrix(pre)
     meta     <- pre$meta
     row_data <- pre$row_data
 

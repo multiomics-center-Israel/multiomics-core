@@ -2301,9 +2301,24 @@ if (norm_method != "N/A") {
   cat(sprintf("Data were normalized using %s. ", norm_method))
 }
 
+# Samples set aside before any group comparison (lipid_biological_pre()).
+n_technical <- length(pre$info$technical_samples %||% character(0))
+if (n_technical > 0) {
+  cat(sprintf(paste0(
+    "%d QC, pool or blank sample(s) were used for quality control only and took ",
+    "no part in the group comparisons. "), n_technical))
+}
+
 cat(sprintf(
   "Differential expression analysis was performed using %s. ", de_method
 ))
+
+# What the reported fold changes are, as recorded by run_lipidomics_de().
+fc_sentence <- switch(de_res$fold_change_from %||% "",
+  limma_model   = "Fold changes are the model estimates: the difference in mean log2 normalized intensity between the groups. ",
+  expr_norm_lin = "Fold changes are the ratio of the group mean normalized intensities. ",
+  "")
+cat(fc_sentence)
 
 cat(sprintf(
   "Lipids were considered differentially expressed at adjusted p-value <= %.2f and |fold change| >= %.2f. ",
@@ -2317,7 +2332,7 @@ cat(sprintf(
 ))
 
 if (!is.null(class_res)) {
-  cat(" Lipid class analysis was performed to characterize class composition, chain saturation, chain length distributions, and class-level over-representation among DE lipids.")
+  cat(" Lipid class analysis was performed to characterize class composition, chain saturation, chain length distributions, and class-level over-representation among DE lipids. Class and chain totals are sums of sample-normalized intensities; significance stars on the chain plots are Welch t-tests between two groups, Benjamini-Hochberg adjusted across the panels of each plot.")
 }
 
 if (!is.null(rf_res) || !is.null(plsda_res)) {

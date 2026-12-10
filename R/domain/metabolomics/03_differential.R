@@ -24,24 +24,24 @@ isTRUE_vec <- function(x) {
 }
 
 
-#' Filter a matrix + metadata to biological samples only (exclude QC/blanks)
+#' Which samples are biological (not QC, pool or blank)
 #'
-#' Removes samples whose \code{condition_col} value matches "qc" or "blank"
-#' (case-insensitive), plus any rows flagged by \code{is_QC} or \code{is_blank}
-#' metadata columns.
+#' The rule \code{filter_to_biological()} applies, as a mask: a sample is
+#' technical when its \code{condition_col} value or sample ID carries a
+#' qc/blank/pool token, when \code{is_QC} or \code{is_blank} flags it, or when
+#' \code{qc_flag_column} holds such a token. Metabolomics and lipidomics both
+#' decide "who is tested" here.
 #'
-#' @param mat           Numeric matrix (features x samples).
 #' @param meta          data.frame with at least \code{sample_col} and
 #'                      \code{condition_col}.
 #' @param condition_col Column in meta identifying experimental groups.
 #' @param sample_col    Column in meta identifying sample IDs.
-#' @param label         Character label for log messages.
 #' @param qc_flag_column Optional column in meta whose qc/blank/pool value marks
 #'   technical samples (e.g. `qc.qc_flag_column`). NULL disables this check.
-#' @return list(mat, meta, condition) — filtered matrix, metadata, and factor.
+#' @return Logical vector, one per row of \code{meta}: TRUE = biological.
 #' @keywords internal
-filter_to_biological <- function(mat, meta, condition_col, sample_col,
-                                 label = "metabolomics", qc_flag_column = NULL) {
+is_biological_sample <- function(meta, condition_col, sample_col,
+                                 qc_flag_column = NULL) {
   condition_vals <- trimws(as.character(meta[[condition_col]]))
   sample_vals    <- trimws(as.character(meta[[sample_col]]))
 
@@ -65,6 +65,23 @@ filter_to_biological <- function(mat, meta, condition_col, sample_col,
     flag_vals <- trimws(as.character(meta[[qc_flag_column]]))
     is_bio <- is_bio & !grepl(qc_token_re, flag_vals, ignore.case = TRUE)
   }
+
+  is_bio
+}
+
+
+#' Filter a matrix + metadata to biological samples only (exclude QC/blanks)
+#'
+#' Removes the samples \code{is_biological_sample()} marks as technical.
+#'
+#' @param mat           Numeric matrix (features x samples).
+#' @inheritParams is_biological_sample
+#' @param label         Character label for log messages.
+#' @return list(mat, meta, condition) — filtered matrix, metadata, and factor.
+#' @keywords internal
+filter_to_biological <- function(mat, meta, condition_col, sample_col,
+                                 label = "metabolomics", qc_flag_column = NULL) {
+  is_bio <- is_biological_sample(meta, condition_col, sample_col, qc_flag_column)
 
   n_excluded <- sum(!is_bio)
   if (n_excluded > 0L) {

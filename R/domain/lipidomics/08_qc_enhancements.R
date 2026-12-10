@@ -141,8 +141,9 @@ plot_pca_scree <- function(pca_result, max_pcs = 10,
 #' @param condition   Factor vector of group labels.
 #' @param ncomp_max   Maximum number of components to evaluate (default 5).
 #' @param n_folds     Number of CV folds; NULL = auto (LOO if n<10, else 5-fold).
+#' @param seed        RNG seed for the repeated M-fold partitions.
 #' @return list(accuracy, R2Y, Q2Y, optimal_ncomp, perf_result) or NULL.
-compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL) {
+compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed = 1) {
     if (!requireNamespace("mixOmics", quietly = TRUE)) {
         message("compute_plsda_cv: mixOmics not available -- skipping")
         return(NULL)
@@ -165,8 +166,9 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL) {
         perf_res <- if (validation == "loo") {
             mixOmics::perf(model, validation = "loo", progressBar = FALSE)
         } else {
-            mixOmics::perf(model, validation = "Mfold", folds = folds,
-                           nrepeat = 10, progressBar = FALSE)
+            withr::with_seed(seed, mixOmics::perf(
+                model, validation = "Mfold", folds = folds,
+                nrepeat = 10, progressBar = FALSE))
         }
 
         # Extract overall error rates (BER)
@@ -324,7 +326,7 @@ plot_plsda_confusion <- function(confusion_result,
 #' @return ggplot object or NULL.
 plot_lipid_class_correlation <- function(pre, config, method = "pearson") {
     row_data <- pre$row_data
-    mat <- pre$expr_filt
+    mat <- lipid_abundance_matrix(pre)
 
     if (is.null(row_data) || !"lipid_class" %in% colnames(row_data)) {
         warning("plot_lipid_class_correlation: lipid_class column not found")
@@ -398,8 +400,11 @@ plot_lipid_class_correlation <- function(pre, config, method = "pearson") {
 #' @param pre     List from preprocess_lipidomics() (pre contract).
 #' @param config  Full pipeline config.
 #' @param n_perm  Number of permutations (default 999).
+#' @param seed    RNG seed for the permutations; defaults to
+#'   \code{config$params$seed}.
 #' @return list(F_statistic, R2, p_value, full_result) or NULL.
-run_permanova <- function(pre, config, n_perm = 999) {
+run_permanova <- function(pre, config, n_perm = 999,
+                          seed = config$params$seed %||% 1) {
     if (!requireNamespace("vegan", quietly = TRUE)) {
         message("run_permanova: vegan not available -- skipping")
         return(NULL)
@@ -426,12 +431,12 @@ run_permanova <- function(pre, config, n_perm = 999) {
         dist_mat <- stats::dist(X, method = "euclidean")
         perm_df <- data.frame(condition = condition)
 
-        result <- vegan::adonis2(
+        result <- withr::with_seed(seed, vegan::adonis2(
             dist_mat ~ condition,
             data      = perm_df,
             permutations = n_perm,
             method    = "euclidean"
-        )
+        ))
 
         list(
             F_statistic = result$F[1],

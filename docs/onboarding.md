@@ -66,8 +66,7 @@ There is currently no one-command example run. The synthetic example tables
 still ship under `data/example_proteomics/`, `data/example_metabolomics/` and
 `data/example_lipidomics/`, but no ready-made config for them does. To try the
 pipeline, copy a template from `config/templates/` and point it at your own
-tables or at one of those folders, as described in section 3. Lipidomics is in
-development and is not wired into the main `_targets.R` plan.
+tables or at one of those folders, as described in section 3.
 
 Entry points of `run.R`: `Rscript run.R --help`.
 
@@ -91,7 +90,7 @@ First prepare the [input tables](input_data.md).
 | Multi-omics integration | `config/templates/multiomics_config.yaml` (RNA-seq + proteomics) is a **reference, not runnable as shipped**: config validation fails on its proteomics block, which has no `multi_imputation` key, so the validator then requires `no_repetitions` and `min_no_passed`, which are also absent. Copy the `imputation` keys from `proteins_config.yaml` (or set `multi_imputation: false`) before running; this is the known gap, not necessarily the only one. If you add a metabolomics block, give it a concrete `chosen_norm` |
 | Multi-omics from finished bundles (bundle mode) | No template yet. Start from the minimal example in [the multi-omics README](../R/domain/multiomics/README.md#two-input-routes): `modes.multiomics.bundles` names one bundle directory per omics, and the config must not contain single-omics modes. MOFA2 also needs [the MOFA2 setup](mofa2_setup.md) |
 | Integration of finished DE tables | `config/templates/de_integration_config.yaml` |
-| Lipidomics (in development, see above) | `config/templates/lipidomics_config.yaml` |
+| Lipidomics | `config/templates/lipidomics_config.yaml` |
 
 Copy the full template to an existing project directory outside the repo. From the R Console at the repository root:
 

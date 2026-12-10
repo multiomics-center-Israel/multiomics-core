@@ -105,6 +105,17 @@ modes:
           scaling: "pareto"
 
     # ---- Sample filtering (optional) ----
+    # Samples removed here never reach normalization or the QC plots.
+    #
+    # QC / pool / blank samples that are NOT removed here stay in the data for
+    # normalization and the QC diagnostics, and are then set aside
+    # automatically: differential analysis, clustering, feature selection,
+    # class analysis and the final results use the biological samples only.
+    # A sample counts as technical when its condition value or sample id
+    # carries a qc / pool / blank token (e.g. "QC", "Pool_1", "blank"), or when
+    # the metadata flags it TRUE in an is_QC or is_blank column.
+    # To see the pools in the QC plots, set exclude_pools: false and drop
+    # "^Pool" from exclude_patterns.
     sample_filter:
       enabled: true
       rules:
@@ -140,6 +151,11 @@ modes:
         - "Ana - Oxy"
       p_cutoff: 0.05
       linear_fc_cutoff: 1.5
+      # Gate significance on the BH-adjusted p-value (default) or the raw one.
+      use_adjusted_pval: true
+      # Tested matrix: normalized + transformed, never feature-scaled.
+      # Fold changes: with limma on a log2 transform, the model estimate;
+      # otherwise the ratio of the group mean normalized intensities.
 
     # ---- Clustering ----
     clustering:
@@ -183,11 +199,21 @@ modes:
       vip_top_n: 15
       colors: null
 
+    # ---- Exploratory modules (opt-in, off by default) ----
+    # Not yet validated against reference tools; results are exploratory.
+    # biomarker: per-lipid ROC / AUC / Cohen's d.
+    # pathway:   class-level reaction scores and predicted enzymes.
+    #            string_network: true additionally queries the STRING web
+    #            service at run time (needs network access; not reproducible
+    #            offline).
+    biomarker:
+      enabled: false
+
     pathway:
-      enabled: true
+      enabled: false
       organism: "Homo sapiens"
       p_threshold: 0.05
-      string_network: true
+      string_network: false
       string_organism: 9606
       string_score: 400
 
