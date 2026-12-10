@@ -904,12 +904,16 @@ build_de_summary <- function(de_tables, padj_cutoff, log2fc_cut,
 #' matching the core plot_volcano / plot_ma signature.
 #'
 #' @param summary_df Wide DE summary.
-#' @param contrast   Contrast label (e.g. "2024_vs_2013").
+#' @param contrast   Contrast label (e.g. "Treatment_vs_Control").
 #' @return data.frame suitable for plot_volcano / plot_ma.
 extract_contrast_table <- function(summary_df, contrast) {
-    # Convert linearFC back to logFC for plotting compatibility
+    # linearFC is signed (a fold-down of 4 is -4), so the sign carries the
+    # direction and log2 the magnitude. Taking log2 of abs() only avoids the
+    # "NaNs produced" warning ifelse() raised by evaluating log2() on the
+    # negative values too. Values are unchanged for every linearFC the
+    # pipeline writes (|linearFC| >= 1, or NA).
     linear_fc <- summary_df[[paste0("linearFC.", contrast)]]
-    logfc <- ifelse(linear_fc >= 0, log2(linear_fc), -log2(abs(linear_fc)))
+    logfc <- sign(linear_fc) * log2(abs(linear_fc))
 
     data.frame(
         feature_id = summary_df$feature_id,
