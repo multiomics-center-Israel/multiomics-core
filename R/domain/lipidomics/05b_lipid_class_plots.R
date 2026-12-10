@@ -1,0 +1,272 @@
+# R/domain/lipidomics/05b_lipid_class_plots.R
+#
+# Plots of the lipid class analysis. Each takes the tables computed in
+# 05_lipid_class_analysis.R and decides nothing statistical itself.
+#
+# Plot designs by Ifat Gavish-Abramovich (PR #496).
+
+
+#' Significance stars for an FDR
+#'
+#' @param fdr Numeric vector of BH-adjusted p-values.
+#' @return Character vector: "***" (< 0.001), "**" (< 0.01), "*" (< 0.05), "".
+fdr_stars <- function(fdr) {
+    ifelse(is.na(fdr), "",
+    ifelse(fdr < 0.001, "***", ifelse(fdr < 0.01, "**", ifelse(fdr < 0.05, "*", ""))))
+}
+
+
+#' Grouped bars (mean +/- SE per group) with significance brackets
+#'
+#' A bracket joins the two groups of a contrast whose BH-adjusted p-value
+#' (\code{fdr}) is below 0.05, with stars from \code{fdr_stars()}. Raw p-values
+#' never draw a bracket.
+#'
+#' @param long   Per-sample data.frame(category, group, value[, panel]).
+#' @param stats  Output of \code{category_contrast_stats()} (category, num, den,
+#'   fdr[, panel]), or NULL for no brackets.
+#' @param title,y_lab,x_lab Labels.
+#' @param x_is_category TRUE: x = category, bars dodged by group. FALSE: one
+#'   facet per category, x = group.
+#' @param cat_levels Category order; defaults to order of appearance.
+#' @param colors Optional named vector or list, group -> colour. Used only when
+#'   it names every group; otherwise the ggplot2 default palette.
+#' @param facet_ncol Facet columns when \code{x_is_category} is FALSE.
+#' @param log_y  Log10 y axis; drawn as points, since a bar has no baseline on
+#'   a log scale.
+#' @return ggplot object.
+plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRUE,
+                                  cat_levels = NULL, colors = NULL,
+                                  facet_ncol = 4, x_lab = NULL, log_y = FALSE) {
+    grp_levels <- unique(long$group)
+    has_panel  <- "panel" %in% names(long)
+    keys <- c("category", "group", if (has_panel) "panel")
+    agg <- stats::aggregate(value ~ ., data = long[, c(keys, "value")],
+                            FUN = function(v) c(m = mean(v), se = stats::sd(v) / sqrt(length(v))))
+    agg <- do.call(data.frame, agg)
+    names(agg)[names(agg) == "value.m"]  <- "mean"
+    names(agg)[names(agg) == "value.se"] <- "se"
+    agg$se[is.na(agg$se)] <- 0
+    if (has_panel) {
+        agg$panel <- factor(agg$panel, levels = if (is.factor(long$panel)) {
+            levels(long$panel)
+        } else {
+            unique(long$panel)
+        })
+    }
+    # On a log axis the lower end of an error bar must stay above zero.
+    agg$lo <- if (log_y) pmax(agg$mean - agg$se, agg$mean * 0.5) else agg$mean - agg$se
+    if (is.null(cat_levels)) cat_levels <- unique(long$category)
+    agg$category <- factor(agg$category, levels = cat_levels)
+    agg$group    <- factor(agg$group, levels = grp_levels)
+
+    dodge <- 0.8
+    n_grp <- length(grp_levels)
+    dodge_offset <- function(g) (match(g, grp_levels) - (n_grp + 1) / 2) * dodge / n_grp
+
+    if (x_is_category && log_y) {
+        p <- ggplot2::ggplot(agg, ggplot2::aes(x = category, y = mean, fill = group)) +
+            ggplot2::geom_errorbar(ggplot2::aes(ymin = lo, ymax = mean + se, colour = group),
+                                   position = ggplot2::position_dodge(width = dodge), width = 0.3) +
+            ggplot2::geom_point(position = ggplot2::position_dodge(width = dodge), shape = 21,
+                                size = 2.6, colour = "black", stroke = 0.3) +
+            ggplot2::guides(colour = "none")
+    } else if (x_is_category) {
+        p <- ggplot2::ggplot(agg, ggplot2::aes(x = category, y = mean, fill = group)) +
+            ggplot2::geom_col(position = ggplot2::position_dodge(width = dodge),
+                              width = dodge * 0.92) +
+            ggplot2::geom_errorbar(ggplot2::aes(ymin = lo, ymax = mean + se),
+                                   position = ggplot2::position_dodge(width = dodge), width = 0.2)
+    } else {
+        p <- ggplot2::ggplot(agg, ggplot2::aes(x = group, y = mean, fill = group)) +
+            ggplot2::geom_col(width = 0.7) +
+            ggplot2::geom_errorbar(ggplot2::aes(ymin = mean - se, ymax = mean + se), width = 0.2) +
+            ggplot2::facet_wrap(~ category, scales = "free_y", ncol = facet_ncol)
+    }
+    # Free y only: x positions stay fixed across panels, so a bracket's x is the
+    # category index.
+    if (has_panel && x_is_category) {
+        p <- p + ggplot2::facet_wrap(~ panel, scales = "free_y", ncol = 1)
+    }
+
+    if (!is.null(stats) && nrow(stats) > 0) {
+        sig <- stats[!is.na(stats$fdr) & stats$fdr < 0.05 &
+                     stats$category %in% cat_levels &
+                     stats$num %in% grp_levels & stats$den %in% grp_levels, , drop = FALSE]
+        if (nrow(sig) > 0 && !has_panel) sig$panel <- "all"
+        if (nrow(sig) > 0) {
+            agg_panel <- if (has_panel) as.character(agg$panel) else rep("all", nrow(agg))
+            br <- do.call(rbind, lapply(split(sig, paste(sig$panel, sig$category)), function(s) {
+                in_cat   <- agg$category == s$category[1] & agg_panel == s$panel[1]
+                in_panel <- agg_panel == s$panel[1]
+                top  <- max((agg$mean + agg$se)[in_cat], na.rm = TRUE)
+                step <- if (x_is_category) {
+                    max((agg$mean + agg$se)[in_panel], na.rm = TRUE) * 0.07
+                } else {
+                    top * 0.09
+                }
+                s <- s[order(abs(match(s$num, grp_levels) - match(s$den, grp_levels))), ,
+                       drop = FALSE]
+                s$y <- if (log_y) top * 1.3^seq_len(nrow(s)) else top + step * seq_len(nrow(s))
+                s
+            }))
+            # Same panel levels as the bars, or ggplot2 merges the layers' panel
+            # values and sorts them alphabetically.
+            if (has_panel) {
+                br$panel <- factor(br$panel, levels = levels(agg$panel))
+            } else {
+                br$panel <- NULL
+            }
+            cat_index <- as.numeric(factor(br$category, levels = cat_levels))
+            br$xmin <- if (x_is_category) cat_index + dodge_offset(br$num) else match(br$num, grp_levels)
+            br$xmax <- if (x_is_category) cat_index + dodge_offset(br$den) else match(br$den, grp_levels)
+            br$lab  <- fdr_stars(br$fdr)
+            br$category <- factor(br$category, levels = cat_levels)
+            p <- p +
+                ggplot2::geom_segment(data = br,
+                                      ggplot2::aes(x = xmin, xend = xmax, y = y, yend = y),
+                                      inherit.aes = FALSE, linewidth = 0.35) +
+                ggplot2::geom_text(data = br,
+                                   ggplot2::aes(x = (xmin + xmax) / 2, y = y, label = lab),
+                                   inherit.aes = FALSE, vjust = -0.2, size = 3.6)
+        }
+    }
+
+    colors <- unlist(colors)
+    if (!is.null(colors) && all(grp_levels %in% names(colors))) {
+        p <- p + ggplot2::scale_fill_manual(values = colors[grp_levels], breaks = grp_levels) +
+            ggplot2::scale_colour_manual(values = colors[grp_levels], breaks = grp_levels)
+    }
+    # Category names repeated above the plot, so tall multi-panel figures can
+    # be read without scrolling to the bottom axis.
+    if (x_is_category) p <- p + ggplot2::guides(x.sec = ggplot2::guide_axis())
+    # Headroom so the top bracket's stars are not clipped.
+    p <- p + if (log_y) {
+        ggplot2::scale_y_log10(expand = ggplot2::expansion(mult = c(0.02, 0.1)))
+    } else {
+        ggplot2::scale_y_continuous(expand = ggplot2::expansion(mult = c(0, 0.1)))
+    }
+    p + ggplot2::labs(title = title, x = x_lab, y = y_lab, fill = "Group") +
+        ggplot2::theme_minimal() +
+        ggplot2::theme(
+            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
+            axis.text.x = ggplot2::element_text(angle = if (x_is_category) 35 else 45,
+                                                hjust = 1, size = 9),
+            axis.text.x.top = ggplot2::element_text(angle = 0, hjust = 0.5, vjust = 0,
+                                                    face = "bold", size = 11),
+            strip.text = ggplot2::element_text(face = "bold"),
+            legend.position = "right")
+}
+
+
+#' Dot plot of the class ORA of one contrast (Up / Down panels)
+#'
+#' @param ora   Rows of \code{lipid_class_ora_by_contrast()} for one contrast.
+#' @param title Plot title.
+#' @return ggplot object, or NULL without rows.
+plot_class_ora_contrast <- function(ora, title) {
+    if (is.null(ora) || nrow(ora) == 0) return(NULL)
+    ora$neglog10 <- -log10(pmax(ora$p_value, 1e-300))
+    ora$sig <- ifelse(ora$fdr < 0.05, "FDR < 0.05",
+               ifelse(ora$p_value < 0.05, "p < 0.05 (FDR >= 0.05)", "n.s."))
+    ord <- stats::aggregate(neglog10 ~ lipid_class, ora, max)
+    ora$lipid_class <- factor(ora$lipid_class, levels = ord$lipid_class[order(ord$neglog10)])
+    ora$direction   <- factor(ora$direction, levels = c("Up", "Down"))
+    ggplot2::ggplot(ora, ggplot2::aes(x = neglog10, y = lipid_class,
+                                      size = n_changed, colour = sig)) +
+        ggplot2::geom_point(alpha = 0.85) +
+        ggplot2::geom_vline(xintercept = -log10(0.05), linetype = "dashed", colour = "grey50") +
+        ggplot2::facet_wrap(~ direction, drop = FALSE) +
+        ggplot2::scale_colour_manual(values = c("FDR < 0.05" = "#c0392b",
+                                                "p < 0.05 (FDR >= 0.05)" = "#e67e22",
+                                                "n.s." = "grey60")) +
+        ggplot2::scale_size_continuous(range = c(1.5, 8)) +
+        ggplot2::labs(title = title, x = "-log10(p), one-sided Fisher exact test", y = NULL,
+                      size = "# changed lipids", colour = NULL) +
+        ggplot2::theme_minimal() +
+        ggplot2::theme(plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
+                       strip.text = ggplot2::element_text(face = "bold"))
+}
+
+
+#' Per-class structure map of one contrast
+#'
+#' One panel per lipid class: x = total carbons, y = total double bonds of each
+#' lipid, fill = log2 fold change. Changed lipids are large with a black
+#' outline, the others small and faded, so the shape of the whole class stays
+#' visible. Lipids sharing a total C:DB are jittered apart, with a fixed seed.
+#'
+#' @param map_data data.frame from \code{lipid_structure_map_data()}.
+#' @param title    Plot title.
+#' @return ggplot object with attribute \code{"n_panels"}, or NULL without data.
+plot_lipid_structure_map <- function(map_data, title = NULL) {
+    if (is.null(map_data) || nrow(map_data) == 0) return(NULL)
+    df <- map_data
+    classes <- sort(unique(df$lipid_class))
+    df$lipid_class <- factor(df$lipid_class, levels = classes)
+    # Colour scale clipped at the 98th percentile so one extreme lipid does not
+    # wash out the rest.
+    lim <- stats::quantile(abs(df$logFC), 0.98, na.rm = TRUE)
+    if (!is.finite(lim) || lim == 0) lim <- 1
+    df$fc_clip <- pmax(pmin(df$logFC, lim), -lim)
+    jitter <- function() ggplot2::position_jitter(width = 0.15, height = 0.15, seed = 1)
+    p <- ggplot2::ggplot(df, ggplot2::aes(x = total_carbons, y = total_double_bonds)) +
+        # An outline colour is needed: with colour = NA ggplot2 drops the points.
+        ggplot2::geom_point(data = df[!df$changed, , drop = FALSE],
+                            ggplot2::aes(fill = fc_clip), shape = 21, size = 1.8,
+                            alpha = 0.45, colour = "grey55", stroke = 0.15, position = jitter()) +
+        ggplot2::geom_point(data = df[df$changed, , drop = FALSE],
+                            ggplot2::aes(fill = fc_clip), shape = 21, size = 3.2,
+                            colour = "black", stroke = 0.35, position = jitter()) +
+        ggplot2::scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                                      midpoint = 0, limits = c(-lim, lim), name = "log2FC") +
+        ggplot2::facet_wrap(~ lipid_class, scales = "free", ncol = min(4, length(classes))) +
+        ggplot2::labs(title = title, x = "Total carbon atoms (all chains)",
+                      y = "Total double bonds (all chains)") +
+        ggplot2::theme_bw() +
+        ggplot2::theme(plot.title = ggplot2::element_text(face = "bold", size = 12, hjust = 0.5),
+                       strip.text = ggplot2::element_text(face = "bold"))
+    attr(p, "n_panels") <- length(classes)
+    p
+}
+
+
+#' Correlation between lipid classes across samples
+#'
+#' Pearson (by default) correlation of \code{log2(total + 1)} class totals: the
+#' totals of the class abundance analysis, so the two sections describe the
+#' same numbers.
+#'
+#' @param class_totals Classes x samples matrix (linear scale), the
+#'   \code{totals} of \code{class_abundance_analysis()}.
+#' @param method       "pearson", "spearman" or "kendall".
+#' @return list(cor, plot): the correlation matrix and its heatmap; NULL with
+#'   fewer than two classes.
+lipid_class_correlation <- function(class_totals, method = "pearson") {
+    if (is.null(class_totals) || nrow(class_totals) < 2) {
+        message("lipid class correlation: fewer than 2 classes -- skipping")
+        return(NULL)
+    }
+    cor_mat <- stats::cor(t(log2(pmax(class_totals, 0) + 1)), method = method,
+                          use = "pairwise.complete.obs")
+    df <- expand.grid(Class1 = rownames(cor_mat), Class2 = colnames(cor_mat),
+                      stringsAsFactors = FALSE)
+    df$correlation <- as.vector(cor_mat)
+    df$Class1 <- factor(df$Class1, levels = rownames(cor_mat))
+    df$Class2 <- factor(df$Class2, levels = rownames(cor_mat))
+
+    p <- ggplot2::ggplot(df, ggplot2::aes(x = Class1, y = Class2, fill = correlation)) +
+        ggplot2::geom_tile(color = "white", linewidth = 0.3) +
+        ggplot2::geom_text(ggplot2::aes(label = sprintf("%.2f", correlation)), size = 2.5) +
+        ggplot2::scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B",
+                                      midpoint = 0, limits = c(-1, 1), name = method) +
+        ggplot2::labs(title = paste0("Lipid Class Correlation (", method, ")"),
+                      x = NULL, y = NULL) +
+        ggplot2::theme_minimal() +
+        ggplot2::theme(
+            plot.title  = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
+            axis.text.x = ggplot2::element_text(angle = 45, hjust = 1, size = 9),
+            axis.text.y = ggplot2::element_text(size = 9),
+            panel.grid  = ggplot2::element_blank())
+    list(cor = cor_mat, plot = p)
+}

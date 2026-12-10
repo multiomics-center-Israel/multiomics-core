@@ -1,850 +1,410 @@
 # R/domain/lipidomics/05_lipid_class_analysis.R
 #
-# Lipidomics-specific analyses:
-#   1. Lipid class composition (absolute and normalized)
-#   2. Chain length and saturation profiling
-#   3. Lipid class enrichment (ORA on DE significant lipids)
+# Lipid class analysis: totals and statistics.
+#   1. lipid_class_context()          - samples, groups and contrasts
+#   2. category_totals()              - per-sample sums of a set of lipids
+#   3. category_contrast_stats()      - limma on log2 totals, BH per contrast
+#   4. class / saturation / length / per-class chain analyses
+#   5. lipid_class_ora_by_contrast()  - directional class over-representation
+#   6. lipid_structure_map_data()     - lipids placed by carbons x double bonds
 #
-# These analyses leverage the structural hierarchy unique to lipidomics.
+# Plots are in 05b_lipid_class_plots.R; the chain parser in 05a_lipid_chains.R.
+#
+# Every total is summed from sample-normalized linear intensities of the
+# biological samples (ADR 0007): the caller passes lipid_biological_pre().
+#
+# Methods by Ifat Gavish-Abramovich (PR #496).
 
 
-# ==== LIPID CLASS COMPOSITION ================================================
-
-#' Compute lipid class composition per sample group
+#' Samples, groups and contrasts shared by the class analyses
 #'
-#' Aggregates expression by lipid class and computes both absolute and
-#' normalized (within-sample percentage) compositions.
+#' The contrasts are the configured ones, under the labels differential
+#' analysis gave them (\code{make_contrast_label()}), so that a class statistic
+#' and a DE column carrying the same label describe the same comparison.
 #'
-#' @param pre    List from preprocess_lipidomics() (pre contract).
+#' @param pre    Biological-samples view of the preprocessed data
+#'   (\code{lipid_biological_pre()}).
 #' @param config Full pipeline config.
-#' @return list(class_abs, class_norm, class_summary, per_sample)
-compute_lipid_class_composition <- function(pre, config) {
-    cfg <- config$modes$lipidomics
-
-    condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
+#' @param de_res DE result, or NULL. When given, every configured contrast must
+#'   be one of its tables.
+#' @return list(mat, condition, groups, contrasts): \code{mat} is the
+#'   normalized linear matrix, \code{condition} its per-column group,
+#'   \code{contrasts} a data.frame(label, expression, num, den), with no rows
+#'   when no contrast is configured.
+lipid_class_context <- function(pre, config, de_res = NULL) {
+    cfg        <- config$modes$lipidomics
+    cond_col   <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
 
-    # Sample-normalized linear intensities: class totals are sums, so they
-    # need a linear scale, and raw values would carry loading differences.
-    mat <- lipid_abundance_matrix(pre)
-    meta <- pre$meta
-    row_data <- pre$row_data
+    mat  <- lipid_abundance_matrix(pre)
+    meta <- pre$meta[match(colnames(mat), pre$meta[[sample_col]]), , drop = FALSE]
+    condition <- as.character(meta[[cond_col]])
+    if (length(condition) != ncol(mat) || anyNA(condition)) {
+        stop("lipid class analysis: every sample needs a value in the condition column '",
+             cond_col, "'.", call. = FALSE)
+    }
 
-    meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
-    condition <- as.character(meta[[condition_col]])
-
-    classes <- row_data$lipid_class
-
-    # Per-sample class totals
-    unique_classes <- sort(unique(classes))
-    class_mat <- matrix(0, nrow = length(unique_classes), ncol = ncol(mat),
-                        dimnames = list(unique_classes, colnames(mat)))
-
-    for (cl in unique_classes) {
-        idx <- which(classes == cl)
-        if (length(idx) == 1) {
-            class_mat[cl, ] <- mat[idx, ]
-        } else {
-            class_mat[cl, ] <- colSums(mat[idx, , drop = FALSE], na.rm = TRUE)
+    expressions <- as.character(unlist(cfg$de$contrasts))
+    parsed <- lapply(expressions, parse_metab_contrast)
+    contrasts <- data.frame(
+        label      = vapply(expressions, make_contrast_label, character(1), USE.NAMES = FALSE),
+        expression = expressions,
+        num        = vapply(parsed, function(x) x$numerator, character(1)),
+        den        = vapply(parsed, function(x) x$denominator, character(1)),
+        stringsAsFactors = FALSE)
+    for (i in seq_len(nrow(contrasts))) {
+        absent <- setdiff(c(contrasts$num[i], contrasts$den[i]), condition)
+        if (length(absent) > 0) {
+            stop("lipid class analysis: contrast '", contrasts$expression[i],
+                 "' names group(s) not found among the biological samples: ",
+                 paste(absent, collapse = ", "), ". Groups present: ",
+                 paste(unique(condition), collapse = ", "), ".", call. = FALSE)
+        }
+    }
+    if (!is.null(de_res)) {
+        unknown <- setdiff(contrasts$label, names(de_res$de_tables))
+        if (length(unknown) > 0) {
+            stop("lipid class analysis: contrast(s) without a differential-analysis ",
+                 "table: ", paste(unknown, collapse = ", "), ". Tables present: ",
+                 paste(names(de_res$de_tables), collapse = ", "),
+                 ". Rebuild lipid_de_res with the current contrasts.", call. = FALSE)
         }
     }
 
-    # Normalized: each sample sums to 100%
-    col_totals <- colSums(class_mat, na.rm = TRUE)
-    col_totals[col_totals == 0] <- 1
-    class_mat_norm <- sweep(class_mat, 2, col_totals, FUN = "/") * 100
+    list(mat = mat, condition = condition, groups = unique(condition),
+         contrasts = contrasts)
+}
 
-    # Per-group mean
-    groups <- unique(condition)
-    class_abs_mean <- sapply(groups, function(g) {
-        idx <- which(condition == g)
-        if (length(idx) == 1) class_mat[, idx] else rowMeans(class_mat[, idx, drop = FALSE], na.rm = TRUE)
+
+#' Sum lipids into categories, per sample
+#'
+#' @param mat        Features x samples, linear scale.
+#' @param membership data.frame(feature_id, category). A feature may appear in
+#'   several rows, also within one category (one row per chain): each row adds
+#'   that feature's intensity once.
+#' @return Categories x samples matrix of totals, categories in order of first
+#'   appearance; zero rows when no membership row matches \code{mat}.
+#' @examples
+#' mat <- matrix(1:4, nrow = 2, dimnames = list(c("a", "b"), c("s1", "s2")))
+#' category_totals(mat, data.frame(feature_id = c("a", "a", "b"),
+#'                                 category = c("x", "x", "y")))
+category_totals <- function(mat, membership) {
+    membership <- membership[membership$feature_id %in% rownames(mat) &
+                             !is.na(membership$category), , drop = FALSE]
+    categories <- unique(as.character(membership$category))
+    out <- matrix(0, nrow = length(categories), ncol = ncol(mat),
+                  dimnames = list(categories, colnames(mat)))
+    for (category in categories) {
+        ids <- membership$feature_id[membership$category == category]
+        out[category, ] <- colSums(mat[ids, , drop = FALSE], na.rm = TRUE)
+    }
+    out
+}
+
+
+#' Per-contrast statistics on category totals
+#'
+#' limma (moderated t, the engine of the lipid differential analysis) on
+#' \code{log2(total + 1)}, one design over all groups, each contrast fitted on
+#' it. Benjamini-Hochberg within each contrast, across the categories passed in
+#' one call: that set is the testing family. Categories without any variation
+#' are not tested.
+#'
+#' @param totals    Categories x samples matrix from \code{category_totals()}.
+#' @param condition Group of each column of \code{totals}.
+#' @param contrasts data.frame(label, expression, num, den) from
+#'   \code{lipid_class_context()}.
+#' @return data.frame(category, contrast, expression, num, den, log2FC,
+#'   p_value, fdr), or NULL when there is no contrast or nothing to test.
+category_contrast_stats <- function(totals, condition, contrasts) {
+    if (is.null(contrasts) || nrow(contrasts) == 0 || nrow(totals) == 0) return(NULL)
+    y <- log2(pmax(totals, 0) + 1)
+    varies <- apply(y, 1, function(r) isTRUE(stats::sd(r, na.rm = TRUE) > 0))
+    y <- y[varies, , drop = FALSE]
+    if (nrow(y) == 0) return(NULL)
+
+    levels_safe <- make.names(unique(condition))
+    group <- factor(make.names(condition), levels = levels_safe)
+    design <- stats::model.matrix(~ 0 + group)
+    colnames(design) <- levels_safe
+    fit <- limma::lmFit(y, design)
+
+    res <- lapply(seq_len(nrow(contrasts)), function(i) {
+        formula <- paste0(make.names(contrasts$num[i]), " - ", make.names(contrasts$den[i]))
+        cm   <- limma::makeContrasts(contrasts = formula, levels = design)
+        fit2 <- limma::eBayes(limma::contrasts.fit(fit, cm), robust = FALSE)
+        tt   <- limma::topTable(fit2, coef = 1, number = Inf, sort.by = "none")
+        # Rows are in the order of y (sort.by = "none"). The category comes from
+        # y, not from topTable(): for a one-row fit topTable() names the row "1".
+        data.frame(category = rownames(y), contrast = contrasts$label[i],
+                   expression = contrasts$expression[i],
+                   num = contrasts$num[i], den = contrasts$den[i],
+                   log2FC = tt$logFC, p_value = tt$P.Value,
+                   fdr = stats::p.adjust(tt$P.Value, method = "BH"),
+                   stringsAsFactors = FALSE)
     })
-    colnames(class_abs_mean) <- groups
-
-    class_norm_mean <- sapply(groups, function(g) {
-        idx <- which(condition == g)
-        if (length(idx) == 1) class_mat_norm[, idx] else rowMeans(class_mat_norm[, idx, drop = FALSE], na.rm = TRUE)
-    })
-    colnames(class_norm_mean) <- groups
-
-    # Feature count per class
-    class_count <- table(classes)
-
-    list(
-        class_abs       = class_abs_mean,
-        class_norm      = class_norm_mean,
-        class_count     = class_count,
-        per_sample_abs  = class_mat,
-        per_sample_norm = class_mat_norm,
-        classes         = unique_classes
-    )
+    out <- do.call(rbind, res)
+    rownames(out) <- NULL
+    out
 }
 
 
-#' Plot lipid class composition barplot
+#' Per-sample long table of category totals
 #'
-#' @param class_data List from compute_lipid_class_composition().
-#' @param type       "absolute" or "normalized".
-#' @param title      Plot title.
-#' @return ggplot object.
-plot_lipid_class_barplot <- function(class_data, type = "normalized",
-                                     title = NULL) {
-    mat <- if (type == "normalized") class_data$class_norm else class_data$class_abs
+#' @param totals    Categories x samples matrix.
+#' @param condition Group of each column.
+#' @return data.frame(category, sample, group, value).
+category_long <- function(totals, condition) {
+    data.frame(category = rep(rownames(totals), ncol(totals)),
+               sample   = rep(colnames(totals), each = nrow(totals)),
+               group    = rep(condition, each = nrow(totals)),
+               value    = as.vector(totals), stringsAsFactors = FALSE)
+}
 
-    df_long <- data.frame(
-        lipid_class = rep(rownames(mat), ncol(mat)),
-        group       = rep(colnames(mat), each = nrow(mat)),
-        value       = as.vector(mat),
-        stringsAsFactors = FALSE
-    )
 
-    if (is.null(title)) {
-        title <- if (type == "normalized") {
-            "Lipid Class Composition (Normalized %)"
-        } else {
-            "Lipid Class Composition (Absolute Intensity)"
-        }
+#' Class abundance: summed intensity of each lipid class
+#'
+#' A class total compares one class with itself across samples. It does not
+#' compare one class with another: response factors differ between classes.
+#'
+#' @param ctx        Context from \code{lipid_class_context()}.
+#' @param annotation data.frame(feature_id, lipid_class) from
+#'   \code{resolve_lipid_annotation()}.
+#' @return list(totals, stats, long, n_lipids): \code{totals} classes x samples
+#'   in alphabetical class order, \code{n_lipids} a data.frame(lipid_class,
+#'   n_lipids).
+class_abundance_analysis <- function(ctx, annotation) {
+    membership <- data.frame(feature_id = annotation$feature_id,
+                             category = annotation$lipid_class,
+                             stringsAsFactors = FALSE)
+    membership <- membership[order(membership$category), , drop = FALSE]
+    totals <- category_totals(ctx$mat, membership)
+    counted <- membership$category[membership$feature_id %in% rownames(ctx$mat) &
+                                   !is.na(membership$category)]
+    n_lipids <- as.data.frame(table(lipid_class = counted), responseName = "n_lipids",
+                              stringsAsFactors = FALSE)
+    list(totals = totals,
+         stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+         long   = category_long(totals, ctx$condition),
+         n_lipids = n_lipids)
+}
+
+
+#' Chain saturation, per fatty chain, split by chain type
+#'
+#' Each fatty chain adds its lipid's intensity to SFA, MUFA or PUFA. With more
+#' than one chain type an "all chain types" panel is added; it is tested in the
+#' same family as the per-type panels.
+#'
+#' @param ctx    Context from \code{lipid_class_context()}.
+#' @param chains Chain table from \code{lipid_chain_table()}.
+#' @return list(totals, stats, long), \code{stats} and \code{long} carrying a
+#'   \code{panel} column (chain type); NULL without fatty chains.
+chain_saturation_analysis <- function(ctx, chains) {
+    ch <- chains[chains$fatty, , drop = FALSE]
+    if (nrow(ch) == 0) return(NULL)
+    saturation <- chain_saturation_category(ch$db)
+    membership <- data.frame(feature_id = ch$feature_id,
+                             category = paste(ch$type, saturation, sep = " | "),
+                             stringsAsFactors = FALSE)
+    if (length(unique(ch$type)) > 1) {
+        membership <- rbind(
+            data.frame(feature_id = ch$feature_id,
+                       category = paste("all chain types", saturation, sep = " | "),
+                       stringsAsFactors = FALSE),
+            membership)
     }
+    totals <- category_totals(ctx$mat, membership)
+    stats  <- category_contrast_stats(totals, ctx$condition, ctx$contrasts)
+    long   <- category_long(totals, ctx$condition)
 
-    y_lab <- if (type == "normalized") "Percentage (%)" else "Mean Intensity"
-
-    ggplot2::ggplot(df_long, ggplot2::aes(x = group, y = value, fill = lipid_class)) +
-        ggplot2::geom_col(position = "stack", width = 0.7) +
-        ggplot2::labs(title = title, x = NULL, y = y_lab, fill = "Lipid Class") +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            axis.text.x = ggplot2::element_text(size = 11),
-            legend.position = "right"
-        )
+    panel_order <- c("all chain types", "acyl", "ether (O-)", "plasmalogen (P-)")
+    split_panel <- function(df) {
+        df$panel    <- sub(" \\| .*", "", df$category)
+        df$category <- sub(".* \\| ", "", df$category)
+        df$panel <- factor(df$panel, levels = intersect(
+            unique(c(panel_order, df$panel)), unique(df$panel)))
+        df
+    }
+    long <- split_panel(long)
+    if (!is.null(stats)) {
+        stats <- split_panel(stats)
+        stats$panel <- as.character(stats$panel)
+    }
+    list(totals = totals, stats = stats, long = long)
 }
 
 
-# ==== CHAIN PROFILING =========================================================
-
-#' Convert p-value to significance stars
+#' Chain length, per fatty chain
 #'
-#' @param p_value Numeric p-value.
-#' @return Character string: "***", "**", "*", or "".
-add_significance_stars <- function(p_value) {
-    ifelse(p_value < 0.001, "***",
-    ifelse(p_value < 0.01, "**",
-    ifelse(p_value < 0.05, "*", "")))
+#' Two views of the same chains, each its own testing family: the standard
+#' fatty-acid length categories, and the exact carbon number.
+#'
+#' @param ctx    Context from \code{lipid_class_context()}.
+#' @param chains Chain table from \code{lipid_chain_table()}.
+#' @return list(totals, stats, long, totals_c, stats_c, long_c), the \code{_c}
+#'   elements by carbon number ("C16", ...) in increasing order; NULL without
+#'   fatty chains.
+chain_length_analysis <- function(ctx, chains) {
+    ch <- chains[chains$fatty, , drop = FALSE]
+    if (nrow(ch) == 0) return(NULL)
+
+    totals <- category_totals(ctx$mat, data.frame(
+        feature_id = ch$feature_id, category = chain_length_category(ch$carbons),
+        stringsAsFactors = FALSE))
+
+    ch <- ch[order(ch$carbons), , drop = FALSE]
+    totals_c <- category_totals(ctx$mat, data.frame(
+        feature_id = ch$feature_id, category = paste0("C", ch$carbons),
+        stringsAsFactors = FALSE))
+
+    list(totals   = totals,
+         stats    = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+         long     = category_long(totals, ctx$condition),
+         totals_c = totals_c,
+         stats_c  = category_contrast_stats(totals_c, ctx$condition, ctx$contrasts),
+         long_c   = category_long(totals_c, ctx$condition))
 }
 
 
-#' Compute per-sample intensities grouped by a category and bond_type
+#' Chain profile of each lipid class
 #'
-#' Internal helper for chain saturation and chain length computations.
+#' Within a class, the summed intensity of the lipids carrying each fatty
+#' chain. Each class is fitted and BH-adjusted on its own: the testing family
+#' is the chains of that class.
 #'
-#' @param mat        Expression matrix (features x samples).
-#' @param condition  Character vector of group labels per sample.
-#' @param bond_type  Character vector of bond types per feature.
-#' @param category   Character vector of category labels per feature.
-#' @param cat_col    Name for the category column in output.
-#' @return data.frame with columns: bond_type, <cat_col>, group, sample_id,
-#'         intensity, count
-.compute_chain_per_sample <- function(mat, condition, bond_type, category,
-                                      cat_col = "category") {
-    results <- list()
-    for (bt in unique(bond_type)) {
-        for (cat in unique(category)) {
-            idx <- which(bond_type == bt & category == cat)
-            if (length(idx) == 0) next
-            for (g in unique(condition)) {
-                g_idx <- which(condition == g)
-                for (si in seq_along(g_idx)) {
-                    s <- g_idx[si]
-                    if (length(idx) == 1) {
-                        int_val <- mat[idx, s]
-                    } else {
-                        int_val <- sum(mat[idx, s], na.rm = TRUE)
-                    }
-                    row <- data.frame(
-                        bond_type  = bt,
-                        group      = g,
-                        sample_id  = colnames(mat)[s],
-                        intensity  = int_val,
-                        count      = length(idx),
-                        stringsAsFactors = FALSE
-                    )
-                    row[[cat_col]] <- cat
-                    results[[length(results) + 1]] <- row
-                }
+#' @param ctx    Context from \code{lipid_class_context()}.
+#' @param chains Chain table from \code{lipid_chain_table()}.
+#' @return Named list by class, each list(totals, stats, long) with chains
+#'   ordered by carbons, then double bonds; empty without fatty chains.
+per_class_chain_analysis <- function(ctx, chains) {
+    ch <- chains[chains$fatty, , drop = FALSE]
+    ch <- ch[order(ch$carbons, ch$db), , drop = FALSE]
+    out <- list()
+    for (cl in sort(unique(ch$lipid_class))) {
+        in_class <- ch[ch$lipid_class == cl, , drop = FALSE]
+        totals <- category_totals(ctx$mat, data.frame(
+            feature_id = in_class$feature_id, category = in_class$chain,
+            stringsAsFactors = FALSE))
+        if (nrow(totals) == 0) next
+        out[[cl]] <- list(totals = totals,
+                          stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+                          long   = category_long(totals, ctx$condition))
+    }
+    out
+}
+
+
+#' Lipid class over-representation, per contrast and direction
+#'
+#' For each contrast: are the lipids that went up (and, separately, down)
+#' over-represented in a class, against all tested lipids? One-sided Fisher
+#' exact test per class of at least \code{min_class} lipids, Benjamini-Hochberg
+#' across classes within a contrast and direction.
+#'
+#' "Changed" is not decided here. It is the pass flag differential analysis
+#' wrote for that contrast (\code{pass.<label>}), with the direction from the
+#' sign of \code{linearFC.<label>}.
+#'
+#' @param de_res     DE result with \code{summary_df}.
+#' @param annotation data.frame(feature_id, lipid_class).
+#' @param contrasts  data.frame(label, expression, num, den).
+#' @param min_class  Smallest class tested.
+#' @return data.frame(contrast, expression, direction, lipid_class, n_class,
+#'   n_changed, n_changed_total, pct_class_changed, expected, odds_ratio,
+#'   p_value, fdr), ordered by contrast, direction, p-value; NULL when there is
+#'   no contrast or no class is large enough.
+lipid_class_ora_by_contrast <- function(de_res, annotation, contrasts, min_class = 3) {
+    if (is.null(contrasts) || nrow(contrasts) == 0) return(NULL)
+    sdf <- de_res$summary_df
+    classes <- annotation$lipid_class[match(sdf$feature_id, annotation$feature_id)]
+    res <- list()
+    for (i in seq_len(nrow(contrasts))) {
+        label <- contrasts$label[i]
+        pass  <- sdf[[paste0("pass.", label)]]
+        fc    <- sdf[[paste0("linearFC.", label)]]
+        if (is.null(pass) || is.null(fc)) {
+            stop("lipid class ORA: the DE summary has no pass / linearFC column for ",
+                 "contrast '", label, "'.", call. = FALSE)
+        }
+        tested <- !is.na(pass) & !is.na(fc) & !is.na(classes)
+        for (direction in c("Up", "Down")) {
+            hit <- tested & pass == 1 & (if (direction == "Up") fc > 0 else fc < 0)
+            for (cl in sort(unique(classes[tested]))) {
+                in_class <- tested & classes == cl
+                if (sum(in_class) < min_class) next
+                a <- sum(hit & in_class)
+                b <- sum(hit & !in_class)
+                c0 <- sum(!hit & in_class)
+                d <- sum(!hit & !in_class & tested)
+                ft <- stats::fisher.test(matrix(c(a, c0, b, d), nrow = 2),
+                                         alternative = "greater")
+                res[[length(res) + 1]] <- data.frame(
+                    contrast = label, expression = contrasts$expression[i],
+                    direction = direction, lipid_class = cl,
+                    n_class = sum(in_class), n_changed = a, n_changed_total = sum(hit),
+                    pct_class_changed = round(100 * a / sum(in_class), 1),
+                    expected = round(sum(hit) * sum(in_class) / sum(tested), 2),
+                    odds_ratio = unname(round(ft$estimate, 3)), p_value = ft$p.value,
+                    stringsAsFactors = FALSE)
             }
         }
     }
-    do.call(rbind, results)
+    if (length(res) == 0) return(NULL)
+    out <- do.call(rbind, res)
+    out$fdr <- stats::ave(out$p_value, out$contrast, out$direction,
+                          FUN = function(p) stats::p.adjust(p, method = "BH"))
+    out <- out[order(match(out$contrast, contrasts$label), out$direction, out$p_value), ]
+    rownames(out) <- NULL
+    out
 }
 
 
-#' Compute significance annotations for faceted chain plots
+#' Lipids of one contrast placed by total carbons and double bonds
 #'
-#' Runs a Welch t-test per (bond_type, category) comparing the two groups, and
-#' adjusts the p-values with Benjamini-Hochberg across all the panels of the
-#' plot, so the stars are not raw p-values from a family of tests. Only
-#' computed for exactly two groups.
+#' Classes with at least \code{min_class} placed lipids and at least one
+#' changed lipid are kept, the \code{max_classes} with most changed lipids when
+#' there are more. "Changed" is the DE pass flag of the contrast, as in
+#' \code{lipid_class_ora_by_contrast()}.
 #'
-#' @param per_sample  data.frame from .compute_chain_per_sample().
-#' @param cat_col     Name of the category column.
-#' @return data.frame with bond_type, <cat_col>, label (stars on the adjusted
-#'   p-value), y_position, p_value and p_adj; NULL when nothing is starred.
-.compute_chain_significance <- function(per_sample, cat_col = "category") {
-    groups <- unique(per_sample$group)
-    if (length(groups) != 2) return(NULL)
-
-    combos <- unique(per_sample[, c("bond_type", cat_col)])
-    tests <- list()
-
-    for (i in seq_len(nrow(combos))) {
-        bt  <- combos$bond_type[i]
-        cat <- combos[[cat_col]][i]
-        sub <- per_sample[per_sample$bond_type == bt &
-                          per_sample[[cat_col]] == cat, ]
-        vals_a <- sub$intensity[sub$group == groups[1]]
-        vals_b <- sub$intensity[sub$group == groups[2]]
-        if (length(vals_a) < 2 || length(vals_b) < 2) next
-        if (sd(vals_a, na.rm = TRUE) == 0 && sd(vals_b, na.rm = TRUE) == 0) next
-        pval <- tryCatch(
-            stats::t.test(vals_a, vals_b)$p.value,
-            error = function(e) NA_real_
-        )
-        if (is.na(pval)) next
-        row <- data.frame(
-            bond_type  = bt,
-            y_position = max(c(vals_a, vals_b), na.rm = TRUE) * 1.05,
-            p_value    = pval,
-            stringsAsFactors = FALSE
-        )
-        row[[cat_col]] <- cat
-        tests[[length(tests) + 1]] <- row
+#' @param de_res     DE result with \code{summary_df}.
+#' @param label      Contrast label (a name of \code{de_res$de_tables}).
+#' @param row_data   Feature annotations with feature_id, total_carbons,
+#'   total_double_bonds (summed over all chains of the lipid).
+#' @param annotation data.frame(feature_id, lipid_class).
+#' @param min_class,max_classes Panel selection, see above.
+#' @return data.frame(feature_id, lipid_class, total_carbons,
+#'   total_double_bonds, logFC, changed), or NULL when no class qualifies.
+lipid_structure_map_data <- function(de_res, label, row_data, annotation,
+                                     min_class = 3, max_classes = 24) {
+    need <- c("feature_id", "total_carbons", "total_double_bonds")
+    if (is.null(row_data) || !all(need %in% colnames(row_data))) return(NULL)
+    sdf  <- de_res$summary_df
+    pass <- sdf[[paste0("pass.", label)]]
+    if (is.null(pass)) {
+        stop("lipid structure map: the DE summary has no pass column for contrast '",
+             label, "'.", call. = FALSE)
     }
-    if (length(tests) == 0) return(NULL)
-
-    annot <- do.call(rbind, tests)
-    annot$p_adj <- stats::p.adjust(annot$p_value, method = "BH")
-    annot$label <- add_significance_stars(annot$p_adj)
-    annot <- annot[nzchar(annot$label), , drop = FALSE]
-    if (nrow(annot) == 0) return(NULL)
-    annot
-}
-
-
-#' Compute chain saturation summary per group, split by bond type
-#'
-#' Categorizes lipids by saturation level (SFA, MUFA, PUFA) and computes
-#' abundance per group, split by bond type (Acyl, Alkyl, Alkenyl).
-#'
-#' @param pre    Pre-processed lipidomics list.
-#' @param config Full config.
-#' @return data.frame with columns: bond_type, saturation, group,
-#'         mean_intensity, count
-compute_chain_saturation <- function(pre, config) {
-    cfg <- config$modes$lipidomics
-    condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
-    sample_col <- cfg$effects$samples %||% "sample_id"
-
-    mat <- lipid_abundance_matrix(pre)
-    meta <- pre$meta
-    row_data <- pre$row_data
-
-    meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
-    condition <- as.character(meta[[condition_col]])
-
-    dbs <- row_data$total_double_bonds
-    saturation <- ifelse(is.na(dbs), "Unknown",
-                  ifelse(dbs == 0, "SFA (0 DB)",
-                  ifelse(dbs == 1, "MUFA (1 DB)", "PUFA (2+ DB)")))
-
-    # Bond type: fall back to "Acyl" if column missing
-    bond_type <- if ("bond_type" %in% colnames(row_data)) {
-        as.character(row_data$bond_type)
-    } else {
-        rep("Acyl", nrow(row_data))
-    }
-
-    per_sample <- .compute_chain_per_sample(
-        mat, condition, bond_type, saturation, cat_col = "saturation"
-    )
-
-    # Aggregate to mean per (bond_type, saturation, group)
-    agg <- stats::aggregate(
-        intensity ~ bond_type + saturation + group,
-        data = per_sample, FUN = mean, na.rm = TRUE
-    )
-    names(agg)[names(agg) == "intensity"] <- "mean_intensity"
-
-    # Add count (number of features per combo, take first occurrence)
-    cnt <- stats::aggregate(
-        count ~ bond_type + saturation + group,
-        data = per_sample[!duplicated(paste(per_sample$bond_type,
-                                             per_sample$saturation,
-                                             per_sample$group)), ],
-        FUN = max
-    )
-    agg <- merge(agg, cnt, by = c("bond_type", "saturation", "group"),
-                 all.x = TRUE)
-
-    # Store per-sample data as attribute for significance testing in plots
-    attr(agg, "per_sample") <- per_sample
-    agg
-}
-
-
-#' Compute chain length distribution per group, split by bond type
-#'
-#' @param pre    Pre-processed lipidomics list.
-#' @param config Full config.
-#' @return data.frame with columns: bond_type, chain_length_bin, group,
-#'         mean_intensity, count
-compute_chain_length_distribution <- function(pre, config) {
-    cfg <- config$modes$lipidomics
-    condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
-    sample_col <- cfg$effects$samples %||% "sample_id"
-
-    mat <- lipid_abundance_matrix(pre)
-    meta <- pre$meta
-    row_data <- pre$row_data
-
-    meta <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
-    condition <- as.character(meta[[condition_col]])
-
-    carbons <- row_data$total_carbons
-    bins <- ifelse(is.na(carbons), "Unknown",
-            ifelse(carbons <= 20, "Short (<=20C)",
-            ifelse(carbons <= 40, "Medium (21-40C)",
-            ifelse(carbons <= 60, "Long (41-60C)", "Very Long (>60C)"))))
-
-    # Bond type: fall back to "Acyl" if column missing
-    bond_type <- if ("bond_type" %in% colnames(row_data)) {
-        as.character(row_data$bond_type)
-    } else {
-        rep("Acyl", nrow(row_data))
-    }
-
-    per_sample <- .compute_chain_per_sample(
-        mat, condition, bond_type, bins, cat_col = "chain_length_bin"
-    )
-
-    # Aggregate to mean per (bond_type, chain_length_bin, group)
-    agg <- stats::aggregate(
-        intensity ~ bond_type + chain_length_bin + group,
-        data = per_sample, FUN = mean, na.rm = TRUE
-    )
-    names(agg)[names(agg) == "intensity"] <- "mean_intensity"
-
-    cnt <- stats::aggregate(
-        count ~ bond_type + chain_length_bin + group,
-        data = per_sample[!duplicated(paste(per_sample$bond_type,
-                                             per_sample$chain_length_bin,
-                                             per_sample$group)), ],
-        FUN = max
-    )
-    agg <- merge(agg, cnt, by = c("bond_type", "chain_length_bin", "group"),
-                 all.x = TRUE)
-
-    attr(agg, "per_sample") <- per_sample
-    agg
-}
-
-
-#' Plot chain saturation barplot, faceted by bond type
-#'
-#' @param sat_data data.frame from compute_chain_saturation().
-#' @return ggplot object.
-plot_chain_saturation <- function(sat_data) {
-    per_sample <- attr(sat_data, "per_sample")
-    sat_data <- sat_data[sat_data$saturation != "Unknown", ]
-
-    # Filter to bond types that have data
-    keep_bt <- unique(sat_data$bond_type[sat_data$mean_intensity > 0])
-    sat_data <- sat_data[sat_data$bond_type %in% keep_bt, ]
-
-    # Restructure: x = saturation category, fill = group (so brackets go between groups)
-    p <- ggplot2::ggplot(sat_data,
-                    ggplot2::aes(x = saturation, y = mean_intensity, fill = group)) +
-        ggplot2::geom_col(position = ggplot2::position_dodge(width = 0.7),
-                          width = 0.65) +
-        ggplot2::labs(
-            title = "Chain Saturation Profile",
-            x = NULL, y = "Mean Total Intensity", fill = "Group"
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            strip.text = ggplot2::element_text(face = "bold", size = 11)
-        )
-
-    # Facet if more than one bond type
-    if (length(keep_bt) > 1) {
-        p <- p + ggplot2::facet_wrap(~ bond_type, scales = "free_y")
-    }
-
-    # Add significance brackets between the two group bars
-    if (!is.null(per_sample)) {
-        per_sample <- per_sample[per_sample$saturation != "Unknown" &
-                                  per_sample$bond_type %in% keep_bt, ]
-        sig_annot <- .compute_chain_significance(per_sample,
-                                                  cat_col = "saturation")
-        if (!is.null(sig_annot) && nrow(sig_annot) > 0) {
-            sig_annot <- sig_annot[sig_annot$bond_type %in% keep_bt, ]
-            if (nrow(sig_annot) > 0) {
-                # Position bracket between the two dodged bars
-                dodge_w <- 0.7
-                cats <- levels(factor(sat_data$saturation))
-                if (is.null(cats)) cats <- unique(sat_data$saturation)
-                sig_annot$x_cat <- match(sig_annot$saturation, cats)
-                sig_annot$xmin <- sig_annot$x_cat - dodge_w / 2 + 0.05
-                sig_annot$xmax <- sig_annot$x_cat + dodge_w / 2 - 0.05
-                sig_annot$x <- sig_annot$x_cat
-                # Bracket line
-                p <- p + ggplot2::geom_segment(
-                    data = sig_annot,
-                    ggplot2::aes(x = xmin, xend = xmax,
-                                 y = y_position, yend = y_position),
-                    inherit.aes = FALSE, linewidth = 0.4
-                ) +
-                ggplot2::geom_text(
-                    data = sig_annot,
-                    ggplot2::aes(x = x, y = y_position, label = label),
-                    inherit.aes = FALSE, size = 5, vjust = -0.3
-                )
-            }
-        }
-    }
-
-    p
-}
-
-
-#' Plot chain length distribution barplot, faceted by bond type
-#'
-#' @param len_data data.frame from compute_chain_length_distribution().
-#' @return ggplot object.
-plot_chain_length <- function(len_data) {
-    per_sample <- attr(len_data, "per_sample")
-    len_data <- len_data[len_data$chain_length_bin != "Unknown", ]
-    len_data$chain_length_bin <- factor(len_data$chain_length_bin,
-        levels = c("Short (<=20C)", "Medium (21-40C)",
-                   "Long (41-60C)", "Very Long (>60C)"))
-
-    # Filter to bond types that have data
-    keep_bt <- unique(len_data$bond_type[len_data$mean_intensity > 0])
-    len_data <- len_data[len_data$bond_type %in% keep_bt, ]
-
-    # Restructure: x = chain length category, fill = group (so brackets go between groups)
-    p <- ggplot2::ggplot(len_data,
-                    ggplot2::aes(x = chain_length_bin, y = mean_intensity,
-                                 fill = group)) +
-        ggplot2::geom_col(position = ggplot2::position_dodge(width = 0.7),
-                          width = 0.65) +
-        ggplot2::labs(
-            title = "Chain Length Distribution",
-            x = NULL, y = "Mean Total Intensity", fill = "Group"
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            strip.text = ggplot2::element_text(face = "bold", size = 11)
-        )
-
-    # Facet if more than one bond type
-    if (length(keep_bt) > 1) {
-        p <- p + ggplot2::facet_wrap(~ bond_type, scales = "free_y")
-    }
-
-    # Add significance brackets between the two group bars
-    if (!is.null(per_sample)) {
-        per_sample <- per_sample[per_sample$chain_length_bin != "Unknown" &
-                                  per_sample$bond_type %in% keep_bt, ]
-        sig_annot <- .compute_chain_significance(per_sample,
-                                                  cat_col = "chain_length_bin")
-        if (!is.null(sig_annot) && nrow(sig_annot) > 0) {
-            sig_annot <- sig_annot[sig_annot$bond_type %in% keep_bt, ]
-            if (nrow(sig_annot) > 0) {
-                dodge_w <- 0.7
-                cats <- levels(len_data$chain_length_bin)
-                if (is.null(cats)) cats <- unique(len_data$chain_length_bin)
-                sig_annot$x_cat <- match(sig_annot$chain_length_bin, cats)
-                sig_annot$xmin <- sig_annot$x_cat - dodge_w / 2 + 0.05
-                sig_annot$xmax <- sig_annot$x_cat + dodge_w / 2 - 0.05
-                sig_annot$x <- sig_annot$x_cat
-                p <- p + ggplot2::geom_segment(
-                    data = sig_annot,
-                    ggplot2::aes(x = xmin, xend = xmax,
-                                 y = y_position, yend = y_position),
-                    inherit.aes = FALSE, linewidth = 0.4
-                ) +
-                ggplot2::geom_text(
-                    data = sig_annot,
-                    ggplot2::aes(x = x, y = y_position, label = label),
-                    inherit.aes = FALSE, size = 5, vjust = -0.3
-                )
-            }
-        }
-    }
-
-    p
-}
-
-
-# ==== PER-CLASS CHAIN PROFILES ================================================
-
-#' Extract individual fatty acid chains from a lipid name
-#'
-#' Parses names like "PE(18:1_18:2)" or "TG(16:0/18:1/18:2)" into
-#' individual chain species vectors: c("18:1", "18:2"), etc.
-#'
-#' @param lipid_name Character scalar.
-#' @return Character vector of chain species (e.g. c("16:0", "18:1")).
-extract_individual_chains <- function(lipid_name) {
-    # Remove class prefix: "PE(18:1_18:2)" -> "18:1_18:2"
-    chains_str <- sub("^[A-Za-z()\\-]+\\(", "", lipid_name)
-    chains_str <- sub("\\)$", "", chains_str)
-    # Split on _ or /
-    chains <- unlist(strsplit(chains_str, "[_/]"))
-    # Keep only valid C:DB patterns
-    chains <- grep("^\\d+:\\d+$", chains, value = TRUE)
-    chains
-}
-
-
-#' Compute per-class chain profiles with group comparison
-#'
-#' For each lipid class, extracts individual chain species from lipid names,
-#' aggregates chain abundance per experimental group, and tests for
-#' significance (Wilcoxon rank-sum or t-test).
-#'
-#' @param pre    List from preprocess_lipidomics() (pre contract).
-#' @param config Full pipeline config.
-#' @return Named list keyed by lipid class.
-#'   Each element is a data.frame with columns:
-#'   chain, group, mean_intensity, se, p_value.
-compute_per_class_chain_profiles <- function(pre, config) {
-    cfg <- config$modes$lipidomics
-    condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
-    sample_col    <- cfg$effects$samples %||% "sample_id"
-
-    mat      <- lipid_abundance_matrix(pre)
-    meta     <- pre$meta
-    row_data <- pre$row_data
-
-    meta      <- meta[match(colnames(mat), meta[[sample_col]]), , drop = FALSE]
-    condition <- as.character(meta[[condition_col]])
-    groups    <- unique(condition)
-
-    classes   <- as.character(row_data$lipid_class)
-    lipid_ids <- as.character(row_data$feature_id)
-    unique_classes <- sort(unique(classes[!is.na(classes)]))
-
-    # Map feature_id -> lipid name (prefer display_name if available)
-    name_col <- if ("display_name" %in% colnames(row_data)) "display_name" else
-                if ("Name" %in% colnames(row_data)) "Name" else "feature_id"
-    lipid_names <- as.character(row_data[[name_col]])
-
-    results <- list()
-
-    for (cl in unique_classes) {
-        cl_idx <- which(classes == cl)
-        if (length(cl_idx) == 0) next
-
-        # Build per-chain, per-sample intensity matrix
-        chain_sample_list <- list()
-
-        for (i in cl_idx) {
-            chains <- extract_individual_chains(lipid_names[i])
-            if (length(chains) == 0) next
-            for (ch in chains) {
-                if (is.null(chain_sample_list[[ch]])) {
-                    chain_sample_list[[ch]] <- rep(0, ncol(mat))
-                }
-                chain_sample_list[[ch]] <- chain_sample_list[[ch]] + mat[i, ]
-            }
-        }
-
-        if (length(chain_sample_list) == 0) next
-
-        chain_names <- names(chain_sample_list)
-        rows <- list()
-
-        for (ch in chain_names) {
-            vals <- chain_sample_list[[ch]]
-
-            # Test between first two groups (primary comparison)
-            p_val <- NA_real_
-            if (length(groups) == 2) {
-                g1_vals <- vals[condition == groups[1]]
-                g2_vals <- vals[condition == groups[2]]
-                p_val <- tryCatch({
-                    if (length(g1_vals) >= 3 && length(g2_vals) >= 3) {
-                        stats::wilcox.test(g1_vals, g2_vals)$p.value
-                    } else {
-                        stats::t.test(g1_vals, g2_vals)$p.value
-                    }
-                }, error = function(e) NA_real_)
-            }
-
-            for (g in groups) {
-                g_idx <- which(condition == g)
-                g_vals <- vals[g_idx]
-                rows[[length(rows) + 1]] <- data.frame(
-                    chain          = ch,
-                    group          = g,
-                    mean_intensity = mean(g_vals, na.rm = TRUE),
-                    se             = if (length(g_vals) > 1) {
-                        stats::sd(g_vals, na.rm = TRUE) / sqrt(length(g_vals))
-                    } else 0,
-                    p_value        = p_val,
-                    stringsAsFactors = FALSE
-                )
-            }
-        }
-
-        if (length(rows) > 0) {
-            results[[cl]] <- do.call(rbind, rows)
-        }
-    }
-
-    results
-}
-
-
-#' Plot per-class chain profile as a grouped barplot
-#'
-#' Creates a dodged barplot of chain abundances per group with error bars
-#' and significance stars.
-#'
-#' @param chain_df  data.frame from one element of compute_per_class_chain_profiles().
-#' @param class_name Character scalar – the lipid class name for the title.
-#' @return ggplot object.
-plot_per_class_chain_profile <- function(chain_df, class_name) {
-    # Sort chains by total carbon:double-bond numerically
-    chain_order <- unique(chain_df$chain)
-    chain_parts <- do.call(rbind, lapply(chain_order, function(ch) {
-        parts <- as.integer(unlist(strsplit(ch, ":")))
-        if (length(parts) == 2) parts else c(NA_integer_, NA_integer_)
-    }))
-    chain_order <- chain_order[order(chain_parts[, 1], chain_parts[, 2])]
-    chain_df$chain <- factor(chain_df$chain, levels = chain_order)
-
-    # Significance stars
-    sig_df <- unique(chain_df[, c("chain", "p_value")])
-    sig_df$star <- ifelse(is.na(sig_df$p_value), "",
-                   ifelse(sig_df$p_value < 0.001, "***",
-                   ifelse(sig_df$p_value < 0.01, "**",
-                   ifelse(sig_df$p_value < 0.05, "*", ""))))
-
-    # Y position for stars: max of (mean + se) per chain
-    y_max <- stats::aggregate(
-        cbind(ymax = mean_intensity + se) ~ chain,
-        data = chain_df, FUN = max
-    )
-    sig_df <- merge(sig_df, y_max, by = "chain", all.x = TRUE)
-    sig_df$ypos <- sig_df$ymax * 1.08
-
-    p <- ggplot2::ggplot(chain_df,
-                          ggplot2::aes(x = chain, y = mean_intensity, fill = group)) +
-        ggplot2::geom_col(position = ggplot2::position_dodge(width = 0.8), width = 0.7) +
-        ggplot2::geom_errorbar(
-            ggplot2::aes(ymin = mean_intensity - se, ymax = mean_intensity + se),
-            position = ggplot2::position_dodge(width = 0.8),
-            width = 0.25
-        ) +
-        ggplot2::labs(
-            title = paste0("Chain Profile \u2014 ", class_name),
-            x = "Fatty Acid Chain", y = "Mean Intensity", fill = "Group"
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title   = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            axis.text.x  = ggplot2::element_text(angle = 45, hjust = 1, size = 10)
-        )
-
-    # Add significance stars
-    sig_df <- sig_df[sig_df$star != "", , drop = FALSE]
-    if (nrow(sig_df) > 0) {
-        p <- p + ggplot2::geom_text(
-            data    = sig_df,
-            mapping = ggplot2::aes(x = chain, y = ypos, label = star),
-            inherit.aes = FALSE,
-            size = 5, vjust = 0
-        )
-    }
-
-    p
-}
-
-
-# ==== LIPID CLASS ENRICHMENT =================================================
-
-#' Lipid class over-representation analysis
-#'
-#' Tests whether DE-significant lipids are enriched in specific classes
-#' using Fisher's exact test (one per class).
-#'
-#' @param de_res   DE result list (must have summary_df with pass_any_contrast).
-#' @param row_data Row data with lipid_class column.
-#' @return data.frame with class, n_class, n_sig, pct_sig, odds_ratio,
-#'   p_value, p_adjusted
-lipid_class_ora <- function(de_res, row_data) {
-    if (is.null(de_res) || is.null(de_res$summary_df)) return(NULL)
-
-    summary_df <- de_res$summary_df
-    is_sig <- summary_df$pass_any_contrast == 1
-
-    # Map feature_id -> lipid_class
-    class_map <- stats::setNames(
-        as.character(row_data$lipid_class),
-        as.character(row_data$feature_id)
-    )
-
-    feat_classes <- class_map[summary_df$feature_id]
-    unique_classes <- sort(unique(feat_classes[!is.na(feat_classes)]))
-
-    n_total <- length(feat_classes)
-    n_sig_total <- sum(is_sig, na.rm = TRUE)
-
-    if (n_sig_total == 0) {
-        message("lipid class ORA: no significant features — skipping")
-        return(NULL)
-    }
-
-    results <- lapply(unique_classes, function(cl) {
-        in_class <- !is.na(feat_classes) & feat_classes == cl
-        # 2x2 table: sig/not-sig x in-class/not-in-class
-        a <- sum(is_sig & in_class)
-        b <- sum(is_sig & !in_class)
-        c_val <- sum(!is_sig & in_class)
-        d <- sum(!is_sig & !in_class)
-
-        ft <- stats::fisher.test(matrix(c(a, b, c_val, d), nrow = 2))
-
-        data.frame(
-            lipid_class = cl,
-            n_class     = sum(in_class),
-            n_sig       = a,
-            pct_sig     = round(100 * a / max(sum(in_class), 1), 1),
-            odds_ratio  = round(ft$estimate, 3),
-            p_value     = ft$p.value,
-            stringsAsFactors = FALSE
-        )
-    })
-
-    result_df <- do.call(rbind, results)
-    result_df$p_adjusted <- stats::p.adjust(result_df$p_value, method = "BH")
-    result_df <- result_df[order(result_df$p_value), ]
-    rownames(result_df) <- NULL
-
-    result_df
-}
-
-
-#' Plot lipid class ORA results
-#'
-#' @param ora_df data.frame from lipid_class_ora().
-#' @param top_n  Number of classes to show.
-#' @return ggplot object or NULL.
-plot_lipid_class_ora <- function(ora_df, top_n = 20) {
-    if (is.null(ora_df) || nrow(ora_df) == 0) return(NULL)
-
-    top_df <- utils::head(ora_df, top_n)
-    top_df$lipid_class <- factor(top_df$lipid_class,
-                                  levels = rev(top_df$lipid_class))
-    top_df$neglog10p <- -log10(pmax(top_df$p_adjusted, 1e-300))
-
-    ggplot2::ggplot(top_df,
-                    ggplot2::aes(x = neglog10p, y = lipid_class, size = n_sig)) +
-        ggplot2::geom_point(color = "steelblue", alpha = 0.8) +
-        ggplot2::geom_vline(xintercept = -log10(0.05), linetype = "dashed",
-                             color = "grey50") +
-        ggplot2::scale_size_continuous(range = c(3, 10)) +
-        ggplot2::labs(
-            title = "Lipid Class Over-Representation (Fisher's Exact)",
-            x = "-log10(FDR)", y = NULL, size = "# Significant"
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5)
-        )
-}
-
-
-#' DE-aware structural bubble: chain length vs. double bonds
-#'
-#' One point per significant lipid: x = total carbons, y = total double bonds,
-#' size = -log10(p), colour = direction (Up/Down by sign of logFC).
-#' Significance: `p_col` <= `sig_cutoff` AND |logFC| >= `logfc_cutoff`.
-#'
-#' @param de_tbl       Per-contrast DE table with columns feature_id, logFC,
-#'                     P.Value, adj.P.Val (output of extract_contrast_table()).
-#' @param row_data     Feature annotations with feature_id, total_carbons,
-#'                     total_double_bonds.
-#' @param sig_cutoff   p-value threshold (default 0.05).
-#' @param logfc_cutoff |logFC| threshold (default 0 = no FC filter).
-#' @param p_col        Which p column to use ("adj.P.Val" or "P.Value").
-#' @param title        Optional plot title.
-#' @return ggplot object, or NULL when no significant annotated lipids remain.
-plot_de_chain_bubble <- function(de_tbl, row_data,
-                                  sig_cutoff   = 0.05,
-                                  logfc_cutoff = 0,
-                                  p_col        = "adj.P.Val",
-                                  title        = NULL) {
-    if (is.null(de_tbl) || nrow(de_tbl) == 0L) return(NULL)
-    if (!"feature_id" %in% colnames(de_tbl) ||
-        !"logFC"      %in% colnames(de_tbl)) {
-        return(NULL)
-    }
-    if (!p_col %in% colnames(de_tbl)) {
-        warning("plot_de_chain_bubble: '", p_col, "' not in de_tbl; falling back to P.Value.")
-        p_col <- "P.Value"
-        if (!p_col %in% colnames(de_tbl)) return(NULL)
-    }
-    if (is.null(row_data) ||
-        !all(c("feature_id", "total_carbons", "total_double_bonds")
-             %in% colnames(row_data))) {
-        return(NULL)
-    }
-
-    keep_cols <- c("feature_id", "total_carbons", "total_double_bonds",
-                   intersect(c("lipid_class", "bond_type"), colnames(row_data)))
-    rd <- row_data[, keep_cols, drop = FALSE]
-    df <- merge(de_tbl, rd, by = "feature_id", all.x = TRUE)
-
-    pv <- df[[p_col]]
-    sig <- !is.na(pv) & pv <= sig_cutoff &
-        !is.na(df$logFC) & abs(df$logFC) >= logfc_cutoff &
-        !is.na(df$total_carbons) & !is.na(df$total_double_bonds)
-    df <- df[sig, , drop = FALSE]
-    if (nrow(df) == 0L) return(NULL)
-
-    df$direction <- ifelse(df$logFC > 0, "Up", "Down")
-    df$nlp <- -log10(pmax(df[[p_col]], .Machine$double.eps))
-
-    if (!requireNamespace("ggplot2", quietly = TRUE)) return(NULL)
-
-    title <- title %||% sprintf(
-        "Significant lipid structures (%s ≤ %.3g, |logFC| ≥ %.2f)",
-        p_col, sig_cutoff, logfc_cutoff
-    )
-
-    ggplot2::ggplot(df, ggplot2::aes(x = .data$total_carbons,
-                                       y = .data$total_double_bonds,
-                                       size = .data$nlp,
-                                       colour = .data$direction)) +
-        ggplot2::geom_jitter(alpha = 0.75, width = 0.2, height = 0.2) +
-        ggplot2::scale_colour_manual(
-            values = c(Up = "#d73027", Down = "#4575b4"),
-            name   = "Direction"
-        ) +
-        ggplot2::scale_size_continuous(
-            range = c(2, 8),
-            name  = expression(-log[10] * "(p)")
-        ) +
-        ggplot2::labs(
-            title = title,
-            x = "Total carbon atoms",
-            y = "Total double bonds"
-        ) +
-        ggplot2::theme_bw()
+    tbl <- extract_contrast_table(sdf, label)
+    idx <- match(tbl$feature_id, row_data$feature_id)
+    df <- data.frame(
+        feature_id         = tbl$feature_id,
+        lipid_class        = annotation$lipid_class[match(tbl$feature_id, annotation$feature_id)],
+        total_carbons      = row_data$total_carbons[idx],
+        total_double_bonds = row_data$total_double_bonds[idx],
+        logFC              = tbl$logFC,
+        changed            = !is.na(pass) & pass == 1,
+        stringsAsFactors   = FALSE)
+    df <- df[!is.na(df$total_carbons) & !is.na(df$total_double_bonds) &
+             !is.na(df$logFC) & !is.na(df$lipid_class), , drop = FALSE]
+    if (nrow(df) == 0) return(NULL)
+
+    n_class   <- table(df$lipid_class)
+    n_changed <- tapply(df$changed, df$lipid_class, sum)[names(n_class)]
+    keep <- names(n_class)[n_class >= min_class & n_changed >= 1]
+    if (length(keep) == 0) return(NULL)
+    keep <- utils::head(keep[order(-n_changed[keep])], max_classes)
+    df <- df[df$lipid_class %in% keep, , drop = FALSE]
+    rownames(df) <- NULL
+    df
 }

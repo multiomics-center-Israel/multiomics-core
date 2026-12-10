@@ -52,6 +52,11 @@ modes:
       # If set and exists in data, use this column directly as feature_id
       feature_id_col: null
       name_col: "Metabolite"
+      # Optional. Column of LIPID MAPS shorthand names ("PC 16:0_18:1") that the
+      # class analysis reads classes and fatty chains from. Leave it out to
+      # have the column found among Name_Shorthand, Metabolite, Name and
+      # feature_id (the one with the most shorthand-looking names).
+      # shorthand_col: "Name_Shorthand"
       # LipidSearch annotation columns (used to separate annotation from sample data)
       annotation_cols:
         - "Molecule List Name"

@@ -2,7 +2,7 @@
 #
 # PCA and PLS-DA plot enhancements for lipidomics QC.
 # Adds loading plots, scree plots, cross-validation diagnostics,
-# confusion matrices, lipid class correlation, and PERMANOVA.
+# confusion matrices, and PERMANOVA.
 #
 # Optional dependencies: mixOmics, vegan (loaded via tryCatch).
 
@@ -315,83 +315,6 @@ plot_plsda_confusion <- function(confusion_result,
             plot.title    = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
             plot.subtitle = ggplot2::element_text(size = 10, hjust = 0.5),
             panel.grid    = ggplot2::element_blank()
-        )
-
-    p
-}
-
-
-# ==== LIPID CLASS CORRELATION ================================================
-
-#' Lipid class correlation heatmap
-#'
-#' Aggregates intensities per lipid class and computes a correlation matrix,
-#' then renders a heatmap.
-#'
-#' @param pre     List from preprocess_lipidomics() (pre contract).
-#' @param config  Full pipeline config.
-#' @param method  Correlation method: "pearson", "spearman", or "kendall".
-#' @return ggplot object or NULL.
-plot_lipid_class_correlation <- function(pre, config, method = "pearson") {
-    row_data <- pre$row_data
-    mat <- lipid_abundance_matrix(pre)
-
-    if (is.null(row_data) || !"lipid_class" %in% colnames(row_data)) {
-        warning("plot_lipid_class_correlation: lipid_class column not found")
-        return(NULL)
-    }
-
-    classes <- as.character(row_data$lipid_class)
-    unique_classes <- sort(unique(classes))
-
-    if (length(unique_classes) < 2) {
-        message("plot_lipid_class_correlation: fewer than 2 classes -- skipping")
-        return(NULL)
-    }
-
-    # Aggregate: sum per lipid class per sample
-    class_mat <- matrix(0, nrow = length(unique_classes), ncol = ncol(mat),
-                         dimnames = list(unique_classes, colnames(mat)))
-    for (cl in unique_classes) {
-        idx <- which(classes == cl)
-        if (length(idx) == 1) {
-            class_mat[cl, ] <- mat[idx, ]
-        } else {
-            class_mat[cl, ] <- colSums(mat[idx, , drop = FALSE], na.rm = TRUE)
-        }
-    }
-
-    cor_mat <- stats::cor(t(class_mat), method = method, use = "pairwise.complete.obs")
-
-    # Convert to long format for ggplot
-    df <- expand.grid(
-        Class1 = rownames(cor_mat),
-        Class2 = colnames(cor_mat),
-        stringsAsFactors = FALSE
-    )
-    df$correlation <- as.vector(cor_mat)
-
-    p <- ggplot2::ggplot(df, ggplot2::aes(x = Class1, y = Class2, fill = correlation)) +
-        ggplot2::geom_tile(color = "white", linewidth = 0.3) +
-        ggplot2::geom_text(
-            ggplot2::aes(label = sprintf("%.2f", correlation)),
-            size = 2.5
-        ) +
-        ggplot2::scale_fill_gradient2(
-            low = "#2166AC", mid = "white", high = "#B2182B",
-            midpoint = 0, limits = c(-1, 1),
-            name = method
-        ) +
-        ggplot2::labs(
-            title = paste0("Lipid Class Correlation (", method, ")"),
-            x = NULL, y = NULL
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title    = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            axis.text.x   = ggplot2::element_text(angle = 45, hjust = 1, size = 9),
-            axis.text.y   = ggplot2::element_text(size = 9),
-            panel.grid     = ggplot2::element_blank()
         )
 
     p

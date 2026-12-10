@@ -773,15 +773,6 @@ if (!is.null(qc_enhanced$plots$category_donuts) && length(qc_enhanced$plots$cate
 }
 ```
 
-## Class Correlation
-
-```{r qc-enh-classcor, fig.width=10, fig.height=8, results='asis'}
-if (!is.null(qc_enhanced$plots$class_correlation)) {
-  safe_print_plot(qc_enhanced$plots$class_correlation)
-  figure_legend("Correlation matrix of lipid class-level mean intensities across samples. Strong positive correlations between classes may indicate co-regulation or shared metabolic pathways.")
-}
-```
-
 ## PERMANOVA
 
 ```{r qc-enh-permanova, results='asis'}
@@ -1897,111 +1888,235 @@ cat("\n---\n\n")
 
 # Lipid Class Analysis {.tabset}
 
-## Class Composition {.tabset}
+```{r class-prep, include=FALSE}
+# Everything in this section is read from class_res
+# (mod_lipidomics_class_analysis()): the figures are the objects the module
+# saved as PNG, the tables are the ones it wrote as TSV. Nothing is recomputed.
+.cls_cov <- class_res$coverage
+.cls_ctr <- class_res$contrasts
+.cls_ctr_name <- function(label) {
+  hit <- .cls_ctr$expression[match(label, .cls_ctr$label)]
+  if (is.na(hit)) label else hit
+}
 
-### Normalized
+# Draw a module figure at the size the module chose for it. A chunk has one
+# figure size, and these figures grow with the number of classes or chains.
+.cls_print_fig <- function(fig) {
+  if (is.null(fig) || is.null(fig$plot)) {
+    cat("\n*Figure not available.*\n\n")
+    return(invisible(NULL))
+  }
+  tmp <- tempfile(fileext = ".png")
+  on.exit(unlink(tmp), add = TRUE)
+  ggplot2::ggsave(tmp, fig$plot, width = fig$width, height = fig$height,
+                  dpi = 150, bg = "white", limitsize = FALSE)
+  cat(sprintf("\n<img src=\"%s\" style=\"width:100%%;\"/>\n\n", knitr::image_uri(tmp)))
+}
 
-```{r class-composition-norm, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_normalized)) {
-  safe_print_plot(class_res$plots$class_normalized)
-  figure_legend("Normalized lipid class composition showing the relative proportion of each lipid class across samples or groups. Bars are scaled to 100% to facilitate comparison of class distributions.")
+# "All Groups" plus one tab per contrast when the module made per-contrast
+# figures (more than two groups); a single figure otherwise.
+.cls_fig_tabs <- function(figs, heading, legend) {
+  if (length(figs) <= 1) {
+    .cls_print_fig(figs[["all"]]); figure_legend(legend)
+    return(invisible(NULL))
+  }
+  for (nm in names(figs)) {
+    cat(sprintf("\n%s %s\n\n", heading,
+                if (identical(nm, "all")) "All Groups" else .cls_ctr_name(nm)))
+    .cls_print_fig(figs[[nm]]); figure_legend(legend)
+  }
+}
+
+.cls_stats_dt <- function(stats, caption) {
+  if (is.null(stats) || nrow(stats) == 0) {
+    cat("\n*No statistics: no contrast is defined, or no category varies between samples.*\n\n")
+    return(invisible(NULL))
+  }
+  keep <- intersect(c("lipid_class", "level", "panel", "category", "expression",
+                      "log2FC", "p_value", "fdr"), names(stats))
+  stats <- stats[order(stats$p_value), keep, drop = FALSE]
+  names(stats)[names(stats) == "expression"] <- "contrast"
+  print(htmltools::tagList(make_dt(stats, caption = caption)))
+}
+
+.cls_legend <- function(family) paste0(
+  "Mean &plusmn; SE of the per-sample totals, summed from sample-normalized intensities of the ",
+  "biological samples. Statistics: for each contrast, limma (moderated t-test) on log2(total + 1); ",
+  "Benjamini-Hochberg FDR within the contrast, across ", family, ". Brackets mark contrasts with ",
+  "FDR &lt; 0.05 (* FDR &lt; 0.05, ** FDR &lt; 0.01, *** FDR &lt; 0.001). The Statistics table lists the raw ",
+  "p-value and the FDR of every test.")
+
+.cls_coverage_text <- if (is.null(.cls_cov)) "" else sprintf(paste0(
+  "Of %d lipids, %d have a structurally resolved name (at least one chain could be read from it) and ",
+  "%d contribute at least one fatty chain to the chain-level analyses (%d fatty-chain occurrences). ",
+  "Lipids named only by their sum composition (e.g. PC 34:1) are not resolved. Sphingoid bases and ",
+  "sterol skeletons are read from the name but are not fatty chains. Lipids of class OAHFA are left ",
+  "out of the chain-level analyses%s."),
+  .cls_cov$n_lipids, .cls_cov$n_resolved, .cls_cov$n_contributing, .cls_cov$n_chain_occurrences,
+  if (length(.cls_cov$excluded_classes) > 0) "" else " (none in this dataset)")
+```
+
+## Class Abundance {.tabset}
+
+Each panel is one lipid class: the summed normalized intensity of all its lipids per sample, compared across groups. A class total compares a class with itself across samples; it does not compare one class with another, because response factors differ between classes.
+
+### Plot {.tabset}
+
+```{r class-abundance-plot, results='asis'}
+.cls_fig_tabs(class_res$abundance$figs, "####", .cls_legend("the lipid classes"))
+```
+
+### Statistics
+
+```{r class-abundance-stats, results='asis'}
+.cls_stats_dt(class_res$abundance$stats, "Class abundance - statistics per contrast")
+```
+
+## Chain Saturation {.tabset}
+
+Each fatty chain is classified as **SFA** (saturated, no double bond), **MUFA** (one double bond) or **PUFA** (two or more), and the intensity of the lipid it belongs to is added to that category: TG 16:0_18:1_18:2 contributes once to SFA, once to MUFA and once to PUFA, and a lipid with a repeated chain contributes once per occurrence. When more than one chain type is present, the first panel (*all chain types*) is the overall total and the panels below split it by how the chain is attached (acyl / ether O- / plasmalogen P-).
+
+A shift from SFA and MUFA towards PUFA means more unsaturated, more fluid and more oxidation-prone lipids; the opposite suggests increased de novo lipogenesis (SFA, and MUFA through SCD1). Changes confined to the ether or plasmalogen panels point to peroxisomal ether-lipid synthesis.
+
+```{r chain-sat-intro, results='asis'}
+cat(.cls_coverage_text, "\n\n")
+```
+
+### Plot {.tabset}
+
+```{r chain-sat-plot, results='asis'}
+if (is.null(class_res$saturation)) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$saturation$figs, "####",
+                .cls_legend("all saturation categories and chain-type panels of this figure"))
 }
 ```
 
-### Absolute
+### Statistics
 
-```{r class-composition-abs, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_absolute)) {
-  safe_print_plot(class_res$plots$class_absolute)
-  figure_legend("Absolute lipid class composition showing the total intensity or count of each lipid class across samples or groups.")
+```{r chain-sat-stats, results='asis'}
+.cls_stats_dt(class_res$saturation$stats, "Chain saturation - statistics per contrast")
+```
+
+## Chain Length {.tabset}
+
+Length of the individual fatty chains, as standard fatty-acid categories (SCFA &le; 5 C, MCFA 6-12 C, LCFA 13-21 C, VLCFA &ge; 22 C) and as exact carbon number. Each chain adds the intensity of its lipid, as in Chain Saturation.
+
+```{r chain-len-intro, results='asis'}
+cat(.cls_coverage_text, "\n\n")
+```
+
+### Categories {.tabset}
+
+```{r chain-len-plot, results='asis'}
+if (is.null(class_res$length)) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$length$figs, "####", .cls_legend("the length categories"))
 }
 ```
 
-## Chain Saturation
+### Carbon number {.tabset}
 
-Lipids are grouped by the number of carbon-carbon double bonds (DB) in their fatty acyl chains:
-
-- **SFA — Saturated Fatty Acids (0 DB):** no double bonds; chains pack tightly, increasing membrane rigidity and contributing to lipid storage.
-- **MUFA — Monounsaturated Fatty Acids (1 DB):** a single double bond introduces a kink that increases membrane fluidity; common in dietary oils (e.g. oleic acid).
-- **PUFA — Polyunsaturated Fatty Acids (2+ DB):** multiple double bonds further increase fluidity and serve as precursors for signaling lipids (eicosanoids, resolvins). Includes essential omega-3 and omega-6 fatty acids.
-
-**Biological interpretation of shifts between groups:**
-
-| Category | ↑ Increase typically reflects | ↓ Decrease typically reflects |
-|----------|-------------------------------|-------------------------------|
-| **SFA**  | Greater membrane rigidity; active de novo lipogenesis; pro-inflammatory signaling (e.g. palmitate → TLR4); commonly seen with high-fat diet, lipotoxicity, insulin resistance. | Increased membrane fluidity; reduced lipogenic flux; generally a metabolically healthier profile. |
-| **MUFA** | Elevated SCD1 (Δ9-desaturase) activity converting SFA → MUFA; adaptive / cytoprotective response to lipid stress; oleic-acid-rich (Mediterranean-style) diets; anti-inflammatory tendency. | Reduced desaturation capacity; possible accumulation of toxic SFA species. |
-| **PUFA** | Larger pool of essential fatty acids and signaling-lipid precursors (eicosanoids, resolvins); higher membrane fluidity; ω-3-driven shifts often anti-inflammatory; greater susceptibility to lipid peroxidation. | Reduced essential FA availability or dietary deficiency; smaller signaling-lipid pool; reduced membrane fluidity; possible oxidative losses. |
-
-```{r class-chain-saturation, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$chain_saturation)) {
-  safe_print_plot(class_res$plots$chain_saturation)
-  figure_legend("Distribution of fatty acyl chain saturation across lipid classes. This analysis reveals the degree of unsaturation (number of double bonds) in the detected lipidome, which is relevant to membrane fluidity and lipid signaling.")
+```{r chain-len-carbons, results='asis'}
+if (is.null(class_res$length)) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$length$figs_c, "####",
+                paste(.cls_legend("the carbon numbers"),
+                      "Log scale: points instead of bars, since a bar has no baseline on a log axis."))
 }
 ```
 
-## Chain Length
+### Statistics
 
-```{r class-chain-length, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$chain_length)) {
-  safe_print_plot(class_res$plots$chain_length)
-  figure_legend("Distribution of fatty acyl chain lengths across lipid classes. Chain length influences membrane structure and lipid function.")
-}
+```{r chain-len-stats, results='asis'}
+.cls_stats_dt(rbind(
+  if (!is.null(class_res$length$stats))   cbind(level = "category", class_res$length$stats),
+  if (!is.null(class_res$length$stats_c)) cbind(level = "carbons", class_res$length$stats_c)),
+  "Chain length - statistics per contrast")
 ```
 
 ## Per-Class Chain Profiles {.tabset}
 
-```{r chain-profiles-static, fig.width=10, fig.height=6, results='asis'}
-if (!is.null(class_res$chain_profiles) && length(class_res$chain_profiles) > 0) {
-  for (cls in names(class_res$chain_profiles)) {
-    cat(paste0("\n### ", cls, "\n\n"))
-    p <- class_res$plots[[paste0("chain_profile_", cls)]]
-    if (!is.null(p)) {
-      safe_print_plot(p)
+```{r chain-profiles, results='asis'}
+.pc <- class_res$per_class
+if (is.null(.pc) || length(.pc) == 0) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  cat("For each lipid class, the fatty chains found in its lipids: the summed intensity of the lipids of that class carrying each chain.\n\n")
+  .pc_legend <- paste(.cls_legend("the chains of that class"),
+                      "Log scale: points instead of bars.")
+  .pc_ctrs <- setdiff(unique(unlist(lapply(.pc, function(x) names(x$figs)))), "all")
+  if (length(.pc_ctrs) == 0) {
+    for (cl in names(.pc)) {
+      cat(sprintf("\n### %s\n\n", cl))
+      .cls_print_fig(.pc[[cl]]$figs[["all"]]); figure_legend(.pc_legend)
     }
+  } else {
+    # All Groups plus one tab per contrast; inside each, pick the class.
+    for (nm in c("all", .pc_ctrs)) {
+      cat(sprintf("\n### %s {.tabset .tabset-dropdown}\n\n",
+                  if (identical(nm, "all")) "All Groups" else .cls_ctr_name(nm)))
+      for (cl in names(.pc)) {
+        cat(sprintf("\n#### %s\n\n", cl))
+        .cls_print_fig(.pc[[cl]]$figs[[nm]]); figure_legend(.pc_legend)
+      }
+    }
+  }
+  cat("\n### Statistics\n\n")
+  .cls_stats_dt(do.call(rbind, lapply(names(.pc), function(cl) {
+    if (is.null(.pc[[cl]]$stats)) return(NULL)
+    cbind(lipid_class = cl, .pc[[cl]]$stats, stringsAsFactors = FALSE)
+  })), "Per-class chain profiles - statistics per contrast")
+}
+```
+
+## Class Correlation
+
+```{r class-correlation, results='asis'}
+if (is.null(class_res$correlation)) {
+  cat("*Fewer than two lipid classes: no correlation to show.*\n\n")
+} else {
+  .cls_print_fig(class_res$correlation$figs[["all"]])
+  figure_legend("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Strong positive correlations may indicate co-regulation or shared metabolic pathways.")
+}
+```
+
+## Class Enrichment (ORA) {.tabset}
+
+For each contrast, are the lipids that **changed** over-represented in a lipid class compared with all tested lipids? "Changed" means the lipids that differential analysis flagged as passing its thresholds for that contrast; increased (**Up**) and decreased (**Down**) lipids are tested separately, because a class can gain some species and lose others. One-sided Fisher's exact test per class of at least 3 lipids; Benjamini-Hochberg FDR across classes within each contrast and direction. *expected* is the number of changed lipids expected in the class by chance.
+
+```{r class-ora, results='asis'}
+.ora <- class_res$ora
+if (is.null(.ora) || nrow(.ora) == 0) {
+  cat("*No class over-representation result: differential analysis was not available, no contrast is defined, or no class has at least 3 tested lipids.*\n\n")
+} else {
+  for (label in unique(.ora$contrast)) {
+    cat(sprintf("\n### %s\n\n", .cls_ctr_name(label)))
+    .cls_print_fig(class_res$ora_figs[[label]])
+    figure_legend("Each point is one lipid class; x = -log10 of the raw one-sided Fisher p-value, size = number of changed lipids in the class. Colour marks FDR &lt; 0.05, raw p &lt; 0.05 with FDR &ge; 0.05, or not significant. The dashed line is raw p = 0.05.")
+    sub <- .ora[.ora$contrast == label, setdiff(names(.ora), c("contrast", "expression")), drop = FALSE]
+    print(htmltools::tagList(make_dt(sub, caption = paste0("Lipid class ORA - ", .cls_ctr_name(label)))))
     cat("\n\n")
   }
-  figure_legend("Per-class chain profiles showing individual fatty acid chain abundances within each lipid class. Select a lipid class tab to view its chain profile. Error bars show standard error.")
 }
 ```
 
-## Class Enrichment {.tabset}
+## Lipid Structure Map {.tabset}
 
-### ORA Plot
+For each contrast, one panel per lipid class. Each point is one lipid, placed by its **total carbon atoms** (x) and **total double bonds** (y), summed over all its chains, so within a class points further right are longer and points higher up are more unsaturated. Colour is the log2 fold change (red = higher, blue = lower in the first group of the contrast). Lipids that differential analysis flagged as passing its thresholds are large with a black outline; the others are small and faded. Only classes with at least 3 lipids and at least one changed lipid are shown.
 
-```{r class-ora-plot, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_ora)) {
-  safe_print_plot(class_res$plots$class_ora)
-  figure_legend("Over-representation analysis (ORA) of lipid classes among differentially expressed lipids. This test evaluates whether specific lipid classes are enriched among DE lipids compared to the full lipidome background.")
-}
-```
-
-### ORA Table
-
-```{r class-ora-table, results='asis'}
-if (!is.null(class_res$class_ora)) {
-  print(htmltools::tagList(make_dt(class_res$class_ora, caption = "Lipid Class Over-Representation Analysis")))
-}
-```
-
-## Structural Bubble (Significant Lipids) {.tabset}
-
-```{r class-de-chain-bubble, fig.width=9, fig.height=6, results='asis'}
-bub_keys <- if (!is.null(class_res$plots)) {
-  grep("^de_chain_bubble_", names(class_res$plots), value = TRUE)
-} else character(0)
-
-if (length(bub_keys) == 0) {
-  cat("*No significant lipids with chain annotations to display.*\n")
+```{r class-structure-map, results='asis'}
+.maps <- class_res$structure_map
+if (is.null(.maps) || length(.maps) == 0) {
+  cat("*No structure map: no class has at least 3 lipids with chain information and at least one changed lipid.*\n\n")
 } else {
-  for (k in bub_keys) {
-    ctr_lbl <- sub("^de_chain_bubble_", "", k)
-    cat(sprintf("\n### %s\n\n", ctr_lbl))
-    safe_print_plot(class_res$plots[[k]])
-    figure_legend(sprintf(
-      "Significant lipids for contrast %s plotted by total carbon chain length (x) and total double bonds (y). Point size encodes -log10(adj.P.Val); colour encodes direction (red = up, blue = down). Use this to spot shifts in chain length or saturation among DE lipids.",
-      ctr_lbl
-    ))
+  for (label in names(.maps)) {
+    cat(sprintf("\n### %s\n\n", .cls_ctr_name(label)))
+    .cls_print_fig(.maps[[label]])
+    figure_legend("Lipids sharing a total C:DB are jittered apart. The colour scale is clipped at the 98th percentile of |log2FC|.")
   }
 }
 ```
@@ -2332,7 +2447,7 @@ cat(sprintf(
 ))
 
 if (!is.null(class_res)) {
-  cat(" Lipid class analysis was performed to characterize class composition, chain saturation, chain length distributions, and class-level over-representation among DE lipids. Class and chain totals are sums of sample-normalized intensities; significance stars on the chain plots are Welch t-tests between two groups, Benjamini-Hochberg adjusted across the panels of each plot.")
+  cat(" Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with limma on log2(total + 1), Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
 }
 
 if (!is.null(rf_res) || !is.null(plsda_res)) {
