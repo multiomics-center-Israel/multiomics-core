@@ -58,7 +58,7 @@ test_that("python engine result files are refused with an explanation, not skipp
                   error = conditionMessage)
   expect_match(err, "removed python engine", fixed = TRUE)
   expect_match(err, "mcg_pathwayanalysis_LL_vs_HL.tsv", fixed = TRUE)
-  expect_match(err, substr(.MMC_PYTHON_ENGINE_COMMIT, 1, 12), fixed = TRUE)
+  expect_match(err, .MMC_PYTHON_ENGINE_TAG, fixed = TRUE)
   # A python table on its own is refused too: never an empty result.
   expect_error(read_mummichog_pathways_by_contrast(
     list.files(tables, full.names = TRUE)), "removed python engine")

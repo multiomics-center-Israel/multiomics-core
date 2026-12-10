@@ -10,10 +10,26 @@
 
 #' Run lipidomics differential analysis
 #'
+#' Tests the normalized, transformed, unscaled matrix (\code{expr_log}).
+#' Fold changes describe the same normalized data, in log2 units whatever the
+#' transform:
+#' \itemize{
+#'   \item limma on a log2 transform: the model's own coefficient (difference of
+#'     mean log2 normalized intensity);
+#'   \item every other case: log2 of the ratio of group mean normalized
+#'     intensities, from \code{expr_norm_lin}.
+#' }
+#' They are never taken from \code{expr_filt}, which is not sample-normalized
+#' and still holds the zeros and NAs the missing-value policy replaces.
+#'
+#' \code{pre} must hold the samples to test: the pipeline passes
+#' \code{lipid_biological_pre()}, so QC pools are not a level of the design.
+#'
 #' @param pre    List from preprocess_lipidomics() (pre contract).
 #' @param config Full pipeline config.
 #' @return list conforming to the DE contract:
-#'   summary_df, method, de_tables, de_model
+#'   summary_df, method, de_tables, de_model, plus \code{fold_change_from}
+#'   (\code{"limma_model"} or \code{"expr_norm_lin"}).
 run_lipidomics_de <- function(pre, config) {
     cfg <- config$modes$lipidomics
     de_cfg <- cfg$de %||% list()
@@ -47,7 +63,17 @@ run_lipidomics_de <- function(pre, config) {
         log2fc_cut <- log2(linear_fc)
     }
 
-    mat_raw <- pre$expr_filt
+    transform <- tolower(pre$info$normalization$transform %||% "none")
+    fc_from_model <- method == "limma" && identical(transform, "log2")
+    mat_for_fc <- if (fc_from_model) NULL else pre$expr_norm_lin
+    if (!fc_from_model && is.null(mat_for_fc)) {
+        stop("lipidomics DE: pre$expr_norm_lin is missing, so fold changes cannot be ",
+             "computed on normalized intensities. Rebuild lipid_pre with the ",
+             "current preprocess_lipidomics().", call. = FALSE)
+    }
+    if (!fc_from_model) {
+        mat_for_fc <- mat_for_fc[rownames(mat_for_test), colnames(mat_for_test), drop = FALSE]
+    }
 
     de_tables <- list()
     de_model  <- NULL
@@ -57,10 +83,10 @@ run_lipidomics_de <- function(pre, config) {
         message("lipidomics DE [", method, "]: ", ctr)
 
         tbl <- switch(method,
-            limma        = de_limma(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-            t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-            t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-            wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_raw)
+            limma        = de_limma(mat_for_test, condition, ctr, mat_for_fc = mat_for_fc),
+            t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_for_fc),
+            t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_for_fc),
+            wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_for_fc)
         )
 
         if (method == "limma" && is.null(de_model)) {
@@ -70,7 +96,10 @@ run_lipidomics_de <- function(pre, config) {
         de_tables[[ctr_label]] <- tbl
     }
 
-    summary_df <- build_de_summary(de_tables, padj_cutoff, log2fc_cut)
+    # The same resolver the Excel export uses, so the pass flags and the
+    # workbook's cutoff sheet cannot disagree about raw vs adjusted p.
+    summary_df <- build_de_summary(de_tables, padj_cutoff, log2fc_cut,
+                                   use_adjusted_pval = de_uses_adjusted_p(de_cfg, "lipidomics"))
 
     message("lipidomics DE complete: ", nrow(summary_df), " features, ",
             sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant")
@@ -79,6 +108,7 @@ run_lipidomics_de <- function(pre, config) {
         summary_df = summary_df,
         method     = method,
         de_tables  = de_tables,
-        de_model   = de_model
+        de_model   = de_model,
+        fold_change_from = if (fc_from_model) "limma_model" else "expr_norm_lin"
     )
 }

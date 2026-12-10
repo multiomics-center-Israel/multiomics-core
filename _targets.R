@@ -137,7 +137,8 @@ list(
     # input routes are not mixed, so no single-omics mode may be configured --
     # which also leaves every branch below without targets to add.
     if (!is.null(cfg_raw$modes$multiomics$bundles)) {
-      single <- intersect(c("rna", "proteomics", "metabolomics"), names(cfg_raw$modes))
+      single <- intersect(c("rna", "proteomics", "metabolomics", "lipidomics"),
+                          names(cfg_raw$modes))
       if (length(single) > 0) {
         stop("modes.multiomics.bundles reads finished bundles, so it cannot be combined ",
              "with single-omics modes (found: ", paste(single, collapse = ", "), "). ",
@@ -166,8 +167,10 @@ list(
       met_refs   <- metab_reference_fingerprints(cfg_raw)
       mode_targets <- c(mode_targets, pipe_metabolomics(chosen_norm = met_chosen, skip_outputs = has_multiomics, mummichog_enabled = met_mcg, reference_files = met_refs))
     }
-    
-    
+
+    # Lipidomics is a standalone mode: it is not an input of the multi-omics
+    # integration, so it always runs in full.
+    if (!is.null(cfg_raw$modes$lipidomics))   mode_targets <- c(mode_targets, pipe_lipidomics())
 
     # Multi-omics integration pipeline (runs AFTER single-omics pipelines)
     # Only enabled if ≥2 omics modes are present AND multiomics mode is configured

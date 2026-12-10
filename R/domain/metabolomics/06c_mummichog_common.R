@@ -11,9 +11,10 @@
 # silently skipped (see `.mmc_is_python_result()`).
 
 
-# The last commit that carries the removed python engine. A result made with it
-# can be reproduced only by checking this commit out.
-.MMC_PYTHON_ENGINE_COMMIT <- "ca64945e90cd40499f2bbf0c8ae9788ca9d7c158"
+# The git tag on the last commit that changed the removed python engine. A
+# result made with it can be reproduced only by checking this tag out. A tag,
+# not a commit SHA, so the reference survives a history rewrite.
+.MMC_PYTHON_ENGINE_TAG <- "mummichog-python-engine-last"
 
 #' Signal a mummichog wrapper error with a consistent prefix
 #' @param ... Parts of the message, pasted together.
@@ -30,8 +31,8 @@
 #' @noRd
 .mmc_python_removed_note <- function() {
   paste0("The pinned python mummichog engine was removed from this pipeline; ",
-         "results it produced can be reproduced only with commit ",
-         substr(.MMC_PYTHON_ENGINE_COMMIT, 1, 12), " (or earlier). The ",
+         "results it produced can be reproduced only with git tag ",
+         .MMC_PYTHON_ENGINE_TAG, " (or an earlier commit). The ",
          "pipeline never deletes them. See docs/mummichog.md, section ",
          "'The python engine was removed'.")
 }

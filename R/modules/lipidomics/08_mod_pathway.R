@@ -17,7 +17,7 @@ mod_lipidomics_pathway <- function(pre, de_res, config, out_dir) {
     cfg <- config$modes$lipidomics
     pw_cfg <- cfg$pathway %||% list()
 
-    if (identical(pw_cfg$enabled, FALSE)) {
+    if (!isTRUE(pw_cfg$enabled)) {
         message("lipidomics pathway: disabled in config -- skipping")
         return(NULL)
     }
@@ -106,7 +106,7 @@ mod_lipidomics_pathway <- function(pre, de_res, config, out_dir) {
     string_network <- NULL
     if (!is.null(enzyme_predictions) &&
         nrow(enzyme_predictions) > 0 &&
-        !identical(pw_cfg$string_network, FALSE)) {
+        isTRUE(pw_cfg$string_network)) {
 
         # Map organism name to STRING taxonomy ID if not explicitly set
         organism_taxid <- c(human = 9606L, mouse = 10090L, rat = 10116L)
