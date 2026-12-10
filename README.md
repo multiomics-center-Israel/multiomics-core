@@ -30,7 +30,7 @@ Recommended native environment: **R 4.5.1** (recorded in [renv.lock](renv.lock))
 | Metabolomics | Missingness filtering (no pipeline-level imputation), normalization review, optional drift correction, differential abundance, QC, feature selection, enrichment | Available |
 | Multi-omics | Integration with DIABLO, MOFA2 and SNF. Two routes: **legacy** (single-omics modes in the same config) and **bundle mode** (`modes.multiomics.bundles`, reads finished single-omics bundles); see [the two routes](R/domain/multiomics/README.md#two-input-routes) | Under active development; bundle mode runs the engines but has no report yet |
 | DE-table integration | Integration of previously computed DE tables | Available |
-| Lipidomics | Code exists but is not wired into the main targets plan | In development; not runnable through the main plan |
+| Lipidomics | Filtering, normalization, QC (incl. pooled-QC CV), differential analysis, clustering, feature selection, lipid class analysis, HTML report, Excel results | Available; biomarker and pathway modules are opt-in and exploratory |
 
 ## Run your own project
 

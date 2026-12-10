@@ -12,6 +12,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0004](0004-per-engine-integration-targets.md) | Each integration engine is its own target, with its own sample rule, no imputation and an explicit status | Accepted (implemented in PR #478, not yet merged) |
 | [0005](0005-diablo-exploratory-integration-not-da-evidence.md) | DIABLO is exploratory supervised integration; its loadings, top features and cross-omics links are not differential-abundance evidence | Accepted |
 | [0006](0006-remove-commentary-ai-and-services-layer.md) | Reports are deterministic: no AI commentary, AI summaries, PowerPoint decks or `R/services/` layer | Accepted |
+| [0007](0007-lipidomics-biological-samples-and-fold-changes.md) | Lipidomics group analyses read one biological-samples view; fold changes and class totals describe normalized data | Accepted |
 
 ## Format
 

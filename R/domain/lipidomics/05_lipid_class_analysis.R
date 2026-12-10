@@ -24,8 +24,9 @@ compute_lipid_class_composition <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
 
-    # Use raw filtered intensities (not log-transformed)
-    mat <- pre$expr_filt
+    # Sample-normalized linear intensities: class totals are sums, so they
+    # need a linear scale, and raw values would carry loading differences.
+    mat <- lipid_abundance_matrix(pre)
     meta <- pre$meta
     row_data <- pre$row_data
 
@@ -180,17 +181,21 @@ add_significance_stars <- function(p_value) {
 
 #' Compute significance annotations for faceted chain plots
 #'
-#' Runs a t-test per (bond_type, category) comparing groups.
+#' Runs a Welch t-test per (bond_type, category) comparing the two groups, and
+#' adjusts the p-values with Benjamini-Hochberg across all the panels of the
+#' plot, so the stars are not raw p-values from a family of tests. Only
+#' computed for exactly two groups.
 #'
 #' @param per_sample  data.frame from .compute_chain_per_sample().
 #' @param cat_col     Name of the category column.
-#' @return data.frame with bond_type, <cat_col>, label, y_position
+#' @return data.frame with bond_type, <cat_col>, label (stars on the adjusted
+#'   p-value), y_position, p_value and p_adj; NULL when nothing is starred.
 .compute_chain_significance <- function(per_sample, cat_col = "category") {
     groups <- unique(per_sample$group)
     if (length(groups) != 2) return(NULL)
 
     combos <- unique(per_sample[, c("bond_type", cat_col)])
-    annot <- list()
+    tests <- list()
 
     for (i in seq_len(nrow(combos))) {
         bt  <- combos$bond_type[i]
@@ -206,21 +211,23 @@ add_significance_stars <- function(p_value) {
             error = function(e) NA_real_
         )
         if (is.na(pval)) next
-        star <- add_significance_stars(pval)
-        if (nzchar(star)) {
-            y_pos <- max(c(vals_a, vals_b), na.rm = TRUE) * 1.05
-            row <- data.frame(
-                bond_type  = bt,
-                label      = star,
-                y_position = y_pos,
-                stringsAsFactors = FALSE
-            )
-            row[[cat_col]] <- cat
-            annot[[length(annot) + 1]] <- row
-        }
+        row <- data.frame(
+            bond_type  = bt,
+            y_position = max(c(vals_a, vals_b), na.rm = TRUE) * 1.05,
+            p_value    = pval,
+            stringsAsFactors = FALSE
+        )
+        row[[cat_col]] <- cat
+        tests[[length(tests) + 1]] <- row
     }
-    if (length(annot) == 0) return(NULL)
-    do.call(rbind, annot)
+    if (length(tests) == 0) return(NULL)
+
+    annot <- do.call(rbind, tests)
+    annot$p_adj <- stats::p.adjust(annot$p_value, method = "BH")
+    annot$label <- add_significance_stars(annot$p_adj)
+    annot <- annot[nzchar(annot$label), , drop = FALSE]
+    if (nrow(annot) == 0) return(NULL)
+    annot
 }
 
 
@@ -238,7 +245,7 @@ compute_chain_saturation <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
 
-    mat <- pre$expr_filt
+    mat <- lipid_abundance_matrix(pre)
     meta <- pre$meta
     row_data <- pre$row_data
 
@@ -296,7 +303,7 @@ compute_chain_length_distribution <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
 
-    mat <- pre$expr_filt
+    mat <- lipid_abundance_matrix(pre)
     meta <- pre$meta
     row_data <- pre$row_data
 
@@ -519,7 +526,7 @@ compute_per_class_chain_profiles <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col    <- cfg$effects$samples %||% "sample_id"
 
-    mat      <- pre$expr_filt
+    mat      <- lipid_abundance_matrix(pre)
     meta     <- pre$meta
     row_data <- pre$row_data
 

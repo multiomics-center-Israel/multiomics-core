@@ -32,7 +32,8 @@ config YAML ──► _targets.R ──► pipe_<mode>() ──► tar_target(..
     metabolomics block with `chosen_norm: null` is present but supplies no layer to
     integrate). With `modes.multiomics.bundles` it appends `pipe_multiomics_bundle_inputs()`
     instead (bundle mode) and stops if any single-omics mode is also configured.
-    `lipidomics` is not appended. It holds target definitions only, no helpers.
+    `lipidomics` is appended when present and always runs in full; it is not a
+    multi-omics input. It holds target definitions only, no helpers.
 3.  **Pipeline factories** (`pipe_<mode>()` in `R/pipeline/<mode>/`) return the list of
     `tar_target()`s for one mode: the DAG.
 4.  **Modules** (`mod_*()` in `R/modules/<mode>/`) are what a target calls. Each one
@@ -121,7 +122,7 @@ two modes; read them before working on either.
 | Multi-omics integration (legacy route) | `modes.multiomics` | `multiomics_config.yaml` | `…/multiomics/` | `multiomics_` | runs when ≥2 single-omics modes are configured too; metabolomics counts only with a concrete `chosen_norm`. `multiomics_config.yaml` does not pass validation as shipped (see onboarding §3.1) |
 | Multi-omics from bundles (bundle mode) | `modes.multiomics.bundles` | none yet (minimal example in `R/domain/multiomics/README.md`) | `…/multiomics/integration/` | `multiomics_` | reads finished bundles, no single-omics modes allowed; one target per engine (MOFA2, DIABLO, SNF) with `engine_status.csv`; no report yet. MOFA2 needs [Python setup](docs/mofa2_setup.md) |
 | DE-table integration | `modes.de_integration` | `de_integration_config.yaml` | `…/de_integration/` | `dei_` | runs on finished DE tables; no single-omics mode needed. In progress: so far it loads and standardises the layers and resolves the contrasts |
-| Lipidomics | `modes.lipidomics` | `lipidomics_config.yaml` | `…/lipidomics/` | `lipid_` | **in development: `pipe_lipidomics()` exists but `_targets.R` does not call it** |
+| Lipidomics | `modes.lipidomics` | `lipidomics_config.yaml` | `…/lipidomics/` | `lipid_` | runs via `tar_make()`; standalone (not an input of multi-omics integration). Biomarker and pathway modules are opt-in and exploratory |
 
 Metabolomics specifics that are easy to get wrong:
 `modes.metabolomics.preprocessing` is the single place normalization is set
@@ -138,7 +139,7 @@ Metabolomics specifics that are easy to get wrong:
 | `pipe_multiomics()` | `()` |
 | `pipe_multiomics_bundle_inputs()` | `()`, bundle mode; includes `pipe_multiomics_bundle_engines()` |
 | `pipe_de_integration()` | `()` |
-| `pipe_lipidomics()` | `()`, not called from `_targets.R` |
+| `pipe_lipidomics()` | `()` |
 
 ---
 
