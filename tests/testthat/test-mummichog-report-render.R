@@ -201,7 +201,7 @@ render_mummichog_section <- function(sections, dir, mummichog_cfg = list()) {
     "params:", "  config: NULL", "  mummichog_sections: NULL",
     "  pre: NULL", "  qc_res: NULL", "  de_res: NULL", "  rf_res: NULL",
     "  plsda_res: NULL", "  enrichment_res: NULL", "  network_res: NULL",
-    "  clustering_res: NULL", "  commentary_file: NULL", "---", "",
+    "  clustering_res: NULL", "---", "",
     chunks
   )
   path <- file.path(dir, "smoke.Rmd")

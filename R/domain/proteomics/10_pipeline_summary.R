@@ -2,7 +2,7 @@
 #'
 #' Generates a dark-themed HTML summary of the complete proteomics pipeline
 #' workflow, from sample prep through downstream analysis. Data is extracted
-#' from pipeline objects and config. Descriptions polished by Claude Code CLI.
+#' from pipeline objects and config.
 #'
 #' Adapted from RNA-seq version (R/domain/rnaseq/10_pipeline_summary.R).
 
@@ -231,99 +231,7 @@ collect_proteomics_pipeline_stats <- function(config, pre, de_res, pathway_res) 
 
 
 # ==============================================================================
-# CLAUDE CODE CLI — generate the complete HTML via `claude --print`
-# ==============================================================================
-
-#' Generate proteomics pipeline summary HTML using Claude Code CLI
-#'
-#' @param stats       Pipeline stats from collect_proteomics_pipeline_stats()
-#' @param comment_cfg Commentary config section (for model selection)
-#' @return Complete HTML document string, or NULL on failure
-generate_proteomics_summary_with_claude <- function(stats, comment_cfg) {
-
-    if (Sys.which("claude") == "") {
-        message("  'claude' CLI not found in PATH.")
-        return(NULL)
-    }
-
-    model <- comment_cfg$claude_code_model %||% "sonnet"
-    stats_json <- jsonlite::toJSON(stats, auto_unbox = TRUE, pretty = TRUE)
-
-    tmp_stats <- tempfile(fileext = ".json")
-    on.exit(unlink(tmp_stats), add = TRUE)
-    writeLines(stats_json, tmp_stats)
-
-    prompt <- paste0(
-        "Read the pipeline statistics JSON file at '", tmp_stats, "' and generate a COMPLETE, self-contained HTML document ",
-        "for a Proteomics pipeline workflow summary page.\n\n",
-        "DESIGN REQUIREMENTS:\n",
-        "- Dark theme: background #0a0e17, cards #111827, border #1e2d45\n",
-        "- Google Fonts: JetBrains Mono (monospace elements) + DM Sans (body text)\n",
-        "- Gradient h1 text (white to sky-blue), subtle background grid, two blurred glow circles\n",
-        "- Vertical timeline with gradient connector line on the left\n",
-        "- Each step: node circle (emoji + step number) + card (title, phase badge, description, tags)\n",
-        "- Cards have hover effects (translateX + border glow + shadow)\n",
-        "- Steps animate in with fadeUp (staggered delays)\n",
-        "- Responsive: mobile breakpoint at 640px\n\n",
-        "STRUCTURE:\n",
-        "Header: badge 'multiomics-core pipeline', h1 'Proteomics Analysis Workflow', subtitle from stats, ",
-        "analyst + date, meta row (Samples, Groups, Proteins, DE Proteins) with actual numbers from stats.\n\n",
-        "Pipeline sections:\n",
-        "1. 'Wet Lab' section (team badge 'Proteomics Core', cyan):\n",
-        "   - Step 01 Sample Preparation (phase-wet, blue, emoji test-tube) — use stats.technical.sample_prep for description\n",
-        "   - Step 02 MS Acquisition (phase-seq, cyan, emoji lightning) — use stats.technical.ms_acquisition\n",
-        "2. 'Upstream Proteomics' section (team badge 'Proteomics Core', cyan):\n",
-        "   - Step 03 Database Search (phase-qc, green, emoji magnifier) — use stats.technical.search_engine\n",
-        "   - Step 04 Protein Inference (phase-align, amber, emoji target) — use stats.technical.search_parameters\n",
-        "3. 'Downstream Analysis' section (team badge 'Multi-omics Core', violet):\n",
-        "   - Step 05 Protein Filtering (phase-filter, orange, emoji funnel) — include stats-row with before/after protein counts\n",
-        "   - Step 06 Normalization & Imputation (phase-norm, rose, emoji scales) — describe method from stats.methods\n",
-        "   - Step 07 Differential Expression (phase-de, violet, emoji chart) — include stats-row with DE/up/down counts\n",
-        "   - Step 08 Pathway Enrichment (phase-enrich, blue, emoji compass) — include stats-row with pathway counts\n",
-        "   - Step 09 Report & Outputs (phase-out, green, emoji folder)\n\n",
-        "Footer: facility name + date.\n\n",
-        "COLOR SCHEME per phase class:\n",
-        "phase-wet: rgba(56,189,248,*), phase-seq: rgba(34,211,238,*), phase-qc: rgba(52,211,153,*), ",
-        "phase-align: rgba(251,191,36,*), phase-filter: rgba(251,146,60,*), phase-norm: rgba(251,113,133,*), ",
-        "phase-de: rgba(167,139,250,*), phase-enrich: rgba(96,165,250,*), phase-out: rgba(52,211,153,*)\n\n",
-        "Tags should be tool names/versions extracted from the technical report text, or method parameters.\n",
-        "Stats rows use class='stat' with 'stat-val' (large colored number) and 'stat-label' (dim text).\n\n",
-        "Write SCIENTIFICALLY PRECISE descriptions. Use HTML entities for special chars.\n",
-        "Output ONLY the complete HTML document — no markdown fences, no explanations."
-    )
-
-    cmd <- sprintf(
-        "claude --print --model %s --no-session-persistence %s",
-        model, shQuote(prompt)
-    )
-
-    result <- tryCatch({
-        raw <- system(cmd, intern = TRUE, timeout = 180)
-        html <- paste(raw, collapse = "\n")
-
-        html <- gsub("^```html\\s*\n?", "", html)
-        html <- gsub("\n?```\\s*$", "", html)
-
-        if (grepl("<!DOCTYPE html>", html, ignore.case = TRUE) &&
-            grepl("phase-de", html) &&
-            grepl("pipeline", html)) {
-            message("  Claude Code generated proteomics pipeline summary HTML")
-            html
-        } else {
-            message("  Claude output did not match expected HTML structure. Using R fallback.")
-            NULL
-        }
-    }, error = function(e) {
-        message("  Claude Code call failed: ", e$message, ". Using R fallback.")
-        NULL
-    })
-
-    result
-}
-
-
-# ==============================================================================
-# R FALLBACK — template-based HTML generation
+# HTML GENERATION (template-based)
 # ==============================================================================
 
 #' Build HTML for a single pipeline step card
@@ -574,7 +482,7 @@ prot_extract_tags_from_text <- function(text, pattern = NULL, fallback = charact
     if (length(tags) == 0) fallback else tags
 }
 
-#' Generate proteomics pipeline body HTML from stats (R fallback)
+#' Generate proteomics pipeline body HTML from stats
 #' @noRd
 generate_proteomics_summary_body_r <- function(stats) {
 
@@ -1022,22 +930,9 @@ generate_proteomics_pipeline_summary <- function(config, pre, de_res, pathway_re
     # 1. Collect stats
     stats <- collect_proteomics_pipeline_stats(config, pre, de_res, pathway_res)
 
-    # 2. Try Claude Code CLI, fall back to R template
-    prot_cfg    <- config$modes$proteomics
-    comment_cfg <- prot_cfg$commentary %||% list()
-    body_html   <- NULL
-
-    if (isTRUE(comment_cfg$enabled) && (comment_cfg$backend %||% "none") == "claude-code") {
-        body_html <- generate_proteomics_summary_with_claude(stats, comment_cfg)
-    }
-
-    if (is.null(body_html)) {
-        message("  Using R-generated proteomics pipeline summary")
-        body_html <- generate_proteomics_summary_body_r(stats)
-        full_html <- wrap_proteomics_html_document(body_html, stats)
-    } else {
-        full_html <- body_html
-    }
+    # 2. Build the HTML from the R template
+    body_html <- generate_proteomics_summary_body_r(stats)
+    full_html <- wrap_proteomics_html_document(body_html, stats)
 
     # 3. Save
     out_dir <- file.path(run_dir, "proteomics")

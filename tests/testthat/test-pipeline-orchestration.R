@@ -106,7 +106,7 @@ test_that("the RNA bundle is a single-omics leaf written from finished objects",
     # ...and the bundle does not wait for reporting: its contract is the
     # scientific results, not every report artefact.
     reporting <- c("rna_outputs_legacy", "rna_shiny_payload", "rna_fact_sheet",
-                   "rna_exec_summary", "rna_commentary_file", "rna_report",
+                   "rna_exec_summary", "rna_report",
                    "rna_pipeline_summary")
     expect_length(intersect(reporting, target_deps(by_name$rna_bundle)), 0L)
 
@@ -229,7 +229,7 @@ test_that("the proteomics bundle is a single-omics leaf written from finished ob
     # Same contract as rna_bundle: scientific results, not report artefacts.
     reporting <- c("prot_qc_pre_obj", "prot_qc_post_obj", "prot_exports", "prot_ppi_res",
                    "prot_domain_res", "prot_adv_stats", "prot_exec_summary",
-                   "prot_commentary_file", "prot_report", "prot_pipeline_summary")
+                   "prot_report", "prot_pipeline_summary")
     expect_length(intersect(reporting, target_deps(by_name$prot_bundle)), 0L)
 
     readers <- names(by_name)[vapply(by_name, function(tgt) {
@@ -368,7 +368,7 @@ test_that("the metabolomics bundle is an analysis-mode leaf written from finishe
         # Scientific results only: no reporting, Shiny, feature selection.
         reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
                        "metab_standard_outputs", "metab_final_results",
-                       "metab_shiny_payload", "metab_commentary", "metab_report",
+                       "metab_shiny_payload", "metab_report",
                        "metab_pipeline_summary", "metab_feature_sel_res",
                        "metab_mummichog_exports")
         expect_length(intersect(reporting, target_deps(by_name$metab_bundle)), 0L)

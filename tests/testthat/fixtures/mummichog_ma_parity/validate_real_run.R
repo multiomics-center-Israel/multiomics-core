@@ -46,8 +46,8 @@ if (!file.exists("_targets.R") || !dir.exists("R")) {
   stop("run this from the multiomics-core root")
 }
 
-# Source R/ in the pipeline's load order (core -> services -> domain -> modules).
-for (layer in c("core", "services", "domain", "modules")) {
+# Source R/ in the pipeline's load order (core -> domain -> modules).
+for (layer in c("core", "domain", "modules")) {
   for (f in sort(list.files(file.path("R", layer), pattern = "\\.R$",
                             full.names = TRUE, recursive = TRUE))) {
     source(f)
@@ -158,8 +158,7 @@ if (do_report) {
     clustering_res = opt_t("metab_clustering_obj"), feature_sel_res = fs,
     enrichment_res = enrichment_res, network_res = opt_t("metab_network"),
     config = cfg_ma, out_dir = out_dir, qc_comparison_file = NULL,
-    qc_suite_files = NULL, commentary_file = opt_t("metab_commentary"),
-    mummichog_sections = sections),
+    qc_suite_files = NULL, mummichog_sections = sections),
     error = function(e) { message("report: ", conditionMessage(e)); NULL })
 }
 

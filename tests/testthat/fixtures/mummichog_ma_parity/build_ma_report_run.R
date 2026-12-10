@@ -55,7 +55,7 @@ rerender <- "--rerender" %in% args
 rerun_mm <- "--rerun-mummichog" %in% args
 if (rerun_mm && !rerender) stop("--rerun-mummichog needs --rerender")
 if (!file.exists("_targets.R") || !dir.exists("R")) stop("run from the multiomics-core root")
-for (layer in c("core", "services", "domain", "modules")) {
+for (layer in c("core", "domain", "modules")) {
   for (f in sort(list.files(file.path("R", layer), pattern = "\\.R$",
                             full.names = TRUE, recursive = TRUE))) source(f)
 }
@@ -147,8 +147,8 @@ read_t <- function(n) targets::tar_read_raw(n, store = store)
 # Read and relocated EAGERLY, one target at a time, so a failure names its target
 # instead of surfacing inside whichever function first forces a lazy argument.
 # Existence from the store's metadata: tar_objects() lists only targets stored
-# as R objects, so format = "file" targets (the final Excel files, the AI
-# commentary) were silently read as absent.
+# as R objects, so format = "file" targets (the final Excel files) were
+# silently read as absent.
 stored_names <- targets::tar_meta(store = store, fields = "name")$name
 opt_t <- function(n) {
   if (!n %in% stored_names) return(NULL)
@@ -166,17 +166,13 @@ qc_obj <- opt_t("metab_qc_pre_obj")
 clustering_obj <- opt_t("metab_clustering_obj")
 final_results <- opt_t("metab_final_results")
 network_obj <- opt_t("metab_network")
-commentary <- opt_t("metab_commentary")
 check("final-results Excel files found in the store",
       !is.null(final_results) && any(grepl("\\.xlsx$", final_results)) &&
         all(file.exists(final_results)))
-check("AI commentary file found in the store (if the original run has one)",
-      !("metab_commentary" %in% stored_names) ||
-        (!is.null(commentary) && all(file.exists(commentary))))
 stored <- list(pre = pre, de_res = de_res, inputs = inputs,
                enrichment = enrichment_res, feature_sel = fs, qc = qc_obj,
                clustering = clustering_obj, final_results = final_results,
-               network = network_obj, commentary = commentary)
+               network = network_obj)
 left <- vapply(stored, left_in_orig, integer(1))
 check("no stored path still points into the original run", all(left == 0L),
       if (any(left > 0L)) paste(names(left)[left > 0L], collapse = ", ") else "")
@@ -232,8 +228,7 @@ report <- mod_metabolomics_report(
   clustering_res = clustering_obj, feature_sel_res = fs,
   enrichment_res = enrichment_res, network_res = network_obj,
   config = cfg_ma, out_dir = out_dir, qc_comparison_file = NULL,
-  qc_suite_files = NULL, commentary_file = commentary,
-  mummichog_sections = sections)
+  qc_suite_files = NULL, mummichog_sections = sections)
 shiny_ok <- tryCatch({
   save_shiny_payload_metabolomics(
     pre = pre, de_res = de_res, inputs = inputs, config = cfg_ma,
