@@ -152,6 +152,7 @@ rna_qc_color_values <- function(cfg) {
 draw_rna_sample_structure_plots <- function(qc_mat, meta, cfg, out_qc, stage = "rna",
                                             suffix = "", title_tag = NULL,
                                             reference = NULL) {
+    cfg <- with_rna_sample_col(cfg)
     plots <- list()
     files <- character(0)
     excluded <- list(pca_top = integer(0), heatmap = 0L)

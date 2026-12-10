@@ -269,3 +269,20 @@ compute_tpm <- function(counts, gene_lengths_bp) {
     rownames(tpm) <- common
     tpm
 }
+
+#' Fill in the sample column for the RNA QC plots
+#'
+#' The QC plots read the sample column from \code{effects$samples}, which the
+#' config template sets but nothing requires. The loader and DE fall back to
+#' \code{id_columns$sample_col} and then \code{"SampleID"}, so a config without
+#' \code{effects$samples} loads and runs DE, then stopped at the QC PCA and
+#' heatmaps. This resolves the column with the same precedence
+#' (\code{get_sample_col()}, then the loader's default) and writes it back, so
+#' every QC plot reads one answer.
+#'
+#' @param cfg The \code{modes$rna} config block.
+#' @return \code{cfg} with \code{effects$samples} set.
+with_rna_sample_col <- function(cfg) {
+    cfg$effects$samples <- tryCatch(get_sample_col(cfg), error = function(e) "SampleID")
+    cfg
+}
