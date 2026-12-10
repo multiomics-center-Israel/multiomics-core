@@ -193,9 +193,14 @@ modes:
       top_n: 20
       seed: 1234
 
-    # ---- PLS-DA (optional) ----
+    # ---- PLS-DA (opt-in, off by default) ----
+    # Exploratory. The scores plot shows how the model separates its own
+    # training samples, which is not predictive performance; the pipeline does
+    # not yet report a validated cross-validation estimate. Leaving this off
+    # skips every PLS-DA calculation and report subsection; Random Forest and
+    # the other analyses are unaffected.
     plsda:
-      run_plsda: true
+      run_plsda: false
       vip_top_n: 15
       colors: null
 

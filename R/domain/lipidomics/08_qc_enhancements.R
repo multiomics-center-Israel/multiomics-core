@@ -134,33 +134,15 @@ plot_pca_scree <- function(pca_result, max_pcs = 10,
 
 #' PLS-DA cross-validation
 #'
-#' Estimates the balanced accuracy (1 - balanced error rate, \code{max.dist}
-#' prediction) of a PLS-DA model for 1..ncomp components.
-#' \itemize{
-#'   \item fewer than 10 samples (and \code{n_folds} unset): leave-one-out,
-#'     computed by \code{.plsda_loo_ber()};
-#'   \item otherwise: M-fold, 10 repeats, through \code{mixOmics::perf()}.
-#' }
-#' Leave-one-out does not go through \code{perf()} because that function stops
-#' with "number of items to replace is not a multiple of replacement length"
-#' when three or more components share the lowest error rate and there are
-#' fewer than three repeats, which leave-one-out always has. A cleanly
-#' separated small dataset (error 0 on every component) hits it every time.
-#'
-#' With two classes of a few samples each, the estimate is coarse: each sample
-#' moves the balanced accuracy by 1 / (2 x class size).
+#' Runs cross-validation on a PLS-DA model using mixOmics::perf().
+#' Falls back gracefully if mixOmics is unavailable.
 #'
 #' @param X           Numeric matrix (samples x features).
 #' @param condition   Factor vector of group labels.
 #' @param ncomp_max   Maximum number of components to evaluate (default 5).
 #' @param n_folds     Number of CV folds; NULL = auto (LOO if n<10, else 5-fold).
 #' @param seed        RNG seed for the repeated M-fold partitions.
-#' @return list(balanced_accuracy, optimal_ncomp, validation, perf_result), or
-#'   NULL with a warning when it cannot be computed. \code{balanced_accuracy}
-#'   has one value per component; \code{optimal_ncomp} is the smallest number
-#'   of components with the lowest balanced error rate (leave-one-out) or
-#'   \code{perf()}'s \code{choice.ncomp} (M-fold); \code{perf_result} is NULL
-#'   for leave-one-out.
+#' @return list(accuracy, R2Y, Q2Y, optimal_ncomp, perf_result) or NULL.
 compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed = 1) {
     if (!requireNamespace("mixOmics", quietly = TRUE)) {
         message("compute_plsda_cv: mixOmics not available -- skipping")
@@ -168,36 +150,39 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed =
     }
 
     n <- nrow(X)
-    use_loo <- is.null(n_folds) && n < 10
-    # A leave-one-out fold trains on n - 1 samples, which allow n - 2 components.
-    ncomp_max <- min(ncomp_max, ncol(X), if (use_loo) n - 2 else n - 1)
+    ncomp_max <- min(ncomp_max, ncol(X), n - 1)
     if (ncomp_max < 1) {
         message("compute_plsda_cv: insufficient dimensions -- skipping")
         return(NULL)
     }
 
+    # Determine fold strategy
+    validation <- "Mfold"
+    folds <- n_folds %||% if (n < 10) n else 5L
+    if (is.null(n_folds) && n < 10) validation <- "loo"
+
     tryCatch({
-        if (use_loo) {
-            ber <- .plsda_loo_ber(X, factor(condition), ncomp_max)
-            list(
-                balanced_accuracy = 1 - ber,
-                optimal_ncomp     = which.min(ber),
-                validation        = "leave-one-out",
-                perf_result       = NULL
-            )
+        model <- mixOmics::plsda(X, condition, ncomp = ncomp_max)
+        perf_res <- if (validation == "loo") {
+            mixOmics::perf(model, validation = "loo", progressBar = FALSE)
         } else {
-            folds <- n_folds %||% 5L
-            model <- mixOmics::plsda(X, condition, ncomp = ncomp_max)
-            perf_res <- withr::with_seed(seed, mixOmics::perf(
+            withr::with_seed(seed, mixOmics::perf(
                 model, validation = "Mfold", folds = folds,
                 nrepeat = 10, progressBar = FALSE))
-            list(
-                balanced_accuracy = 1 - perf_res$error.rate$BER[, "max.dist"],
-                optimal_ncomp     = perf_res$choice.ncomp["BER", "max.dist"],
-                validation        = sprintf("%d-fold, 10 repeats", folds),
-                perf_result       = perf_res
-            )
         }
+
+        # Extract overall error rates (BER)
+        err <- perf_res$error.rate$BER
+        accuracy <- 1 - err[, "max.dist"]
+
+        # Optimal ncomp based on max.dist BER
+        optimal_ncomp <- perf_res$choice.ncomp["BER", "max.dist"]
+
+        list(
+            accuracy      = accuracy,
+            optimal_ncomp = optimal_ncomp,
+            perf_result   = perf_res
+        )
     }, error = function(e) {
         warning("compute_plsda_cv failed: ", conditionMessage(e))
         NULL
@@ -205,52 +190,10 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed =
 }
 
 
-#' Leave-one-out balanced error rate of a PLS-DA model, per component
-#'
-#' Each sample is predicted (\code{max.dist}) by a model fitted on all the
-#' others. The balanced error rate is the mean of the per-class error rates,
-#' so a class with fewer samples weighs as much as a larger one.
-#'
-#' @param X         Numeric matrix (samples x features).
-#' @param condition Factor of group labels; every class needs at least 2
-#'   samples, so that it is still present when one of them is held out.
-#' @param ncomp     Number of components.
-#' @return Numeric vector of length \code{ncomp}: the balanced error rate
-#'   using 1, 2, ..., \code{ncomp} components.
-#' @keywords internal
-.plsda_loo_ber <- function(X, condition, ncomp) {
-    condition <- droplevels(condition)
-    classes   <- levels(condition)
-    if (any(table(condition) < 2)) {
-        stop("leave-one-out needs at least 2 samples in every class; got ",
-             paste(sprintf("%s: %d", classes, as.integer(table(condition))),
-                   collapse = ", "), call. = FALSE)
-    }
-    # mixOmics registers predict() for its models without exporting it.
-    predict_method <- get("predict.mixo_pls", envir = asNamespace("mixOmics"))
-
-    predicted <- matrix(NA_character_, nrow = nrow(X), ncol = ncomp)
-    for (i in seq_len(nrow(X))) {
-        train <- X[-i, , drop = FALSE]
-        # A feature that is constant among the training samples cannot be scaled.
-        varies <- apply(train, 2, stats::var) > 0
-        fit  <- mixOmics::plsda(train[, varies, drop = FALSE], condition[-i], ncomp = ncomp)
-        pred <- predict_method(fit, X[i, varies, drop = FALSE])
-        predicted[i, ] <- as.character(pred$class$max.dist[1, seq_len(ncomp)])
-    }
-
-    vapply(seq_len(ncomp), function(h) {
-        mean(vapply(classes, function(cl) {
-            mean(predicted[condition == cl, h] != cl)
-        }, numeric(1)))
-    }, numeric(1))
-}
-
-
 #' Plot PLS-DA cross-validation results
 #'
-#' Line plot of the cross-validated balanced accuracy (1 - BER) across
-#' components; the subtitle names the validation scheme.
+#' Line plot showing the cross-validated balanced accuracy (1 - balanced error
+#' rate) across components.
 #'
 #' @param cv_result  List from compute_plsda_cv().
 #' @param title      Plot title.
@@ -258,7 +201,7 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed =
 plot_plsda_cv <- function(cv_result, title = "PLS-DA Cross-Validation") {
     if (is.null(cv_result)) return(NULL)
 
-    accuracy <- cv_result$balanced_accuracy
+    accuracy <- cv_result$accuracy
     ncomp_vals <- seq_along(accuracy)
 
     df <- data.frame(
@@ -274,14 +217,12 @@ plot_plsda_cv <- function(cv_result, title = "PLS-DA Cross-Validation") {
         ggplot2::scale_y_continuous(limits = c(0, 1)) +
         ggplot2::labs(
             title = title,
-            subtitle = paste0("Cross-validated (", cv_result$validation, ")"),
             x = "Number of Components",
             y = "Balanced accuracy (1 - BER)"
         ) +
         ggplot2::theme_minimal() +
         ggplot2::theme(
-            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            plot.subtitle = ggplot2::element_text(size = 10, hjust = 0.5)
+            plot.title = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5)
         )
 
     if (!is.null(cv_result$optimal_ncomp)) {
@@ -299,8 +240,8 @@ plot_plsda_cv <- function(cv_result, title = "PLS-DA Cross-Validation") {
 #'
 #' Predicts (max.dist) the same samples the model was fitted on. This shows
 #' how the model separates its own training data; it is NOT an estimate of
-#' predictive performance, which is what \code{compute_plsda_cv()} gives. With
-#' more features than samples it is close to perfect by construction.
+#' predictive performance. With more features than samples it is close to
+#' perfect by construction.
 #'
 #' @param plsda_res  List from run_lipidomics_plsda() (must contain model, X, condition).
 #' @return list(confusion_matrix, accuracy, per_class_accuracy) or NULL;
