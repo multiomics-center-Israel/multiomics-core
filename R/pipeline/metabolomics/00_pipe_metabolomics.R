@@ -340,10 +340,17 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           norm_comparison_file = met_norm_comparison,
           drift           = met_corrected$info[c("drift_applied", "drift_info")]
         )
+        # sample_filter.exclude_after_norm removes the QC samples after
+        # normalization and drift correction. The earlier matrices drop the
+        # same samples, so every matrix in pre matches pre$meta; the QC
+        # diagnostics get those samples through qc_view instead.
+        late_removed <- setdiff(colnames(met_corrected$with_qc$mat),
+                                colnames(met_corrected$mat))
+        analysed <- function(m) m[, !colnames(m) %in% late_removed, drop = FALSE]
         list(
-          expr_raw         = met_raw$expr_raw,
-          expr_filt        = met_filtered$mat,
-          expr_log         = met_log$mat,
+          expr_raw         = analysed(met_raw$expr_raw),
+          expr_filt        = analysed(met_filtered$mat),
+          expr_log         = analysed(met_log$mat),
           expr_work        = met_corrected$mat,
           # Normalized, transformed, not feature-scaled: the DE matrix (#287).
           expr_unscaled    = met_corrected$mat_unscaled,
@@ -536,7 +543,13 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       mod_metabolomics_qc_pre(
         pre     = metab_pre,
         config  = config,
-        out_dir = metab_out_dir
+        out_dir = metab_out_dir,
+        # Only set when exclude_after_norm removed QC samples from metab_pre.
+        qc_view = if (!is.null(met_corrected$with_qc)) {
+          list(expr_work = met_corrected$with_qc$mat,
+               expr_filt = met_filtered$mat,
+               meta      = met_corrected$with_qc$meta)
+        }
       )
     ),
     tar_target(

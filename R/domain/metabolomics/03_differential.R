@@ -45,8 +45,8 @@ filter_to_biological <- function(mat, meta, condition_col, sample_col,
   condition_vals <- trimws(as.character(meta[[condition_col]]))
   sample_vals    <- trimws(as.character(meta[[sample_col]]))
 
-  # QC/blank/pool tokens. Mirrors .detect_pool_samples(): condition/group values
-  # that contain or start with qc/blank/pool, and sample IDs starting QC/Pool.
+  # QC/blank/pool tokens: condition/group values that contain or start with
+  # qc/blank/pool, and sample IDs starting QC/Pool.
   qc_token_re <- "(^|_)(qc|blank|blanks|pool|pooled)($|_)|^(qc|pool)"
   is_qc_or_blank_condition <- grepl(qc_token_re, condition_vals, ignore.case = TRUE)
   is_qc_sample             <- grepl("^(qc|pool)", sample_vals, ignore.case = TRUE)

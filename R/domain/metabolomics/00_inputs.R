@@ -998,3 +998,39 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   
   sample_ids[keep]
 }
+
+
+#' Flag the QC (pooled) samples named by the QC config
+#'
+#' The single reader of \code{qc.qc_flag_column} and \code{qc.qc_flag_value}
+#' for the QC views: the QC suite's "without QC" subset and the "without QC"
+#' diagnostics of the analysis run both call it, so they cannot disagree about
+#' which samples are QC. A sample is QC when the flag column holds TRUE (or
+#' "TRUE"/"1" as text), or equals \code{qc_flag_value} ignoring case.
+#'
+#' It deliberately does not cover the other, separately configured readers:
+#' \code{filter_to_biological()} (which samples are tested),
+#' \code{sample_filter.rules.exclude_qc} (the literal \code{is_QC} column) and
+#' \code{preprocessing.drift_correction.qc_flag_col}.
+#'
+#' @param meta   Sample metadata data.frame.
+#' @param qc_cfg The \code{qc:} block of the metabolomics config (may be NULL).
+#'   \code{qc_flag_column} defaults to \code{"is_QC"}, \code{qc_flag_value} to
+#'   \code{"qc"}.
+#' @return Logical vector with one value per row of \code{meta} (TRUE = QC
+#'   sample; a missing flag is FALSE), or NULL when the flag column is not in
+#'   \code{meta}.
+#' @examples
+#' meta <- data.frame(sample_id = c("S1", "S2", "P1"), is_QC = c(FALSE, FALSE, TRUE))
+#' metab_qc_flag_mask(meta)
+metab_qc_flag_mask <- function(meta, qc_cfg = NULL) {
+  flag_col <- qc_cfg$qc_flag_column %||% "is_QC"
+  if (!flag_col %in% colnames(meta)) return(NULL)
+
+  flag_vals <- meta[[flag_col]]
+  if (is.logical(flag_vals)) return(!is.na(flag_vals) & flag_vals)
+
+  char_vals  <- tolower(trimws(as.character(flag_vals)))
+  flag_value <- tolower(trimws(qc_cfg$qc_flag_value %||% "qc"))
+  !is.na(flag_vals) & (char_vals %in% c("true", "1") | char_vals == flag_value)
+}
