@@ -332,7 +332,8 @@ build_heatmap_annotation <- function(meta, cfg) {
 
 #' Build a human-readable normalization label from the applied info
 #'
-#' @param norm_applied List with sample_norm, transform, scaling.
+#' @param norm_applied List with sample_norm, transform, scaling and, when
+#'   LOESS drift correction ran, drift_applied = TRUE.
 #' @return Character string, e.g. "PQN + log2 + pareto".
 build_norm_label <- function(norm_applied) {
   if (is.null(norm_applied)) return("normalized intensities")
@@ -343,6 +344,9 @@ build_norm_label <- function(norm_applied) {
   if (!is.null(tr) && tolower(tr) != "none") parts <- c(parts, tr)
   sc <- norm_applied$scaling
   if (!is.null(sc) && tolower(sc) != "none") parts <- c(parts, sc)
+  # The working matrix is drift-corrected when LOESS ran; a title that stops
+  # at the normalization would describe an earlier stage than the plot shows.
+  if (isTRUE(norm_applied$drift_applied)) parts <- c(parts, "LOESS drift correction")
   if (length(parts) == 0) return("intensities (no normalization)")
   paste(parts, collapse = " + ")
 }

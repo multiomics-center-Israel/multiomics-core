@@ -978,17 +978,26 @@ get_sample_filter_rules_metab <- function(cfg) {
 
 #' Apply simple sample filtering
 #'
-#' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE.
+#' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE, which read the
+#' TRUE/FALSE metadata columns \code{is_blank} and \code{is_QC}; a missing flag
+#' keeps the sample.
+#' @param sample_ids Sample ids, in the row order of \code{meta}.
+#' @param meta       Sample metadata data.frame.
+#' @param rules      The \code{sample_filter$rules} list.
+#' @param sample_col Metadata column holding the sample ids.
 #' @return Character vector of sample IDs to keep.
 apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   keep <- rep(TRUE, length(sample_ids))
   
+  # isTRUE_vec(): a missing or non-logical flag means "not flagged", as PQN's
+  # pooled_qc reference reads the same column. A bare `!meta$is_QC` turned an
+  # NA flag into an NA sample id and stopped on a text column.
   if (isTRUE(rules$exclude_blanks) && "is_blank" %in% colnames(meta)) {
-    keep <- keep & !meta$is_blank
+    keep <- keep & !isTRUE_vec(meta$is_blank)
   }
   
   if (isTRUE(rules$exclude_qc) && "is_QC" %in% colnames(meta)) {
-    keep <- keep & !meta$is_QC
+    keep <- keep & !isTRUE_vec(meta$is_QC)
   }
   
   # Explicit exclude list

@@ -91,6 +91,41 @@ test_that("build_qc_subsets() still honours treatment == 'qc' without a flag", {
                    c("s1", "s2"))
 })
 
+test_that("conflicting QC indicators: the flag column wins over treatment", {
+  m <- matrix(as.numeric(1:8), nrow = 2,
+              dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
+  # treatment calls s3 and s4 QC; is_QC flags s4 only.
+  meta <- data.frame(sample_id = paste0("s", 1:4),
+                     treatment = c("ctrl", "drug", "qc", "qc"),
+                     is_QC     = c(FALSE, FALSE, FALSE, TRUE),
+                     stringsAsFactors = FALSE)
+  subs <- build_qc_subsets(m, m, meta, "sample_id")
+  expect_identical(colnames(subs[[2]]$expr_work), c("s1", "s2", "s3"))
+  # Pointing qc_flag_column at treatment makes that column the indicator.
+  subs <- build_qc_subsets(m, m, meta, "sample_id",
+                           qc_cfg = list(qc_flag_column = "treatment"))
+  expect_identical(colnames(subs[[2]]$expr_work), c("s1", "s2"))
+})
+
+# --- apply_sample_filter_metab ---------------------------------------------------
+
+test_that("the sample filter reads is_QC / is_blank flags without tripping on NA or text", {
+  ids   <- paste0("s", 1:5)
+  rules <- list(exclude_qc = TRUE, exclude_blanks = TRUE)
+  meta  <- data.frame(sample_id = ids,
+                      is_QC    = c(FALSE, TRUE, NA, FALSE, FALSE),
+                      is_blank = c(FALSE, FALSE, FALSE, TRUE, NA))
+  expect_identical(apply_sample_filter_metab(ids, meta, rules, "sample_id"),
+                   c("s1", "s3", "s5"))
+  # Text flags, as a spreadsheet export gives them.
+  meta$is_QC    <- c("FALSE", "TRUE", "", "false", NA)
+  meta$is_blank <- c("FALSE", "FALSE", "FALSE", "TRUE", "FALSE")
+  expect_identical(apply_sample_filter_metab(ids, meta, rules, "sample_id"),
+                   c("s1", "s3", "s5"))
+  # Rules switched off: the flags are not read.
+  expect_identical(apply_sample_filter_metab(ids, meta, list(), "sample_id"), ids)
+})
+
 # --- mod_met_raw: phase 1 of the sample filter -----------------------------------
 
 .sf_inputs <- function() {
@@ -196,9 +231,31 @@ test_that("a qc_view supplies the with-QC plots; the PCA objects describe pre", 
   expect_identical(res$objects$pca_scores,
                    attr(res$plots$pca_1_2_noQC, "scores"))
 
+  # A QC config that points elsewhere does not change this: with a view,
+  # "without QC" is the analysed sample set, whatever the flag column says.
+  cfg_conflict <- .qcv_config
+  cfg_conflict$modes$metabolomics$qc <- list(qc_flag_column = "condition",
+                                             qc_flag_value = "A")
+  out_c <- withr::local_tempdir()
+  res_c <- suppressWarnings(suppressMessages(
+    mod_metabolomics_qc_pre(pre, cfg_conflict, out_c,
+                            qc_view = list(expr_work = fx$mat, expr_filt = 2^fx$mat,
+                                           meta = fx$meta))))
+  expect_equal(res_c$objects$pca_scores, res$objects$pca_scores)
+
   # Without the view the same pre has no QC samples to show at all.
   out0 <- withr::local_tempdir()
   res0 <- suppressWarnings(suppressMessages(mod_metabolomics_qc_pre(pre, .qcv_config, out0)))
   expect_false(any(grepl("_noQC$", names(res0$plots))))
   expect_equal(nrow(res0$objects$pca_scores), 8)
+})
+
+# --- plot titles name the stage they show -----------------------------------------
+
+test_that("build_norm_label() names drift correction only when it ran", {
+  applied <- list(sample_norm = "pqn", transform = "log2", scaling = "none")
+  expect_identical(build_norm_label(applied), "PQN + log2")
+  expect_identical(build_norm_label(c(applied, drift_applied = FALSE)), "PQN + log2")
+  expect_identical(build_norm_label(c(applied, drift_applied = TRUE)),
+                   "PQN + log2 + LOESS drift correction")
 })

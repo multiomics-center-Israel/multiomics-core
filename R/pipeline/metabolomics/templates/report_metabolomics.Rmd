@@ -986,10 +986,12 @@ if (!is.null(qc_res$plots)) {
 # Tabs split by sample subset when QC samples exist.
 if (!is.null(qc_res$files)) {
   fnames <- basename(qc_res$files)
+  # The names mod_metabolomics_qc_pre() writes: _w_qc is every sample, the
+  # plain name is the without-QC subset (written only when QC samples exist).
   dist_with <- qc_res$files[file.exists(qc_res$files) &
-                            fnames == "sample_distance_heatmap.png"]
+                            fnames == "sample_distance_metab_heatmap_w_qc.png"]
   dist_no   <- qc_res$files[file.exists(qc_res$files) &
-                            fnames == "sample_distance_heatmap_noQC.png"]
+                            fnames == "sample_distance_metab_heatmap.png"]
 
   hm_subsets <- list()
   if (length(dist_with) > 0) {

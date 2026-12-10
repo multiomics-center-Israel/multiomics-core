@@ -233,10 +233,27 @@ test_that("exclude_after_norm keeps the QC samples for drift correction, then dr
     expect_identical(colnames(pre[[m]]), bio, info = m)
   }
 
-  # The QC diagnostics still get the QC samples.
+  # The QC diagnostics still get the QC samples, at the same stage as the
+  # analysed matrix: after drift correction, not the normalized matrix before it.
   expect_identical(env$met_corrected$with_qc$mat, ref$met_corrected$mat)
+  expect_false(isTRUE(all.equal(env$met_corrected$with_qc$mat, env$met_norm_pqn$mat)))
+  expect_true(pre$info$normalization$drift_applied)
   expect_identical(as.character(env$met_corrected$with_qc$meta$sample_id),
                    fx$meta$sample_id)
+})
+
+test_that("drift correction without QC samples is skipped and recorded as not applied", {
+  # What exclude_qc without exclude_after_norm leaves: no QC sample reaches
+  # drift correction, so LOESS cannot be fitted.
+  fx  <- .contract_fixture(with_drift = TRUE)
+  bio <- !fx$meta$is_QC
+  fx  <- list(raw = fx$raw[, bio], meta = fx$meta[bio, ])
+  env <- .run_preprocessing(fx, .contract_config("none", drift_enabled = TRUE))
+
+  expect_false(env$met_corrected$info$drift_applied)
+  expect_false(env$metab_pre$info$normalization$drift_applied)
+  expect_null(env$met_corrected$with_qc)
+  expect_identical(env$metab_pre$expr_work, env$met_norm_pqn$mat)
 })
 
 test_that("without exclude_after_norm nothing is held back for the QC view", {
