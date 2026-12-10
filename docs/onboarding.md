@@ -312,6 +312,12 @@ For anything that is a chain of targets rather than a single function, run
     but check its date against `timestamp.txt` and your git history: it can be
     stale (section 5).
 2.  Check out that commit and run `renv::restore()` with its `renv.lock`.
+    If git cannot find the commit, the repository history was rewritten after
+    the run (a rewrite gives every commit a new ID). The
+    maintainers keep an old-to-new commit map outside the repository: look up
+    the recorded ID there and check out the commit it maps to. The same applies
+    to `provenance$git_commit` in an omics bundle manifest. Named tags, such as
+    `mummichog-python-engine-last`, survive a rewrite and need no lookup.
 3.  Use the config from `execution_info/config_used.yaml`, including its
     `params.seed`.
 
