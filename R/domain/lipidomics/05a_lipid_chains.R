@@ -1,16 +1,21 @@
 # R/domain/lipidomics/05a_lipid_chains.R
 #
-# Chemical annotation of lipid features for the class analysis:
+# Chemical annotation of lipid features:
 #   1. resolve_lipid_annotation()  - which column holds the shorthand name, and
 #                                    the lipid class that name implies
-#   2. parse_shorthand_chains()    - the one parser of individual chains
-#   3. lipid_chain_table()         - one row per (feature, chain)
-#   4. chain_length_category() / chain_saturation_category()
+#   2. lipid_annotation()          - read that annotation back from row_data
+#   3. parse_shorthand_chains()    - the one parser of individual chains
+#   4. lipid_chain_table()         - one row per (feature, chain)
+#   5. chain_length_category() / chain_saturation_category()
 #
 # Three things are kept apart on purpose: feature_id is the identity of a
-# feature (it joins to the matrices and the DE table), the shorthand name is its
+# feature (it joins to the matrices and the DE table), shorthand_name is its
 # chemistry, and Name / display_name are what a reader sees. Only the shorthand
 # is parsed.
+#
+# The annotation is resolved once, in preprocess_lipidomics(), and stored in
+# row_data (shorthand_name, lipid_class). The class analysis, the final Excel
+# and every other stage therefore read the same lipid class.
 #
 # Parser and nomenclature by Ifat Gavish-Abramovich (PR #496).
 
@@ -39,40 +44,63 @@
 .chain_sat_levels    <- c("SFA (0 DB)", "MUFA (1 DB)", "PUFA (>=2 DB)")
 
 
-#' Does a name look like LIPID MAPS shorthand ("CLASS chains")?
+# The columns a shorthand name is looked for in, in order of precedence, after
+# an explicitly configured id_columns$shorthand_col.
+.shorthand_source_columns <- c("Name_Shorthand", "Metabolite", "Name", "feature_id")
+
+# Outcomes of parsing one name, see parse_shorthand_chains().
+.chain_status_levels <- c(
+    "contributes fatty chains",
+    "resolved, no fatty chain (sphingoid base or sterol only)",
+    "resolved, class left out of chain-level analyses",
+    "sum composition (chains not resolved)",
+    "not parsed: a part of the name is not a chain",
+    "not LIPID MAPS shorthand"
+)
+
+
+#' Is a name in "CLASS chains" form?
+#'
+#' The form the shorthand parser and the class rule need: a class token, white
+#' space, then something. It does not say the rest can be parsed.
 #'
 #' @param x Character vector of names.
 #' @return Logical vector; FALSE for NA.
 #' @examples
-#' looks_like_lipid_shorthand(c("PC 16:0_18:1", "PC(16:0_18:1)", "Co(Q8)"))
-looks_like_lipid_shorthand <- function(x) {
-    !is.na(x) & grepl("^\\S+\\s+([OP]-)?[mdt]?[0-9]+:[0-9]+", x)
+#' has_shorthand_class_prefix(c("PC 16:0_18:1", "PC(16:0_18:1)", "Co(Q8)"))
+has_shorthand_class_prefix <- function(x) {
+    !is.na(x) & grepl("^\\S+\\s+\\S", x)
 }
 
 
 #' Resolve the chemical annotation of each lipid feature
 #'
-#' Finds the column of \code{row_data} that holds the shorthand names and
-#' derives the lipid class from them. No column is mandatory: the candidates
-#' are, in order of preference, the configured
-#' \code{id_columns$shorthand_col}, \code{Name_Shorthand}, \code{Metabolite},
-#' \code{Name} and \code{feature_id}. A configured column is used as given.
-#' Otherwise the candidate with the most shorthand-looking names wins, the
-#' earlier one on a tie, so a \code{Name} column that was replaced by display
-#' names, or a \code{feature_id} that is an identifier rather than a name, is
-#' passed over instead of being parsed into nothing.
+#' The shorthand names are read from one column, chosen by a fixed precedence:
+#' \enumerate{
+#'   \item \code{id_columns$shorthand_col}, when configured (it must exist);
+#'   \item \code{Name_Shorthand};
+#'   \item \code{Metabolite};
+#'   \item \code{Name};
+#'   \item \code{feature_id}, with the suffix \code{make.unique()} added to a
+#'     repeated name removed.
+#' }
+#' The first of these that is a column of \code{row_data} is the source,
+#' whatever it holds: the choice does not depend on the data, so the same
+#' table always resolves the same way. No column is mandatory.
 #'
-#' The class is the first token of the shorthand ("PC 16:0_18:1" -> "PC"). A
-#' name without a class prefix ("Co(Q8)") takes its class from a
-#' \code{Family} / \code{Class} / \code{ClassKey} column when there is one and
-#' is otherwise its own class. Without any shorthand source the classes are
-#' \code{row_data$lipid_class} unchanged.
+#' The lipid class follows the shorthand ("PC 16:0_18:1" -> "PC"), which gives
+#' LIPID MAPS class names (HexCer, SPB, ...). A name without a class prefix
+#' ("Co(Q8)") takes its class from a \code{Family} / \code{Class} /
+#' \code{ClassKey} column when there is one, and is otherwise its own class.
+#' When no name in the source has a class prefix the table is not in shorthand
+#' at all (e.g. a LipidSearch export): \code{row_data$lipid_class} is then kept
+#' as it is, or parsed from the names when absent.
 #'
 #' @param row_data Feature annotations with \code{feature_id}.
 #' @param cfg      The \code{modes$lipidomics} config block (optional).
-#' @return data.frame(feature_id, shorthand, lipid_class), one row per feature
-#'   in the order of \code{row_data}, with attribute \code{"source"}: the
-#'   column the shorthand was read from, or \code{NA} when none qualified.
+#' @return data.frame(feature_id, shorthand_name, lipid_class), one row per
+#'   feature in the order of \code{row_data}, with attribute \code{"source"}:
+#'   the column the names were read from.
 #' @examples
 #' rd <- data.frame(feature_id = c("F1", "F2"),
 #'                  Name_Shorthand = c("PC 16:0_18:1", "Co(Q8)"))
@@ -81,57 +109,74 @@ resolve_lipid_annotation <- function(row_data, cfg = NULL) {
     if (is.null(row_data) || !"feature_id" %in% colnames(row_data)) {
         stop("lipid annotation: row_data needs a feature_id column.", call. = FALSE)
     }
-    values <- function(col) trimws(as.character(row_data[[col]]))
-
     configured <- cfg$id_columns$shorthand_col
     if (!is.null(configured)) {
-        if (!configured %in% colnames(row_data)) {
-            stop("lipid annotation: id_columns$shorthand_col is '", configured,
-                 "', which is not a column of the feature annotations. Available: ",
-                 paste(colnames(row_data), collapse = ", "), call. = FALSE)
+        if (!is.character(configured) || length(configured) != 1 ||
+            !configured %in% colnames(row_data)) {
+            stop("lipid annotation: id_columns$shorthand_col must name one column of the ",
+                 "feature annotations; got '", paste(configured, collapse = ", "),
+                 "'. Available: ", paste(colnames(row_data), collapse = ", "),
+                 ". (A LipidSearch table keeps only the columns listed in ",
+                 "id_columns$annotation_cols.)", call. = FALSE)
         }
         source <- configured
     } else {
-        candidates <- intersect(c("Name_Shorthand", "Metabolite", "Name", "feature_id"),
-                                colnames(row_data))
-        n_shorthand <- vapply(candidates, function(col) {
-            sum(looks_like_lipid_shorthand(values(col)))
-        }, numeric(1))
-        # which.max() returns the first maximum, i.e. the preferred candidate.
-        source <- if (any(n_shorthand > 0)) candidates[which.max(n_shorthand)] else NA_character_
+        source <- intersect(.shorthand_source_columns, colnames(row_data))[1]
     }
 
-    fallback_class <- if ("lipid_class" %in% colnames(row_data)) {
-        as.character(row_data$lipid_class)
-    } else {
-        rep(NA_character_, nrow(row_data))
+    shorthand <- trimws(as.character(row_data[[source]]))
+    if (identical(source, "feature_id")) {
+        # make.unique(sep = "_") turned a repeated name into "name_1": that
+        # suffix is part of the identity, not of the chemistry. Only a suffix
+        # whose stem is itself a feature is removed.
+        stem <- sub("_[0-9]+$", "", shorthand)
+        is_suffixed <- stem != shorthand & stem %in% shorthand
+        shorthand[is_suffixed] <- stem[is_suffixed]
     }
+    shorthand[!nzchar(shorthand)] <- NA_character_
 
-    if (is.na(source)) {
-        shorthand   <- rep(NA_character_, nrow(row_data))
-        lipid_class <- fallback_class
-    } else {
-        shorthand <- values(source)
-        shorthand[!nzchar(shorthand)] <- NA_character_
+    has_prefix <- has_shorthand_class_prefix(shorthand)
+    if (any(has_prefix)) {
         lipid_class <- parse_lipid_class(shorthand)
-
-        no_prefix <- is.na(shorthand) | !grepl("\\s", shorthand)
-        family_col <- intersect(c("Family", "Class", "ClassKey"), colnames(row_data))[1]
-        own_class <- ifelse(is.na(shorthand), fallback_class, shorthand)
+        own_class <- shorthand
+        family_col <- setdiff(intersect(c("Family", "Class", "ClassKey"), colnames(row_data)),
+                              source)[1]
         if (!is.na(family_col)) {
-            family <- values(family_col)
+            family <- trimws(as.character(row_data[[family_col]]))
             has_family <- !is.na(family) & nzchar(family)
             own_class[has_family] <- family[has_family]
         }
-        lipid_class[no_prefix] <- own_class[no_prefix]
+        lipid_class[!has_prefix] <- own_class[!has_prefix]
+        lipid_class[is.na(lipid_class)] <- "Unknown"
+    } else if ("lipid_class" %in% colnames(row_data)) {
+        lipid_class <- as.character(row_data$lipid_class)
+    } else {
+        lipid_class <- parse_lipid_class(shorthand)
     }
 
-    out <- data.frame(feature_id  = as.character(row_data$feature_id),
-                      shorthand   = shorthand,
-                      lipid_class = lipid_class,
+    out <- data.frame(feature_id     = as.character(row_data$feature_id),
+                      shorthand_name = shorthand,
+                      lipid_class    = lipid_class,
                       stringsAsFactors = FALSE)
     attr(out, "source") <- source
     out
+}
+
+
+#' The chemical annotation stored in row_data
+#'
+#' @param row_data Feature annotations of a preprocessed lipidomics object.
+#' @return data.frame(feature_id, shorthand_name, lipid_class).
+lipid_annotation <- function(row_data) {
+    need <- c("feature_id", "shorthand_name", "lipid_class")
+    if (is.null(row_data) || !all(need %in% colnames(row_data))) {
+        stop("lipidomics: the feature annotations have no shorthand_name / lipid_class. ",
+             "Rebuild lipid_pre with the current preprocess_lipidomics().", call. = FALSE)
+    }
+    data.frame(feature_id     = as.character(row_data$feature_id),
+               shorthand_name = as.character(row_data$shorthand_name),
+               lipid_class    = as.character(row_data$lipid_class),
+               stringsAsFactors = FALSE)
 }
 
 
@@ -139,44 +184,50 @@ resolve_lipid_annotation <- function(row_data, cfg = NULL) {
 #'
 #' "PC 16:0_18:1" -> two acyl chains; "PE O-18:1/20:4" -> ether + acyl;
 #' "PE P-18:0/22:6" -> plasmalogen + acyl; "Cer 18:1;O2/16:0" -> sphingoid
-#' base + acyl; "SE 27:1/18:1" -> sterol + acyl; "CAR 20:5" -> one acyl. A
-#' single "C:DB" in a class that carries several chains ("PC 34:1") is a sum
-#' composition: no chain is returned and \code{resolved} is FALSE.
+#' base + acyl; "SE 27:1/18:1" -> sterol + acyl; "CAR 20:5" -> one acyl.
+#'
+#' The name is parsed whole or not at all. Every part between "_" and "/" has
+#' to be a chain; if one is not, no chain is returned, so that a molecule is
+#' never represented by the subset of its chains that happened to be readable.
+#' A zero-carbon part ("LPC 16:0/0:0") is the placeholder for an empty
+#' position: it is recognised and is not a chain.
 #'
 #' @param name        Character scalar, the shorthand name.
 #' @param lipid_class Class of the lipid, used to tell single-chain classes,
 #'   sphingolipids and sterols apart. Defaults to the first token of
 #'   \code{name}.
 #' @return data.frame(chain, carbons, db, type, mod), no rows when nothing was
-#'   parsed, with attribute \code{"resolved"} (TRUE / FALSE). \code{type} is
-#'   one of "acyl", "ether (O-)", "plasmalogen (P-)", "sphingoid base",
-#'   "sterol"; \code{mod} keeps the modification suffix (e.g. ";O2").
+#'   resolved, with attribute \code{"status"}: "resolved",
+#'   "sum_composition" (one "C:DB" in a class that carries several chains,
+#'   e.g. "PC 34:1"), "unparsed_part" or "not_shorthand". \code{type} is one of
+#'   "acyl", "ether (O-)", "plasmalogen (P-)", "sphingoid base", "sterol";
+#'   \code{mod} keeps the modification suffix (e.g. ";O2").
 #' @examples
 #' parse_shorthand_chains("Cer 18:1;O2/16:0")
-#' attr(parse_shorthand_chains("PC 34:1"), "resolved")
+#' attr(parse_shorthand_chains("PC 34:1"), "status")
 parse_shorthand_chains <- function(name, lipid_class = NULL) {
-    empty <- data.frame(chain = character(0), carbons = integer(0),
-                        db = integer(0), type = character(0), mod = character(0),
-                        stringsAsFactors = FALSE)
-    attr(empty, "resolved") <- FALSE
-    if (is.na(name) || !nzchar(name)) return(empty)
-    body <- sub("^\\S+\\s+", "", trimws(name))
-    # No "CLASS chains" form, e.g. "Co(Q8)" or "PC(16:0_18:1)".
-    if (identical(body, trimws(name))) return(empty)
-    # A make.unique() suffix, present when the names are read from feature_id.
-    body <- sub("_[0-9]+$", "", body)
+    none <- function(status) {
+        out <- data.frame(chain = character(0), carbons = integer(0),
+                          db = integer(0), type = character(0), mod = character(0),
+                          stringsAsFactors = FALSE)
+        attr(out, "status") <- status
+        out
+    }
+    name <- trimws(as.character(name))
+    if (!has_shorthand_class_prefix(name)) return(none("not_shorthand"))
+    body <- sub("^\\S+\\s+", "", name)
     parts <- unlist(strsplit(body, "[_/]"))
-    parts <- parts[nzchar(parts)]
     # Older sphingoid-base notation: m18:0 / d18:1 / t18:0 = ;O1 / ;O2 / ;O3.
     parts <- sub("^m([0-9]+:[0-9]+)$", "\\1;O1", parts)
     parts <- sub("^d([0-9]+:[0-9]+)$", "\\1;O2", parts)
     parts <- sub("^t([0-9]+:[0-9]+)$", "\\1;O3", parts)
     rx <- "^([OP]-)?([0-9]+):([0-9]+)(;.*)?$"
-    parts <- parts[grepl(rx, parts)]
-    if (length(parts) == 0) return(empty)
+    if (length(parts) == 0 || !all(grepl(rx, parts))) return(none("unparsed_part"))
 
     cls <- lipid_class %||% sub("\\s.*", "", name)
-    if (!(cls %in% .single_chain_classes) && length(parts) == 1) return(empty)
+    if (!(cls %in% .single_chain_classes) && length(parts) == 1) {
+        return(none("sum_composition"))
+    }
 
     prefix  <- sub(rx, "\\1", parts)
     carbons <- as.integer(sub(rx, "\\2", parts))
@@ -192,9 +243,14 @@ parse_shorthand_chains <- function(name, lipid_class = NULL) {
     if (cls %in% c("ST", "Ch", "Chol")) type[seq_along(type)] <- "sterol"
     if (cls %in% c("SE", "ASG") && length(type) > 1) type[1] <- "sterol"
 
+    # Positions were assigned above, so dropping the placeholders now cannot
+    # turn a second part into a sphingoid base or a sterol.
+    real <- carbons > 0
+    if (!any(real)) return(none("unparsed_part"))
     out <- data.frame(chain = paste0(carbons, ":", db), carbons = carbons, db = db,
-                      type = type, mod = mod, stringsAsFactors = FALSE)
-    attr(out, "resolved") <- TRUE
+                      type = type, mod = mod, stringsAsFactors = FALSE)[real, , drop = FALSE]
+    rownames(out) <- NULL
+    attr(out, "status") <- "resolved"
     out
 }
 
@@ -206,28 +262,34 @@ parse_shorthand_chains <- function(name, lipid_class = NULL) {
 #' sphingoid base, not a sterol skeleton, and not in a class left out of those
 #' analyses (currently OAHFA).
 #'
-#' Two coverage counts are reported because they answer different questions. A
-#' lipid is \emph{resolved} when its name gave at least one chain of any type;
-#' it \emph{contributes} when at least one of those is a fatty chain. A free
-#' sphingoid base is resolved and contributes nothing.
+#' A lipid is \emph{resolved} when its name gave at least one chain of any
+#' type; it \emph{contributes} when at least one of those is a fatty chain. A
+#' free sphingoid base is resolved and contributes nothing, so the number of
+#' resolved lipids depends on how the annotation writes such lipids while the
+#' contributing lipids and their chains do not.
 #'
-#' @param annotation data.frame from \code{resolve_lipid_annotation()}.
+#' @param annotation data.frame(feature_id, shorthand_name, lipid_class), from
+#'   \code{lipid_annotation()} or \code{resolve_lipid_annotation()}.
 #' @return data.frame(feature_id, lipid_class, chain, carbons, db, type, mod,
 #'   fatty), ordered as \code{annotation}, with attributes \code{n_lipids},
-#'   \code{n_resolved}, \code{n_contributing} and \code{n_chain_occurrences}
-#'   (rows with \code{fatty}).
+#'   \code{n_resolved}, \code{n_contributing}, \code{n_chain_occurrences} (rows
+#'   with \code{fatty}) and \code{coverage}: data.frame(feature_id,
+#'   shorthand_name, lipid_class, chain_status), one row per lipid, saying what
+#'   became of its name.
 #' @examples
 #' ann <- data.frame(feature_id = c("F1", "F2", "F3"),
-#'                   shorthand = c("PC 16:0_16:0", "SPB 18:1;O2", "PC 34:1"),
+#'                   shorthand_name = c("PC 16:0_16:0", "SPB 18:1;O2", "PC 34:1"),
 #'                   lipid_class = c("PC", "SPB", "PC"))
-#' lipid_chain_table(ann)
+#' attr(lipid_chain_table(ann), "coverage")
 lipid_chain_table <- function(annotation) {
-    rows <- lapply(seq_len(nrow(annotation)), function(i) {
-        chains <- parse_shorthand_chains(annotation$shorthand[i], annotation$lipid_class[i])
-        if (nrow(chains) == 0) return(NULL)
+    parsed <- lapply(seq_len(nrow(annotation)), function(i) {
+        parse_shorthand_chains(annotation$shorthand_name[i], annotation$lipid_class[i])
+    })
+    rows <- lapply(seq_along(parsed), function(i) {
+        if (nrow(parsed[[i]]) == 0) return(NULL)
         cbind(feature_id = annotation$feature_id[i],
               lipid_class = annotation$lipid_class[i],
-              chains, stringsAsFactors = FALSE)
+              parsed[[i]], stringsAsFactors = FALSE)
     })
     out <- do.call(rbind, rows)
     if (is.null(out)) {
@@ -236,13 +298,29 @@ lipid_chain_table <- function(annotation) {
                           type = character(0), mod = character(0),
                           stringsAsFactors = FALSE)
     }
-    out$fatty <- !out$type %in% c("sphingoid base", "sterol") &
-        !out$lipid_class %in% .chain_excluded_classes
+    is_chain <- !out$type %in% c("sphingoid base", "sterol")
+    out$fatty <- is_chain & !out$lipid_class %in% .chain_excluded_classes
     rownames(out) <- NULL
+
+    parse_status <- vapply(parsed, function(x) attr(x, "status"), character(1))
+    contributes  <- annotation$feature_id %in% out$feature_id[out$fatty]
+    left_out     <- annotation$feature_id %in% out$feature_id[is_chain & !out$fatty]
+    chain_status <- ifelse(parse_status == "not_shorthand",   .chain_status_levels[6],
+                    ifelse(parse_status == "unparsed_part",   .chain_status_levels[5],
+                    ifelse(parse_status == "sum_composition", .chain_status_levels[4],
+                    ifelse(contributes, .chain_status_levels[1],
+                    ifelse(left_out,    .chain_status_levels[3], .chain_status_levels[2])))))
+    coverage <- data.frame(feature_id     = annotation$feature_id,
+                           shorthand_name = annotation$shorthand_name,
+                           lipid_class    = annotation$lipid_class,
+                           chain_status   = chain_status,
+                           stringsAsFactors = FALSE)
+
     attr(out, "n_lipids")            <- nrow(annotation)
-    attr(out, "n_resolved")          <- length(unique(out$feature_id))
-    attr(out, "n_contributing")      <- length(unique(out$feature_id[out$fatty]))
+    attr(out, "n_resolved")          <- sum(parse_status == "resolved")
+    attr(out, "n_contributing")      <- sum(contributes)
     attr(out, "n_chain_occurrences") <- sum(out$fatty)
+    attr(out, "coverage")            <- coverage
     out
 }
 

@@ -26,43 +26,87 @@
 }
 
 .class_annotation <- function(ctx = .class_ctx()) {
-  resolve_lipid_annotation(data.frame(feature_id = rownames(ctx$mat),
-                                      stringsAsFactors = FALSE))
+  data.frame(feature_id = rownames(ctx$mat), shorthand_name = rownames(ctx$mat),
+             lipid_class = sub("\\s.*", "", rownames(ctx$mat)), stringsAsFactors = FALSE)
 }
 
 
 # --- chain parser ---------------------------------------------------------------
 
-test_that("parse_shorthand_chains() reads chains, types and sum compositions", {
+test_that("parse_shorthand_chains() reads chains and their types", {
   chains <- function(name, cls = NULL) {
     out <- parse_shorthand_chains(name, cls)
+    expect_identical(attr(out, "status"), "resolved", info = name)
     paste(out$type, out$chain, collapse = " + ")
   }
   expect_identical(chains("PC 16:0_18:1"), "acyl 16:0 + acyl 18:1")
+  expect_identical(chains("  PC 16:0_18:1 "), "acyl 16:0 + acyl 18:1")
   expect_identical(chains("TG 16:0_18:1_18:2"), "acyl 16:0 + acyl 18:1 + acyl 18:2")
+  # Ether and plasmalogen chains.
   expect_identical(chains("PE O-18:1/20:4"), "ether (O-) 18:1 + acyl 20:4")
   expect_identical(chains("PE P-18:0/22:6"), "plasmalogen (P-) 18:0 + acyl 22:6")
+  expect_identical(chains("LPC O-16:0"), "ether (O-) 16:0")
+  # Sphingoid bases, current and older notation; a hydroxylated N-acyl chain.
   expect_identical(chains("Cer 18:1;O2/16:0"), "sphingoid base 18:1 + acyl 16:0")
   expect_identical(chains("SM d18:1/24:1"), "sphingoid base 18:1 + acyl 24:1")
   expect_identical(chains("HexCer 18:1;O2/24:0;O"), "sphingoid base 18:1 + acyl 24:0")
+  expect_identical(chains("SPB 18:1;O2"), "sphingoid base 18:1")
+  expect_identical(parse_shorthand_chains("Cer 18:1;O2/16:0")$mod, c(";O2", ""))
+  # Sterols.
   expect_identical(chains("SE 27:1/18:1"), "sterol 27:1 + acyl 18:1")
   expect_identical(chains("ST 27:1;O"), "sterol 27:1")
-  expect_identical(chains("SPB 18:1;O2"), "sphingoid base 18:1")
+  expect_identical(chains("CE 18:2"), "acyl 18:2")
+  # Single-chain classes.
   expect_identical(chains("CAR 14:0"), "acyl 14:0")
   expect_identical(chains("LPC 18:1"), "acyl 18:1")
   # A repeated chain is two chains.
   expect_identical(chains("PC 16:0_16:0"), "acyl 16:0 + acyl 16:0")
-  # A make.unique() suffix is not a chain.
-  expect_identical(chains("PC 16:0_18:1_1"), "acyl 16:0 + acyl 18:1")
+  # The class decides, not the name's first token, when it is given.
+  expect_identical(attr(parse_shorthand_chains("X 18:1", "LPC"), "status"), "resolved")
+  expect_identical(attr(parse_shorthand_chains("X 18:1", "PC"), "status"), "sum_composition")
+})
 
-  # Sum composition of a multi-chain class, and names that are not shorthand.
-  for (name in c("PC 34:1", "TG 52:3", "Cer 34:1;O2", "Co(Q8)", "PC(16:0_18:1)", "", NA)) {
+test_that("sum compositions and non-shorthand names resolve to nothing, with the reason", {
+  status <- function(name) {
     out <- parse_shorthand_chains(name)
     expect_identical(nrow(out), 0L, info = name)
-    expect_false(attr(out, "resolved"), info = name)
+    attr(out, "status")
   }
-  expect_true(attr(parse_shorthand_chains("PC 16:0_18:1"), "resolved"))
-  expect_identical(parse_shorthand_chains("Cer 18:1;O2/16:0")$mod, c(";O2", ""))
+  for (name in c("PC 34:1", "TG 52:3", "Cer 34:1;O2", "PC O-34:1", "CL 72:4")) {
+    expect_identical(status(name), "sum_composition", info = name)
+  }
+  for (name in c("Co(Q8)", "PC(16:0_18:1)", "PC(16:0_18:1)+H", "", NA)) {
+    expect_identical(status(name), "not_shorthand", info = name)
+  }
+})
+
+test_that("a name is parsed whole or not at all", {
+  # One part that is not a chain: before, the readable chains were kept and the
+  # molecule was counted as if it had only those.
+  for (name in c("PC 16:0_18:1(d7)", "TG 16:0_18:1_x", "PC 16:0__18:1",
+                 "PC 16:0_18:1_1", "TG 16:0_18:1_18", "PE-N(FA 16:0) 16:0_18:1",
+                 "Cer 18:1;O2/16:0 isomer")) {
+    out <- parse_shorthand_chains(name)
+    expect_identical(nrow(out), 0L, info = name)
+    expect_identical(attr(out, "status"), "unparsed_part", info = name)
+  }
+})
+
+test_that("a zero-carbon placeholder is never a chain", {
+  lpc <- parse_shorthand_chains("LPC 16:0/0:0")
+  expect_identical(lpc$chain, "16:0")
+  expect_identical(attr(lpc, "status"), "resolved")
+  expect_identical(parse_shorthand_chains("LPC 0:0/16:0")$chain, "16:0")
+  expect_identical(parse_shorthand_chains("DG 16:0/0:0/18:1")$chain, c("16:0", "18:1"))
+  # Position-resolved, so not a sum composition even with one real chain.
+  expect_identical(parse_shorthand_chains("PC 16:0/0:0")$chain, "16:0")
+  # Types are assigned by position before the placeholder is dropped.
+  expect_identical(parse_shorthand_chains("Cer 18:1;O2/0:0")$type, "sphingoid base")
+  # Nothing but placeholders is not a lipid with chains.
+  expect_identical(nrow(parse_shorthand_chains("LPC 0:0")), 0L)
+  expect_false(any(lipid_chain_table(data.frame(
+    feature_id = "F1", shorthand_name = "LPC 16:0/0:0", lipid_class = "LPC",
+    stringsAsFactors = FALSE))$carbons == 0))
 })
 
 test_that("chain categories follow the standard cut-offs", {
@@ -76,53 +120,26 @@ test_that("chain categories follow the standard cut-offs", {
 
 # --- annotation resolution ------------------------------------------------------
 
-test_that("resolve_lipid_annotation() finds the shorthand column without requiring one", {
-  # An identifier as feature_id and display names in Name: neither is parsed.
-  rd <- data.frame(
-    feature_id     = c("F001", "F002", "F003", "F004"),
-    Name           = c("Phosphatidylcholine (16:0_18:1)", "Hexosylceramide (18:1;O2/16:0)",
-                       "Co(Q8)", "Sphingoid base (18:1;O2)"),
-    Name_Shorthand = c("PC 16:0_18:1", "HexCer 18:1;O2/16:0", "Co(Q8)", "SPB 18:1;O2"),
-    lipid_class    = c("PC", "Hex1Cer", "Co", "SPH"),
-    stringsAsFactors = FALSE)
+test_that("the shorthand source follows a fixed precedence, not the content", {
+  rd <- data.frame(feature_id = c("F1", "F2"),
+                   Name = c("PC 16:0_18:1", "PE 18:0_20:4"),
+                   Metabolite = c("TG 16:0_18:1_18:2", "DG 16:0_18:1"),
+                   Name_Shorthand = c("PI 18:0_20:4", "PS 18:0_18:1"),
+                   stringsAsFactors = FALSE)
+  expect_identical(attr(resolve_lipid_annotation(rd), "source"), "Name_Shorthand")
+  expect_identical(attr(resolve_lipid_annotation(rd[, -4]), "source"), "Metabolite")
+  expect_identical(attr(resolve_lipid_annotation(rd[, 1:2]), "source"), "Name")
+  expect_identical(attr(resolve_lipid_annotation(rd[, 1, drop = FALSE]), "source"), "feature_id")
+
+  # A preferred column that holds no shorthand is still the source: a column
+  # further down is not picked because it happens to parse better.
+  rd$Name_Shorthand <- c("PC(16:0_18:1)", "PE(18:0_20:4)")
   ann <- resolve_lipid_annotation(rd)
   expect_identical(attr(ann, "source"), "Name_Shorthand")
-  expect_identical(ann$feature_id, rd$feature_id)
-  expect_identical(ann$shorthand, rd$Name_Shorthand)
-  # The class comes from the shorthand; a name without a prefix is its own class.
-  expect_identical(ann$lipid_class, c("PC", "HexCer", "Co(Q8)", "SPB"))
-
-  # A Family column names the class of a name without a prefix.
-  rd$Family <- c("PC", "HexCer", "Coenzyme Q", "SPB")
-  expect_identical(resolve_lipid_annotation(rd)$lipid_class,
-                   c("PC", "HexCer", "Coenzyme Q", "SPB"))
+  expect_identical(ann$shorthand_name, rd$Name_Shorthand)
 })
 
-test_that("resolve_lipid_annotation() falls back to feature_id, then to nothing", {
-  # translated_csv after annotation: Name holds display names, feature_id the
-  # (made-unique) shorthand.
-  rd <- data.frame(
-    feature_id = c("PC 16:0_18:1", "PC 16:0_18:1_1", "LPC 16:0"),
-    Name       = c("Phosphatidylcholine (16:0_18:1)", "Phosphatidylcholine (16:0_18:1_1)",
-                   "Lysophosphatidylcholine (16:0)"),
-    stringsAsFactors = FALSE)
-  ann <- resolve_lipid_annotation(rd)
-  expect_identical(attr(ann, "source"), "feature_id")
-  expect_identical(ann$lipid_class, c("PC", "PC", "LPC"))
-  chains <- lipid_chain_table(ann)
-  expect_identical(attr(chains, "n_contributing"), 3L)
-  expect_identical(chains$chain[chains$feature_id == "PC 16:0_18:1_1"], c("16:0", "18:1"))
-
-  # Nothing looks like shorthand: no source, classes as they were, no chains.
-  rd <- data.frame(feature_id = c("PC(16:0_18:1)+H", "TG(52:3)+NH4"),
-                   lipid_class = c("PC", "TG"), stringsAsFactors = FALSE)
-  ann <- resolve_lipid_annotation(rd)
-  expect_true(is.na(attr(ann, "source")))
-  expect_identical(ann$lipid_class, c("PC", "TG"))
-  expect_identical(attr(lipid_chain_table(ann), "n_resolved"), 0L)
-})
-
-test_that("a configured shorthand column is used as given, and must exist", {
+test_that("a configured shorthand column wins, and must exist", {
   rd <- data.frame(feature_id = c("F1", "F2"),
                    Name_Shorthand = c("PC 16:0_18:1", "PE 18:0_20:4"),
                    my_names = c("TG 16:0_18:1_18:2", "DG 16:0_18:1"),
@@ -135,28 +152,119 @@ test_that("a configured shorthand column is used as given, and must exist", {
     "shorthand_col")
 })
 
+test_that("the lipid class follows the shorthand nomenclature", {
+  rd <- data.frame(
+    feature_id     = c("F001", "F002", "F003", "F004", "F005"),
+    Name_Shorthand = c("PC 16:0_18:1", "HexCer 18:1;O2/16:0", "Co(Q8)", "SPB 18:1;O2", "Co(Q6)"),
+    lipid_class    = c("PC", "Hex1Cer", "Co", "SPH", "Co"),
+    stringsAsFactors = FALSE)
+  ann <- resolve_lipid_annotation(rd)
+  expect_identical(ann$feature_id, rd$feature_id)
+  expect_identical(ann$shorthand_name, rd$Name_Shorthand)
+  # First token of the shorthand; a name without a class prefix is its own class.
+  expect_identical(ann$lipid_class, c("PC", "HexCer", "Co(Q8)", "SPB", "Co(Q6)"))
+
+  # A Family column names the class of a name without a prefix, and only that.
+  rd$Family <- c("ignored", "ignored", "Coenzyme Q", "ignored", "Coenzyme Q")
+  expect_identical(resolve_lipid_annotation(rd)$lipid_class,
+                   c("PC", "HexCer", "Coenzyme Q", "SPB", "Coenzyme Q"))
+})
+
+test_that("a table that is not in shorthand keeps its classes and says so", {
+  rd <- data.frame(feature_id = c("PC(16:0_18:1)+H", "TG(52:3)+NH4"),
+                   lipid_class = c("PC", "TG"), stringsAsFactors = FALSE)
+  ann <- resolve_lipid_annotation(rd)
+  expect_identical(attr(ann, "source"), "feature_id")
+  expect_identical(ann$lipid_class, c("PC", "TG"))
+  chains <- lipid_chain_table(ann)
+  expect_identical(attr(chains, "n_resolved"), 0L)
+  expect_identical(unique(attr(chains, "coverage")$chain_status), "not LIPID MAPS shorthand")
+})
+
+test_that("duplicate lipid names keep distinct identities and the same chemistry", {
+  # With a name column: feature_id was made unique, the name was not.
+  rd <- data.frame(feature_id = c("PC 16:0_18:1", "PC 16:0_18:1_1", "LPC 16:0"),
+                   Name = c("PC 16:0_18:1", "PC 16:0_18:1", "LPC 16:0"),
+                   stringsAsFactors = FALSE)
+  ann <- resolve_lipid_annotation(rd)
+  expect_identical(ann$feature_id, rd$feature_id)
+  expect_identical(ann$shorthand_name, rd$Name)
+  chains <- lipid_chain_table(ann)
+  expect_identical(attr(chains, "n_contributing"), 3L)
+  expect_identical(chains$chain[chains$feature_id == "PC 16:0_18:1_1"], c("16:0", "18:1"))
+
+  # feature_id as the only source: the make.unique() suffix is taken off, but
+  # only where its stem is another feature.
+  ids <- c("PC 16:0_18:1", "PC 16:0_18:1_1", "PC 16:0_18:1_2", "FA 18:1_7")
+  ann <- resolve_lipid_annotation(data.frame(feature_id = ids, stringsAsFactors = FALSE))
+  expect_identical(ann$feature_id, ids)
+  expect_identical(ann$shorthand_name, c(rep("PC 16:0_18:1", 3), "FA 18:1_7"))
+  expect_identical(attr(lipid_chain_table(ann), "coverage")$chain_status,
+                   c(rep("contributes fatty chains", 3),
+                     "not parsed: a part of the name is not a chain"))
+})
+
+test_that("lipid_annotation() reads the stored annotation and refuses an old pre", {
+  rd <- data.frame(feature_id = "F1", shorthand_name = "PC 16:0_18:1", lipid_class = "PC",
+                   Name = "Phosphatidylcholine (16:0_18:1)", stringsAsFactors = FALSE)
+  expect_identical(lipid_annotation(rd),
+                   data.frame(feature_id = "F1", shorthand_name = "PC 16:0_18:1",
+                              lipid_class = "PC", stringsAsFactors = FALSE))
+  expect_error(lipid_annotation(rd[, c("feature_id", "lipid_class")]), "Rebuild lipid_pre")
+})
+
 
 # --- coverage -------------------------------------------------------------------
 
 test_that("resolved lipids and lipids contributing fatty chains are counted apart", {
   ann <- data.frame(
-    feature_id  = paste0("F", 1:7),
-    shorthand   = c("PC 16:0_16:0",       # two fatty chains
-                    "Cer 18:1;O2/16:0",   # base + one fatty chain
-                    "SPB 18:1;O2",        # base only: resolved, contributes nothing
-                    "ST 27:1;O",          # sterol only: resolved, contributes nothing
-                    "PC 34:1",            # sum composition: not resolved
-                    "OAHFA 18:1/32:1",    # parsed, but the class is left out
-                    "Co(Q8)"),            # not shorthand
-    lipid_class = c("PC", "Cer", "SPB", "ST", "PC", "OAHFA", "Co(Q8)"),
+    feature_id     = paste0("F", 1:8),
+    shorthand_name = c("PC 16:0_16:0",       # two fatty chains
+                       "Cer 18:1;O2/16:0",   # base + one fatty chain
+                       "SPB 18:1;O2",        # base only: resolved, contributes nothing
+                       "ST 27:1;O",          # sterol only: resolved, contributes nothing
+                       "PC 34:1",            # sum composition: not resolved
+                       "OAHFA 18:1/32:1",    # resolved, but the class is left out
+                       "Co(Q8)",             # not shorthand
+                       "PC 16:0_18:1(d7)"),  # a part is not a chain
+    lipid_class    = c("PC", "Cer", "SPB", "ST", "PC", "OAHFA", "Co(Q8)", "PC"),
     stringsAsFactors = FALSE)
   chains <- lipid_chain_table(ann)
-  expect_identical(attr(chains, "n_lipids"), 7L)
+  expect_identical(attr(chains, "n_lipids"), 8L)
   expect_identical(attr(chains, "n_resolved"), 5L)
   expect_identical(attr(chains, "n_contributing"), 2L)
   expect_identical(attr(chains, "n_chain_occurrences"), 3L)
   expect_false(any(chains$fatty[chains$lipid_class == "OAHFA"]))
   expect_identical(chains$feature_id[chains$fatty], c("F1", "F1", "F2"))
+
+  coverage <- attr(chains, "coverage")
+  expect_identical(coverage$feature_id, ann$feature_id)
+  expect_identical(coverage$chain_status, c(
+    "contributes fatty chains",
+    "contributes fatty chains",
+    "resolved, no fatty chain (sphingoid base or sterol only)",
+    "resolved, no fatty chain (sphingoid base or sterol only)",
+    "sum composition (chains not resolved)",
+    "resolved, class left out of chain-level analyses",
+    "not LIPID MAPS shorthand",
+    "not parsed: a part of the name is not a chain"))
+})
+
+test_that("writing a base-only lipid differently changes the resolved count only", {
+  # The same three lipids under two annotations: one writes the free sphingoid
+  # base in shorthand, the other does not. Fewer lipids are resolved; the
+  # contributing lipids and every chain are identical.
+  one <- data.frame(feature_id = c("F1", "F2", "F3"),
+                    shorthand_name = c("PC 16:0_16:0", "Cer 18:1;O2/16:0", "SPB 18:1;O2"),
+                    lipid_class = c("PC", "Cer", "SPB"), stringsAsFactors = FALSE)
+  two <- one
+  two$shorthand_name[3] <- "SPH(d18:1)"
+  a <- lipid_chain_table(one); b <- lipid_chain_table(two)
+  expect_identical(attr(a, "n_resolved"), 3L)
+  expect_identical(attr(b, "n_resolved"), 2L)
+  expect_identical(attr(a, "n_contributing"), attr(b, "n_contributing"))
+  cols <- c("feature_id", "lipid_class", "chain", "type")
+  expect_equal(a[a$fatty, cols], b[b$fatty, cols], ignore_attr = TRUE)
 })
 
 
@@ -212,8 +320,9 @@ test_that("an 'all chain types' panel is added when chain types are mixed", {
   colnames(mat) <- c("A1", "A2", "B1", "B2")
   ctx <- list(mat = mat, condition = c("A", "A", "B", "B"), groups = c("A", "B"),
               contrasts = .class_contrast())
-  chains <- lipid_chain_table(resolve_lipid_annotation(
-    data.frame(feature_id = rownames(mat), stringsAsFactors = FALSE)))
+  chains <- lipid_chain_table(data.frame(
+    feature_id = rownames(mat), shorthand_name = rownames(mat), lipid_class = "PE",
+    stringsAsFactors = FALSE))
   sat <- chain_saturation_analysis(ctx, chains)
   expect_identical(levels(sat$long$panel), c("all chain types", "acyl", "ether (O-)"))
   expect_equal(unname(sat$totals["all chain types | PUFA (>=2 DB)", ]),
@@ -306,6 +415,25 @@ test_that("brackets are drawn for FDR < 0.05, never for a raw p-value", {
   expect_identical(fdr_stars(c(0.0005, 0.005, 0.03, 0.05, NA)), c("***", "**", "*", "", ""))
 })
 
+test_that("a bracket sits on its own category when a listed category is absent", {
+  skip_if_not_installed("ggplot2")
+  # Real data rarely has short chains: two of the four length categories occur.
+  present <- c("LCFA (13-21 C)", "VLCFA (>=22 C)")
+  long <- data.frame(category = rep(present, each = 6),
+                     group = rep(rep(c("A", "B"), each = 3), 2),
+                     value = c(1, 2, 3, 4, 5, 6, 3, 2, 1, 3, 2, 1),
+                     stringsAsFactors = FALSE)
+  stats <- data.frame(category = present, contrast = "B_vs_A", num = "B", den = "A",
+                      log2FC = c(1, 0), p_value = c(0.001, 0.9), fdr = c(0.002, 0.9),
+                      stringsAsFactors = FALSE)
+  p <- plot_group_bars_stats(long, stats, "t", "y", cat_levels = .chain_length_levels)
+  geoms <- vapply(p$layers, function(l) class(l$geom)[1], character(1))
+  seg <- p$layers[[which(geoms == "GeomSegment")]]$data
+  # LCFA is the first category drawn, so its bracket spans x = 1 -/+ 0.2.
+  expect_equal(c(seg$xmin, seg$xmax), c(1.2, 0.8))
+  expect_identical(levels(p$data$category), present)
+})
+
 
 # --- context --------------------------------------------------------------------
 
@@ -327,6 +455,11 @@ test_that("lipid_class_context() uses the DE labels and refuses what it cannot m
                                    de_res = list(de_tables = list(other = 1))),
                "without a differential-analysis table")
   expect_identical(nrow(lipid_class_context(pre, config(NULL))$contrasts), 0L)
+  # Differential analysis switched off returns no tables: nothing to match.
+  expect_identical(
+    lipid_class_context(pre, config(list("B - A")),
+                        de_res = list(summary_df = NULL, method = NULL))$contrasts,
+    .class_contrast())
 
   # Never the raw matrix.
   pre$expr_norm_lin <- NULL
@@ -439,6 +572,43 @@ test_that("class correlation is computed on the class abundance totals", {
 })
 
 
+# --- per-contrast figures -------------------------------------------------------
+
+test_that("with more than two groups each contrast gets its own figure", {
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("limma")
+  totals <- withr::with_seed(8, matrix(stats::rnorm(18, 100, 10), nrow = 2,
+                                       dimnames = list(c("x", "y"), paste0("s", 1:9))))
+  totals["x", 7:9] <- totals["x", 7:9] * 4
+  ctx <- list(condition = rep(c("A", "B", "C"), each = 3), groups = c("A", "B", "C"),
+              contrasts = data.frame(label = c("B_vs_A", "C_vs_A"),
+                                     expression = c("B - A", "C - A"),
+                                     num = c("B", "C"), den = c("A", "A"),
+                                     stringsAsFactors = FALSE))
+  stats <- category_contrast_stats(totals, ctx$condition, ctx$contrasts)
+  make_plot <- function(long, stats, suffix) {
+    plot_group_bars_stats(long, stats, paste0("t", suffix), "y")
+  }
+  figs <- .class_bar_figs(category_long(totals, ctx$condition), stats, ctx, make_plot,
+                          size = c(6, 4))
+  expect_identical(names(figs), c("all", "B_vs_A", "C_vs_A"))
+  expect_identical(levels(figs$all$plot$data$group), c("A", "B", "C"))
+  # Only the two groups of the contrast, numerator first, with its own title.
+  expect_identical(levels(figs$C_vs_A$plot$data$group), c("C", "A"))
+  expect_identical(figs$C_vs_A$plot$labels$title, "t - C - A")
+  # Brackets come from that contrast's FDR only.
+  geoms <- function(p) vapply(p$layers, function(l) class(l$geom)[1], character(1))
+  sig <- stats$fdr < 0.05
+  expect_identical("GeomSegment" %in% geoms(figs$C_vs_A$plot), any(sig[stats$contrast == "C_vs_A"]))
+  expect_identical("GeomSegment" %in% geoms(figs$B_vs_A$plot), any(sig[stats$contrast == "B_vs_A"]))
+
+  # Two groups: the all-groups figure is the contrast.
+  ctx2 <- list(groups = c("A", "B"), contrasts = ctx$contrasts[1, ])
+  two <- category_long(totals[, 1:6], ctx$condition[1:6])
+  expect_identical(names(.class_bar_figs(two, NULL, ctx2, make_plot, size = c(6, 4))), "all")
+})
+
+
 # --- module: one source for tables, figures and files ---------------------------
 
 test_that("the module computes each analysis once and writes what it returns", {
@@ -465,14 +635,34 @@ test_that("the module computes each analysis once and writes what it returns", {
     show_col_types = FALSE))
   expect_identical(on_disk$category, res$abundance$stats$category)
   expect_equal(on_disk$fdr, res$abundance$stats$fdr)
+  # ... and the figure shows the means of the totals that were tested.
+  drawn <- res$abundance$figs$all$plot$data
   expect_s3_class(res$abundance$figs$all$plot, "ggplot")
+  cl <- rownames(res$abundance$totals)[1]
+  for (g in unique(res$abundance$long$group)) {
+    samples <- unique(res$abundance$long$sample[res$abundance$long$group == g])
+    expect_equal(drawn$mean[drawn$category == cl & drawn$group == g],
+                 mean(res$abundance$totals[cl, samples]), info = g)
+  }
+  # The correlation is computed on those same totals.
+  expect_equal(res$correlation$cor, stats::cor(t(log2(res$abundance$totals + 1))))
 
   # The contrast carries the label differential analysis used.
   expect_true(all(res$contrasts$label %in% names(de_res$de_tables)))
   expect_identical(unique(res$abundance$stats$contrast), res$contrasts$label)
 
-  # Coverage: contributing lipids are a subset of resolved ones.
+  # One class vocabulary: the module's classes are the ones stored in
+  # row_data, which is what the final results workbook exports. Replacing Name
+  # with display names (annotate_lipid_row_data()) does not move them.
+  expect_true(all(c("shorthand_name", "lipid_class") %in% colnames(pre$row_data)))
+  expect_setequal(res$class_summary$lipid_class, unique(pre$row_data$lipid_class))
+  expect_identical(lipid_annotation(annotate_lipid_row_data(pre$row_data)), res$annotation)
+  expect_identical(res$coverage$shorthand_source, pre$info$shorthand_source)
+
+  # Coverage: every lipid is accounted for, and contributing lipids are a
+  # subset of resolved ones.
   cov <- res$coverage
+  expect_identical(sum(cov$by_status$n_lipids), cov$n_lipids)
   expect_lte(cov$n_contributing, cov$n_resolved)
   expect_lte(cov$n_resolved, cov$n_lipids)
   expect_identical(cov$n_chain_occurrences, sum(res$chains$fatty))

@@ -361,7 +361,7 @@ test_that("the pass flags follow de.use_adjusted_pval through the shared resolve
 test_that("class totals are sums of normalized intensities", {
   s   <- .lipid_setup()
   ctx <- lipid_class_context(s$pre_bio, s$config)
-  ab  <- class_abundance_analysis(ctx, resolve_lipid_annotation(s$pre_bio$row_data))
+  ab  <- class_abundance_analysis(ctx, lipid_annotation(s$pre_bio$row_data))
   lin <- s$pre_bio$expr_norm_lin
   cls <- s$pre_bio$row_data$lipid_class
   expect_equal(ab$totals["PC", ], colSums(lin[cls == "PC", ]))
@@ -370,6 +370,37 @@ test_that("class totals are sums of normalized intensities", {
                                 colSums(s$pre_bio$expr_filt[cls == "PC", ]))))
   # Biological samples only: the pools never reach a total.
   expect_identical(colnames(ab$totals), s$fx$bio)
+})
+
+test_that("preprocessing stores one lipid class vocabulary for every later stage", {
+  dir <- withr::local_tempdir()
+  fx  <- .lipid_fixture()
+  n   <- nrow(fx$mat)
+  rownames(fx$mat)[(n - 2):n] <- c("Co(Q8)", "HexCer 18:1;O2/16:0", "SPB 18:1;O2")
+  .write_lipid_fixture(fx, dir)
+  config <- .lipid_test_config(dir)
+  pre <- suppressMessages(preprocess_lipidomics(load_lipidomics_inputs(config), config))
+  rd  <- pre$row_data
+
+  # Identity is untouched; the chemistry is read from the name column.
+  expect_identical(rd$feature_id, rownames(pre$expr_filt))
+  expect_identical(pre$info$shorthand_source, "Name")
+  expect_identical(rd$shorthand_name[match("Co(Q8)", rd$feature_id)], "Co(Q8)")
+  class_of <- function(id) rd$lipid_class[rd$feature_id == id]
+  expect_identical(class_of("Co(Q8)"), "Co(Q8)")
+  expect_identical(class_of("HexCer 18:1;O2/16:0"), "HexCer")
+  expect_identical(class_of("SPB 18:1;O2"), "SPB")
+  expect_identical(class_of("PC 34:1"), "PC")
+
+  # The biological view, the display-name step and the class analysis all
+  # carry that same column: there is no second class definition downstream.
+  bio <- suppressMessages(lipid_biological_pre(pre, config))
+  expect_identical(bio$row_data$lipid_class, rd$lipid_class)
+  shown <- annotate_lipid_row_data(bio$row_data)
+  expect_identical(shown$lipid_class, rd$lipid_class)
+  expect_identical(shown$shorthand_name, rd$shorthand_name)
+  ab <- class_abundance_analysis(lipid_class_context(bio, config), lipid_annotation(shown))
+  expect_setequal(rownames(ab$totals), unique(rd$lipid_class))
 })
 
 # The class statistics, the chain parser and the ORA are covered in

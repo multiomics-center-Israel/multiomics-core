@@ -57,6 +57,9 @@ plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRU
     # On a log axis the lower end of an error bar must stay above zero.
     agg$lo <- if (log_y) pmax(agg$mean - agg$se, agg$mean * 0.5) else agg$mean - agg$se
     if (is.null(cat_levels)) cat_levels <- unique(long$category)
+    # Only the categories that occur: the discrete x scale drops unused levels,
+    # and the brackets are placed by position on that scale.
+    cat_levels <- cat_levels[cat_levels %in% long$category]
     agg$category <- factor(agg$category, levels = cat_levels)
     agg$group    <- factor(agg$group, levels = grp_levels)
 

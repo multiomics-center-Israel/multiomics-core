@@ -75,8 +75,10 @@
 #' Lipidomics class analysis module
 #'
 #' An analysis that fails stops the module: nothing is skipped silently. The
-#' chain-level analyses are NULL, with a warning, only when no lipid name
-#' resolves into fatty chains (e.g. a table of sum compositions).
+#' chain-level analyses are NULL, with a warning that says why, only when no
+#' lipid name resolves into fatty chains: the names are not LIPID MAPS
+#' shorthand, or are all sum compositions. \code{coverage$by_status} counts
+#' what became of every name either way.
 #'
 #' @param pre     Biological-samples view of the preprocessed data
 #'   (\code{lipid_biological_pre()}).
@@ -87,9 +89,10 @@
 #' @return list(annotation, chains, coverage, contrasts, class_summary,
 #'   abundance, saturation, length, per_class, correlation, ora, ora_figs,
 #'   structure_map, files). The analyses are lists with \code{stats} and
-#'   \code{figs}; \code{coverage} holds the shorthand source and the numbers of
+#'   \code{figs}; \code{coverage} holds the shorthand source, the numbers of
 #'   lipids, resolved lipids, lipids contributing fatty chains and fatty-chain
-#'   occurrences.
+#'   occurrences, and \code{by_status}, the number of lipids per parsing
+#'   outcome.
 mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
 
@@ -98,7 +101,9 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     out_ds <- dirs$datasets
     cfg    <- config$modes$lipidomics
     colors <- cfg$effects$colors
-    y_lab  <- "Summed normalised intensity (mean ± SE)"
+    y_class     <- "Summed Normalized Lipid Intensity (Mean \u00b1 SE)"
+    y_chain     <- "Chain-Weighted Lipid Intensity (Mean \u00b1 SE)"
+    y_chain_log <- "Chain-Weighted Lipid Intensity (Mean \u00b1 SE, log10 axis)"
     files  <- character(0)
     save_stats <- function(stats, filename) {
         if (is.null(stats) || nrow(stats) == 0) return(character(0))
@@ -106,28 +111,42 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     }
 
     ctx        <- lipid_class_context(pre, config, de_res)
-    annotation <- resolve_lipid_annotation(pre$row_data, cfg)
+    annotation <- lipid_annotation(pre$row_data)
     chains     <- lipid_chain_table(annotation)
+    per_lipid  <- attr(chains, "coverage")
+    by_status  <- as.data.frame(
+        table(chain_status = factor(per_lipid$chain_status, levels = .chain_status_levels)),
+        responseName = "n_lipids", stringsAsFactors = FALSE)
     coverage <- list(
-        shorthand_source    = attr(annotation, "source"),
+        shorthand_source    = pre$info$shorthand_source %||% NA_character_,
         n_lipids            = attr(chains, "n_lipids"),
         n_resolved          = attr(chains, "n_resolved"),
         n_contributing      = attr(chains, "n_contributing"),
         n_chain_occurrences = attr(chains, "n_chain_occurrences"),
-        excluded_classes    = intersect(.chain_excluded_classes, annotation$lipid_class)
+        by_status           = by_status,
+        excluded_classes    = .chain_excluded_classes
     )
     message(sprintf(
-        "lipid class analysis: shorthand names from '%s'; %d of %d lipids resolved, %d contribute fatty chains",
+        "lipid class analysis: shorthand names from '%s'; %d of %d lipids resolved, %d contribute fatty chains (%d chain occurrences)",
         coverage$shorthand_source, coverage$n_resolved, coverage$n_lipids,
-        coverage$n_contributing))
+        coverage$n_contributing, coverage$n_chain_occurrences))
+    n_unsupported <- sum(per_lipid$chain_status %in% .chain_status_levels[5:6])
     if (coverage$n_contributing == 0) {
-        warning("lipid class analysis: no lipid name resolved into fatty chains, so the ",
-                "chain saturation, chain length and per-class chain analyses are empty. ",
-                "Shorthand names such as 'PC 16:0_18:1' are needed; set ",
-                "id_columns$shorthand_col if they are in a column that was not found.",
+        warning("lipid class analysis: no lipid name resolved into fatty chains, so there is ",
+                "no chain saturation, chain length or per-class chain analysis. ",
+                n_unsupported, " of ", coverage$n_lipids, " names (column '",
+                coverage$shorthand_source, "') are not parseable LIPID MAPS shorthand such ",
+                "as 'PC 16:0_18:1'; the rest are sum compositions or carry no fatty chain. ",
+                "If the shorthand names are in another column, set id_columns$shorthand_col.",
                 call. = FALSE)
+    } else if (n_unsupported > 0) {
+        message(sprintf(
+            "lipid class analysis: %d lipid name(s) are not parseable shorthand and are left out of the chain-level analyses; see lipid_chain_coverage.tsv",
+            n_unsupported))
     }
-    files <- c(files, save_tsv(chains, out_ds, "lipid_chain_table.tsv"))
+    files <- c(files,
+               save_tsv(chains, out_ds, "lipid_chain_table.tsv"),
+               save_tsv(per_lipid, out_ds, "lipid_chain_coverage.tsv"))
 
     # ---- Class abundance ----
     abundance <- class_abundance_analysis(ctx, annotation)
@@ -135,7 +154,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     abundance$figs <- .class_bar_figs(
         abundance$long, abundance$stats, ctx,
         function(long, stats, suffix) plot_group_bars_stats(
-            long, stats, paste0("Lipid Class Abundance", suffix), y_lab,
+            long, stats, paste0("Lipid Class Abundance", suffix), y_class,
             x_is_category = FALSE, cat_levels = rownames(abundance$totals),
             colors = colors, facet_ncol = if (nzchar(suffix)) 6 else 5,
             x_lab = "Experimental Group"),
@@ -163,7 +182,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         saturation$figs <- .class_bar_figs(
             saturation$long, saturation$stats, ctx,
             function(long, stats, suffix) plot_group_bars_stats(
-                long, stats, paste0("Fatty Chain Saturation Profile", suffix), y_lab,
+                long, stats, paste0("Fatty Chain Saturation Profile", suffix), y_chain,
                 cat_levels = .chain_sat_levels, colors = colors,
                 x_lab = "Saturation Category"),
             size          = c(9, 3.2 * n_panel + 1),
@@ -179,15 +198,16 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         chain_length$figs <- .class_bar_figs(
             chain_length$long, chain_length$stats, ctx,
             function(long, stats, suffix) plot_group_bars_stats(
-                long, stats, paste0("Fatty-chain length categories", suffix), y_lab,
-                cat_levels = .chain_length_levels, colors = colors),
+                long, stats, paste0("Fatty Chain Length Distribution by Category", suffix),
+                y_chain, cat_levels = .chain_length_levels, colors = colors,
+                x_lab = "Chain Length Category"),
             size = c(9, 5.5), size_contrast = c(8, 5.5))
         chain_length$figs_c <- .class_bar_figs(
             chain_length$long_c, chain_length$stats_c, ctx,
             function(long, stats, suffix) plot_group_bars_stats(
-                long, stats, paste0("Fatty-chain length (carbon number)", suffix),
-                paste0(y_lab, ", log scale"),
-                cat_levels = rownames(chain_length$totals_c), colors = colors, log_y = TRUE),
+                long, stats, paste0("Fatty Chain Carbon Number Distribution", suffix),
+                y_chain_log, cat_levels = rownames(chain_length$totals_c), colors = colors,
+                x_lab = "Carbon Number", log_y = TRUE),
             size = c(12, 5.5), size_contrast = c(11, 5.5))
         length_stats <- rbind(
             if (!is.null(chain_length$stats))   cbind(level = "category", chain_length$stats),
@@ -200,21 +220,24 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
 
     # ---- Per-class chain profiles ----
     per_class <- per_class_chain_analysis(ctx, chains)
+    # File stems stay distinct for classes that differ only in punctuation.
+    class_stems <- stats::setNames(
+        make.unique(gsub("[^A-Za-z0-9]+", "_", names(per_class)), sep = "_"),
+        names(per_class))
     for (cl in names(per_class)) {
         chain_levels <- rownames(per_class[[cl]]$totals)
         n_chains     <- length(chain_levels)
         per_class[[cl]]$figs <- .class_bar_figs(
             per_class[[cl]]$long, per_class[[cl]]$stats, ctx,
             function(long, stats, suffix) plot_group_bars_stats(
-                long, stats, paste0("Chain profile - ", cl, suffix),
-                paste0(y_lab, ", log scale"),
-                cat_levels = chain_levels, colors = colors,
-                x_lab = "Fatty-acyl chain", log_y = TRUE),
+                long, stats, paste0("Fatty Chain Profile \u2013 ", cl, suffix),
+                y_chain_log, cat_levels = chain_levels, colors = colors,
+                x_lab = "Fatty Chain (C:DB)", log_y = TRUE),
             size          = c(min(30, max(7, 0.45 * n_chains * length(ctx$groups) + 3)), 5.5),
             size_contrast = c(min(24, max(6, 0.45 * n_chains * 2 + 3)), 5.5))
         files <- c(files, .save_class_figs(
             per_class[[cl]]$figs, out_qc,
-            paste0("chain_profile_", gsub("[^A-Za-z0-9]+", "_", cl))))
+            paste0("chain_profile_", class_stems[[cl]])))
     }
     per_class_stats <- do.call(rbind, lapply(names(per_class), function(cl) {
         if (is.null(per_class[[cl]]$stats)) return(NULL)

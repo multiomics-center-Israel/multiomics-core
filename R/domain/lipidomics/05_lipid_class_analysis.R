@@ -25,8 +25,8 @@
 #' @param pre    Biological-samples view of the preprocessed data
 #'   (\code{lipid_biological_pre()}).
 #' @param config Full pipeline config.
-#' @param de_res DE result, or NULL. When given, every configured contrast must
-#'   be one of its tables.
+#' @param de_res DE result, or NULL. When it holds DE tables, every configured
+#'   contrast must be one of them.
 #' @return list(mat, condition, groups, contrasts): \code{mat} is the
 #'   normalized linear matrix, \code{condition} its per-column group,
 #'   \code{contrasts} a data.frame(label, expression, num, den), with no rows
@@ -61,7 +61,9 @@ lipid_class_context <- function(pre, config, de_res = NULL) {
                  paste(unique(condition), collapse = ", "), ".", call. = FALSE)
         }
     }
-    if (!is.null(de_res)) {
+    # A disabled differential analysis returns no tables: there is then nothing
+    # to match, and the class statistics still follow the configured contrasts.
+    if (!is.null(de_res$de_tables)) {
         unknown <- setdiff(contrasts$label, names(de_res$de_tables))
         if (length(unknown) > 0) {
             stop("lipid class analysis: contrast(s) without a differential-analysis ",
@@ -169,7 +171,7 @@ category_long <- function(totals, condition) {
 #'
 #' @param ctx        Context from \code{lipid_class_context()}.
 #' @param annotation data.frame(feature_id, lipid_class) from
-#'   \code{resolve_lipid_annotation()}.
+#'   \code{lipid_annotation()}.
 #' @return list(totals, stats, long, n_lipids): \code{totals} classes x samples
 #'   in alphabetical class order, \code{n_lipids} a data.frame(lipid_class,
 #'   n_lipids).

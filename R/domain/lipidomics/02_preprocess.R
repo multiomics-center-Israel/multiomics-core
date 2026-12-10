@@ -79,6 +79,15 @@ preprocess_lipidomics <- function(inputs, config) {
 
     expr_raw <- parsed$expr_raw
     row_data <- parsed$row_data
+
+    # Chemical annotation: shorthand name and lipid class. Resolved here, once
+    # and before any feature is filtered out, so that every later stage (class
+    # analysis, final Excel, report) reads the same lipid class and a repeated
+    # name is recognised even when its first copy does not survive filtering.
+    annotation <- resolve_lipid_annotation(row_data, cfg)
+    shorthand_source <- attr(annotation, "source")
+    row_data$shorthand_name <- annotation$shorthand_name
+    row_data$lipid_class    <- annotation$lipid_class
     sample_ids <- colnames(expr_raw)
 
     assert_numeric_matrix(expr_raw, "lipid_expr_raw")
@@ -168,14 +177,11 @@ preprocess_lipidomics <- function(inputs, config) {
         }
     }
 
-    # ---- 4b. Ensure lipid class annotation ----
-    if (!"lipid_class" %in% colnames(row_data)) {
-        if ("Name" %in% colnames(row_data)) {
-            row_data$lipid_class <- parse_lipid_class(row_data$Name)
-        } else {
-            row_data$lipid_class <- parse_lipid_class(row_data$feature_id)
-        }
-    }
+    # ---- 4b. Report the chemical annotation resolved in step 1 ----
+    message(sprintf(
+        "lipidomics: shorthand names read from '%s'; %d of %d lipids are in 'CLASS chains' form, %d lipid classes",
+        shorthand_source, sum(has_shorthand_class_prefix(row_data$shorthand_name)),
+        nrow(row_data), length(unique(row_data$lipid_class))))
 
     # ---- 4c. Parse chain info if not present ----
     if (!"total_carbons" %in% colnames(row_data)) {
@@ -332,6 +338,7 @@ preprocess_lipidomics <- function(inputs, config) {
             n_features_filt = nrow(expr_filt),
             n_samples       = ncol(expr_work),
             n_pools         = if (is.null(pool_matrix)) 0L else ncol(pool_matrix),
+            shorthand_source = shorthand_source,
             n_lipid_classes = length(class_summary),
             lipid_class_counts = as.list(class_summary),
             missingness     = miss_summary,

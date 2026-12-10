@@ -1946,19 +1946,31 @@ cat("\n---\n\n")
   "FDR &lt; 0.05 (* FDR &lt; 0.05, ** FDR &lt; 0.01, *** FDR &lt; 0.001). The Statistics table lists the raw ",
   "p-value and the FDR of every test.")
 
-.cls_coverage_text <- if (is.null(.cls_cov)) "" else sprintf(paste0(
-  "Of %d lipids, %d have a structurally resolved name (at least one chain could be read from it) and ",
-  "%d contribute at least one fatty chain to the chain-level analyses (%d fatty-chain occurrences). ",
-  "Lipids named only by their sum composition (e.g. PC 34:1) are not resolved. Sphingoid bases and ",
-  "sterol skeletons are read from the name but are not fatty chains. Lipids of class OAHFA are left ",
-  "out of the chain-level analyses%s."),
-  .cls_cov$n_lipids, .cls_cov$n_resolved, .cls_cov$n_contributing, .cls_cov$n_chain_occurrences,
-  if (length(.cls_cov$excluded_classes) > 0) "" else " (none in this dataset)")
+.cls_chain_note <- paste0(
+  "Each fatty chain occurrence contributes the normalized intensity of its parent lipid. Values ",
+  "represent relative, chain-weighted lipid intensities rather than absolute fatty acid concentrations.")
+
+# Which lipids the chain-level analyses rest on, as counted by the module.
+.cls_coverage <- function() {
+  if (is.null(.cls_cov)) return(invisible(NULL))
+  cat(sprintf(paste0(
+    "Shorthand names were read from the column `%s`. Of %d lipids, %d have a structurally resolved ",
+    "name (every part of the name is a chain) and %d contribute at least one fatty chain, %d ",
+    "fatty-chain occurrences in all. A lipid can be resolved without contributing: a free sphingoid ",
+    "base or a sterol is read from its name but is not a fatty chain. The number of resolved lipids ",
+    "therefore depends on how the annotation writes such lipids, while the contributing lipids and ",
+    "their chains do not. A zero-carbon placeholder (0:0) marks an empty position and is not counted ",
+    "as a chain. Lipids of class %s are left out of the chain-level analyses.\n\n"),
+    .cls_cov$shorthand_source, .cls_cov$n_lipids, .cls_cov$n_resolved, .cls_cov$n_contributing,
+    .cls_cov$n_chain_occurrences, paste(.cls_cov$excluded_classes, collapse = ", ")))
+  print(knitr::kable(.cls_cov$by_status, col.names = c("Name resolved to", "Lipids")))
+  cat("\n\n")
+}
 ```
 
 ## Class Abundance {.tabset}
 
-Each panel is one lipid class: the summed normalized intensity of all its lipids per sample, compared across groups. A class total compares a class with itself across samples; it does not compare one class with another, because response factors differ between classes.
+Each panel is one lipid class: the summed normalized intensity of all its lipids per sample, compared across groups. A class total compares a class with itself across samples. Class totals are sums of peak areas, and response factors differ between lipid classes, so they are not molar abundances and are not directly comparable from one class to another.
 
 ### Plot {.tabset}
 
@@ -1979,14 +1991,15 @@ Each fatty chain is classified as **SFA** (saturated, no double bond), **MUFA** 
 A shift from SFA and MUFA towards PUFA means more unsaturated, more fluid and more oxidation-prone lipids; the opposite suggests increased de novo lipogenesis (SFA, and MUFA through SCD1). Changes confined to the ether or plasmalogen panels point to peroxisomal ether-lipid synthesis.
 
 ```{r chain-sat-intro, results='asis'}
-cat(.cls_coverage_text, "\n\n")
+cat(.cls_chain_note, "\n\n")
+.cls_coverage()
 ```
 
 ### Plot {.tabset}
 
 ```{r chain-sat-plot, results='asis'}
 if (is.null(class_res$saturation)) {
-  cat("*No lipid name resolved into fatty chains.*\n\n")
+  cat("*No lipid name resolved into fatty chains; the table above shows why.*\n\n")
 } else {
   .cls_fig_tabs(class_res$saturation$figs, "####",
                 .cls_legend("all saturation categories and chain-type panels of this figure"))
@@ -2001,10 +2014,10 @@ if (is.null(class_res$saturation)) {
 
 ## Chain Length {.tabset}
 
-Length of the individual fatty chains, as standard fatty-acid categories (SCFA &le; 5 C, MCFA 6-12 C, LCFA 13-21 C, VLCFA &ge; 22 C) and as exact carbon number. Each chain adds the intensity of its lipid, as in Chain Saturation.
+Length of the individual fatty chains, as standard fatty-acid categories (SCFA &le; 5 C, MCFA 6-12 C, LCFA 13-21 C, VLCFA &ge; 22 C) and as exact carbon number. The same lipids and chains as in Chain Saturation.
 
 ```{r chain-len-intro, results='asis'}
-cat(.cls_coverage_text, "\n\n")
+cat(.cls_chain_note, "\n\n")
 ```
 
 ### Categories {.tabset}
@@ -2025,7 +2038,7 @@ if (is.null(class_res$length)) {
 } else {
   .cls_fig_tabs(class_res$length$figs_c, "####",
                 paste(.cls_legend("the carbon numbers"),
-                      "Log scale: points instead of bars, since a bar has no baseline on a log axis."))
+                      "Logarithmic (log10) y axis: points instead of bars, since a bar has no baseline on a log axis."))
 }
 ```
 
@@ -2045,9 +2058,9 @@ if (is.null(class_res$length)) {
 if (is.null(.pc) || length(.pc) == 0) {
   cat("*No lipid name resolved into fatty chains.*\n\n")
 } else {
-  cat("For each lipid class, the fatty chains found in its lipids: the summed intensity of the lipids of that class carrying each chain.\n\n")
+  cat("For each lipid class, the fatty chains found in its lipids: the summed intensity of the lipids of that class carrying each chain.", .cls_chain_note, "\n\n")
   .pc_legend <- paste(.cls_legend("the chains of that class"),
-                      "Log scale: points instead of bars.")
+                      "Logarithmic (log10) y axis: points instead of bars.")
   .pc_ctrs <- setdiff(unique(unlist(lapply(.pc, function(x) names(x$figs)))), "all")
   if (length(.pc_ctrs) == 0) {
     for (cl in names(.pc)) {
