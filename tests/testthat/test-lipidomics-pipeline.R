@@ -443,6 +443,129 @@ test_that("biomarker and pathway modules run only when enabled", {
 })
 
 
+# --- PLS-DA cross-validation ----------------------------------------------------
+
+#' The shipped example (4 Control + 4 Treatment, 120 lipids), preprocessed.
+.shipped_lipid_setup <- function() {
+  config <- yaml::read_yaml(testthat::test_path("fixtures", "e2e_lipidomics_config.yaml"))
+  config$project$dir <- e2e_repo_root()
+  config$paths$raw   <- file.path("data", "example_lipidomics")
+  pre <- suppressMessages(preprocess_lipidomics(load_lipidomics_inputs(config), config))
+  list(config = config, pre_bio = suppressMessages(lipid_biological_pre(pre, config)))
+}
+
+test_that("PLS-DA cross-validation returns a valid result on the shipped 8-sample data", {
+  # Leave-one-out through mixOmics::perf() stopped here with "number of items
+  # to replace is not a multiple of replacement length": the groups separate
+  # cleanly, every component has the same error rate, and perf() cannot store
+  # the tied components. compute_plsda_cv() turned that into a warning + NULL.
+  skip_if_not_installed("mixOmics")
+  s     <- .shipped_lipid_setup()
+  plsda <- suppressMessages(run_lipidomics_plsda(s$pre_bio, s$config))
+  expect_identical(nrow(plsda$X), 8L)
+  expect_identical(as.integer(table(plsda$condition)), c(4L, 4L))
+
+  cv <- expect_no_warning(suppressMessages(compute_plsda_cv(plsda$X, plsda$condition)))
+  expect_false(is.null(cv))
+  expect_identical(cv$validation, "leave-one-out")
+  expect_length(cv$balanced_accuracy, 5L)
+  expect_true(all(is.finite(cv$balanced_accuracy)))
+  expect_true(all(cv$balanced_accuracy >= 0 & cv$balanced_accuracy <= 1))
+  # 4 samples per class: each class's error rate moves in quarters, so the
+  # balanced accuracy (their mean) moves in eighths.
+  expect_equal(cv$balanced_accuracy * 8, round(cv$balanced_accuracy * 8))
+  # The selected number of components is the smallest with the best accuracy.
+  expect_identical(cv$optimal_ncomp, which.max(cv$balanced_accuracy))
+  # Reproducible: leave-one-out has no random partition.
+  expect_identical(suppressMessages(compute_plsda_cv(plsda$X, plsda$condition)), cv)
+})
+
+test_that("the leave-one-out balanced error rate matches mixOmics::perf()", {
+  # Unbalanced classes (5 vs 3), so the balanced error rate differs from the
+  # overall one. With two components perf() can always store its result.
+  skip_if_not_installed("mixOmics")
+  X <- withr::with_seed(11, matrix(stats::rnorm(8 * 30), nrow = 8,
+                                   dimnames = list(sprintf("s%d", 1:8),
+                                                   sprintf("f%d", 1:30))))
+  condition <- factor(rep(c("A", "B"), c(5, 3)))
+  X[condition == "B", 1:4] <- X[condition == "B", 1:4] + 1.5
+
+  ours <- .plsda_loo_ber(X, condition, ncomp = 2)
+  perf_res <- suppressWarnings(suppressMessages(mixOmics::perf(
+    mixOmics::plsda(X, condition, ncomp = 2), validation = "loo", progressBar = FALSE)))
+  expect_equal(ours, unname(perf_res$error.rate$BER[, "max.dist"]))
+
+  # Balanced: the mean of the per-class error rates, not the share of all
+  # samples that were misclassified.
+  per_class <- perf_res$error.rate.class$max.dist
+  expect_equal(ours, unname(colMeans(per_class)))
+  expect_equal(compute_plsda_cv(X, condition, ncomp_max = 2)$balanced_accuracy, 1 - ours)
+})
+
+test_that("cross-validation that cannot be computed warns and returns NULL", {
+  skip_if_not_installed("mixOmics")
+  X <- withr::with_seed(5, matrix(stats::rnorm(6 * 10), nrow = 6))
+  condition <- factor(c("A", "A", "A", "A", "A", "B"))   # one B: nothing to train on
+  expect_warning(cv <- compute_plsda_cv(X, condition), "at least 2 samples in every class")
+  expect_null(cv)
+})
+
+test_that("the QC module records whether PLS-DA cross-validation ran, and why not", {
+  skip_if_not_installed("mixOmics")
+  skip_if_not_installed("ggplot2")
+  s     <- .shipped_lipid_setup()
+  plsda <- suppressMessages(run_lipidomics_plsda(s$pre_bio, s$config))
+  qc    <- list(objects = list())
+  read_status <- function(res) {
+    utils::read.delim(res$files[basename(res$files) == "plsda_cv_status.tsv"])$status
+  }
+
+  out <- withr::local_tempdir()
+  ok  <- suppressMessages(suppressWarnings(
+    mod_lipidomics_qc_enhanced(s$pre_bio, qc, list(plsda = plsda), s$config, out)))
+  expect_identical(ok$plsda_cv_status, "ok: leave-one-out")
+  expect_identical(read_status(ok), "ok: leave-one-out")
+  expect_false(is.null(ok$plots$plsda_cv))
+  cv_tsv <- utils::read.delim(ok$files[basename(ok$files) == "plsda_cross_validation.tsv"])
+  expect_identical(cv_tsv$ncomp, 1:5)
+  expect_identical(sum(cv_tsv$optimal), 1L)
+
+  # No PLS-DA model at all.
+  out2 <- withr::local_tempdir()
+  none <- suppressMessages(suppressWarnings(
+    mod_lipidomics_qc_enhanced(s$pre_bio, qc, NULL, s$config, out2)))
+  expect_match(none$plsda_cv_status, "^not run: ")
+  expect_match(read_status(none), "^not run: ")
+  expect_null(none$plots$plsda_cv)
+
+  # A model whose cross-validation fails: the reason is kept, and the warning
+  # still reaches the caller.
+  broken <- plsda
+  broken$condition <- factor(c(rep("Control", 7), "Treatment"))
+  out3 <- withr::local_tempdir()
+  expect_warning(
+    bad <- suppressMessages(
+      mod_lipidomics_qc_enhanced(s$pre_bio, qc, list(plsda = broken), s$config, out3)),
+    "at least 2 samples in every class")
+  expect_match(bad$plsda_cv_status, "^not available: .*at least 2 samples in every class")
+  expect_null(bad$plots$plsda_cv)
+})
+
+test_that("PLS-DA plots say what they show", {
+  skip_if_not_installed("ggplot2")
+  cv_plot <- plot_plsda_cv(list(balanced_accuracy = c(0.75, 1, 1), optimal_ncomp = 2L,
+                                validation = "leave-one-out"))
+  expect_identical(cv_plot$labels$y, "Balanced accuracy (1 - BER)")
+  expect_match(cv_plot$labels$subtitle, "Cross-validated (leave-one-out)", fixed = TRUE)
+
+  cm <- table(True = factor(c("A", "A", "B", "B")), Predicted = factor(c("A", "A", "B", "B")))
+  cm_plot <- plot_plsda_confusion(list(confusion_matrix = cm, accuracy = 1))
+  expect_match(cm_plot$labels$title, "training data", fixed = TRUE)
+  expect_match(cm_plot$labels$subtitle, "Resubstitution accuracy", fixed = TRUE)
+  expect_match(cm_plot$labels$subtitle, "not cross-validated", fixed = TRUE)
+})
+
+
 # --- the plan -------------------------------------------------------------------
 
 .lipid_plan <- function() {
@@ -543,6 +666,7 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
   expect_false(is.null(env$lipid_pool_cv$cv_result))
   expect_null(env$lipid_biomarker_res)
   expect_null(env$lipid_pathway_res)
+  expect_match(env$lipid_qc_enhanced$plsda_cv_status, "^ok: ")
 
   for (nm in c("lipid_standard_outputs", "lipid_final_results", "lipid_qc_report",
                "lipid_report", "lipid_pipeline_summary")) {

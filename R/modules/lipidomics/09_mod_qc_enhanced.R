@@ -15,7 +15,9 @@
 #' @param feature_sel_res List from mod_lipidomics_feature_selection() (for PLS-DA).
 #' @param config          Full config.
 #' @param out_dir         Output directory for this mode.
-#' @return list(plots, files, permanova)
+#' @return list(plots, files, permanova, plsda_cv_status). \code{plsda_cv_status}
+#'   says whether PLS-DA cross-validation ran ("ok: ...") or why it did not;
+#'   it is also written to \code{plsda_cv_status.tsv}.
 mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
                                         config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
@@ -62,16 +64,41 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     }
 
     # ---- PLS-DA Cross-Validation ----
+    # The outcome is always recorded (plsda_cv_status.tsv, the return value and
+    # the report), so a run without a cross-validation plot says why.
     plsda_res <- if (!is.null(feature_sel_res)) feature_sel_res$plsda else NULL
+    plsda_cv_status <- "not run: no PLS-DA model (PLS-DA disabled or unavailable)"
     if (!is.null(plsda_res) && !is.null(plsda_res$X)) {
-        cv_result <- tryCatch(
-            compute_plsda_cv(plsda_res$X, plsda_res$condition,
-                             seed = config$params$seed %||% 1),
-            error = function(e) {
-                warning("PLS-DA cross-validation failed: ", e$message)
-                NULL
-            }
+        cv_problem <- NULL
+        cv_result <- withCallingHandlers(
+            tryCatch(
+                compute_plsda_cv(plsda_res$X, plsda_res$condition,
+                                 seed = config$params$seed %||% 1),
+                error = function(e) {
+                    warning("PLS-DA cross-validation failed: ", e$message)
+                    NULL
+                }
+            ),
+            warning = function(w) cv_problem <<- conditionMessage(w)
         )
+        plsda_cv_status <- if (!is.null(cv_result)) {
+            paste0("ok: ", cv_result$validation)
+        } else {
+            paste0("not available: ", cv_problem %||%
+                       "mixOmics missing or too few samples / features")
+        }
+
+        if (!is.null(cv_result)) {
+            cv_df <- data.frame(
+                ncomp             = seq_along(cv_result$balanced_accuracy),
+                balanced_accuracy = unname(cv_result$balanced_accuracy),
+                validation        = cv_result$validation,
+                optimal           = seq_along(cv_result$balanced_accuracy) ==
+                                    cv_result$optimal_ncomp,
+                stringsAsFactors  = FALSE
+            )
+            files <- c(files, save_tsv(cv_df, out_ds, "plsda_cross_validation.tsv"))
+        }
         if (!is.null(cv_result)) {
             f_cv <- file.path(out_qc, "plsda_cross_validation.png")
             p_cv <- tryCatch({
@@ -112,6 +139,11 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
             }
         }
     }
+
+    files <- c(files, save_tsv(
+        data.frame(analysis = "plsda_cross_validation", status = plsda_cv_status,
+                   stringsAsFactors = FALSE),
+        out_ds, "plsda_cv_status.tsv"))
 
     # ---- Lipid Class Correlation Heatmap ----
     f_class_cor <- file.path(out_qc, "lipid_class_correlation.png")
@@ -184,6 +216,7 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     list(
         plots     = plots,
         files     = unique(files),
-        permanova = permanova
+        permanova = permanova,
+        plsda_cv_status = plsda_cv_status
     )
 }

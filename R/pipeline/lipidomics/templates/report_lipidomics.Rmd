@@ -2049,7 +2049,7 @@ if (!is.null(rf_res$importance_df)) {
 ```{r plsda-scores, fig.width=9, fig.height=7, results='asis'}
 if (!is.null(plsda_res$plots$plsda_scores)) {
   safe_print_plot(plsda_res$plots$plsda_scores)
-  figure_legend("PLS-DA scores plot showing sample separation along the first two latent variables. Clustering by group indicates good discriminatory power of the lipid profiles.")
+  figure_legend("PLS-DA scores plot showing sample separation along the first two latent variables. PLS-DA is supervised: with more lipids than samples it separates the groups of its own training data even when they do not differ, so separation here is not evidence of predictive power. The cross-validation tab gives that estimate.")
 }
 ```
 
@@ -2081,6 +2081,22 @@ if (!is.null(plsda_res$vip_df)) {
   ))
 
   print(htmltools::tagList(make_dt(head(vip_df, 50), caption = "PLS-DA VIP Scores (top 50)")))
+}
+```
+
+### Cross-validation
+
+```{r plsda-cv, fig.width=8, fig.height=5, results='asis'}
+# Shown from the QC module's result; when cross-validation did not run, the
+# reason is stated instead of leaving the tab out.
+plsda_cv_plot   <- qc_enhanced$plots$plsda_cv
+plsda_cv_status <- qc_enhanced$plsda_cv_status %||% "not run"
+if (!is.null(plsda_cv_plot)) {
+  safe_print_plot(plsda_cv_plot)
+  figure_legend(paste0("Cross-validated balanced accuracy of the PLS-DA model (1 - balanced error rate; ", sub("^ok: ", "", plsda_cv_status), ") by number of components. The dashed line marks the selected number of components. With few samples per group each sample changes the estimate by a large step, so read it as a coarse check, not a precise performance figure."))
+} else {
+  cat("*PLS-DA cross-validation is not shown (", plsda_cv_status,
+      "). The scores plot alone does not show how well the model predicts new samples.*\n\n", sep = "")
 }
 ```
 
