@@ -599,3 +599,30 @@ test_that("the post-DE top-DE heatmap is drawn when effects$samples is unset", {
         expect_true(file.exists(out_file))
     }
 })
+
+test_that("the QC modules run end to end when effects$samples is unset", {
+    skip_if_not_installed("pheatmap")
+    skip_if_not_installed("patchwork")
+    out_dir <- withr::local_tempdir()
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    cfg$modes$rna$effects$samples <- NULL
+    de_res <- bc_de(pre)
+
+    # Pre-DE QC: density and boxplots read effects$samples too, not just the
+    # sample-structure plots, so this goes through the module.
+    qc_pre <- suppressMessages(mod_rnaseq_qc_pre(pre, cfg, out_dir))
+    expect_setequal(basename(qc_pre$files),
+                    c(bc_structure_files(), "rna_histograms_summary.png",
+                      "raw_boxplot.png", "norm_boxplot.png"))
+
+    qc_post <- suppressMessages(mod_rnaseq_qc_post(pre, de_res, cfg, out_dir))
+    expect_true("heatmap_top_DE.png" %in% basename(qc_post$files))
+
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    files <- suppressMessages(mod_rnaseq_batch_qc(pre, corrected, de_res, cfg, out_dir))
+    expect_setequal(basename(files),
+                    c(bc_structure_files("_batch_corr_limma"),
+                      "heatmap_top_DE_batch_corr_limma.png",
+                      "PCA_batch_before_after.png"))
+})

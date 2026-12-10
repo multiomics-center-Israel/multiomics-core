@@ -16,7 +16,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 
     mat <- pre$expr_work
     meta <- pre$meta
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
 
     # Extract primary color (handle array config for multi-color PCA)
     color_config <- cfg$effects$color %||% "Group"

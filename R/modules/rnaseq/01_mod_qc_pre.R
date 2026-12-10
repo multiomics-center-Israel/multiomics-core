@@ -13,7 +13,7 @@ mod_rnaseq_qc_pre <- function(pre, config, out_dir) {
 
     dirs <- create_legacy_output_dirs(out_dir, create = TRUE)
     out_qc <- dirs$diagnostic_plots
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
 
     plots <- list()
     files <- character(0)

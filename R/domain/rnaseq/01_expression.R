@@ -277,7 +277,9 @@ compute_tpm <- function(counts, gene_lengths_bp) {
 #' heatmaps stopped. When it is unset (NULL or ""), this falls back to the
 #' column the RNA loader aligns the counts on, \code{id_columns$sample_col}, and
 #' then the loader's default \code{"SampleID"}, and writes the answer back so
-#' every QC plot reads the same column. A set value is kept as it is, so
+#' every QC plot reads the same column. The RNA QC modules (pre-DE, post-DE and
+#' batch-correction QC) apply it on entry; the two QC drawers apply it again so
+#' they also work when called directly. A set value is kept as it is, so
 #' configs that already work plot exactly as before.
 #'
 #' @param cfg The \code{modes$rna} config block.

@@ -50,7 +50,7 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
     }
 
     assert_pre_contract(pre, stage = "rna")
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
     validate_effects_config(cfg$effects)
     meta <- pre$meta
     rec <- batch_corrected$record
