@@ -689,6 +689,9 @@ fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels) {
 #' @param mat       Numeric matrix (features x samples).
 #' @param condition Factor of conditions.
 #' @param contrast_str  Character, e.g. "B - A".
+#' @param mat_for_fc Optional linear-scale matrix, rows and columns as
+#'   \code{mat}. When given, \code{logFC} is log2 of the ratio of its group
+#'   means instead of the model coefficient; the test statistics are unaffected.
 #' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val
 de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
     if (!requireNamespace("limma", quietly = TRUE)) {
@@ -718,8 +721,11 @@ de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
         stringsAsFactors = FALSE
     )
 
-    # Override logFC with log2(FC) from raw intensities if provided
-    if (!is.null(mat_for_fc) && !identical(mat, mat_for_fc)) {
+    # Override logFC with log2(FC) from mat_for_fc whenever it is given. This
+    # holds even when it is the tested matrix itself (an untransformed fit):
+    # the model coefficient is then a difference of linear means, not a log2
+    # fold change.
+    if (!is.null(mat_for_fc)) {
         groups <- parse_metab_contrast(contrast_str)
         idx_A <- which(condition == groups$denominator)
         idx_B <- which(condition == groups$numerator)

@@ -74,7 +74,7 @@ LIPID_N_TRUE <- 12L
 }
 
 .lipid_test_config <- function(dir, method = "limma", sample_norm = "sum",
-                               scaling = "auto") {
+                               scaling = "auto", transform = "log2") {
   list(
     project = list(dir = dir, name = "lipid_fixture", analysis_round = "T01"),
     paths   = list(raw = ".", out = "outputs"),
@@ -83,7 +83,7 @@ LIPID_N_TRUE <- 12L
       input = list(format = "translated_csv", has_group_row = TRUE),
       files = list(data = "lipidomics/data.csv"),
       id_columns = list(name_col = "Metabolite"),
-      normalization = list(sample_norm = sample_norm, transform = "log2",
+      normalization = list(sample_norm = sample_norm, transform = transform,
                            scaling = scaling, pseudocount = 1,
                            na_policy = "min_half"),
       sample_filter = list(enabled = FALSE),
@@ -241,6 +241,88 @@ test_that("limma on a log2 transform reports the model's own fold change", {
   truth <- tbl$feature_id %in% s$fx$truth
   expect_true(all(tbl$adj.P.Val[truth] < 0.05))
   expect_true(all(de$summary_df$pass_any_contrast[de$summary_df$feature_id %in% s$fx$truth] == 1))
+})
+
+test_that("limma without a transform still reports a log2 fold change", {
+  # With transform "none" the tested matrix IS the normalized linear matrix.
+  # de_limma() used to skip the fold-change override for identical matrices and
+  # return the difference of linear means (thousands, not ~1).
+  skip_if_not_installed("limma")
+  s   <- .lipid_setup(method = "limma", transform = "none")
+  expect_identical(s$pre_bio$expr_log, s$pre_bio$expr_norm_lin)
+  de  <- suppressMessages(run_lipidomics_de(s$pre_bio, s$config))
+  tbl <- de$de_tables[["B_vs_A"]]
+  expect_identical(de$fold_change_from, "expr_norm_lin")
+
+  lin <- s$pre_bio$expr_norm_lin[tbl$feature_id, ]
+  a   <- s$pre_bio$meta$condition == "A"
+  expect_equal(tbl$logFC, unname(log2(rowMeans(lin[, !a]) / rowMeans(lin[, a]))))
+  truth <- tbl$feature_id %in% s$fx$truth
+  expect_true(all(abs(tbl$logFC[truth] - 1) < 0.25))
+  expect_true(all(abs(tbl$logFC[!truth]) < 0.25))
+
+  # The test statistics are those of an independent fit on the same matrix.
+  design <- stats::model.matrix(~ 0 + factor(s$pre_bio$meta$condition))
+  colnames(design) <- c("A", "B")
+  fit <- limma::eBayes(limma::contrasts.fit(
+    limma::lmFit(s$pre_bio$expr_log, design),
+    limma::makeContrasts(contrasts = "B - A", levels = design)))
+  ref <- limma::topTable(fit, number = Inf, sort.by = "none")
+  expect_equal(tbl$P.Value, ref$P.Value)
+  expect_equal(tbl$adj.P.Val, ref$adj.P.Val)
+  expect_equal(tbl$statistic, ref$t)
+
+  # No unchanged lipid passes the 1.5x cutoff, whatever its p-value.
+  called <- de$summary_df$feature_id[de$summary_df$pass_any_contrast == 1]
+  expect_true(all(called %in% s$fx$truth))
+})
+
+#' Linear matrix whose B/A ratio of group means is exactly `ratios`, per row.
+.exact_ratio_matrix <- function(ratios) {
+  pattern <- 1000 * c(99, 100, 101)
+  mat <- t(vapply(ratios, function(r) c(pattern, r * pattern), numeric(6)))
+  dimnames(mat) <- list(sprintf("lipid_%d", seq_along(ratios)),
+                        c(sprintf("A%d", 1:3), sprintf("B%d", 1:3)))
+  mat
+}
+
+test_that("de_limma() computes log2 fold changes when the test and FC matrices are identical", {
+  skip_if_not_installed("limma")
+  ratios <- c(2, 0.5, 3, 1.49, 1.51, 1 / 1.49, 1 / 1.51, 1)
+  mat    <- .exact_ratio_matrix(ratios)
+  cond   <- factor(rep(c("A", "B"), each = 3))
+
+  with_fc <- de_limma(mat, cond, "B - A", mat_for_fc = mat)
+  expect_equal(with_fc$logFC, log2(ratios))     # 1, -1, 1.585, ...
+
+  # The fold-change source changes logFC only: every test statistic is that of
+  # the plain fit.
+  plain <- de_limma(mat, cond, "B - A")
+  expect_equal(plain$logFC, unname(rowMeans(mat[, 4:6]) - rowMeans(mat[, 1:3])))
+  for (col in c("statistic", "P.Value", "adj.P.Val", "AveExpr")) {
+    expect_identical(with_fc[[col]], plain[[col]], info = col)
+  }
+})
+
+test_that("significance near the fold-change cutoff follows the log2 fold change", {
+  skip_if_not_installed("limma")
+  ratios <- c(2, 0.5, 3, 1.49, 1.51, 1 / 1.49, 1 / 1.51, 1)
+  mat    <- .exact_ratio_matrix(ratios)
+  cond   <- factor(rep(c("A", "B"), each = 3))
+  tbl    <- de_limma(mat, cond, "B - A", mat_for_fc = mat)
+
+  # Every changed row is clearly significant, so the cutoff alone decides.
+  expect_true(all(tbl$adj.P.Val[ratios != 1] < 0.05))
+  summary_df <- build_de_summary(list(B_vs_A = tbl), padj_cutoff = 0.05,
+                                 log2fc_cut = log2(1.5))
+  expect_identical(summary_df[["pass.B_vs_A"]] == 1,
+                   c(TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE, FALSE))
+
+  # The uncorrected coefficient (a difference of linear means in the
+  # thousands) would have passed every changed row, 1.49x included.
+  plain <- de_limma(mat, cond, "B - A")
+  wrong <- build_de_summary(list(B_vs_A = plain), 0.05, log2(1.5))
+  expect_true(all(wrong[["pass.B_vs_A"]][ratios != 1] == 1))
 })
 
 test_that("leaving the pools in the design changes the limma result", {
