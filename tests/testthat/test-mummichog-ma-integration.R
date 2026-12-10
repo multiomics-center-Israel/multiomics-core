@@ -79,7 +79,7 @@ test_that("engine: python stops with a migration message, before any work", {
   cfg <- ma_cfg(engine = "python", ionization_mode = "pos_default")
   err <- tryCatch(mmc_check_engine(cfg), error = conditionMessage)
   expect_match(err, "engine: python is no longer supported", fixed = TRUE)
-  expect_match(err, substr(.MMC_PYTHON_ENGINE_COMMIT, 1, 12), fixed = TRUE)
+  expect_match(err, .MMC_PYTHON_ENGINE_TAG, fixed = TRUE)
   expect_match(err, "analysis_round", fixed = TRUE)
   expect_match(err, "model_ref or model_json", fixed = TRUE)
   expect_error(mmc_check_engine(ma_cfg(engine = " Python ")), "no longer supported")

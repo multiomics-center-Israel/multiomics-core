@@ -55,7 +55,7 @@ Recommended native environment: **R 4.5.1** (recorded in [renv.lock](renv.lock))
 ## Optional features
 
 - **MOFA2 (multi-omics, bundle mode):** needs a one-time Python 3.12 + `mofapy2==0.7.5` setup and `RETICULATE_PYTHON`; DIABLO and SNF need no Python. [MOFA2 setup](docs/mofa2_setup.md).
-- **Mummichog:** disabled by default. When enabled, it runs in R (a reimplementation of MetaboAnalyst's MS Peaks-to-Pathways) with a metabolic model (`model_ref` or `model_json`); no Python is needed. The earlier python engine was removed (last in commit `ca64945e90cd`). [Mummichog guide](docs/mummichog.md).
+- **Mummichog:** disabled by default. When enabled, it runs in R (a reimplementation of MetaboAnalyst's MS Peaks-to-Pathways) with a metabolic model (`model_ref` or `model_json`); no Python is needed. The earlier python engine was removed (last in git tag `mummichog-python-engine-last`). [Mummichog guide](docs/mummichog.md).
 - **Shiny:** the separate app consumes the exported RDS payload. [Payload contract](docs/SHINY_PAYLOAD_HANDOFF.md).
 
 ## Documentation and code
