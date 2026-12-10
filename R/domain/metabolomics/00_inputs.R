@@ -979,8 +979,9 @@ get_sample_filter_rules_metab <- function(cfg) {
 #' Apply simple sample filtering
 #'
 #' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE, which read the
-#' TRUE/FALSE metadata columns \code{is_blank} and \code{is_QC}; a missing flag
-#' keeps the sample.
+#' TRUE/FALSE metadata columns \code{is_blank} and \code{is_QC} through
+#' \code{read_flag()}. A rule whose column has a missing or unreadable value
+#' stops the run.
 #' @param sample_ids Sample ids, in the row order of \code{meta}.
 #' @param meta       Sample metadata data.frame.
 #' @param rules      The \code{sample_filter$rules} list.
@@ -989,15 +990,26 @@ get_sample_filter_rules_metab <- function(cfg) {
 apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   keep <- rep(TRUE, length(sample_ids))
   
-  # isTRUE_vec(): a missing or non-logical flag means "not flagged", as PQN's
-  # pooled_qc reference reads the same column. A bare `!meta$is_QC` turned an
-  # NA flag into an NA sample id and stopped on a text column.
+  # An exclusion rule acts on a flag column. A value that is missing or is not
+  # a flag cannot say whether its sample should go, so the run stops rather
+  # than keep that sample without saying so.
+  flagged <- function(column) {
+    flag <- read_flag(meta[[column]])
+    if (anyNA(flag)) {
+      stop(sprintf(paste0(
+        "sample_filter: metadata column '%s' must hold TRUE or FALSE for every ",
+        "sample (\"TRUE\"/\"FALSE\" or 1/0 are read too), but %d of %d value(s) ",
+        "are missing or not a flag. Complete the column, or turn the rule that ",
+        "reads it off."), column, sum(is.na(flag)), length(flag)), call. = FALSE)
+    }
+    flag
+  }
   if (isTRUE(rules$exclude_blanks) && "is_blank" %in% colnames(meta)) {
-    keep <- keep & !isTRUE_vec(meta$is_blank)
+    keep <- keep & !flagged("is_blank")
   }
   
   if (isTRUE(rules$exclude_qc) && "is_QC" %in% colnames(meta)) {
-    keep <- keep & !isTRUE_vec(meta$is_QC)
+    keep <- keep & !flagged("is_QC")
   }
   
   # Explicit exclude list
@@ -1014,8 +1026,8 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
 #' The single reader of \code{qc.qc_flag_column} and \code{qc.qc_flag_value}
 #' for the QC views: the QC suite's "without QC" subset and the "without QC"
 #' diagnostics of the analysis run both call it, so they cannot disagree about
-#' which samples are QC. A sample is QC when the flag column holds TRUE (or
-#' "TRUE"/"1" as text), or equals \code{qc_flag_value} ignoring case.
+#' which samples are QC. A sample is QC when \code{read_flag()} reads the flag
+#' column as TRUE, or when it equals \code{qc_flag_value} ignoring case.
 #'
 #' It deliberately does not cover the other, separately configured readers:
 #' \code{filter_to_biological()} (which samples are tested),
@@ -1037,9 +1049,11 @@ metab_qc_flag_mask <- function(meta, qc_cfg = NULL) {
   if (!flag_col %in% colnames(meta)) return(NULL)
 
   flag_vals <- meta[[flag_col]]
-  if (is.logical(flag_vals)) return(!is.na(flag_vals) & flag_vals)
+  if (is.logical(flag_vals)) return(isTRUE_vec(flag_vals))
 
+  # A flag (read_flag(): the same reading as every other flag column), or the
+  # configured value of a label column such as treatment == "qc".
   char_vals  <- tolower(trimws(as.character(flag_vals)))
   flag_value <- tolower(trimws(qc_cfg$qc_flag_value %||% "qc"))
-  !is.na(flag_vals) & (char_vals %in% c("true", "1") | char_vals == flag_value)
+  isTRUE_vec(flag_vals) | (!is.na(flag_vals) & char_vals == flag_value)
 }

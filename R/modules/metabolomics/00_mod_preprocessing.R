@@ -557,8 +557,8 @@ mod_met_normalize_linear <- function(data, method, config) {
         stop(sprintf(paste0(
           "mod_met_normalize_linear: preprocessing.pqn_reference = \"pooled_qc\" ",
           "needs at least 2 pooled QC samples, but QC flag column '%s' marks %d. ",
-          "Values are read as logical: TRUE / \"TRUE\" / \"true\" count, while ",
-          "\"yes\", \"1\" or \"qc\" do not. Fix the column, or set ",
+          "Values are read as flags: TRUE / \"TRUE\" / \"true\" / 1 count, while ",
+          "\"yes\" or \"qc\" do not. Fix the column, or set ",
           "pqn_reference: \"all_samples\"."), qc_col, length(idx)))
       }
       qc_idx <- idx

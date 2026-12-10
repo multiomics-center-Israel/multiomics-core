@@ -107,23 +107,91 @@ test_that("conflicting QC indicators: the flag column wins over treatment", {
   expect_identical(colnames(subs[[2]]$expr_work), c("s1", "s2"))
 })
 
+# --- one reading of flag columns ----------------------------------------------------
+
+test_that("read_flag() reads logical, numeric and text flags the same way", {
+  expect_identical(read_flag(c(TRUE, FALSE, NA)), c(TRUE, FALSE, NA))
+  expect_identical(read_flag(c(1, 0, NA)), c(TRUE, FALSE, NA))
+  expect_identical(read_flag(c("TRUE", "true", " True ", "T", "1")), rep(TRUE, 5))
+  expect_identical(read_flag(c("FALSE", "false", "F", "0")), rep(FALSE, 4))
+  expect_identical(read_flag(factor(c("1", "0"))), c(TRUE, FALSE))
+  # Not flags: left unread rather than guessed.
+  expect_identical(read_flag(c("yes", "no", "qc", "", NA, "2")), rep(NA, 6))
+  expect_identical(isTRUE_vec(c("1", "0", "yes", NA)), c(TRUE, FALSE, FALSE, FALSE))
+})
+
+test_that("a QC flag written as text 1/0 means the same to every reader", {
+  # Before, the QC plots read "1" as QC while the sample filter, differential
+  # abundance and drift correction read it as "not QC".
+  ids  <- sprintf("s%02d", 1:16)
+  qc   <- rep(c(TRUE, FALSE), 8)                 # first and last-but-one injected
+  qc[16] <- TRUE; qc[15] <- FALSE
+  base <- data.frame(sample_id = ids, group = ifelse(qc, "mix", "bio"),
+                     injection_order = 1:16, stringsAsFactors = FALSE)
+  variants <- list(logical = qc, numeric = as.numeric(qc),
+                   text_10 = ifelse(qc, "1", "0"),
+                   text_tf = ifelse(qc, "TRUE", "FALSE"))
+  mat <- withr::with_seed(21, matrix(stats::rnorm(5 * 16, 20, 0.3), nrow = 5,
+                                     dimnames = list(sprintf("f%d", 1:5), ids)))
+  mat <- sweep(mat, 2, 0.05 * (1:16), FUN = "+")
+  cfg <- list(effects = list(samples = "sample_id"),
+              preprocessing = list(drift_correction = list(enabled = TRUE)))
+
+  results <- lapply(variants, function(flag) {
+    meta <- base
+    meta$is_QC <- flag
+    list(
+      qc_plots = metab_qc_flag_mask(meta),
+      kept     = apply_sample_filter_metab(ids, meta, list(exclude_qc = TRUE), "sample_id"),
+      tested   = is_biological_sample(meta, "group", "sample_id"),
+      drift_ok = check_drift_preconditions(meta, "injection_order", "is_QC")$can_apply,
+      drift    = suppressMessages(apply_drift_correction(mat, meta, cfg))
+    )
+  })
+
+  ref <- results$logical
+  expect_identical(ref$qc_plots, qc)
+  expect_identical(ref$kept, ids[!qc])
+  expect_identical(ref$tested, !qc)
+  expect_true(ref$drift_ok)
+  expect_true(ref$drift$applied)
+  expect_false(isTRUE(all.equal(ref$drift$mat, mat)))
+  for (nm in names(results)) expect_identical(results[[nm]], ref, info = nm)
+})
+
 # --- apply_sample_filter_metab ---------------------------------------------------
 
-test_that("the sample filter reads is_QC / is_blank flags without tripping on NA or text", {
+test_that("an exclusion rule never keeps a sample whose flag it cannot read", {
   ids   <- paste0("s", 1:5)
   rules <- list(exclude_qc = TRUE, exclude_blanks = TRUE)
   meta  <- data.frame(sample_id = ids,
-                      is_QC    = c(FALSE, TRUE, NA, FALSE, FALSE),
-                      is_blank = c(FALSE, FALSE, FALSE, TRUE, NA))
+                      is_QC    = c("0", "1", "0", "0", "0"),
+                      is_blank = c(FALSE, FALSE, FALSE, TRUE, FALSE),
+                      stringsAsFactors = FALSE)
   expect_identical(apply_sample_filter_metab(ids, meta, rules, "sample_id"),
                    c("s1", "s3", "s5"))
-  # Text flags, as a spreadsheet export gives them.
-  meta$is_QC    <- c("FALSE", "TRUE", "", "false", NA)
-  meta$is_blank <- c("FALSE", "FALSE", "FALSE", "TRUE", "FALSE")
-  expect_identical(apply_sample_filter_metab(ids, meta, rules, "sample_id"),
-                   c("s1", "s3", "s5"))
-  # Rules switched off: the flags are not read.
-  expect_identical(apply_sample_filter_metab(ids, meta, list(), "sample_id"), ids)
+
+  # Missing, blank or non-flag values: the run stops and names the column.
+  for (bad in list(NA, "", "yes", "qc")) {
+    broken <- meta
+    broken$is_QC[3] <- bad
+    expect_error(apply_sample_filter_metab(ids, broken, rules, "sample_id"),
+                 "metadata column 'is_QC' must hold TRUE or FALSE", info = format(bad))
+  }
+  broken <- meta
+  broken$is_blank[5] <- NA
+  expect_error(apply_sample_filter_metab(ids, broken, rules, "sample_id"),
+               "metadata column 'is_blank' must hold TRUE or FALSE")
+
+  # A column is read only by the rule that uses it.
+  broken <- meta
+  broken$is_QC <- "not a flag"
+  expect_identical(apply_sample_filter_metab(ids, broken, list(exclude_blanks = TRUE),
+                                             "sample_id"),
+                   c("s1", "s2", "s3", "s5"))
+  expect_identical(apply_sample_filter_metab(ids, broken, list(), "sample_id"), ids)
+  # No flag column: the rule has nothing to act on, as before.
+  expect_identical(apply_sample_filter_metab(ids, meta["sample_id"], rules, "sample_id"), ids)
 })
 
 # --- mod_met_raw: phase 1 of the sample filter -----------------------------------
@@ -175,10 +243,11 @@ test_that("without exclude_after_norm the QC samples go when the data is loaded"
 
 # --- mod_metabolomics_qc_pre: plot keys and the QC view ---------------------------
 
-.qcv_fixture <- function() {
-  ids  <- c(sprintf("S%d", 1:8), "Pool1", "Pool2")
-  grp  <- c(rep(c("A", "B"), each = 4), "Pool", "Pool")
-  mat  <- withr::with_seed(3, matrix(stats::rnorm(20 * 10, 10, 1), nrow = 20))
+.qcv_fixture <- function(n_per_group = 4) {
+  n_bio <- 2 * n_per_group
+  ids  <- c(sprintf("S%d", seq_len(n_bio)), "Pool1", "Pool2")
+  grp  <- c(rep(c("A", "B"), each = n_per_group), "Pool", "Pool")
+  mat  <- withr::with_seed(3, matrix(stats::rnorm(20 * length(ids), 10, 1), nrow = 20))
   dimnames(mat) <- list(sprintf("m%d", 1:20), ids)
   meta <- data.frame(sample_id = ids, condition = grp, is_QC = grp == "Pool",
                      stringsAsFactors = FALSE)
@@ -248,6 +317,41 @@ test_that("a qc_view supplies the with-QC plots; the PCA objects describe pre", 
   res0 <- suppressWarnings(suppressMessages(mod_metabolomics_qc_pre(pre, .qcv_config, out0)))
   expect_false(any(grepl("_noQC$", names(res0$plots))))
   expect_equal(nrow(res0$objects$pca_scores), 8)
+})
+
+#' Number of samples drawn in a 3D PCA plotly widget.
+.n_points_3d <- function(p) {
+  sum(vapply(plotly::plotly_build(p)$x$data, function(tr) length(tr$x), integer(1)))
+}
+
+test_that("with a qc_view, every PCA object handed to Shiny shows the samples of pre", {
+  # The 3D PCA used to be drawn from the with-QC view, so the Shiny payload
+  # paired a 3D PCA that had the pools with metadata that did not.
+  skip_if_not_installed("plotly")
+  fx  <- .qcv_fixture(n_per_group = 6)        # 12 biological samples + 2 pools
+  pre <- .qcv_pre(fx, fx$bio)
+  out <- withr::local_tempdir()
+  res <- suppressWarnings(suppressMessages(
+    mod_metabolomics_qc_pre(pre, .qcv_config, out,
+                            qc_view = list(expr_work = fx$mat, expr_filt = 2^fx$mat,
+                                           meta = fx$meta))))
+
+  n_meta <- nrow(pre$meta)
+  expect_identical(n_meta, 12L)
+  expect_false(is.null(res$plots$pca_3d))
+  expect_identical(.n_points_3d(res$plots$pca_3d), n_meta)
+  expect_identical(nrow(res$objects$pca_scores), n_meta)
+  expect_setequal(res$objects$pca_scores$sample, pre$meta$sample_id)
+  # The with-QC 2D plot is where the pools are shown.
+  expect_identical(nrow(attr(res$plots$pca_1_2_w_qc, "scores")), 14L)
+
+  # Without a view the pools are part of pre, and all three agree on 14.
+  pre_all <- .qcv_pre(fx, rep(TRUE, 14))
+  out2 <- withr::local_tempdir()
+  res2 <- suppressWarnings(suppressMessages(
+    mod_metabolomics_qc_pre(pre_all, .qcv_config, out2)))
+  expect_identical(.n_points_3d(res2$plots$pca_3d), 14L)
+  expect_identical(nrow(res2$objects$pca_scores), 14L)
 })
 
 # --- plot titles name the stage they show -----------------------------------------

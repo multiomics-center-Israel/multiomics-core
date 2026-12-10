@@ -15,10 +15,34 @@
 
 # ---- local helpers -----------------------------------------------------------
 
-#' Vectorised logical coercion (NA -> FALSE)
+#' Read a TRUE/FALSE metadata flag column
+#'
+#' The one reader of the flag columns (\code{is_QC}, \code{is_blank}, the
+#' drift-correction QC flag). Logical and numeric values are read as R reads
+#' them. Text is read ignoring case and surrounding spaces: "true", "t", "1"
+#' are TRUE and "false", "f", "0" are FALSE, so a column holds the same flags
+#' whether a spreadsheet exported it as numbers or as text.
+#'
+#' @param x A flag column (logical, numeric, character or factor).
+#' @return Logical vector; NA where the value is missing or is not a flag
+#'   (e.g. "yes", "qc").
+#' @keywords internal
+read_flag <- function(x) {
+    if (is.logical(x) || is.numeric(x)) return(as.logical(x))
+    v <- tolower(trimws(as.character(x)))
+    out <- rep(NA, length(v))
+    out[v %in% c("true", "t", "1")]  <- TRUE
+    out[v %in% c("false", "f", "0")] <- FALSE
+    out
+}
+
+#' Is a flag set? (\code{read_flag()} with missing / unreadable -> FALSE)
+#'
+#' @param x A flag column.
+#' @return Logical vector without NA.
 #' @keywords internal
 isTRUE_vec <- function(x) {
-    out <- as.logical(x)
+    out <- read_flag(x)
     out[is.na(out)] <- FALSE
     out
 }

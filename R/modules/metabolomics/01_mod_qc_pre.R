@@ -20,7 +20,9 @@
 #'   the "without QC" ones from \code{pre}, i.e. from exactly the samples that
 #'   are analysed. NULL (the default) when \code{pre} holds every sample.
 #' @return list(files, plots, objects, missingness, normalization_eval). The
-#'   PCA in \code{objects} is always that of the samples in \code{pre}.
+#'   PCA in \code{objects} and the 3D PCA (\code{plots$pca_3d}) are always
+#'   those of the samples in \code{pre}, which is what the Shiny export pairs
+#'   them with.
 mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
 
   stage <- "metabolomics"
@@ -152,10 +154,13 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
         plots[[paste0("pca_1_3", color_suffix, "_noQC")]] <- p13_noqc
       }
       
-      # 3D PCA only for the first color variable, all-samples subset
-      if (ci == 1 && tag == "" && ncol(s$expr_work) >= 10) {
+      # 3D PCA only for the first color variable. Like the PCA objects below it
+      # goes to the Shiny app next to pre$meta, so it shows the samples of pre:
+      # the all-samples subset, or the _noQC one when qc_view added samples.
+      s3d <- if (is.null(qc_view)) s else subsets[[2]]
+      if (ci == 1 && tag == "" && ncol(s3d$expr_work) >= 10) {
         f_pca3d <- file.path(out_qc, "PCA_3D.html")
-        p_3d <- qc_pca_3d(s$expr_work, s$meta, cfg_temp, out_file = f_pca3d)
+        p_3d <- qc_pca_3d(s3d$expr_work, s3d$meta, cfg_temp, out_file = f_pca3d)
         files <- c(files, f_pca3d)
         if (!is.null(p_3d)) plots$pca_3d <- p_3d
       }
