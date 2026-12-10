@@ -283,6 +283,4 @@ Key config knobs under `modes.metabolomics`:
 | File | Purpose |
 |------|---------|
 | `config/templates/metabolomics_template.yaml` | Full config reference |
-| `config/config_GT4.yaml` | Genotype 4 analysis |
-| `config/config_GT6.yaml` | Genotype 6 analysis |
-| `config/config_GT15.yaml` | Genotype 15 analysis |
+| `config/config_<project>.yaml` | Per-project analysis config (gitignored) |

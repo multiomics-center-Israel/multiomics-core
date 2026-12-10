@@ -490,7 +490,7 @@ config_with_project <- function(project) {
 
 test_that("validate_config accepts valid project names and rounds", {
     valid <- list(
-        list(name = "Noam_Ziv", analysis_round = "A07"),
+        list(name = "My_Project", analysis_round = "A07"),
         list(name = "My Project-X.v2", analysis_round = "R 1"),
         list(name = "Proj", analysis_round = 2L),   # YAML `analysis_round: 2`
         list(name = "Proj", analysis_round = 1.5),

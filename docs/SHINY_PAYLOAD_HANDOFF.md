@@ -32,7 +32,7 @@ Each omics run writes one RDS file next to its other outputs, named
 without its `Results_` prefix (project name and analysis round):
 
 ```r
-payload <- readRDS("shiny_payload_metabolomics_Noam_Ziv_A07.rds")
+payload <- readRDS("shiny_payload_metabolomics_My_Project_A07.rds")
 payload$payload_source   # "rnaseq" | "proteomics" | "metabolomics"
 payload$payload_version  # "2.0"
 ```

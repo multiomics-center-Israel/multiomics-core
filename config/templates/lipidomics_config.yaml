@@ -28,7 +28,7 @@ modes:
       has_group_row: false       # Set true if row 1 contains group labels
 
     files:
-      data: "lipidomics/Elah_Lipidomics_Final_Analysis.xlsx"    # REQUIRED
+      data: "lipidomics/lipidomics_data.xlsx"                    # REQUIRED
       metadata: "lipidomics/sample_metadata.csv"                 # Optional
 
     # ---- Feature ID construction ----
@@ -193,15 +193,15 @@ modes:
 
 
 # ==============================================================================
-# Example: translated CSV input (Ifat's translated dataset)
+# Example: translated CSV input
 # ==============================================================================
 # modes:
 #   lipidomics:
 #     input:
 #       format: "translated_csv"
-#       has_group_row: true        # Row 1 = Label row with Oxy/Ana
+#       has_group_row: true        # Row 1 = Label row with group names
 #     files:
-#       data: "lipidomics/Elah_Translated_dataset.csv"
+#       data: "lipidomics/translated_dataset.csv"
 #     id_columns:
 #       name_col: "Metabolite"
 #     normalization:

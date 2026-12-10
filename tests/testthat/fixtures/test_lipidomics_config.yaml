@@ -3,7 +3,7 @@ project:
   # (it sources R/core via root-relative paths), so "." resolves test_data/
   # under whatever path the repo is checked out at.
   dir: "."
-  name: "Elah_Lipidomics_Test"
+  name: "Lipidomics_Test"
   analysis_round: "01"
 
 paths:

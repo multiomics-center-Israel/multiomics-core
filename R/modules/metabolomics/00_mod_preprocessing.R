@@ -659,7 +659,7 @@ mod_met_normalize_eigenms <- function(data, config) {
 #' Apply forced EigenMS normalization then log2 transformation
 #'
 #' Forces removal of eigentrends without statistical significance testing.
-#' This replicates the NOREVA/Ifat Abramovich approach.
+#' This replicates the NOREVA / Technion metabolomics unit approach.
 #'
 #' @param data   List returned by \code{mod_met_imputed()} (Linear scale).
 #' @param config Full pipeline config list.
@@ -676,7 +676,7 @@ mod_met_normalize_eigenms_forced <- function(data, config) {
     NULL
   }
   
-  # Forced EigenMS operates on log2 scale (like Ifat's pipeline)
+  # Forced EigenMS operates on log2 scale (as in the Technion metabolomics unit's pipeline)
   pre_cfg <- config$modes$metabolomics$preprocessing %||% list()
   n_forced <- pre_cfg$n_eigentrends_forced
   # If user specified an explicit count, convert to fraction of samples

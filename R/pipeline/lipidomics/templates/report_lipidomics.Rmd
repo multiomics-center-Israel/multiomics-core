@@ -55,7 +55,7 @@ make_contrast_label <- function(contrast_str) {
 
 extract_contrast_table <- function(summary_df, contrast) {
   linear_fc <- summary_df[[paste0("linearFC.", contrast)]]
-  logfc <- ifelse(linear_fc >= 0, log2(linear_fc), -log2(abs(linear_fc)))
+  logfc <- sign(linear_fc) * log2(abs(linear_fc))  # signed linearFC -> log2FC
   data.frame(
     feature_id = summary_df$feature_id,
     logFC      = logfc,
