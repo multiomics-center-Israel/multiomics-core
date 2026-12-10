@@ -51,6 +51,9 @@ test_that("parse_shorthand_chains() reads chains and their types", {
   expect_identical(chains("SM d18:1/24:1"), "sphingoid base 18:1 + acyl 24:1")
   expect_identical(chains("HexCer 18:1;O2/24:0;O"), "sphingoid base 18:1 + acyl 24:0")
   expect_identical(chains("SPB 18:1;O2"), "sphingoid base 18:1")
+  # Gangliosides are sphingolipids: their base is not a fatty chain.
+  expect_identical(chains("GM1 18:1;O2/16:0"), "sphingoid base 18:1 + acyl 16:0")
+  expect_identical(chains("GD1a 18:1;O2/18:0"), "sphingoid base 18:1 + acyl 18:0")
   expect_identical(parse_shorthand_chains("Cer 18:1;O2/16:0")$mod, c(";O2", ""))
   # Sterols.
   expect_identical(chains("SE 27:1/18:1"), "sterol 27:1 + acyl 18:1")
@@ -373,6 +376,31 @@ test_that("a one-row family keeps its category label", {
   tt <- stats::t.test(y[5:8], y[1:4], var.equal = TRUE)
   expect_equal(res$p_value, tt$p.value)
   expect_equal(res$fdr, res$p_value)
+})
+
+test_that("group names that sanitize to the same design name stay distinct", {
+  skip_if_not_installed("limma")
+  totals <- matrix(c(10, 12, 11, 20, 23, 21,
+                     50, 55, 52, 51, 54, 53), nrow = 2, byrow = TRUE,
+                   dimnames = list(c("x", "y"), paste0("s", 1:6)))
+  condition <- rep(c("A-B", "A.B"), each = 3)
+  contrasts <- data.frame(label = "A.B_vs_A-B", expression = "A.B - A-B",
+                          num = "A.B", den = "A-B", stringsAsFactors = FALSE)
+  res <- category_contrast_stats(totals, condition, contrasts)
+  y <- log2(totals + 1)
+  expect_equal(res$log2FC, unname(rowMeans(y[, 4:6]) - rowMeans(y[, 1:3])))
+  # Ordinary names give the same numbers: the mapping changes nothing else.
+  plain <- category_contrast_stats(totals, rep(c("A", "B"), each = 3), .class_contrast())
+  expect_equal(res$p_value, plain$p_value)
+})
+
+test_that("without replicates the totals are reported without tests", {
+  skip_if_not_installed("limma")
+  totals <- matrix(c(10, 20, 50, 51), nrow = 2, byrow = TRUE,
+                   dimnames = list(c("x", "y"), c("s1", "s2")))
+  expect_warning(res <- category_contrast_stats(totals, c("A", "B"), .class_contrast()),
+                 "no residual degrees of freedom")
+  expect_null(res)
 })
 
 test_that("statistics are NULL without a contrast and cover every contrast with three groups", {

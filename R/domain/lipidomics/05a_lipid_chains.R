@@ -32,7 +32,10 @@
 .sphingo_classes <- c("Cer", "SM", "HexCer", "Hex2Cer", "Hex3Cer", "GM3", "SPB", "S1P",
                       "CerP", "Cer1P", "dhCer", "dhSM", "SHexCer", "SPBP", "Sph", "SphP",
                       "dhSph", "dhSPB", "dhSPBP", "LSM", "LysoSM", "SPBPC", "HexSph",
-                      "GlcCer", "GalCer", "LacCer", "PE-Cer", "phSM", "SulfoHexCer")
+                      "GlcCer", "GalCer", "LacCer", "PE-Cer", "phSM", "SulfoHexCer",
+                      # gangliosides, as in lipid_class_dictionary()
+                      "GM1", "GM2", "GD1a", "GD1b", "GD2", "GD3",
+                      "GT1a", "GT1b", "GT1c", "GT2", "GT3", "GQ1b")
 
 # Classes left out of every chain-level analysis whatever their name parses to.
 # OAHFA: the hydroxy fatty acid and the acyl chain esterified to it are not two

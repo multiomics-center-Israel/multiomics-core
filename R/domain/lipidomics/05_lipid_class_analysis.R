@@ -110,14 +110,16 @@ category_totals <- function(mat, membership) {
 #' \code{log2(total + 1)}, one design over all groups, each contrast fitted on
 #' it. Benjamini-Hochberg within each contrast, across the categories passed in
 #' one call: that set is the testing family. Categories without any variation
-#' are not tested.
+#' are not tested. Without replication (no residual degrees of freedom) nothing
+#' is tested: NULL is returned with a warning.
 #'
 #' @param totals    Categories x samples matrix from \code{category_totals()}.
 #' @param condition Group of each column of \code{totals}.
 #' @param contrasts data.frame(label, expression, num, den) from
 #'   \code{lipid_class_context()}.
 #' @return data.frame(category, contrast, expression, num, den, log2FC,
-#'   p_value, fdr), or NULL when there is no contrast or nothing to test.
+#'   p_value, fdr), or NULL when there is no contrast, nothing to test or no
+#'   replication.
 category_contrast_stats <- function(totals, condition, contrasts) {
     if (is.null(contrasts) || nrow(contrasts) == 0 || nrow(totals) == 0) return(NULL)
     y <- log2(pmax(totals, 0) + 1)
@@ -125,14 +127,26 @@ category_contrast_stats <- function(totals, condition, contrasts) {
     y <- y[varies, , drop = FALSE]
     if (nrow(y) == 0) return(NULL)
 
-    levels_safe <- make.names(unique(condition))
-    group <- factor(make.names(condition), levels = levels_safe)
+    # One syntactic design name per group. unique = TRUE keeps groups apart
+    # whose names differ only in characters make.names() replaces ("A-B" and
+    # "A.B"); the contrasts go through the same mapping.
+    groups <- unique(condition)
+    safe   <- stats::setNames(make.names(groups, unique = TRUE), groups)
+    group  <- factor(safe[condition], levels = unname(safe))
     design <- stats::model.matrix(~ 0 + group)
-    colnames(design) <- levels_safe
+    colnames(design) <- unname(safe)
+    # limma cannot estimate a variance without replication: with one sample per
+    # group there is no residual degree of freedom and eBayes() fails.
+    if (ncol(y) <= ncol(design)) {
+        warning("lipid class statistics: no residual degrees of freedom (",
+                ncol(y), " samples in ", ncol(design), " groups), so the totals are ",
+                "reported without tests.", call. = FALSE)
+        return(NULL)
+    }
     fit <- limma::lmFit(y, design)
 
     res <- lapply(seq_len(nrow(contrasts)), function(i) {
-        formula <- paste0(make.names(contrasts$num[i]), " - ", make.names(contrasts$den[i]))
+        formula <- paste0(safe[[contrasts$num[i]]], " - ", safe[[contrasts$den[i]]])
         cm   <- limma::makeContrasts(contrasts = formula, levels = design)
         fit2 <- limma::eBayes(limma::contrasts.fit(fit, cm), robust = FALSE)
         tt   <- limma::topTable(fit2, coef = 1, number = Inf, sort.by = "none")

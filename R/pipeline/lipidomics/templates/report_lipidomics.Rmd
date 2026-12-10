@@ -1929,7 +1929,7 @@ cat("\n---\n\n")
 
 .cls_stats_dt <- function(stats, caption) {
   if (is.null(stats) || nrow(stats) == 0) {
-    cat("\n*No statistics: no contrast is defined, or no category varies between samples.*\n\n")
+    cat("\n*No statistics: no contrast is defined, no category varies between samples, or the groups have no replicates.*\n\n")
     return(invisible(NULL))
   }
   keep <- intersect(c("lipid_class", "level", "panel", "category", "expression",
@@ -1937,6 +1937,41 @@ cat("\n---\n\n")
   stats <- stats[order(stats$p_value), keep, drop = FALSE]
   names(stats)[names(stats) == "expression"] <- "contrast"
   print(htmltools::tagList(make_dt(stats, caption = caption)))
+}
+
+# ORA table of one contrast. Counts are whole numbers, so they are shown as
+# such (make_dt() gives every non-p numeric column two decimals). Short column
+# headers and no horizontal scrolling, so the p-value and FDR columns are not
+# pushed out of view.
+.cls_ora_dt <- function(ora, caption) {
+  shown <- data.frame(
+    Direction        = ora$direction,
+    `Lipid class`    = ora$lipid_class,
+    `Lipids in class` = ora$n_class,
+    `Changed in class` = ora$n_changed,
+    `Changed in total` = ora$n_changed_total,
+    `% of class changed` = ora$pct_class_changed,
+    Expected         = ora$expected,
+    # Infinite when every changed lipid of the direction is in the class;
+    # written out, because a table cell cannot hold a non-finite number.
+    `Odds ratio`     = ifelse(is.infinite(ora$odds_ratio), "Inf",
+                              formatC(ora$odds_ratio, format = "f", digits = 2)),
+    `p-value`        = ora$p_value,
+    FDR              = ora$fdr,
+    check.names = FALSE, stringsAsFactors = FALSE)
+  safe_caption <- gsub("[^a-zA-Z0-9]", "_", caption)
+  tbl <- DT::datatable(
+    shown, caption = caption, extensions = "Buttons", rownames = FALSE,
+    class = "compact stripe hover",
+    options = list(pageLength = 15, dom = "Bfrtip", autoWidth = FALSE,
+                   buttons = list(list(extend = "csv", filename = safe_caption),
+                                  list(extend = "excel", filename = safe_caption))))
+  tbl <- DT::formatRound(tbl, c("Lipids in class", "Changed in class", "Changed in total"),
+                         digits = 0)
+  tbl <- DT::formatRound(tbl, "% of class changed", digits = 1)
+  tbl <- DT::formatRound(tbl, "Expected", digits = 2)
+  tbl <- DT::formatSignif(tbl, c("p-value", "FDR"), digits = 3)
+  print(htmltools::tagList(tbl))
 }
 
 .cls_legend <- function(family) paste0(
@@ -1988,7 +2023,7 @@ Each panel is one lipid class: the summed normalized intensity of all its lipids
 
 Each fatty chain is classified as **SFA** (saturated, no double bond), **MUFA** (one double bond) or **PUFA** (two or more), and the intensity of the lipid it belongs to is added to that category: TG 16:0_18:1_18:2 contributes once to SFA, once to MUFA and once to PUFA, and a lipid with a repeated chain contributes once per occurrence. When more than one chain type is present, the first panel (*all chain types*) is the overall total and the panels below split it by how the chain is attached (acyl / ether O- / plasmalogen P-).
 
-A shift from SFA and MUFA towards PUFA means more unsaturated, more fluid and more oxidation-prone lipids; the opposite suggests increased de novo lipogenesis (SFA, and MUFA through SCD1). Changes confined to the ether or plasmalogen panels point to peroxisomal ether-lipid synthesis.
+A shift from SFA and MUFA towards PUFA describes a lipid pool whose chains are, on the whole, more unsaturated; the opposite shift describes a more saturated one. These are differences in the composition of the measured lipids. On their own they do not show a change in the activity of any enzyme, in metabolic flux or in a particular pathway, and what they mean biologically depends on the organism, the tissue and the experiment.
 
 ```{r chain-sat-intro, results='asis'}
 cat(.cls_chain_note, "\n\n")
@@ -2093,13 +2128,13 @@ if (is.null(class_res$correlation)) {
   cat("*Fewer than two lipid classes: no correlation to show.*\n\n")
 } else {
   .cls_print_fig(class_res$correlation$figs[["all"]])
-  figure_legend("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Strong positive correlations may indicate co-regulation or shared metabolic pathways.")
+  figure_legend("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Samples of all experimental groups are correlated together, so two classes that both differ between the groups correlate for that reason alone. A correlation here describes how class totals vary together across these samples; it does not establish co-regulation or a shared pathway.")
 }
 ```
 
 ## Class Enrichment (ORA) {.tabset}
 
-For each contrast, are the lipids that **changed** over-represented in a lipid class compared with all tested lipids? "Changed" means the lipids that differential analysis flagged as passing its thresholds for that contrast; increased (**Up**) and decreased (**Down**) lipids are tested separately, because a class can gain some species and lose others. One-sided Fisher's exact test per class of at least 3 lipids; Benjamini-Hochberg FDR across classes within each contrast and direction. *expected* is the number of changed lipids expected in the class by chance.
+For each contrast, are the lipids that **changed** over-represented in a lipid class compared with all tested lipids? "Changed" means the lipids that differential analysis flagged as passing its thresholds for that contrast; increased (**Up**) and decreased (**Down**) lipids are tested separately, because a class can gain some species and lose others. One-sided Fisher's exact test per class of at least 3 lipids; Benjamini-Hochberg FDR across classes within each contrast and direction. *Expected* is the number of changed lipids expected in the class by chance. An odds ratio of Inf means every changed lipid of that direction is in the class.
 
 ```{r class-ora, results='asis'}
 .ora <- class_res$ora
@@ -2110,8 +2145,8 @@ if (is.null(.ora) || nrow(.ora) == 0) {
     cat(sprintf("\n### %s\n\n", .cls_ctr_name(label)))
     .cls_print_fig(class_res$ora_figs[[label]])
     figure_legend("Each point is one lipid class; x = -log10 of the raw one-sided Fisher p-value, size = number of changed lipids in the class. Colour marks FDR &lt; 0.05, raw p &lt; 0.05 with FDR &ge; 0.05, or not significant. The dashed line is raw p = 0.05.")
-    sub <- .ora[.ora$contrast == label, setdiff(names(.ora), c("contrast", "expression")), drop = FALSE]
-    print(htmltools::tagList(make_dt(sub, caption = paste0("Lipid class ORA - ", .cls_ctr_name(label)))))
+    .cls_ora_dt(.ora[.ora$contrast == label, , drop = FALSE],
+                paste0("Lipid class ORA - ", .cls_ctr_name(label)))
     cat("\n\n")
   }
 }
@@ -2348,59 +2383,73 @@ if (!is.null(pathway_res$plots$enzyme_network)) {
 # Output Files
 
 ```{r output-files}
-files_tbl <- data.frame(
-  File = c(
-    "lipidomics_report.html",
-    "de_summary_all.csv",
-    "expression_matrix_normalized.csv"
-  ),
-  Description = c(
-    "This HTML report with all QC, DE, and lipid class analysis results",
-    "Full differential expression summary table across all contrasts",
-    "Normalized lipid expression matrix used for downstream analysis"
-  ),
-  stringsAsFactors = FALSE
-)
+# Names as the modules write them. A row is listed only when the stage that
+# writes the file ran, and the class-analysis tables are taken from the files
+# that stage reported, so the list cannot name a file that was not produced.
+.out_rows <- function(file, description) {
+  data.frame(File = file, Description = description, stringsAsFactors = FALSE)
+}
+files_tbl <- .out_rows(
+  c("report_lipidomics.html",
+    "Datasets/expr_normalized.tsv",
+    "Datasets/feature_annotations.tsv",
+    "Datasets/metadata_aligned.tsv"),
+  c("This report",
+    "Working intensity matrix: normalized, transformed and scaled as configured",
+    "Feature annotations: shorthand name, lipid class, chain totals",
+    "Sample metadata aligned to the intensity matrices"))
 
-# Add lipid class analysis output rows if class analysis was run
+if (!is.null(de_res$summary_df)) {
+  files_tbl <- rbind(files_tbl, .out_rows(
+    c("Final_results_ALL_P_*.xlsx",
+      "Final_results_DE_P_*.xlsx",
+      "Datasets/Final_results_lipidomics.tsv",
+      "Datasets/de_summary.tsv"),
+    c("Final results workbook: every lipid with annotations, normalized intensities and the statistics of every contrast",
+      "Final results workbook: the lipids passing the differential-analysis cutoffs",
+      "The final results table as TSV",
+      "Differential-analysis summary across all contrasts")))
+}
+
 if (!is.null(class_res)) {
-  class_rows <- data.frame(
-    File = "lipid_class_analysis.csv",
-    Description = "Lipid class composition and enrichment results",
-    stringsAsFactors = FALSE
-  )
-  files_tbl <- rbind(files_tbl, class_rows)
+  .class_file_desc <- c(
+    "lipid_class_abundance_totals.tsv" = "Class Abundance: per-sample class totals",
+    "lipid_class_abundance_stats.tsv"  = "Class Abundance: statistics per contrast",
+    "chain_saturation_stats.tsv"       = "Chain Saturation: statistics per contrast",
+    "chain_length_stats.tsv"           = "Chain Length (categories and carbon number): statistics per contrast",
+    "chain_profile_stats.tsv"          = "Per-Class Chain Profiles: statistics per contrast",
+    "lipid_class_ora.tsv"              = "Class Enrichment (ORA): every class, contrast and direction",
+    "lipid_chain_table.tsv"            = "Chains read from each lipid's shorthand name",
+    "lipid_chain_coverage.tsv"         = "What each lipid's name resolved to")
+  .class_written <- basename(class_res$files %||% character(0))
+  .class_tsv <- intersect(names(.class_file_desc), .class_written)
+  if (length(.class_tsv) > 0) {
+    files_tbl <- rbind(files_tbl, .out_rows(paste0("Datasets/", .class_tsv),
+                                            unname(.class_file_desc[.class_tsv])))
+  }
+  if (any(grepl("[.]png$", .class_written))) {
+    files_tbl <- rbind(files_tbl, .out_rows(
+      "Diagnostic_plots/lipid_class_*.png, chain_*.png, lipid_structure_map__*.png",
+      "The figures of the Lipid Class Analysis section"))
+  }
 }
 
-# Add feature selection outputs
 if (!is.null(rf_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "rf_importance.csv",
-    Description = "Random Forest feature importance scores",
-    stringsAsFactors = FALSE))
+  files_tbl <- rbind(files_tbl, .out_rows("Datasets/rf_importance.tsv",
+                                          "Random Forest feature importance scores"))
 if (!is.null(plsda_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "plsda_vip_scores.csv",
-    Description = "PLS-DA VIP scores for all features",
-    stringsAsFactors = FALSE))
-
-# Add biomarker discovery outputs
+  files_tbl <- rbind(files_tbl, .out_rows("Datasets/plsda_vip_scores.tsv",
+                                          "PLS-DA VIP scores"))
 if (!is.null(biomarker_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "biomarker_candidates.csv",
-    Description = "Biomarker candidate lipids with AUC, Cohen's d, and power metrics",
-    stringsAsFactors = FALSE))
+  files_tbl <- rbind(files_tbl, .out_rows(
+    "Datasets/biomarker_discovery.tsv",
+    "Biomarker candidate lipids with AUC, Cohen's d and power metrics"))
+if (!is.null(pathway_res))
+  files_tbl <- rbind(files_tbl, .out_rows(
+    c("Datasets/lipid_pathway_scores.tsv", "Datasets/lipid_predicted_enzymes.tsv"),
+    c("Lipid pathway scores (exploratory)", "Predicted enzymes (exploratory)")))
 
-# Add pathway analysis outputs
-if (!is.null(pathway_res)) {
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = c("pathway_scores.csv", "enzyme_predictions.csv"),
-    Description = c("Lipid pathway activity scores and significance",
-                    "Predicted enzymes in dysregulated lipid pathways"),
-    stringsAsFactors = FALSE))
-}
-
-make_dt(files_tbl, "Key Output Files")
+make_dt(files_tbl, "Key Output Files", pageLength = 25)
 ```
 
 `r if (!show_output_files_lip) "-->"`
