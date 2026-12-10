@@ -100,6 +100,24 @@ get_mode_cfg <- function(config, mode) {
     cfg
 }
 
+#' Sample-filter rules for a mode, when sample filtering is enabled
+#'
+#' @param config Full pipeline config.
+#' @param mode Mode key under `config$modes` (e.g. "rna", "proteomics").
+#' @return The `sample_filter$rules` list, or NULL when the mode is absent,
+#'   sample filtering is not enabled, or no rules are given.
+get_sample_filter_rules <- function(config, mode) {
+  cfg <- config$modes[[mode]]
+  if (is.null(cfg)) {
+    return(NULL)
+  }
+  sf <- cfg$sample_filter
+  if (is.null(sf) || !isTRUE(sf$enabled)) {
+    return(NULL)
+  }
+  sf$rules %||% NULL
+}
+
 #' Extract primary color column name from config
 #'
 #' Handles both scalar and array config formats for effects$color.
