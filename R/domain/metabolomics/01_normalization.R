@@ -237,7 +237,7 @@ norm_eigenms <- function(mat, groups = NULL, seed = 12345L) {
 #' determine the number of significant eigentrends, this implementation forces
 #' removal of a fixed number of eigentrends (default: 20% of samples, minimum 1).
 #' This is the approach used in NOREVA (Liang et al., 2020) and by the Technion
-#' metabolomics unit (Ifat Abramovich).
+#' metabolomics unit.
 #'
 #' WARNING: This method does not test whether the eigentrends are statistically
 #' significant. It may remove real biological variation in addition to technical

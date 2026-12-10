@@ -61,4 +61,4 @@ These are committable on this branch but separate from the plan above:
 |---|---|---|
 | `R/domain/lipidomics/08_qc_enhancements.R` | mixOmics S3 `predict` dispatch fix (memo "open issue") | Applied |
 | `_targets.R` | `config_file` target now bakes resolved `MULTIOMICS_CONFIG` into its command via `tar_target_raw` + `bquote`, so switching configs invalidates cache | Applied |
-| `config/Lipidomics_Amir_Sapir2.yaml` | `claude_model: claude-sonnet-4.5-20250514` → `claude-sonnet-4-5-20250929` (matches code fallback in `R/services/12_commentary.R:749`) | Applied |
+| `config/Lipidomics_<project>.yaml` | `claude_model: claude-sonnet-4.5-20250514` → `claude-sonnet-4-5-20250929` (matches code fallback in `R/services/12_commentary.R:749`) | Applied |
