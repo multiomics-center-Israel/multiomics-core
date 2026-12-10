@@ -325,28 +325,6 @@ pipe_multiomics <- function() {
             }
         ),
 
-        # Commentary generation
-        tar_target(
-            multiomics_commentary,
-            {
-                if (is.null(multiomics_harmonization)) {
-                    message("Skipping commentary: harmonization failed")
-                    return(NULL)
-                }
-
-                mod_multiomics_commentary(
-                    harmonization_res = multiomics_harmonization,
-                    integration_res = multiomics_integration,
-                    foundational_res = multiomics_foundational,
-                    mechanistic_res = multiomics_mechanistic,
-                    consensus_res = multiomics_consensus,
-                    enrichment_res = multiomics_cross_enrichment,
-                    config = config,
-                    out_dir = file.path(multiomics_out_dir, "commentary")
-                )
-            }
-        ),
-
         # Final report
         tar_target(
             multiomics_report,
@@ -360,7 +338,6 @@ pipe_multiomics <- function() {
                 force(multiomics_foundational)
                 force(multiomics_mechanistic)
                 force(multiomics_consensus)
-                force(multiomics_commentary)
                 force(multiomics_loadings_enrichment)
                 force(multiomics_enzyme_metabolite)
 

@@ -66,7 +66,7 @@ pipeline itself is not added either.
 
 ---
 
-## 2. The five layers of `R/`
+## 2. The four layers of `R/`
 
 `_targets.R` sources the layers in this order. Within a layer, files are
 sourced in `sort()` order, which is why most file names carry a number.
@@ -74,8 +74,7 @@ sourced in `sort()` order, which is why most file names carry a number.
 | Layer | Holds | May use |
 |---|---|---|
 | `R/core/` | Generic utilities with no omics knowledge | nothing above it |
-| `R/services/` | External integrations (AI figure commentary) | `core` |
-| `R/domain/<omics>/` | Omics-specific logic | `core`, `services` |
+| `R/domain/<omics>/` | Omics-specific logic | `core` |
 | `R/modules/<omics>/` | `mod_*()` wrappers that a target calls | the layers below |
 | `R/pipeline/<omics>/` | `pipe_<omics>()` factories that build the DAG (sourced last) | everything |
 
@@ -101,8 +100,8 @@ in the lowest layer that fits its meaning; don't move omics-specific logic into
 ### `R/domain/<omics>/`
 
 Numbers follow the analysis flow: `00_inputs.R` loads the inputs, then come
-preprocessing, DE, outputs, enrichment and reports, with Shiny export and
-commentary near the end. `90_config_validate.R`, where a mode
+preprocessing, DE, outputs, enrichment and reports, with Shiny export near
+the end. `90_config_validate.R`, where a mode
 has one, holds that mode's config checks and is called by `validate_config()`.
 RMarkdown report templates live next to the code (`R/domain/<omics>/report_template*.Rmd`)
 or under `R/pipeline/<omics>/templates/` (metabolomics, lipidomics).
@@ -166,7 +165,7 @@ Metabolomics specifics that are easy to get wrong:
     data and results it points to stay outside the repo.
 -   Top-level sections: `project` (`dir`, `name`, `analysis_round`, …), `paths`
     (`raw`, `out`, relative to `project.dir`), `params` (`seed`), `modes`
-    (one block per mode), and the optional `commentary`.
+    (one block per mode).
 
 Each mode's `90_config_validate.R` (where present), together with
 `validate_config()`, is the contract a config must satisfy. The templates show

@@ -201,28 +201,6 @@ pipe_lipidomics <- function() {
             format = "file"
         ),
 
-        # ---- AI commentary (depends on all analysis targets) ----
-        tar_target(
-            lipid_commentary,
-            mod_lipidomics_commentary(
-                de_res     = lipid_de_res,
-                qc_pre_obj = lipid_qc_pre_obj,
-                config     = config,
-                out_dir    = lipid_out_dir,
-                # Force all plot-producing targets to finish before scanning
-                # out_dir for figures (see mod_lipidomics_commentary `deps`).
-                deps       = list(
-                    lipid_feature_sel_res,
-                    lipid_class_res,
-                    lipid_biomarker_res,
-                    lipid_pathway_res,
-                    lipid_clustering_obj,
-                    lipid_qc_enhanced
-                )
-            ),
-            format = "file"
-        ),
-
         # ---- HTML report ----
         tar_target(
             lipid_report,
@@ -238,8 +216,7 @@ pipe_lipidomics <- function() {
                 biomarker_res   = lipid_biomarker_res,
                 pathway_res     = lipid_pathway_res,
                 qc_enhanced     = lipid_qc_enhanced,
-                pool_cv         = lipid_pool_cv,
-                commentary_file = lipid_commentary
+                pool_cv         = lipid_pool_cv
             ),
             format = "file"
         ),

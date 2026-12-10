@@ -288,7 +288,7 @@ To step through part of the pipeline in your session, load the functions in the
 same order `_targets.R` does:
 
 ``` r
-for (layer in c("core", "services", "domain", "modules")) {
+for (layer in c("core", "domain", "modules")) {
   files <- sort(list.files(file.path("R", layer), pattern = "\\.R$",
                            full.names = TRUE, recursive = TRUE))
   invisible(lapply(files, source))
@@ -318,38 +318,6 @@ For anything that is a chain of targets rather than a single function, run
 Mummichog results made with the removed python engine need the commit that
 still has it; see "The python engine was removed" in
 [docs/mummichog.md](mummichog.md).
-
-------------------------------------------------------------------------
-
-## 8. Optional AI commentary
-
-AI commentary is not needed for a pipeline run. Enable it only if the project's data-sharing requirements permit the selected backend; do not commit credentials or transmit confidential project inputs without authorization.
-
-### Acknowledgments
-
--   AI-powered figure commentary uses scientific domain knowledge templates informed by [K-Dense AI claude-scientific-skills](https://github.com/K-Dense-AI/claude-scientific-skills) (MIT License). To enable AI commentary, clone their repository into the project root and configure credentials for your chosen backend (see below).
--   Commentary generation is powered by [Claude](https://www.anthropic.com/) (Anthropic) or [GPT-4o](https://openai.com/) (OpenAI).
-
-### AI commentary setup (optional)
-
-Each backend has its own prerequisite. No credentials are stored in or shared via this repository.
-
--   `claude-code` (default): the [`claude` CLI](https://claude.ai/claude-code) must be installed, on your `PATH`, and authenticated (e.g. via `claude login`). The pipeline only checks that the CLI is on `PATH` — authentication is handled by the CLI itself.
--   `claude`: set `ANTHROPIC_API_KEY="your-key-here"` in your environment (or `.Renviron`).
--   `openai`: set `OPENAI_API_KEY="your-key-here"` in your environment (or `.Renviron`).
-
-Enable in your config YAML:
-
-```yaml
-commentary:
-  enabled: true
-  backend: "claude-code"   # "claude-code" (default) | "claude" | "openai"
-  claude_code_model: "sonnet"
-  max_tokens: 1500
-  max_retries: 2
-```
-
-If the configured backend's prerequisite is missing at runtime (`claude` CLI not on `PATH`, `ANTHROPIC_API_KEY` unset, or `OPENAI_API_KEY` unset), the pipeline emits a warning and silently falls back to data-driven commentary (no AI, no cost). Check the run log for a `Falling back to data-driven commentary` message to verify the backend you configured actually engaged.
 
 ------------------------------------------------------------------------
 
