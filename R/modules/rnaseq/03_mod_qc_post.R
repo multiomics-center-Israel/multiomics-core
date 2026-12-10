@@ -16,7 +16,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 
     mat <- pre$expr_work
     meta <- pre$meta
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
 
     # Extract primary color (handle array config for multi-color PCA)
     color_config <- cfg$effects$color %||% "Group"
@@ -162,6 +162,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 #'   (limma)"), or NULL (default) for the established title.
 #' @return `out_file` when the heatmap was written, otherwise `character(0)`.
 draw_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, out_file, title_tag = NULL) {
+    cfg <- with_rna_sample_col(cfg)
     files <- character(0)
     color_config <- cfg$effects$color %||% "Group"
     eff_color <- as.character(color_config[[1]])
