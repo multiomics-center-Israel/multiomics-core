@@ -8,13 +8,9 @@
 # groups per feature aborted with "'x' must be an array of at least two
 # dimensions". One surviving feature after contaminant removal reaches it.
 #
-# pass_filter() is defined twice while #142 is open -- in
-# R/domain/proteomics/02_filtering.R and R/domain/rnaseq/02_filtering.R -- and
-# the domain files are sourced into one environment in sorted order, so the
-# rnaseq definition shadows the proteomics one. Testing whatever is in scope
-# would therefore exercise only one of the two copies. Every behavioural test
-# below runs against both definitions, read from their own files, and the last
-# test pins that the two remain the same function.
+# pass_filter() is defined once, in R/domain/proteomics/02_filtering.R (its
+# only caller). The tests read that definition from its file rather than using
+# whatever is in scope, so they test the code the pipeline runs.
 #
 # All fixtures are synthetic (f1..f4, S1..S6, groups A/B/C).
 
@@ -32,7 +28,7 @@ read_definition <- function(rel_parts, name) {
             as.character(e[[1]]) %in% c("<-", "=") &&
             identical(as.character(e[[2]]), name)
     }, exprs)
-    # A second definition in the same file would make "the two copies" ambiguous.
+    # A second definition in the same file would shadow the first.
     expect_length(hits, 1L)
     # globalenv() as parent: the function looks its helpers up exactly as it
     # does when the pipeline sources it.
@@ -41,12 +37,11 @@ read_definition <- function(rel_parts, name) {
 
 pass_filter_defs <- function() {
     list(
-        proteomics = read_definition(c("R", "domain", "proteomics", "02_filtering.R"), "pass_filter"),
-        rnaseq     = read_definition(c("R", "domain", "rnaseq", "02_filtering.R"), "pass_filter")
+        proteomics = read_definition(c("R", "domain", "proteomics", "02_filtering.R"), "pass_filter")
     )
 }
 
-# Run one expectation against both copies, naming the copy when it fails.
+# Run one expectation against the definition, naming it when it fails.
 for_each_def <- function(f) {
     defs <- pass_filter_defs()
     for (nm in names(defs)) f(defs[[nm]], nm)
@@ -195,19 +190,3 @@ test_that("a feature filtered alone gets the verdict it gets in a larger matrix"
     })
 })
 
-
-# =============================================================================
-# The two copies stay in step
-# =============================================================================
-
-test_that("the proteomics and rnaseq definitions are the same function", {
-    # While #142 is open pass_filter() lives in two files and the rnaseq copy
-    # wins by sort order, so a fix applied to one alone would either do nothing
-    # or split the two modes' filtering. Comparing the deparsed body and formals
-    # compares code: comments are already gone at parse time, so the two copies
-    # may still be documented differently, and neither closure's environment
-    # enters the comparison.
-    defs <- pass_filter_defs()
-    expect_identical(deparse(body(defs$proteomics)), deparse(body(defs$rnaseq)))
-    expect_identical(deparse(formals(defs$proteomics)), deparse(formals(defs$rnaseq)))
-})

@@ -14,8 +14,7 @@
 #
 # Scope note: this guard scans only R/domain/proteomics. Because the whole R/
 # tree is sourced into one environment, proteomics functions can also be
-# shadowed from other directories (e.g. filter_features_optimized in
-# domain/rnaseq), and other layers collide among themselves. A codebase-wide
+# shadowed from other directories, and other layers collide among themselves. A codebase-wide
 # audit of every such collision is tracked in #142; broaden this scan to the
 # full sourced file set once that lands.
 

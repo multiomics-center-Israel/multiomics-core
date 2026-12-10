@@ -1,24 +1,3 @@
-#' Auto-generate all pairwise contrasts from metadata
-#' @param meta    data.frame with sample metadata
-#' @param group_col character, column name defining biological groups
-#' @return data.frame with Contrast_name, Factor, Numerator, Denominator
-auto_generate_contrasts <- function(meta, group_col) {
-    lvls <- sort(unique(as.character(meta[[group_col]])))
-    lvls <- lvls[!is.na(lvls) & nzchar(lvls)]
-    if (length(lvls) < 2) stop("Cannot auto-generate contrasts: fewer than 2 groups in '", group_col, "'.")
-    pairs <- combn(lvls, 2)
-    df <- data.frame(
-        Contrast_name = apply(pairs, 2, function(p) paste0(p[1], "_vs_", p[2])),
-        Factor        = group_col,
-        Numerator     = pairs[1, ],
-        Denominator   = pairs[2, ],
-        stringsAsFactors = FALSE
-    )
-    message(sprintf("Auto-generated %d pairwise contrast(s) from '%s': %s",
-                    nrow(df), group_col, paste(df$Contrast_name, collapse = ", ")))
-    df
-}
-
 #' Generate one contrast per non-control level, each against the control
 #'
 #' Used by the "limma_percontrast" DE method: every other level of `group_col` is
