@@ -553,9 +553,17 @@ test_that("with_rna_sample_col follows the sample-column contract", {
     # effects$samples wins over id_columns$sample_col, as in get_sample_col().
     expect_identical(col(list(effects = list(samples = "Lib"),
                               id_columns = list(sample_col = "SampleID"))), "Lib")
+    # An empty effects$samples counts as unset, so id_columns$sample_col is used.
+    expect_identical(col(list(effects = list(samples = ""),
+                              id_columns = list(sample_col = "Lib"))), "Lib")
     # The rest of effects is left alone.
     expect_identical(with_rna_sample_col(list(effects = list(color = "Group")))$effects$color,
                      "Group")
+    # A malformed value stops with a message rather than falling back silently.
+    expect_error(with_rna_sample_col(list(effects = list(samples = c("A", "B")))),
+                 "must be one column name")
+    expect_error(with_rna_sample_col(list(id_columns = list(sample_col = 1))),
+                 "must be one column name")
 })
 
 test_that("pre-DE QC heatmaps are drawn when effects$samples is unset", {

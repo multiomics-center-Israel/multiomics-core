@@ -273,16 +273,29 @@ compute_tpm <- function(counts, gene_lengths_bp) {
 #' Fill in the sample column for the RNA QC plots
 #'
 #' The QC plots read the sample column from \code{effects$samples}, which the
-#' config template sets but nothing requires. The loader and DE fall back to
-#' \code{id_columns$sample_col} and then \code{"SampleID"}, so a config without
-#' \code{effects$samples} loads and runs DE, then stopped at the QC PCA and
-#' heatmaps. This resolves the column with the same precedence
-#' (\code{get_sample_col()}, then the loader's default) and writes it back, so
-#' every QC plot reads one answer.
+#' config template sets but nothing requires; without it the QC PCA and
+#' heatmaps stopped. When it is unset (NULL or ""), this falls back to the
+#' column the RNA loader aligns the counts on, \code{id_columns$sample_col}, and
+#' then the loader's default \code{"SampleID"}, and writes the answer back so
+#' every QC plot reads the same column. A set value is kept as it is, so
+#' configs that already work plot exactly as before.
 #'
 #' @param cfg The \code{modes$rna} config block.
 #' @return \code{cfg} with \code{effects$samples} set.
 with_rna_sample_col <- function(cfg) {
-    cfg$effects$samples <- tryCatch(get_sample_col(cfg), error = function(e) "SampleID")
+    is_set <- function(x) !is.null(x) && !identical(x, "")
+    col <- if (is_set(cfg$effects$samples)) {
+        cfg$effects$samples
+    } else if (is_set(cfg$id_columns$sample_col)) {
+        cfg$id_columns$sample_col
+    } else {
+        "SampleID"
+    }
+    if (!is.character(col) || length(col) != 1L || is.na(col)) {
+        stop("[rnaseq QC] The sample column must be one column name ",
+             "(effects$samples or id_columns$sample_col in modes$rna); got: ",
+             paste(format(col), collapse = ", "), call. = FALSE)
+    }
+    cfg$effects$samples <- col
     cfg
 }
