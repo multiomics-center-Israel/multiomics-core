@@ -318,34 +318,19 @@ draw_rna_sample_structure_plots <- function(qc_mat, meta, cfg, out_qc, stage = "
         }
     }
 
-    # --- Get heatmap annotation columns ---
-    annot_cols <- cfg$effects$heatmap_annotations %||% NULL
-    # Fallback to primary color if no annotations specified
-    if (is.null(annot_cols)) {
-        annot_cols <- NULL  # Will use default single-column in heatmap functions
-    }
-
-    # --- Get heatmap visualization settings ---
-    hm_viz <- cfg$qc$heatmap_viz %||% list()
-    show_labels <- hm_viz$show_sample_labels %||% TRUE  # Default TRUE to show sample names
-    cluster_samples <- hm_viz$cluster_samples %||% TRUE
-    adjust_scale <- hm_viz$adjust_correlation_scale %||% TRUE
+    # --- Heatmap annotation columns and visualization settings ---
+    hm_settings <- rna_qc_heatmap_settings(cfg)
+    annot_cols <- hm_settings$annot_cols
+    show_labels <- hm_settings$show_labels
+    cluster_samples <- hm_settings$cluster_samples
+    adjust_scale <- hm_settings$adjust_scale
 
     # ---------- Sample distance heatmap (conditional: skip for large datasets) ----------
     should_generate_dist_heatmap <- !isTRUE(adaptive_enabled) || (n_samples <= max_samples_heatmaps)
     if (should_generate_dist_heatmap) {
         f_dist <- out_path("sample_distance_heatmap")
-        # Use primary color for heatmap
-        cfg_temp <- cfg
-        cfg_temp$effects$color <- primary_color
-        ph_dist <- qc_sample_distance_heatmap(
-            qc_mat, meta, cfg_temp,
-            annot_cols = annot_cols,
-            out_file = f_dist,
-            show_labels = show_labels,
-            cluster_samples = cluster_samples,
-            title = if (!is.null(title_tag)) tagged("Sample distance heatmap")
-        )
+        ph_dist <- build_rna_dist_heatmap(qc_mat, meta, cfg, title_tag = title_tag,
+                                          out_file = f_dist)
         files <- c(files, f_dist)
         plots$dist_heatmap <- ph_dist
     } else if (isTRUE(adaptive_enabled)) {
@@ -471,6 +456,59 @@ draw_rna_sample_structure_plots <- function(qc_mat, meta, cfg, out_qc, stage = "
     }
 
     list(files = unique(files), plots = plots, excluded = excluded)
+}
+
+#' Heatmap settings of the RNA QC plots
+#'
+#' The one reading of `effects$heatmap_annotations` and `qc$heatmap_viz` for
+#' the sample-structure heatmaps ([draw_rna_sample_structure_plots()],
+#' [build_rna_dist_heatmap()]).
+#'
+#' @param cfg The `config$modes$rna` list.
+#' @return A list with `annot_cols` (character, or NULL for the default
+#'   single-column annotation), `show_labels`, `cluster_samples` and
+#'   `adjust_scale` (logical).
+#' @examples
+#' rna_qc_heatmap_settings(list(qc = list(heatmap_viz = list(cluster_samples = FALSE))))
+rna_qc_heatmap_settings <- function(cfg) {
+    hm_viz <- cfg$qc$heatmap_viz %||% list()
+    list(
+        annot_cols      = cfg$effects$heatmap_annotations %||% NULL,
+        show_labels     = hm_viz$show_sample_labels %||% TRUE,
+        cluster_samples = hm_viz$cluster_samples %||% TRUE,
+        adjust_scale    = hm_viz$adjust_correlation_scale %||% TRUE
+    )
+}
+
+#' Sample distance heatmap of one RNA QC matrix
+#'
+#' Coloured by the primary colour column, with the configured annotations and
+#' display settings ([rna_qc_heatmap_settings()]). Used by
+#' [draw_rna_sample_structure_plots()], which writes it, and by
+#' [mod_rnaseq_batch_qc_payload()], which keeps the object for the Shiny
+#' payload. Whether the heatmap is drawn at all (the sample-count limit) is
+#' decided by the caller.
+#'
+#' @param qc_mat QC matrix (features x samples).
+#' @param meta Sample metadata.
+#' @param cfg The `config$modes$rna` list.
+#' @param title_tag Text that marks the plot (e.g. "batch-corrected (limma)"),
+#'   or NULL (default) for the established title.
+#' @param out_file PNG path, or NULL (default) to build without writing.
+#' @return A pheatmap object.
+build_rna_dist_heatmap <- function(qc_mat, meta, cfg, title_tag = NULL, out_file = NULL) {
+    cfg <- with_rna_sample_col(cfg)
+    settings <- rna_qc_heatmap_settings(cfg)
+    cfg_temp <- cfg
+    cfg_temp$effects$color <- rna_qc_color_values(cfg)[1]
+    qc_sample_distance_heatmap(
+        qc_mat, meta, cfg_temp,
+        annot_cols = settings$annot_cols,
+        out_file = out_file,
+        show_labels = settings$show_labels,
+        cluster_samples = settings$cluster_samples,
+        title = if (!is.null(title_tag)) sprintf("Sample distance heatmap — %s", title_tag)
+    )
 }
 
 #' Rows a PCA can use

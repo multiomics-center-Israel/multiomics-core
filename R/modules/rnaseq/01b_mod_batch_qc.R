@@ -55,7 +55,7 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
     meta <- pre$meta
     rec <- batch_corrected$record
     suffix <- paste0("_batch_corr_", rec$method)
-    title_tag <- sprintf("batch-corrected (%s)", rec$method)
+    title_tag <- rna_batch_title_tag(rec$method)
 
     # The uncorrected QC matrix is the reference: the variance-ranked gene
     # subsets (top-variable-gene PCAs, expression heatmaps) are chosen there,
@@ -68,8 +68,7 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
     )$files
 
     # Top-DE heatmap, when the DE summary can be built (as in mod_rnaseq_qc_post).
-    sumdf <- de_res$summary_df %||%
-        tryCatch(build_rnaseq_summary_df(de_res$tables, cfg$de), error = function(e) NULL)
+    sumdf <- rna_batch_qc_summary_df(de_res, cfg)
     if (!is.null(sumdf)) {
         files <- c(files, draw_rna_top_de_heatmap(
             batch_corrected$expr_work, meta, sumdf, cfg,
@@ -93,6 +92,103 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
     # plot whose device or widget could not be saved is not one of them.
     files <- unique(files)
     files[file.exists(files)]
+}
+
+#' Before/after batch-correction QC figures for the Shiny payload
+#'
+#' The objects behind the report's "Batch Correction (exploratory)" section,
+#' for `payload$batch_qc` ([new_batch_qc_payload()]):
+#'
+#'   * `pca`: the plots of `PCA_batch_before_after.png`, from
+#'     [build_rna_batch_pca_panels()] with the labels of
+#'     [rna_batch_pca_panel_columns()];
+#'   * `samples_hm`: the sample distance heatmap. The uncorrected side is the
+#'     one [mod_rnaseq_qc_pre()] drew; the corrected side is built only when
+#'     that one exists, since both sides have the same samples and settings
+#'     and so fall under the same sample-count limit;
+#'   * `top_de_hm`: the top-DE heatmap. The uncorrected side is the one
+#'     [mod_rnaseq_qc_post()] built; the corrected side comes from
+#'     [build_rna_top_de_heatmap()] on the corrected analysis matrix.
+#'
+#' The corrected figures are built by the same functions, from the same
+#' inputs, as the PNGs written by [mod_rnaseq_batch_qc()]; that target writes
+#' files only, so its objects cannot be read back. Nothing here is random.
+#'
+#' Nothing is built unless `batch_corrected$ran` records that a correction
+#' ran -- the runtime evidence, not the config that requested it.
+#'
+#' @param pre List returned by `preprocess_rna()` (the uncorrected matrices).
+#' @param batch_corrected Output of [compute_rna_batch_correction()].
+#' @param de_res DE results list from `mod_rnaseq_de()`.
+#' @param config Full config list.
+#' @param qc_pre_obj Output of [mod_rnaseq_qc_pre()].
+#' @param qc_post_obj Output of [mod_rnaseq_qc_post()].
+#' @return The `batch_qc` list, or `NULL` when no correction ran.
+mod_rnaseq_batch_qc_payload <- function(pre, batch_corrected, de_res, config,
+                                        qc_pre_obj, qc_post_obj) {
+    if (!isTRUE(batch_corrected$ran)) return(NULL)
+
+    assert_pre_contract(pre, stage = "rna")
+    cfg <- with_rna_sample_col(config$modes$rna)
+    meta <- pre$meta
+    rec <- batch_corrected$record
+    batch_cols <- strsplit(rec$batch_cols, ";", fixed = TRUE)[[1]]
+    title_tag <- rna_batch_title_tag(rec$method)
+
+    pca_panels <- build_rna_batch_pca_panels(
+        before     = rna_qc_expr(pre, cfg$qc),
+        after      = batch_corrected$qc_expr,
+        meta       = meta,
+        cfg        = cfg,
+        group_col  = rec$group_col,
+        batch_cols = batch_cols,
+        method     = rec$method
+    )
+
+    dist_before <- qc_pre_obj$plots$dist_heatmap
+    dist_after <- if (!is.null(dist_before)) {
+        build_rna_dist_heatmap(batch_corrected$qc_expr, meta, cfg, title_tag = title_tag)
+    }
+
+    top_before <- qc_post_obj$plots$top_de_heatmap
+    sumdf <- rna_batch_qc_summary_df(de_res, cfg)
+    top_after <- if (!is.null(top_before) && !is.null(sumdf)) {
+        build_rna_top_de_heatmap(batch_corrected$expr_work, meta, sumdf, cfg,
+                                 title_tag = title_tag)
+    }
+
+    new_batch_qc_payload(
+        method            = rec$method,
+        batch_cols        = batch_cols,
+        group_col         = rec$group_col,
+        qc_keys_corrected = FALSE,  # the payload's expr_norm, pca_* and samples_hm come from rna_pre
+        de                = rna_de_batch_treatment(de_res),
+        pca_panels        = pca_panels,
+        pca_columns       = rna_batch_pca_panel_columns(cfg, rec$group_col, batch_cols),
+        samples_hm        = list(uncorrected = dist_before, corrected = dist_after),
+        top_de_hm         = list(uncorrected = top_before, corrected = top_after)
+    )
+}
+
+#' Title tag of the batch-corrected RNA QC plots
+#'
+#' @param method Correction method that ran.
+#' @return A single string, e.g. `"batch-corrected (limma)"`.
+#' @examples
+#' rna_batch_title_tag("combat")  # "batch-corrected (combat)"
+rna_batch_title_tag <- function(method) {
+    sprintf("batch-corrected (%s)", method)
+}
+
+#' DE summary table for the batch-corrected top-DE heatmap
+#'
+#' @param de_res DE results list from `mod_rnaseq_de()`.
+#' @param cfg The `config$modes$rna` list.
+#' @return `de_res$summary_df`, else the table built from `de_res$tables`, or
+#'   `NULL` when it cannot be built.
+rna_batch_qc_summary_df <- function(de_res, cfg) {
+    de_res$summary_df %||%
+        tryCatch(build_rnaseq_summary_df(de_res$tables, cfg$de), error = function(e) NULL)
 }
 
 #' Colour columns of the before/after PCA panel

@@ -22,6 +22,8 @@
 #' @param clustering_res Optional: pre-computed clustering results
 #' @param annot Optional: external annotation data.frame
 #' @param trinotate_main Optional: Trinotate annotation data.frame (for legacy compatibility)
+#' @param batch_qc Optional: the `batch_qc` block from
+#'   `mod_rnaseq_batch_qc_payload()`; NULL (default) when no correction ran.
 #'
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus any omics-specific extension keys.
@@ -38,7 +40,8 @@ build_shiny_payload_rnaseq <- function(
     trinotate_main = NULL,
     xlsx_files = NULL,
     pathway_res = NULL,
-    out_dir = NULL
+    out_dir = NULL,
+    batch_qc = NULL
 ) {
     # ============================================================
     # Initialize canonical payload structure
@@ -113,6 +116,10 @@ build_shiny_payload_rnaseq <- function(
         if (!is.null(pca_res$plots$dist_heatmap)) payload$samples_hm <- pca_res$plots$dist_heatmap
 
     }
+
+    # batch_qc: before/after batch-correction figures, built upstream by
+    # mod_rnaseq_batch_qc_payload() (NULL when no correction ran).
+    payload["batch_qc"] <- list(batch_qc)
 
     # ============================================================
     # DE RESULTS
