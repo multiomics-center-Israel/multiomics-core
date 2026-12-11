@@ -261,8 +261,3 @@ write_execution_info <- function(config, run_dir, config_path = NULL, manifest_d
 
     written_files
 }
-
-# Helper for %||%
-`%||%` <- function(x, y) {
-    if (is.null(x)) y else x
-}

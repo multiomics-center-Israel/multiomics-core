@@ -364,33 +364,3 @@ build_de_summary_counts_proteomics <- function(de_stats, contrasts, out_dir = NU
 
     result
 }
-
-
-#' Build DE contrast summary (proteomics-specific)
-#'
-#' @param de_stats DE statistics data.frame
-#' @return data.frame with contrast summary
-#' @keywords internal
-build_de_contrast_summary <- function(de_stats) {
-    if (is.null(de_stats)) return(NULL)
-
-    # Find pass columns
-    pass_cols <- grep("^pass_", names(de_stats), value = TRUE)
-    pass_cols <- setdiff(pass_cols, "pass_any_contrast")
-
-    if (length(pass_cols) == 0) return(NULL)
-
-    summaries <- lapply(pass_cols, function(col) {
-        contrast_name <- sub("^pass_", "", col)
-        sig_count <- sum(!is.na(de_stats[[col]]) & de_stats[[col]] == 1, na.rm = TRUE)
-
-        data.frame(
-            Name = contrast_name,
-            any = sig_count,
-            stringsAsFactors = FALSE
-        )
-    })
-
-    do.call(rbind, summaries)
-}
-

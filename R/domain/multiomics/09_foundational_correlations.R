@@ -851,57 +851,6 @@ compute_clustering_consistency <- function(harmonized, common_samples, metadata,
     )
 }
 
-#' Compute Adjusted Rand Index
-compute_ari <- function(c1, c2) {
-    if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::ARI(c1, c2))
-    }
-
-    # Simple implementation
-    n <- length(c1)
-    tab <- table(c1, c2)
-
-    sum_comb_a <- sum(choose(rowSums(tab), 2))
-    sum_comb_b <- sum(choose(colSums(tab), 2))
-    sum_comb <- sum(choose(tab, 2))
-
-    expected <- (sum_comb_a * sum_comb_b) / choose(n, 2)
-    max_index <- 0.5 * (sum_comb_a + sum_comb_b)
-
-    if (max_index == expected) return(1)
-
-    (sum_comb - expected) / (max_index - expected)
-}
-
-#' Compute Normalized Mutual Information
-compute_nmi <- function(c1, c2) {
-    if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::NMI(c1, c2))
-    }
-
-    # Simple implementation
-    tab <- table(c1, c2)
-    n <- sum(tab)
-
-    # Joint entropy
-    p_joint <- tab / n
-    p_joint <- p_joint[p_joint > 0]
-    h_joint <- -sum(p_joint * log(p_joint))
-
-    # Marginal entropies
-    p1 <- table(c1) / n
-    p2 <- table(c2) / n
-    h1 <- -sum(p1 * log(p1))
-    h2 <- -sum(p2 * log(p2))
-
-    # Mutual information
-    mi <- h1 + h2 - h_joint
-
-    # Normalized
-    if (h1 + h2 == 0) return(0)
-    2 * mi / (h1 + h2)
-}
-
 #' Compute within-condition vs between-condition similarity
 compute_condition_similarity <- function(harmonized, common_samples, metadata,
                                           condition_col, fc) {
