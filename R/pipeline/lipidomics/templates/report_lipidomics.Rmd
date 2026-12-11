@@ -1952,8 +1952,9 @@ cat("\n---\n\n")
     `Changed in total` = ora$n_changed_total,
     `% of class changed` = ora$pct_class_changed,
     Expected         = ora$expected,
-    # Infinite when every changed lipid of the direction is in the class;
-    # written out, because a table cell cannot hold a non-finite number.
+    # Infinite when every lipid of the class changed in that direction, or
+    # when every lipid that changed in that direction is in the class; written
+    # out, because a table cell cannot hold a non-finite number.
     `Odds ratio`     = ifelse(is.infinite(ora$odds_ratio), "Inf",
                               formatC(ora$odds_ratio, format = "f", digits = 2)),
     `p-value`        = ora$p_value,
@@ -2134,7 +2135,7 @@ if (is.null(class_res$correlation)) {
 
 ## Class Enrichment (ORA) {.tabset}
 
-For each contrast, are the lipids that **changed** over-represented in a lipid class compared with all tested lipids? "Changed" means the lipids that differential analysis flagged as passing its thresholds for that contrast; increased (**Up**) and decreased (**Down**) lipids are tested separately, because a class can gain some species and lose others. One-sided Fisher's exact test per class of at least 3 lipids; Benjamini-Hochberg FDR across classes within each contrast and direction. *Expected* is the number of changed lipids expected in the class by chance. An odds ratio of Inf means every changed lipid of that direction is in the class.
+For each contrast, are the lipids that **changed** over-represented in a lipid class compared with all tested lipids? "Changed" means the lipids that differential analysis flagged as passing its thresholds for that contrast; increased (**Up**) and decreased (**Down**) lipids are tested separately, because a class can gain some species and lose others. One-sided Fisher's exact test per class of at least 3 lipids; Benjamini-Hochberg FDR across classes within each contrast and direction. *Expected* is the number of changed lipids expected in the class by chance. An odds ratio of Inf occurs when every lipid of the class changed in that direction, or when every lipid that changed in that direction belongs to the class.
 
 ```{r class-ora, results='asis'}
 .ora <- class_res$ora

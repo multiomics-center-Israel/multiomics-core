@@ -13,7 +13,7 @@
 # Every total is summed from sample-normalized linear intensities of the
 # biological samples (ADR 0007): the caller passes lipid_biological_pre().
 #
-# Methods by Ifat Gavish-Abramovich (PR #496).
+# Methods from the reference implementation (PR #496).
 
 
 #' Samples, groups and contrasts shared by the class analyses

@@ -17,7 +17,7 @@
 # row_data (shorthand_name, lipid_class). The class analysis, the final Excel
 # and every other stage therefore read the same lipid class.
 #
-# Parser and nomenclature by Ifat Gavish-Abramovich (PR #496).
+# Parser and nomenclature from the reference implementation (PR #496).
 
 
 # Classes whose shorthand carries a single fatty chain: a lone "C:DB" is the

@@ -3,7 +3,7 @@
 # Plots of the lipid class analysis. Each takes the tables computed in
 # 05_lipid_class_analysis.R and decides nothing statistical itself.
 #
-# Plot designs by Ifat Gavish-Abramovich (PR #496).
+# Plot designs from the reference implementation (PR #496).
 
 
 #' Significance stars for an FDR
