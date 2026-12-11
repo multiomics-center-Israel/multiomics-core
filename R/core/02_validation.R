@@ -90,14 +90,6 @@ get_sample_col <- function(cfg) {
     sample_col
 }
 
-# Helper for %||% (duplicated here or relies on core loading order, better strictly define/import if possible, but for tar_source likely fine if defined once available project-wide.
-# However, to be safe, I'll define it here if not already defined or assume it's available.
-# Actually, since these are independent files, I should define it if used inside functions?
-# Only get_sample_col uses it. I'll include it here locally or assume common utils. Using local define for safety.)
-`%||%` <- function(x, y) {
-    if (is.null(x)) y else x
-}
-
 #' Assert a strict numeric matrix contract
 assert_numeric_matrix <- function(x, name = "x") {
     if (!is.matrix(x)) stop(sprintf("`%s` must be a matrix.", name))
