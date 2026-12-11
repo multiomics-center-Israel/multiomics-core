@@ -85,6 +85,13 @@ test_that("the differential-analysis box states the rule it is given", {
   expect_no_match(bare, "is flagged when", fixed = TRUE)
 })
 
+test_that("boxes state the scale an analysis is computed on", {
+  # lipid_class_correlation() and category_contrast_stats() work on
+  # log2(total + 1); Pearson correlation is not invariant to that transform.
+  expect_match(lipid_report_explanation("class_correlation"), "log2(total + 1)", fixed = TRUE)
+  expect_match(lipid_report_explanation("class_abundance"), "log2(total + 1)", fixed = TRUE)
+})
+
 test_that("the guide has its tabs, captions its sketches and loads nothing", {
   tabs <- c("intro", "symbols", "backbones", "ether", "sphingoid", "head_groups", "syntax")
   html <- vapply(tabs, lipid_nomenclature_guide, character(1))
