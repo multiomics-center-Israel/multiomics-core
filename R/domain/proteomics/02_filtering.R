@@ -79,15 +79,6 @@ filter_proteomics_by_min_count <- function(expr_mat, row_data, meta, cfg, group_
     list(expr_mat = expr_mat_filt, row_data = row_data_filt, ids = ids, keep = keep)
 }
 
-# ==============================================================================
-# Legacy wrapper (DEPRECATED)
-# ==============================================================================
-#' @deprecated Use filter_features_optimized() instead
-filter_features_dynamic <- function(norm_mat, meta, sample_col, group_col, threshold = 3) {
-    warning("filter_features_dynamic is deprecated. Using optimized engine with provided threshold.")
-    filter_features_optimized(norm_mat, meta, sample_col, group_col, threshold)
-}
-
 #' Determine which features pass the filter based on min_count per condition
 #'
 #' @param expr_mat Features x samples matrix; a cell counts as observed when it
