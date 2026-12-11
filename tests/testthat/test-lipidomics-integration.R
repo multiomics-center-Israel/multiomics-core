@@ -177,4 +177,41 @@ test_that("lipidomics: HTML report renders", {
   )
   expect_true(file.exists(report_path))
   expect_gt(file.info(report_path)$size, 0)
+
+  # Whitespace collapsed: pandoc wraps prose, so a phrase can straddle a line.
+  html <- gsub("[[:space:]]+", " ", paste(readLines(report_path, warn = FALSE), collapse = " "))
+
+  # Explanation boxes: present, and collapsed until clicked (no `open`).
+  boxes <- regmatches(html, gregexpr("<details class=\"rpt-info\"[^>]*>", html))[[1]]
+  expect_gte(length(boxes), 8)
+  expect_false(any(grepl("open", boxes, fixed = TRUE)))
+  # Only for what ran: biomarker and pathway are off in this fixture.
+  expect_match(html, "Principal component analysis (PCA)", fixed = TRUE)
+  expect_no_match(html, "marked as candidates", fixed = TRUE)
+  expect_no_match(html, "built-in reaction table", fixed = TRUE)
+
+  # The banner links to the guide, and the guide has its seven tabs.
+  expect_match(html, "id=\"lipid-nomenclature-guide\"", fixed = TRUE)
+  expect_match(html, "href=['\"]#lipid-nomenclature-guide['\"]")
+  for (tab in c("Symbols", "Backbone structures", "Ether vs plasmalogen",
+                "Sphingoid bases \\(m/d/t\\)", "Head groups", "Annotation syntax",
+                "Lipid classes")) {
+    expect_match(html, paste0(tab, "</h2>"), info = tab)
+  }
+
+  # Self-contained: nothing is loaded from the network.
+  expect_no_match(html, "<(script|link|img)[^>]*(src|href)=[\"']https?://")
+
+  # The glossary counts the population the report and the class analysis use.
+  analysed <- pre$row_data[as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work), ,
+                           drop = FALSE]
+  gl <- lipid_class_glossary_counts(analysed)
+  expect_identical(gl$n_features, nrow(pre$expr_work))
+  expect_identical(gl$n_matched + gl$n_unmatched, gl$n_features)
+  by_class <- rbind(gl$glossary[gl$glossary$n_lipids > 0, c("lipid_class", "n_lipids")],
+                    gl$unmatched)
+  by_class <- by_class[order(by_class$lipid_class), ]
+  from_class_analysis <- class_res$class_summary[order(class_res$class_summary$lipid_class), ]
+  expect_identical(by_class$lipid_class, as.character(from_class_analysis$lipid_class))
+  expect_identical(by_class$n_lipids, as.integer(from_class_analysis$n_lipids))
 })
