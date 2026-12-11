@@ -16,6 +16,9 @@
 #                                  column under a name that says what it is;
 #   mmc_input_counts()             what entered the engine for a contrast, read
 #                                  from its run record and the DE results;
+#   mmc_gsea_evidence_shown()      which pathways the report's GSEA Evidence
+#                                  tab shows, shared with the overview so the
+#                                  two cannot disagree;
 #   .mmc_evidence_level()          the one rule that turns a raw and an
 #                                  adjusted p-value into "adjusted" /
 #                                  "nominal" / "none" / "absent", shared by the
@@ -43,8 +46,8 @@
 #' whether a pathway carries a Mummichog signal, and whether its ORA evidence
 #' is shown, by raw p < `p_cutoff` alone. With a `p_cutoff` below `fdr`, a
 #' pathway could otherwise read "adjusted" here while the Summary calls it
-#' "No nominal Mummichog signal". An adjusted value that is NA (e.g. the python
-#' engine reports no adjusted ORA p-value) can never give `"adjusted"`.
+#' "No nominal Mummichog signal". An adjusted value that is NA (e.g. a pathway
+#' GSEA tested without a p-value) can never give `"adjusted"`.
 #'
 #' @param p        Raw p-values.
 #' @param adj      Adjusted p-values (same length; NA allowed).
@@ -109,7 +112,7 @@
   "ORA status", "ORA raw p", "ORA Holm-adjusted p",
   "GSEA status", "GSEA raw p", "GSEA BH FDR",
   "ORA overlap ECs (Sig.EC)", "Features in overlap ECs",
-  "Annotation agreement (ECs)", "ORA evidence",
+  "Annotation agreement (ECs)", "ORA evidence", "GSEA evidence",
   "Identified-metabolite enrichment", "Interpretation",
   "Nominal Mummichog signal", "ORA raw p type")
 
@@ -126,13 +129,19 @@
 #'   \item each test's status (`.mmc_evidence_level()`), with ORA's raw p and
 #'     its Holm-adjusted p (MetaboAnalyst-compatible engine) and GSEA's raw p
 #'     and BH FDR in separate columns;
-#'   \item for the MetaboAnalyst-compatible engine, a pathway absent from the
-#'     ORA table had no significant EC (the engine reports only pathways with
-#'     one), so it reads "No significant EC overlap", never "Not tested";
+#'   \item a pathway absent from the ORA table had no significant EC (the
+#'     engine reports only pathways with one), so it reads "No significant EC
+#'     overlap", never "Not tested";
 #'   \item `ORA overlap ECs (Sig.EC)` and `Features in overlap ECs` only for
 #'     pathways nominal in ORA, so a GSEA-only pathway is never shown ORA
 #'     evidence; the feature count includes features that are not significant
-#'     and features that matched no pathway candidate themselves.
+#'     and features that matched no pathway candidate themselves;
+#'   \item `GSEA evidence`, where the pathway's GSEA Evidence is: in the
+#'     report's GSEA Evidence tab (`mmc_gsea_evidence_shown()`), or only under
+#'     Advanced / Downloads (beyond the tab's limit, not nominal, or without a
+#'     GSEA p-value). It names the exports only when the evidence exists, and
+#'     otherwise says why there is none: GSEA not run, the legacy method, the
+#'     evidence not built, or the pathway not tested by GSEA.
 #' }
 #'
 #' @param ora_table   The section's ORA table (`build_mummichog_pathway_table()`).
@@ -142,8 +151,12 @@
 #' @param identified  Result of `mmc_identified_support()`.
 #' @param library_ids Result of `mmc_identified_pathway_library()`.
 #' @param p_cutoff    Nominal threshold.
-#' @param engine      `"metaboanalyst"` or `"python"`.
 #' @param evidence_note Why evidence was not built, or NULL.
+#' @param gsea_evidence The section's GSEA Evidence
+#'   (`build_mummichog_ma_gsea_evidence()`), or NULL.
+#' @param gsea_evidence_note Why the GSEA Evidence was not built, or NULL.
+#' @param gsea_method The GSEA method that ran (`"fgsea"` or
+#'   `"metaboanalyst_legacy"`), or NULL when unknown.
 #' @param fdr         Adjusted-p threshold.
 #' @return A data.frame with columns `.MMC_OVERVIEW_COLS`; zero rows when there
 #'   are no pathway results.
@@ -151,20 +164,22 @@
 #' ora <- data.frame(Pathway = c("a", "b"), Overlap = c(2, 1),
 #'                   "Pathway size" = c(5, 4), "Enrichment ratio" = c(0.4, 0.25),
 #'                   p.value = c(0.01, 0.3), check.names = FALSE)
-#' build_mummichog_overview(ora, engine = "python")
+#' build_mummichog_overview(ora)
 build_mummichog_overview <- function(ora_table, gsea_table = NULL,
                                      evidence = NULL, pathway_ids = NULL,
                                      identified = NULL,
                                      library_ids = character(0),
-                                     p_cutoff = 0.05, engine = "python",
+                                     p_cutoff = 0.05,
                                      evidence_note = NULL,
+                                     gsea_evidence = NULL,
+                                     gsea_evidence_note = NULL,
+                                     gsea_method = NULL,
                                      fdr = .MMC_SUMMARY_FDR) {
   base <- build_mummichog_summary(
     ora_table, gsea_table = gsea_table, evidence = evidence,
     pathway_ids = pathway_ids, identified = identified,
     library_ids = library_ids, p_cutoff = p_cutoff, fdr = fdr,
     top_n = .Machine$integer.max)
-  is_ma <- identical(engine, "metaboanalyst")
   n <- nrow(base)
   at <- if (is.data.frame(ora_table)) match(base$Pathway, ora_table$Pathway) else
     rep(NA_integer_, n)
@@ -175,7 +190,7 @@ build_mummichog_overview <- function(ora_table, gsea_table = NULL,
     suppressWarnings(as.numeric(ora_table[[col]][at]))
   }
   ora_p   <- base[["ORA p.value"]]
-  holm    <- if (is_ma) col_at("adj.p Holm FET") else rep(NA_real_, n)
+  holm    <- col_at("adj.p Holm FET")
   overlap <- col_at("Overlap")
   gsea_p  <- base[["GSEA P.Value"]]
   gsea_q  <- base[["GSEA padj"]]
@@ -185,8 +200,7 @@ build_mummichog_overview <- function(ora_table, gsea_table = NULL,
   ora_status <- c(adjusted = sprintf("Holm-adjusted p < %g", fdr),
                   nominal  = sprintf("Nominal (raw p < %g)", p_cutoff),
                   none     = "Not nominal",
-                  absent   = if (is_ma) "No significant EC overlap (not in ORA table)"
-                             else "Not in ORA results")[ora_lvl]
+                  absent   = "No significant EC overlap (not in ORA table)")[ora_lvl]
   gsea_status <- if (!is.data.frame(gsea_table)) rep("GSEA not run", n) else
     c(adjusted = sprintf("BH FDR < %g", fdr),
       nominal  = sprintf("Nominal (raw p < %g)", p_cutoff),
@@ -203,10 +217,34 @@ build_mummichog_overview <- function(ora_table, gsea_table = NULL,
   gsea_nom <- gsea_lvl %in% c("adjusted", "nominal")
   feats    <- base[["Supporting features"]]
   ev <- rep("—", n)
-  ev[ora_nom & !is.na(feats)] <- "See Pathway Evidence"
+  ev[ora_nom & !is.na(feats)] <- "See ORA Evidence"
   ev[ora_nom & is.na(feats)]  <- if (is.null(evidence_note))
-    "Not available" else "Not available: evidence not built (see Pathway Evidence)"
+    "Not available" else "Not available: evidence not built (see ORA Evidence)"
   ev[!ora_nom & gsea_nom] <- "GSEA-only signal: no ORA evidence shown"
+
+  # Where each pathway's GSEA Evidence is, from the same rule the report's tab
+  # uses; the exports are named only when the evidence exists.
+  gev <- if (!is.data.frame(gsea_table)) {
+    rep("GSEA not run", n)
+  } else if (is.null(gsea_evidence)) {
+    # Only pathways GSEA tested could have had GSEA Evidence.
+    legacy <- !is.null(gsea_method) && !identical(gsea_method, "fgsea")
+    out <- rep("Not tested by GSEA", n)
+    out[base$Pathway %in% gsea_table$Pathway] <-
+      if (legacy) "Not built for the legacy GSEA method" else if (is.null(gsea_evidence_note))
+        "Not available" else "Not available: GSEA Evidence not built (see GSEA Evidence)"
+    out
+  } else {
+    tested <- base$Pathway %in% gsea_evidence$pathway_summary$Pathway
+    out <- rep("Not tested by GSEA", n)
+    out[tested & is.na(gsea_p)] <- "No GSEA p-value: see Advanced / Downloads"
+    out[tested & !is.na(gsea_p) & !gsea_nom] <- "Not nominal: see Advanced / Downloads"
+    out[tested & gsea_nom] <- sprintf(
+      "Beyond the %d shown: see Advanced / Downloads", .MMC_GSEA_EVIDENCE_SHOWN_MAX)
+    out[base$Pathway %in% mmc_gsea_evidence_shown(gsea_evidence, p_cutoff, fdr)] <-
+      "See GSEA Evidence"
+    out
+  }
 
   agree <- base[["Annotation agreement"]]
   agree[!ora_nom] <- "—"
@@ -225,12 +263,13 @@ build_mummichog_overview <- function(ora_table, gsea_table = NULL,
     "Features in overlap ECs"    = ifelse(ora_nom, feats, NA_real_),
     "Annotation agreement (ECs)" = agree,
     "ORA evidence"               = ev,
+    "GSEA evidence"              = gev,
     "Identified-metabolite enrichment" =
       .mmc_identified_wording(base[["Identified-metabolite support"]], fdr),
     "Interpretation"             = .mmc_relabel(base[["Mummichog contribution"]],
                                                 .MMC_INTERPRETATION_LABELS),
     "Nominal Mummichog signal"   = base[["Nominal Mummichog signal"]],
-    "ORA raw p type"             = rep(if (is_ma) "FET" else "empirical", n)
+    "ORA raw p type"             = rep("FET", n)
   )
 }
 
@@ -261,6 +300,69 @@ mmc_dt_column_formats <- function(df) {
   list(pval = pval, int = setdiff(num[whole], pval))
 }
 
+# The most pathways the report's GSEA Evidence tab shows; the rest are under
+# Advanced / Downloads and in the exports.
+.MMC_GSEA_EVIDENCE_SHOWN_MAX <- 25L
+
+#' Which pathways the report's GSEA Evidence tab shows
+#'
+#' The pathways of the GSEA Evidence whose GSEA raw p is nominal (below
+#' `p_cutoff`, `.mmc_evidence_level()`), ordered by raw p and then by name, at
+#' most `max_n`. A pathway without a GSEA p-value is never nominal, so it is
+#' left to Advanced / Downloads and the exports. The one rule the tab and the
+#' overview's `GSEA evidence` column share.
+#'
+#' @param gsea_evidence The section's GSEA Evidence, or NULL.
+#' @param p_cutoff      Nominal threshold (`mummichog.p_cutoff`).
+#' @param fdr           Adjusted-p threshold (does not change which are shown).
+#' @param max_n         The most pathways shown.
+#' @return Character vector of pathway names, in display order.
+#' @examples
+#' ev <- list(pathway_summary = data.frame(
+#'   Pathway = c("a", "b", "c"), "GSEA raw p" = c(0.2, 0.01, NA),
+#'   "GSEA BH FDR" = c(0.3, 0.05, NA), check.names = FALSE))
+#' mmc_gsea_evidence_shown(ev, p_cutoff = 0.05)
+mmc_gsea_evidence_shown <- function(gsea_evidence, p_cutoff,
+                                    fdr = .MMC_SUMMARY_FDR,
+                                    max_n = .MMC_GSEA_EVIDENCE_SHOWN_MAX) {
+  ps <- gsea_evidence$pathway_summary
+  if (!is.data.frame(ps) || nrow(ps) == 0L) return(character(0))
+  p <- suppressWarnings(as.numeric(ps[["GSEA raw p"]]))
+  nom <- .mmc_evidence_level(p, ps[["GSEA BH FDR"]], p_cutoff, fdr) %in%
+    c("adjusted", "nominal")
+  pw <- as.character(ps$Pathway)[nom]
+  utils::head(pw[order(p[nom], pw, method = "radix")], max_n)
+}
+
+#' Display order of one pathway's ECs in the report's GSEA Evidence tab
+#'
+#' Display only: the evidence tables and the GSEA ranking are untouched.
+#' Leading-edge ECs come first, then the pathway's other ranked ECs. Within
+#' each group, ECs follow the enrichment's direction: by signed EC score
+#' descending for a positive enrichment score, ascending for a negative one,
+#' so the ECs nearest the end of the ranking that carries the pathway come
+#' first. EC id breaks ties. When the direction is unavailable (no ES, or an
+#' ES of 0) each group is ordered by EC id.
+#'
+#' @param ec_table One pathway's rows of the GSEA Evidence `ec_table` (with
+#'   `EmpiricalCompound`, `In leading edge` and `EC score`).
+#' @param es       The pathway's enrichment score (`ES`), or NA.
+#' @return Integer row order.
+#' @examples
+#' et <- data.frame(EmpiricalCompound = c("E1", "E2", "E3"),
+#'                  "In leading edge" = c(FALSE, TRUE, TRUE),
+#'                  "EC score" = c(5, 1, 3), check.names = FALSE)
+#' mmc_gsea_evidence_ec_order(et, es = 0.4)   # E3, E2, E1
+mmc_gsea_evidence_ec_order <- function(ec_table, es) {
+  le    <- as.logical(ec_table[["In leading edge"]])
+  score <- suppressWarnings(as.numeric(ec_table[["EC score"]]))
+  id    <- as.character(ec_table$EmpiricalCompound)
+  es    <- suppressWarnings(as.numeric(es))
+  key <- if (length(es) == 1L && !is.na(es) && es != 0) -sign(es) * score else
+    rep(0, length(score))
+  order(!le, key, id, method = "radix")
+}
+
 #' Compact display of the overview for the HTML Summary
 #'
 #' One readable cell per test, so the Summary fits a page: ORA as
@@ -289,6 +391,7 @@ mmc_overview_display <- function(overview) {
     "ORA overlap ECs"            = overview[["ORA overlap ECs (Sig.EC)"]],
     "Features in overlap ECs"    = overview[["Features in overlap ECs"]],
     "Annotation agreement (ECs)" = overview[["Annotation agreement (ECs)"]],
+    "GSEA evidence"              = overview[["GSEA evidence"]],
     "Identified-metabolite enrichment" = overview[["Identified-metabolite enrichment"]],
     "Interpretation"             = overview$Interpretation
   )
@@ -296,12 +399,10 @@ mmc_overview_display <- function(overview) {
 
 #' The complete ORA table with every engine column named for what it holds
 #'
-#' For the MetaboAnalyst-compatible engine, every column of its pathway table
-#' (06n), in its own row order: the EC counts the test uses, the compound
-#' counts (`Hits.*`, putative compound matches, not identified metabolites),
-#' each p-value and its Holm adjustment, and the overlap EC ids. For the python
-#' engine, the section's ORA table under the same naming. Values are copied,
-#' never recomputed.
+#' Every column of the engine's pathway table (06n), in its own row order: the
+#' EC counts the test uses, the compound counts (`Hits.*`, putative compound
+#' matches, not identified metabolites), each p-value and its Holm adjustment,
+#' and the overlap EC ids. Values are copied, never recomputed.
 #'
 #' @param pathways  The contrast's pathway table as read by the stage readers.
 #' @param ora_table The section's ORA table (`build_mummichog_pathway_table()`).
@@ -310,15 +411,6 @@ mmc_overview_display <- function(overview) {
 #' build_mummichog_ora_detail(NULL, NULL)
 build_mummichog_ora_detail <- function(pathways, ora_table) {
   if (!is.data.frame(ora_table) || nrow(ora_table) == 0L) return(NULL)
-  if (!.mmc_is_ma_table(pathways)) {
-    return(data.frame(
-      check.names = FALSE, stringsAsFactors = FALSE,
-      "Pathway"                   = ora_table$Pathway,
-      "ORA overlap ECs"           = ora_table$Overlap,
-      "ECs in pathway"            = ora_table[["Pathway size"]],
-      "Enrichment ratio"          = ora_table[["Enrichment ratio"]],
-      "ORA raw p (empirical)"     = ora_table[["p.value"]]))
-  }
   pw <- pathways[order(pathways$ma_rank), , drop = FALSE]
   num <- function(col) if (col %in% names(pw)) suppressWarnings(as.numeric(pw[[col]])) else
     rep(NA_real_, nrow(pw))
@@ -348,11 +440,10 @@ build_mummichog_ora_detail <- function(pathways, ora_table) {
 #' What entered the mummichog engine for one contrast
 #'
 #' Read, never recomputed: the engine's own counts from its run record
-#' (`ma_run_info.json`, MetaboAnalyst-compatible engine), the size of the
-#' contrast's DE table, and the dataset-wide number of features passing the
-#' overall DE selection (`pass_any_contrast`), which is reported so that it is
-#' not mistaken for the mummichog input. The python engine records none of
-#' the engine counts; they are NA.
+#' (`ma_run_info.json`), the size of the contrast's DE table, and the
+#' dataset-wide number of features passing the overall DE selection
+#' (`pass_any_contrast`), which is reported so that it is not mistaken for the
+#' mummichog input. A count the run record does not hold is NA.
 #'
 #' @param pathways The contrast's pathway table (carries `attr(, "ma_info")`).
 #' @param de_table The contrast's DE table, or NULL.

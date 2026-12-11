@@ -16,7 +16,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 
     mat <- pre$expr_work
     meta <- pre$meta
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
 
     # Extract primary color (handle array config for multi-color PCA)
     color_config <- cfg$effects$color %||% "Group"
@@ -169,6 +169,7 @@ mod_rnaseq_qc_post <- function(pre, de_res, config, out_dir) {
 #'   than two DE genes, no usable adjusted p-values, no matching samples) or
 #'   the heatmap could not be built (with a warning).
 build_rna_top_de_heatmap <- function(mat, meta, sumdf, cfg, title_tag = NULL) {
+    cfg <- with_rna_sample_col(cfg)
     color_config <- cfg$effects$color %||% "Group"
     eff_color <- as.character(color_config[[1]])
 

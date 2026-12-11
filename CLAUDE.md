@@ -28,9 +28,8 @@ The rules below protect our architecture and our data. The last three sections (
 
 ```
 _targets.R         pipeline definition only — NO helper functions go here
-R/                 source of truth for every function, in a strict 5-layer load order:
+R/                 source of truth for every function, in a strict 4-layer load order:
   core/              generic utilities (io, validation, plotting, Excel export, clustering)
-  services/          external integrations (AI commentary)
   domain/<omics>/    omics-specific logic (rnaseq, proteomics, metabolomics, multiomics)
   modules/<omics>/   target-ready wrappers (mod_*) around domain logic
   pipeline/<omics>/  {targets} orchestration (sourced LAST)
@@ -40,7 +39,7 @@ renv.lock          dependency lockfile — gitted, do NOT casually change
 _targets/          pipeline cache — gitignored, NEVER touch
 ```
 
-**Layers depend downward only.** `core` must not depend on `services`, `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
+**Layers depend downward only.** `core` must not depend on `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
 
 > **Repo map:** see `PROJECT_STRUCTURE.md` for the full scanned map (layers, per-file roles, config layout, Shiny contract) — read it after this file. If the layout here drifts from reality, fix it — *but only after asking the user.*
 
@@ -197,6 +196,18 @@ This project uses `{renv}` for reproducible dependencies. The rules:
 - Before declaring a change done, suggest the user run:
   - `targets::tar_validate()` — does the pipeline parse?
   - `targets::tar_outdated()` — what would re-run? Surprises mean you touched something deeper than intended.
+
+---
+
+## Architecture decision records
+
+Significant architectural decisions are recorded in `docs/adr/` (index and format in `docs/adr/README.md`).
+
+- **When:** consider an ADR for a significant new architectural decision, or a change to an existing one, such as a contract between pipeline stages, a data flow, or a scientific rule that several components follow.
+- **Not for:** routine code changes, bug fixes, minor refactors, or every PR.
+- **Content:** an ADR explains why a decision was made, not how the code works. Keep it short, and don't repeat the READMEs.
+- **Before changing an established decision**, read the relevant ADR first.
+- **To replace a decision**, write a new ADR. Mark the old one `Superseded by NNNN` instead of rewriting it.
 
 ---
 

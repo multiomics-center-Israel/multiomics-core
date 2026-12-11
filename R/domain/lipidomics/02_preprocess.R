@@ -61,7 +61,10 @@ apply_lipid_normalization <- function(mat, norm_cfg, row_data = NULL,
 #' @param config  Full pipeline config.
 #' @return list matching the pre-processing contract:
 #'   expr_raw, expr_filt, expr_work, meta, row_data, info,
-#'   normalization_eval (NULL if evaluate_methods not set)
+#'   normalization_eval (NULL if evaluate_methods not set), plus the
+#'   lipidomics matrices \code{expr_log} (normalized and transformed, not
+#'   scaled: what DE tests) and \code{expr_norm_lin} (normalized, linear scale:
+#'   what class totals sum and fold changes are ratios of).
 preprocess_lipidomics <- function(inputs, config) {
     cfg <- config$modes$lipidomics
     format <- inputs$format %||% cfg$input$format %||% "lipidsearch"
@@ -102,6 +105,12 @@ preprocess_lipidomics <- function(inputs, config) {
     # them. Pull through unchanged here; downstream Pool CV QC uses it even
     # when pools are also excluded from the analysis matrix.
     pool_matrix <- parsed$pool_matrix
+    # Formats whose parser does not capture pools: take the "Pool..." columns
+    # (the naming rule exclude_pools uses) before any sample filter runs.
+    if (is.null(pool_matrix)) {
+        pool_ids <- grep("^Pool", sample_ids, ignore.case = TRUE, value = TRUE)
+        if (length(pool_ids) > 0) pool_matrix <- expr_raw[, pool_ids, drop = FALSE]
+    }
 
     # ---- 3. Optional sample filtering (QC/blank/pool removal) ----
     rules <- get_sample_filter_rules_lipid(cfg)
@@ -141,8 +150,11 @@ preprocess_lipidomics <- function(inputs, config) {
             message("lipidomics: group-missingness filter skipped (",
                     group_filter_skip_reason, ").")
         } else {
+            # Only biological groups vote: a lipid seen in the QC pools alone
+            # is not "robust in at least one group" of the experiment.
+            bio_meta <- meta[lipid_is_biological(meta, cfg), , drop = FALSE]
             keep_feat <- filter_features_by_group_missingness(
-                expr_filt, meta, sample_col, group_col, max_group_missing_frac
+                expr_filt, bio_meta, sample_col, group_col, max_group_missing_frac
             )
             n_dropped_group_filter <- sum(!keep_feat)
             expr_filt <- expr_filt[keep_feat, , drop = FALSE]
@@ -255,6 +267,14 @@ preprocess_lipidomics <- function(inputs, config) {
                                                   groups = norm_groups, meta = meta)
     expr_log <- pre_scale_result$expr_norm
 
+    # Sample-normalized, LINEAR matrix (no transform, no scaling): what is
+    # summed into class totals and what fold changes are ratios of. Raw
+    # expr_filt would carry sample-loading differences into both.
+    norm_cfg_linear <- norm_cfg_no_scale
+    norm_cfg_linear$transform <- "none"
+    expr_norm_lin <- apply_lipid_normalization(expr_for_norm, norm_cfg_linear, row_data,
+                                               groups = norm_groups, meta = meta)$expr_norm
+
     # Full pipeline (with scaling)
     norm_result <- apply_lipid_normalization(expr_for_norm, norm_cfg, row_data,
                                              groups = norm_groups, meta = meta)
@@ -297,6 +317,7 @@ preprocess_lipidomics <- function(inputs, config) {
         expr_raw   = expr_raw,
         expr_filt  = expr_filt,
         expr_log   = expr_log,
+        expr_norm_lin = expr_norm_lin,
         expr_work  = expr_work,
         meta       = meta,
         row_data   = row_data,
@@ -385,9 +406,10 @@ filter_features_by_group_missingness <- function(expr, meta, sample_col,
 get_sample_filter_rules_lipid <- function(cfg) {
     sf <- cfg$sample_filter
     if (is.null(sf) || !isTRUE(sf$enabled)) return(NULL)
-    # The web wizard writes exclusions (e.g. exclude_samples) directly under
-    # sample_filter rather than nesting them under sample_filter$rules; fall
-    # back to sf itself so those direct rules are honoured.
+    # Configs written by the former web wizard put exclusions (e.g.
+    # exclude_samples) directly under sample_filter rather than nesting them
+    # under sample_filter$rules; fall back to sf itself so those direct rules
+    # are honoured.
     sf$rules %||% sf
 }
 

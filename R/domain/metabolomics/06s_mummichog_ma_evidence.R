@@ -5,9 +5,9 @@
 #     Pathway -> supporting EC -> pathway-matching candidate
 #             -> measured feature -> original annotation -> agreement
 #
-# The python engine's evidence (06f) reads that engine's EC tables. This file
-# reads what the MetaboAnalyst-compatible engine wrote for a contrast and hands
-# the same per-EC shape to the shared assembler, `.mmc_assemble_evidence()`:
+# This file reads what the MetaboAnalyst-compatible engine wrote for a contrast
+# and hands the per-EC shape to the shared assembler, `.mmc_assemble_evidence()`
+# (06f):
 #
 #   ma_pathway_results.tsv   which ECs support a pathway: `ec_hits`, the
 #                            pathway's significant ECs (their count is Sig.EC);
@@ -23,7 +23,7 @@
 # pathway membership is recomputed: the ECs a pathway lists are the engine's
 # `ec_hits`, and the support counts are checked against its Sig.EC.
 #
-# Where this differs from the python evidence, and why:
+# What a reader of this evidence should know:
 #   * A MetaboAnalyst EC can hold features matched to different compounds
 #     (ECs of isobaric matches are merged), so a feature can sit in an EC that
 #     reaches a pathway through a compound the feature never matched. Each
@@ -184,8 +184,7 @@ read_mummichog_ma_evidence_inputs <- function(files, de_table = NULL) {
 
 #' Trace the supporting evidence of a MetaboAnalyst-compatible mummichog result
 #'
-#' The MetaboAnalyst-compatible counterpart of
-#' `build_mummichog_pathway_evidence()`, returning the same three frames. A
+#' Returns the three evidence frames of `.mmc_assemble_evidence()` (06f). A
 #' pathway's supporting ECs are the engine's own `ec_hits` (its significant
 #' ECs); their candidates are the compounds matched in the EC that belong to
 #' the pathway in the model; each EC lists every measured feature the engine
@@ -208,14 +207,9 @@ read_mummichog_ma_evidence_inputs <- function(files, de_table = NULL) {
 #' @param model_sha256 sha256 of the model file `model` was read from;
 #'   defaults to the one `mmc_load_model_pathways()` attaches.
 #' @param contrast Contrast label, used only in the log2FC note.
-#' @return The list described in `build_mummichog_pathway_evidence()`, with
+#' @return The list described in `.mmc_assemble_evidence()`, with
 #'   `attr(, "log2fc_note")` saying why `Feature log2FC (DE)` is empty or
-#'   incomplete (NULL when every evidence feature has one); the
-#'   feature table carries `Polarity`, `Matched compound(s)`,
-#'   `Pathway candidate(s) matched by feature`, `Matched via pathway candidate`,
-#'   `Feature statistic (MetaboAnalyst input)` and `Feature log2FC (DE)` in
-#'   place of the python `Feature log2FC (mummichog input)`, and the EC table
-#'   carries `Polarities`.
+#'   incomplete (NULL when every evidence feature has one).
 #' @examples
 #' \dontrun{
 #' ev <- build_mummichog_ma_pathway_evidence(pw, files, model, annot, de_tbl)
@@ -231,6 +225,56 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
     .mmc_stop("the pathway table has no 'ec_hits' column, so the ECs ",
               "supporting each pathway are unknown.")
   }
+  .mmc_ma_check_evidence_model(pathways, model, model_sha256)
+
+  inp <- read_mummichog_ma_evidence_inputs(files, de_table = de_table)
+  ec_lists <- lapply(as.character(pathways$ec_hits), .mmc_split_cell, sep = ";")
+  missing <- setdiff(unlist(ec_lists, use.names = FALSE), inp$cand$EID)
+  if (length(missing) > 0L) {
+    .mmc_stop(length(missing), " EC(s) listed in the pathway table's ec_hits ",
+              "are not in '", .MMC_MA_FEATURES_FILE, "' (e.g. ",
+              paste(utils::head(missing, 3), collapse = ", "), ").")
+  }
+
+  ev <- .mmc_assemble_evidence(
+    pathways, ec_lists,
+    cand_by_ec = split(inp$cand, inp$cand$EID),
+    feat_by_ec = split(inp$feat, inp$feat$EID),
+    model = model, annot = annot)
+
+  # Each pathway's supporting ECs must be exactly the ECs the engine counted.
+  ps  <- if (is.null(ev)) NULL else ev$pathway_summary
+  got <- if (is.null(ps)) rep(0, nrow(pathways)) else
+    ps[["Supporting ECs"]][match(pathways$pathway, ps$Pathway)]
+  got[is.na(got)] <- 0
+  want <- suppressWarnings(as.numeric(pathways[["Sig.EC"]]))
+  off <- is.na(want) | got != want
+  if (any(off)) {
+    .mmc_stop("the evidence finds a different number of supporting ECs than ",
+              "the engine reported (Sig.EC) for ", sum(off), " pathway(s) (e.g. '",
+              paste(utils::head(pathways$pathway[off], 2), collapse = "', '"),
+              "'). The model's pathway membership does not match the run.")
+  }
+  # Why `Feature log2FC (DE)` is empty or incomplete, when it is: carried with
+  # the evidence so the report can say so instead of showing bare blanks.
+  attr(ev, "log2fc_note") <- .mmc_ma_log2fc_note(de_table, ev$feature_table,
+                                                 contrast)
+  ev
+}
+
+#' Check that evidence reads the model the contrast was analysed with
+#'
+#' Evidence re-reads pathway membership from the metabolic model, so it is
+#' built only from the model whose sha256 the run record names. Shared by the
+#' ORA and GSEA evidence builders, so both refuse in the same words.
+#'
+#' @param pathways     One contrast's pathway table (carries `attr(, "ma_info")`).
+#' @param model        Model index from `mmc_load_model_pathways()`, or NULL.
+#' @param model_sha256 sha256 of the model file `model` was read from.
+#' @return `invisible(TRUE)`; stops when the model is missing, unknown or not
+#'   the one recorded for the contrast.
+#' @noRd
+.mmc_ma_check_evidence_model <- function(pathways, model, model_sha256) {
   if (is.null(model) || length(model$pathways) == 0L) {
     .mmc_stop("the metabolic model could not be read, so pathway membership ",
               "is unknown.")
@@ -256,40 +300,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
               "the analysis did not use. Restore that model, or re-run the ",
               "mummichog stage with the current one.")
   }
-
-  inp <- read_mummichog_ma_evidence_inputs(files, de_table = de_table)
-  ec_lists <- lapply(as.character(pathways$ec_hits), .mmc_split_cell, sep = ";")
-  missing <- setdiff(unlist(ec_lists, use.names = FALSE), inp$cand$EID)
-  if (length(missing) > 0L) {
-    .mmc_stop(length(missing), " EC(s) listed in the pathway table's ec_hits ",
-              "are not in '", .MMC_MA_FEATURES_FILE, "' (e.g. ",
-              paste(utils::head(missing, 3), collapse = ", "), ").")
-  }
-
-  ev <- .mmc_assemble_evidence(
-    pathways, ec_lists,
-    cand_by_ec = split(inp$cand, inp$cand$EID),
-    feat_by_ec = split(inp$feat, inp$feat$EID),
-    model = model, annot = annot, own_matches = TRUE)
-
-  # Each pathway's supporting ECs must be exactly the ECs the engine counted.
-  ps  <- if (is.null(ev)) NULL else ev$pathway_summary
-  got <- if (is.null(ps)) rep(0, nrow(pathways)) else
-    ps[["Supporting ECs"]][match(pathways$pathway, ps$Pathway)]
-  got[is.na(got)] <- 0
-  want <- suppressWarnings(as.numeric(pathways[["Sig.EC"]]))
-  off <- is.na(want) | got != want
-  if (any(off)) {
-    .mmc_stop("the evidence finds a different number of supporting ECs than ",
-              "the engine reported (Sig.EC) for ", sum(off), " pathway(s) (e.g. '",
-              paste(utils::head(pathways$pathway[off], 2), collapse = "', '"),
-              "'). The model's pathway membership does not match the run.")
-  }
-  # Why `Feature log2FC (DE)` is empty or incomplete, when it is: carried with
-  # the evidence so the report can say so instead of showing bare blanks.
-  attr(ev, "log2fc_note") <- .mmc_ma_log2fc_note(de_table, ev$feature_table,
-                                                 contrast)
-  ev
+  invisible(TRUE)
 }
 
 #' Explain an empty or incomplete `Feature log2FC (DE)` column
@@ -334,7 +345,7 @@ build_mummichog_ma_pathway_evidence <- function(pathways, files, model, annot,
 #'
 #' Wraps `build_mummichog_ma_pathway_evidence()` for the report sections: a
 #' refusal or error becomes a warning and a reason the report shows in the
-#' contrast's Pathway Evidence tab, so evidence never disappears silently. The
+#' contrast's ORA Evidence tab, so evidence never disappears silently. The
 #' ORA and GSEA results are not touched either way.
 #'
 #' @param pathways One contrast's MetaboAnalyst-compatible pathway table.

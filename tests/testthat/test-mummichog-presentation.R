@@ -55,7 +55,7 @@ test_that("ORA evidence is shown only for ORA-nominal pathways, never for GSEA-o
   g <- ov_row(a, "Glycolysis")
   expect_equal(g[["ORA overlap ECs (Sig.EC)"]], 3)            # the engine's Sig.EC
   expect_equal(g[["Features in overlap ECs"]], 5)
-  expect_identical(g[["ORA evidence"]], "See Pathway Evidence")
+  expect_identical(g[["ORA evidence"]], "See ORA Evidence")
   expect_identical(g[["Annotation agreement (ECs)"]], "1 Match · 1 Conflict · 1 Mixed")
   tca <- ov_row(a, "TCA cycle")
   expect_true(is.na(tca[["ORA overlap ECs (Sig.EC)"]]))
@@ -80,8 +80,7 @@ test_that("identified-metabolite wording is cautious and complete", {
                       stringsAsFactors = FALSE)
   ov <- build_mummichog_overview(tbl, pathway_ids = fx$model$pathway_ids,
                                  identified = ident,
-                                 library_ids = c("syn00010", "syn00620"),
-                                 engine = "metaboanalyst")
+                                 library_ids = c("syn00010", "syn00620"))
   g <- ov_row(ov, "Glycolysis")
   expect_identical(g[["Identified-metabolite enrichment"]], "ORA (FDR < 0.05)")
   expect_identical(g$Interpretation, "Also supported by identified-metabolite enrichment")
@@ -97,34 +96,16 @@ test_that("identified-metabolite wording is cautious and complete", {
                "no reader-facing wording")
 })
 
-test_that("the python engine keeps its own ORA semantics in the overview", {
-  pw <- data.frame(pathway = c("a", "b"), overlap_size = c(2, 1),
-                   pathway_size = c(5, 4), `p-value` = c(0.01, 0.3),
-                   check.names = FALSE)
-  tbl <- build_mummichog_pathway_table(pw)
-  gsea <- data.frame(Pathway = c("a", "c"), P.Value = c(0.2, 0.01),
-                     padj = c(0.3, 0.02), stringsAsFactors = FALSE)
-  ov <- build_mummichog_overview(tbl, gsea_table = gsea, engine = "python")
-  a <- ov_row(ov, "a")
-  expect_true(is.na(a[["ORA Holm-adjusted p"]]))
-  expect_identical(a[["ORA status"]], "Nominal (raw p < 0.05)")   # never "Holm"
-  expect_identical(a[["ORA raw p type"]], "empirical")
-  expect_identical(ov_row(ov, "c")[["ORA status"]], "Not in ORA results")
-  expect_identical(ov_row(ov, "b")[["GSEA status"]], "Not tested by GSEA")
-})
-
 test_that("a pathway GSEA tested without a p-value is not shown as untested", {
-  pw <- data.frame(pathway = c("a", "b", "c"), overlap_size = c(2, 1, 1),
-                   pathway_size = c(5, 4, 4), `p-value` = c(0.01, 0.3, 0.4),
-                   check.names = FALSE)
-  tbl <- build_mummichog_pathway_table(pw)
+  tbl <- build_mummichog_pathway_table(
+    ma_pathway_table(c("a", "b", "c"), c(2, 1, 1), c(5, 4, 4), c(0.01, 0.3, 0.4)))
   # "b" is in the GSEA table with no p-value (standard fgsea could not compute
   # one); "c" is not in the table at all.
   gsea <- data.frame(Pathway = c("a", "b"), P.Value = c(0.2, NA),
                      padj = c(0.3, NA), stringsAsFactors = FALSE)
   expect_identical(.MMC_GSEA_P_UNAVAILABLE, "Tested; p-value unavailable")
 
-  ov <- build_mummichog_overview(tbl, gsea_table = gsea, engine = "python")
+  ov <- build_mummichog_overview(tbl, gsea_table = gsea)
   expect_identical(ov_row(ov, "b")[["GSEA status"]], "Tested; p-value unavailable")
   expect_identical(ov_row(ov, "c")[["GSEA status"]], "Not tested by GSEA")
   expect_identical(ov_row(ov, "a")[["GSEA status"]], "Not nominal")
@@ -157,12 +138,9 @@ test_that("the evidence level rule is the one shared rule", {
 })
 
 test_that("with p_cutoff below 0.05 the overview never contradicts the Summary", {
-  pw <- data.frame(pathway = c("a", "b"), overlap_size = c(2, 1),
-                   pathway_size = c(5, 4), `p-value` = c(0.02, 0.005),
-                   check.names = FALSE)
-  tbl <- build_mummichog_pathway_table(pw)
-  tbl[["adj.p Holm FET"]] <- c(0.04, 0.01)
-  ov <- build_mummichog_overview(tbl, p_cutoff = 0.01, engine = "metaboanalyst")
+  tbl <- build_mummichog_pathway_table(
+    ma_pathway_table(c("a", "b"), c(2, 1), c(5, 4), c(0.02, 0.005), holm = c(0.04, 0.01)))
+  ov <- build_mummichog_overview(tbl, p_cutoff = 0.01)
   a <- ov_row(ov, "a")      # FET 0.02, Holm 0.04: not nominal at 0.01
   expect_identical(a[["ORA status"]], "Not nominal")
   expect_identical(a$Interpretation, "No nominal Mummichog signal")
@@ -238,7 +216,7 @@ test_that("input counts are the run record's, and pass_any_contrast is only repo
                    "raw DE p ≤ 0.01")
   expect_equal(ic[["Features in DE results (all contrasts)"]], 6)
   expect_equal(ic[["Passing overall DE selection (pass_any_contrast; not the Mummichog input)"]], 3)
-  # No run record (python engine): engine counts are NA, nothing is invented.
+  # No run record: engine counts are NA, nothing is invented.
   py <- mmc_input_counts(data.frame(pathway = "a"), fx$de, NULL)
   expect_true(is.na(py[["Features retained for Mummichog analysis"]]))
   expect_true(is.na(py[["Significance rule"]]))
@@ -263,7 +241,8 @@ test_that("the Shiny entry, Summary and ORA table are unchanged by the presentat
   entry <- metab_shiny_mummichog_entry(s)
   # The presentation objects are appended after the ten original fields.
   expect_named(entry, c(.METAB_SHINY_MUMMICHOG_KEYS, .METAB_SHINY_MUMMICHOG_ADDED_KEYS,
-                        .METAB_SHINY_MUMMICHOG_REPORT_KEYS))
+                        .METAB_SHINY_MUMMICHOG_REPORT_KEYS,
+                        .METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS))
   expect_identical(entry$summary_table, flatten_list_columns(base))
   expect_identical(entry$ora_table, flatten_list_columns(s$table))
   expect_identical(entry$overview_table, s$overview)

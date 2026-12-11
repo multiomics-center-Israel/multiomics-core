@@ -13,12 +13,12 @@
 # stripped (number_sections renumbers everything after a section that changed
 # size) and without the title block (its date is the render date):
 #   * outside the Mummichog section: every original heading must be present,
-#     and no section may hold fewer figures, interactive widgets / tables or
-#     AI-commentary blocks than before;
+#     and no section may hold fewer figures or interactive widgets / tables
+#     than before;
 #   * the Mummichog section: the original per-polarity tabs
 #     ("<contrast>, positive ions" / ", negative ions") must map onto exactly
 #     the new per-contrast tabs, and each new tab must carry Summary, ORA plot,
-#     GSEA plot, Pathway Evidence and Advanced / Downloads;
+#     GSEA plot, ORA Evidence, GSEA Evidence and Advanced / Downloads;
 #   * the evidence exports: Supporting ECs equal the engine's Sig.EC, the
 #     feature counts match the feature table, every feature id is an input
 #     feature, and a feature without its own pathway-candidate match is
@@ -47,8 +47,7 @@
   cnt <- function(seg, pat) lengths(regmatches(seg, gregexpr(pat, seg, perl = TRUE)))
   segs <- substring(html, h1$start, ends)
   data.frame(section = h1$text, img = cnt(segs, "<img\\b"),
-             widget = cnt(segs, "html-widget"),
-             commentary = cnt(segs, "commentary-block"), stringsAsFactors = FALSE)
+             widget = cnt(segs, "html-widget"), stringsAsFactors = FALSE)
 }
 
 .mummichog_tabs <- function(h) {
@@ -110,13 +109,12 @@ check_ma_report <- function(orig, dest, check) {
   c_old <- .section_counts(old, h_old); c_new <- .section_counts(new, h_new)
   cmp <- merge(c_old, c_new, by = "section", suffixes = c(".old", ".new"), all.x = TRUE)
   cmp <- cmp[!grepl("^Mummichog Pathway Analysis", cmp$section), ]
-  for (col in c("img.new", "widget.new", "commentary.new")) {
+  for (col in c("img.new", "widget.new")) {
     cmp[[col]][is.na(cmp[[col]])] <- -1L                       # section gone
   }
   short <- cmp$section[cmp$img.new < cmp$img.old |
-                         cmp$widget.new < cmp$widget.old |
-                         cmp$commentary.new < cmp$commentary.old]
-  check("no non-Mummichog section lost figures, tables/widgets or AI commentary",
+                         cmp$widget.new < cmp$widget.old]
+  check("no non-Mummichog section lost figures or tables/widgets",
         length(short) == 0, paste(short, collapse = " | "))
   lines <- c(lines, "# per-section counts (old vs new)",
              utils::capture.output(print(cmp, row.names = FALSE)))
@@ -129,13 +127,15 @@ check_ma_report <- function(orig, dest, check) {
         sprintf("original %s | new %s", paste(base_old, collapse = ", "),
                 paste(names(t_new), collapse = ", ")))
   check("Mummichog: no per-polarity tab left", !any(grepl("(positive|negative) ions$", names(t_new))))
-  want <- c("Summary", "ORA plot", "GSEA plot", "Pathway Evidence",
+  # GSEA Evidence is a tab whenever GSEA ran (the evidence, or the reason it was
+  # not built); the next check requires GSEA results in every contrast tab.
+  want <- c("Summary", "ORA plot", "GSEA plot", "ORA Evidence", "GSEA Evidence",
             "Advanced / Downloads")
   lacking <- names(t_new)[!vapply(t_new, function(s) all(want %in% s), logical(1))]
-  check("Mummichog: every contrast tab has Summary, ORA plot, GSEA plot, Pathway Evidence, Advanced / Downloads",
+  check("Mummichog: every contrast tab has Summary, ORA plot, GSEA plot, ORA Evidence, GSEA Evidence, Advanced / Downloads",
         length(lacking) == 0, paste(lacking, collapse = ", "))
-  check("Mummichog: no contrast reports that its Pathway Evidence could not be built",
-        !grepl("Pathway evidence could not be built", new, fixed = TRUE))
+  check("Mummichog: no contrast reports that its ORA Evidence could not be built",
+        !grepl("ORA evidence could not be built", new, fixed = TRUE))
   n_gsea <- lengths(regmatches(new, gregexpr("GSEA over the complete ranked list of",
                                              new, fixed = TRUE)))
   check("Mummichog: every contrast tab shows GSEA results (no placeholder)",
@@ -184,7 +184,7 @@ check_ma_report <- function(orig, dest, check) {
     check("exported ORA tables carry FET + Holm columns, no BH/FDR column",
           length(hdr_ok) > 0 && all(hdr_ok))
 
-    # -- Pathway Evidence exports, against the engine's own tables ------------
+    # -- ORA Evidence exports, against the engine's own tables ----------------
     rd <- function(f) utils::read.delim(f, colClasses = "character",
                                         check.names = FALSE, na.strings = c("", "NA"))
     mm_dir <- file.path(dest, "metabolomics", "mummichog_pinned")

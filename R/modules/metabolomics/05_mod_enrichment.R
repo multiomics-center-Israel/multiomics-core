@@ -233,9 +233,8 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
     # ---- ORA (per contrast) ----
     # ORA is DE-driven, so run it once per contrast in de_res$de_tables. The
     # first contrast is also exposed as `ora` + plots$ora_* and written under the
-    # legacy (non-suffixed) file names for backward compatibility (Shiny payload,
-    # PowerPoint, scripts/build_per_omics_pptx.py); the full set is returned as
-    # ora_by_contrast for the report.
+    # legacy (non-suffixed) file names for backward compatibility (Shiny
+    # payload); the full set is returned as ora_by_contrast for the report.
     ora_by_contrast <- list()
     if (!is.null(de_res) && !is.null(de_res$de_tables) &&
         length(de_res$de_tables) > 0) {
@@ -344,9 +343,9 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
         }
     }
 
-    # mummichog now runs as its own pinned {targets} stage (06c/05b), wired into
+    # mummichog runs as its own {targets} stage (05d), wired into
     # the metabolomics DAG when modes.metabolomics.enrichment.mummichog.enabled is
-    # true — it is no longer produced here. See mod_mummichog_pinned().
+    # true — it is no longer produced here. See mod_mummichog_metaboanalyst().
 
     # The manifest goes first: if it cannot be written the run stops here, with
     # nothing removed and no manifest, exactly like any other failed run.
@@ -652,10 +651,10 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
 
 #' Write the first-contrast enrichment outputs under legacy (non-suffixed) names
 #'
-#' External consumers (Shiny payload plumbing, scripts/build_per_omics_pptx.py)
-#' expect the non-suffixed \code{enrichment_<method>_results.tsv} and plot PNGs.
-#' Re-emit them from the already-built first-contrast objects so those tools keep
-#' working alongside the new per-contrast files.
+#' External consumers (Shiny payload plumbing) expect the non-suffixed
+#' \code{enrichment_<method>_results.tsv} and plot PNGs. Re-emit them from the
+#' already-built first-contrast objects so those consumers keep working
+#' alongside the new per-contrast files.
 #'
 #' @param method  "ora" or "gsea".
 #' @param res     First-contrast result (with \code{$table}).
@@ -684,8 +683,7 @@ mod_metabolomics_enrichment <- function(pre, de_res = NULL, config, out_dir,
             }, error = function(e) FALSE)
             # Only a copy that was actually written is this run's. A path whose
             # save failed may still hold an earlier run's plot, and reporting it
-            # as written would keep that plot out of the stale-file check and
-            # put it in the PowerPoint.
+            # as written would keep that plot out of the stale-file check.
             if (saved) files <- c(files, f)
         }
     }

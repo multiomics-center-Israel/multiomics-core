@@ -36,7 +36,7 @@ modes:
 ```
 
 See: `config/templates/multiomics_config.yaml` for full example
-Test config: `config/multiomics_GT15_test.yaml`
+Test config: `config/multiomics_test.yaml`
 
 ## Running the Pipeline
 
@@ -44,7 +44,7 @@ Test config: `config/multiomics_GT15_test.yaml`
 
 ```r
 # Set config path
-Sys.setenv(MULTIOMICS_CONFIG = "config/multiomics_GT15_test.yaml")
+Sys.setenv(MULTIOMICS_CONFIG = "config/multiomics_test.yaml")
 
 # Load targets
 library(targets)
@@ -64,7 +64,7 @@ tar_make(multiomics_integration)
 
 ```bash
 # Set config
-export MULTIOMICS_CONFIG="config/multiomics_GT15_test.yaml"
+export MULTIOMICS_CONFIG="config/multiomics_test.yaml"
 
 # Run pipeline
 Rscript -e "library(targets); tar_make()"
@@ -76,7 +76,7 @@ Rscript -e "library(targets); tar_progress()"
 ### Option 3: Using run.R Script
 
 ```bash
-Rscript run.R --config config/multiomics_GT15_test.yaml
+Rscript run.R --config config/multiomics_test.yaml
 ```
 
 ## Pipeline Execution Flow

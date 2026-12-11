@@ -83,6 +83,40 @@ test_that("everything that reads an RNA input file depends on rna_input_files", 
     }
 })
 
+test_that("the RNA bundle is a single-omics leaf written from finished objects", {
+    single <- pipe_rnaseq()
+    by_name <- setNames(single, get_target_names(single))
+
+    # Only a complete single-omics run writes a bundle.
+    expect_true("rna_bundle" %in% names(by_name))
+    expect_false("rna_bundle" %in% get_target_names(pipe_rnaseq(skip_outputs = TRUE)))
+    expect_identical(by_name$rna_bundle$settings$format, "file")
+
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true(all(c("rna_pre", "rna_de_res", "rna_pathway_res", "rna_annot",
+                      "rna_trinotate_main", "config") %in% target_deps(by_name$rna_bundle)))
+
+    # A bundle failure must not stop the reporting targets (error = "continue")...
+    expect_identical(by_name$rna_bundle$settings$error, "continue")
+
+    # ...and the bundle does not wait for reporting: its contract is the
+    # scientific results, not every report artefact.
+    reporting <- c("rna_outputs_legacy", "rna_shiny_payload", "rna_fact_sheet",
+                   "rna_exec_summary", "rna_report",
+                   "rna_pipeline_summary")
+    expect_length(intersect(reporting, target_deps(by_name$rna_bundle)), 0L)
+
+    # A leaf: no other target reads it, so it cannot change any analysis or output.
+    readers <- names(by_name)[vapply(by_name, function(tgt) {
+        "rna_bundle" %in% target_deps(tgt)
+    }, logical(1))]
+    expect_length(readers, 0L)
+})
+
 test_that("every configured RNA input file is tracked, de_table lists included", {
     # load_omics_inputs() skips multi-value keys, but load_precomputed_rna_de()
     # reads files$de_table directly and supports one table per contrast. Left
@@ -174,6 +208,123 @@ test_that("pipe_proteomics returns expected number of targets", {
     expect_gte(length(result), 10)
 })
 
+test_that("the proteomics bundle is a single-omics leaf written from finished objects", {
+    single <- pipe_proteomics()
+    by_name <- setNames(single, get_target_names(single))
+
+    expect_true("prot_bundle" %in% names(by_name))
+    expect_false("prot_bundle" %in% get_target_names(pipe_proteomics(skip_outputs = TRUE)))
+    expect_identical(by_name$prot_bundle$settings$format, "file")
+    expect_identical(by_name$prot_bundle$settings$error, "continue")
+
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true(all(c("prot_pre", "prot_de_res", "prot_pathway_res",
+                      "prot_pathway_pooled_res", "config")
+                    %in% target_deps(by_name$prot_bundle)))
+
+    # Same contract as rna_bundle: scientific results, not report artefacts.
+    reporting <- c("prot_qc_pre_obj", "prot_qc_post_obj", "prot_exports", "prot_ppi_res",
+                   "prot_domain_res", "prot_adv_stats", "prot_exec_summary",
+                   "prot_report", "prot_pipeline_summary")
+    expect_length(intersect(reporting, target_deps(by_name$prot_bundle)), 0L)
+
+    readers <- names(by_name)[vapply(by_name, function(tgt) {
+        "prot_bundle" %in% target_deps(tgt)
+    }, logical(1))]
+    expect_length(readers, 0L)
+})
+
+# A minimal pipeline around the real prot_input_files target, for the
+# file-tracking tests below. `files` is modes$proteomics$files.
+prot_input_files_paths <- function(files) {
+    cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),
+                modes = list(proteomics = list(files = files)))
+    result <- pipe_proteomics()
+    tgt <- setNames(result, get_target_names(result))$prot_input_files
+    expr <- tgt$command$expr
+    if (is.list(expr) || is.expression(expr)) expr <- expr[[1]]
+    env <- new.env(parent = globalenv())
+    env$config <- cfg
+    eval(expr, envir = env)
+}
+
+test_that("pre-computed proteomics DE tables are tracked as input files", {
+    # load_precomputed_proteomics_de() reads files$de_table directly; left out
+    # of the file target, editing one would leave prot_de_res and the bundle
+    # built from it looking up to date with the old values.
+    paths <- prot_input_files_paths(list(
+        metadata  = "prot/meta.csv",
+        contrasts = "prot/contrasts.csv",
+        protein   = "prot/report.tsv",
+        de_table  = list("prot/de_A.tsv", "prot/de_B.tsv")
+    ))
+    expect_true(all(c("/proj/data/prot/de_A.tsv", "/proj/data/prot/de_B.tsv",
+                      "/proj/data/prot/meta.csv", "/proj/data/prot/contrasts.csv",
+                      "/proj/data/prot/report.tsv") %in% paths))
+    expect_false(any(duplicated(paths)))
+
+    # Without de_table nothing extra is tracked.
+    without <- prot_input_files_paths(list(metadata = "prot/meta.csv",
+                                           contrasts = "prot/contrasts.csv",
+                                           protein = "prot/report.tsv"))
+    expect_setequal(without, c("/proj/data/prot/meta.csv", "/proj/data/prot/contrasts.csv",
+                               "/proj/data/prot/report.tsv"))
+})
+
+test_that("editing a pre-computed DE table invalidates the proteomics DE chain", {
+    skip_if_not_installed("withr")
+    # Structurally: prot_de_res and prot_bundle sit downstream of the file target.
+    result  <- pipe_proteomics()
+    by_name <- setNames(result, get_target_names(result))
+    # command$deps can be empty until targets analyses the pipeline; the
+    # symbols of the command are what it reads.
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true("prot_input_files" %in% target_deps(by_name$prot_inputs))
+    expect_true("prot_inputs" %in% target_deps(by_name$prot_de_res))
+    expect_true("prot_de_res" %in% target_deps(by_name$prot_bundle))
+
+    # And by {targets} itself: build the real file target plus a reader, edit
+    # one DE table, and ask what is outdated.
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    raw  <- file.path(proj, "data")
+    dir.create(raw)
+    for (f in c("meta.csv", "contrasts.csv", "report.tsv", "de_A.tsv", "de_B.tsv")) {
+        writeLines("x", file.path(raw, f))
+    }
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data"),
+                 modes = list(proteomics = list(files = list(
+                     metadata = "meta.csv", contrasts = "contrasts.csv",
+                     protein = "report.tsv", de_table = list("de_A.tsv", "de_B.tsv"))))),
+            file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", deparse(file.path(repo, "R/core/00_paths.R"))),
+        sprintf("source(%s)", deparse(file.path(repo, "R/pipeline/proteomics/00_pipe_proteomics.R"))),
+        "tgts <- pipe_proteomics()",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$prot_input_files,",
+        "     tar_target(de_reader, length(prot_input_files)))"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+        writeLines("edited", file.path(raw, "de_B.tsv"))
+        expect_true(all(c("prot_input_files", "de_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+    })
+})
+
 
 # =============================================================================
 # Tests: pipe_metabolomics()
@@ -195,6 +346,117 @@ test_that("pipe_metabolomics contains expected target names", {
 test_that("pipe_metabolomics returns expected number of targets", {
     result <- pipe_metabolomics("pqn")
     expect_gte(length(result), 8)
+})
+
+test_that("the metabolomics bundle is an analysis-mode leaf written from finished objects", {
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    for (mcg in c(FALSE, TRUE)) {
+        single  <- pipe_metabolomics("pqn", mummichog_enabled = mcg)
+        by_name <- setNames(single, get_target_names(single))
+        expect_true("metab_bundle" %in% names(by_name), info = mcg)
+        expect_identical(by_name$metab_bundle$settings$format, "file")
+        expect_identical(by_name$metab_bundle$settings$error, "continue")
+        expect_true(all(c("metab_pre", "metab_de_res", "metab_enrichment_res",
+                          "config") %in% target_deps(by_name$metab_bundle)), info = mcg)
+        # Mummichog results are not part of the bundle.
+        expect_false(any(grepl("mummichog", target_deps(by_name$metab_bundle))), info = mcg)
+
+        # Scientific results only: no reporting, Shiny, feature selection.
+        reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
+                       "metab_standard_outputs", "metab_final_results",
+                       "metab_shiny_payload", "metab_report",
+                       "metab_pipeline_summary", "metab_feature_sel_res",
+                       "metab_mummichog_exports")
+        expect_length(intersect(reporting, target_deps(by_name$metab_bundle)), 0L)
+
+        readers <- names(by_name)[vapply(by_name, function(tgt) {
+            "metab_bundle" %in% target_deps(tgt)
+        }, logical(1))]
+        expect_length(readers, 0L)
+    }
+    # No bundle in QC-review mode (no DE) or when multiomics takes the outputs.
+    expect_false("metab_bundle" %in% get_target_names(pipe_metabolomics(NULL)))
+    expect_false("metab_bundle" %in% get_target_names(pipe_metabolomics("pqn",
+                                                                        skip_outputs = TRUE)))
+})
+
+# The paths the real metab_input_files target yields for `files`.
+metab_input_files_paths <- function(files) {
+    cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),
+                modes = list(metabolomics = list(files = files)))
+    result <- pipe_metabolomics("pqn")
+    tgt <- setNames(result, get_target_names(result))$metab_input_files
+    env <- new.env(parent = globalenv())
+    env$config <- cfg
+    value <- NULL
+    for (e in as.list(tgt$command$expr)) value <- eval(e, env)
+    value
+}
+
+test_that("the contrasts file and pre-computed DE tables are tracked as input files", {
+    paths <- metab_input_files_paths(list(
+        data = "metab/data.csv", metadata = "metab/meta.csv",
+        contrasts = "metab/contrasts.csv",
+        de_table = list("metab/de_B_vs_A.tsv", "/elsewhere/de_C_vs_A.tsv")
+    ))
+    # Relative DE tables are read under paths.raw, absolute ones as given --
+    # how load_precomputed_metabolomics_de() resolves them.
+    expect_true(all(c("/proj/data/metab/data.csv", "/proj/data/metab/meta.csv",
+                      "/proj/data/metab/contrasts.csv", "/proj/data/metab/de_B_vs_A.tsv",
+                      "/elsewhere/de_C_vs_A.tsv") %in% paths))
+    expect_false(any(duplicated(paths)))
+
+    without <- metab_input_files_paths(list(data = "metab/data.csv"))
+    expect_identical(without, "/proj/data/metab/data.csv")
+})
+
+test_that("editing the contrasts file or a DE table invalidates the metabolomics inputs", {
+    skip_if_not_installed("withr")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    raw  <- file.path(proj, "data")
+    ext  <- file.path(proj, "external")
+    dir.create(raw)
+    dir.create(ext)
+    for (f in c("data.csv", "meta.csv", "contrasts.csv", "de_B_vs_A.tsv")) {
+        writeLines("x", file.path(raw, f))
+    }
+    writeLines("x", file.path(ext, "de_C_vs_A.tsv"))
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data"),
+                 modes = list(metabolomics = list(files = list(
+                     data = "data.csv", metadata = "meta.csv", contrasts = "contrasts.csv",
+                     de_table = list("de_B_vs_A.tsv", file.path(ext, "de_C_vs_A.tsv")))))),
+            file.path(proj, "cfg.rds"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", deparse(file.path(repo, "R/core/00_paths.R"))),
+        sprintf("source(%s)", deparse(file.path(repo, "R/pipeline/metabolomics/00_pipe_metabolomics.R"))),
+        "tgts <- pipe_metabolomics('pqn')",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$metab_input_files,",
+        "     tar_target(input_reader, length(metab_input_files)))"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        writeLines("edited", file.path(raw, "contrasts.csv"))
+        expect_true(all(c("metab_input_files", "input_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        # An absolute-path DE table outside paths.raw is tracked too.
+        writeLines("edited", file.path(ext, "de_C_vs_A.tsv"))
+        expect_true(all(c("metab_input_files", "input_reader")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+    })
 })
 
 test_that("the metab shiny payload target passes only arguments the builder takes", {
@@ -375,4 +637,162 @@ test_that("target names are unique within each pipe", {
             info = sprintf("Duplicate target names in pipe_%s", pipe_name)
         )
     }
+})
+
+
+# =============================================================================
+# Tests: multi-omics bundle mode (MVP WP3)
+# =============================================================================
+
+test_that("bundle mode builds inputs and engines, from a file target over every bundle file", {
+    result  <- pipe_multiomics_bundle_inputs()
+    by_name <- setNames(result, get_target_names(result))
+    engines <- c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")
+    expect_named(by_name, c("multiomics_bundle_files", "multiomics_bundles",
+                            "multiomics_sample_links", "multiomics_contrasts",
+                            "multiomics_mae", "multiomics_de_std",
+                            "multiomics_out_dir", "multiomics_engine_cfg_mofa",
+                            "multiomics_engine_cfg_diablo", "multiomics_engine_cfg_snf",
+                            "multiomics_engine_sw_mofa", "multiomics_engine_sw_diablo",
+                            "multiomics_engine_sw_snf",
+                            engines, "multiomics_engine_status"))
+    expect_identical(by_name$multiomics_bundle_files$settings$format, "file")
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    # The loader reruns whenever any tracked bundle file changes; the linker
+    # reads the mapping file itself, so it depends on the file target directly
+    # (an edited mapping can leave the loader's value unchanged).
+    expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_bundles))
+    expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_sample_links))
+    # No single-omics target and no legacy integration target is read.
+    all_deps <- unique(unlist(lapply(by_name, target_deps)))
+    expect_false(any(grepl("^(rna|prot|metab)_", all_deps)))
+    expect_false(any(c("multiomics_harmonization", "multiomics_integration") %in% all_deps))
+
+    # Each engine reads its own config slice, never `config`, so editing one
+    # engine's parameters cannot invalidate another; each is a file target
+    # over what it wrote (status file and MOFA2 model included).
+    slice <- c(multiomics_mofa = "multiomics_engine_cfg_mofa",
+               multiomics_diablo = "multiomics_engine_cfg_diablo",
+               multiomics_snf = "multiomics_engine_cfg_snf")
+    sw <- sub("_cfg_", "_sw_", slice)
+    names(sw) <- names(slice)
+    for (e in engines) {
+        d <- target_deps(by_name[[e]])
+        expect_false("config" %in% d, info = e)
+        expect_true(all(c(slice[[e]], sw[[e]]) %in% d), info = e)
+        expect_false(any(c(setdiff(slice, slice[[e]]), setdiff(sw, sw[[e]])) %in% d), info = e)
+        expect_identical(by_name[[e]]$settings$format, "file", info = e)
+        # A failed engine errors (and is retried next run) without stopping
+        # the others.
+        expect_identical(by_name[[e]]$settings$error, "continue", info = e)
+        expect_identical(by_name[[sw[[e]]]]$cue$mode, "always", info = e)
+    }
+    expect_identical(by_name$multiomics_engine_status$settings$error, "continue")
+    expect_identical(by_name$multiomics_engine_status$settings$format, "file")
+})
+
+# Target names of the real _targets.R plan for a given config.
+plan_names <- function(cfg_yaml) {
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    withr::defer(targets::tar_option_reset())
+    withr::with_dir(repo, withr::with_envvar(c(MULTIOMICS_CONFIG = cfg_yaml), {
+        targets::tar_manifest(script = file.path(repo, "_targets.R"),
+                              callr_function = NULL)$name
+    }))
+}
+
+test_that("a bundle-only config plans the bundle inputs and nothing else", {
+    skip_if_not_installed("withr")
+    dir <- withr::local_tempdir()
+    cfg <- list(project = list(dir = dir, name = "Integ", analysis_round = "R1"),
+                paths = list(raw = "data", out = "outputs"), params = list(seed = 1),
+                modes = list(multiomics = list(bundles = list(rnaseq = "/b/r",
+                                                              proteomics = "/b/p"))))
+    bundle_yaml <- file.path(dir, "bundle.yaml")
+    yaml::write_yaml(cfg, bundle_yaml)
+    nm <- plan_names(bundle_yaml)
+    expect_true(all(get_target_names(pipe_multiomics_bundle_inputs()) %in% nm))
+    expect_false(any(grepl("^(rna|prot|metab)_", nm)))
+    expect_false(any(c("multiomics_harmonization", "multiomics_integration") %in% nm))
+
+    # The two input routes are not mixed.
+    cfg$modes$rna <- list(files = list())
+    mixed_yaml <- file.path(dir, "mixed.yaml")
+    yaml::write_yaml(cfg, mixed_yaml)
+    expect_error(plan_names(mixed_yaml), "cannot be combined with single-omics modes")
+
+    # Without `bundles`, the legacy route is planned as before.
+    legacy <- cfg
+    legacy$modes$multiomics <- list(integration = list(methods = "SNF"))
+    legacy$modes$proteomics <- list(files = list())
+    legacy_yaml <- file.path(dir, "legacy.yaml")
+    yaml::write_yaml(legacy, legacy_yaml)
+    nm_legacy <- plan_names(legacy_yaml)
+    expect_true(all(c("multiomics_harmonization", "multiomics_integration", "rna_pre",
+                      "prot_pre") %in% nm_legacy))
+    # The legacy route keeps its single integration target; the per-engine
+    # targets are bundle mode only (multiomics_out_dir is shared by name).
+    expect_false(any(setdiff(get_target_names(pipe_multiomics_bundle_inputs()),
+                             "multiomics_out_dir") %in% nm_legacy))
+})
+
+test_that("a changed bundle part or mapping file reruns the loader, which then refuses it", {
+    skip_if_not_installed("withr")
+    repo <- normalizePath(if (dir.exists("R")) "." else "../..", mustWork = TRUE)
+    proj <- withr::local_tempdir()
+    prov <- list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc",
+                 git_dirty = FALSE, r_version = "4.5.1", renv_lock_sha256 = "x",
+                 packages = list(base = "4.5.1"))
+    org <- function(key) setNames(list(list(annotation = list(organism = "Homo sapiens"))), key)
+    paths <- c(
+        rnaseq = write_omics_bundle(list(pre = list(a = 1), de = list(b = 2),
+                                         config = list(modes = org("rna"))),
+                                    list(omics = "rnaseq", project = "D", analysis_round = "R"),
+                                    file.path(proj, "r"), prov),
+        proteomics = write_omics_bundle(list(pre = list(a = 3), de = list(b = 4),
+                                             config = list(modes = org("proteomics"))),
+                                        list(omics = "proteomics", project = "D",
+                                             analysis_round = "R"),
+                                        file.path(proj, "p"), prov))
+    dir.create(file.path(proj, "data"))
+    map <- file.path(proj, "data", "map.tsv")
+    writeLines(c("omics\tsample_id\tcanonical_id", "rnaseq\tS1\tX1"), map)
+    saveRDS(list(project = list(dir = proj), paths = list(raw = "data", out = "outputs"),
+                 modes = list(multiomics = list(bundles = as.list(paths),
+                                                samples = list(file = "map.tsv")))),
+            file.path(proj, "cfg.rds"))
+    src <- file.path(repo, c("R/core/00_paths.R", "R/core/02_validation.R",
+                             "R/core/20_omics_bundle.R",
+                             "R/domain/multiomics/00b_bundle_inputs.R",
+                             "R/pipeline/multiomics/00_pipe_multiomics.R"))
+    writeLines(c(
+        "library(targets)",
+        sprintf("source(%s)", vapply(src, deparse, character(1))),
+        "tgts <- pipe_multiomics_bundle_inputs()",
+        "names(tgts) <- vapply(tgts, function(t) t$settings$name, character(1))",
+        "list(tar_target(config, readRDS('cfg.rds')),",
+        "     tgts$multiomics_bundle_files, tgts$multiomics_bundles)"
+    ), file.path(proj, "_targets.R"))
+
+    withr::with_dir(proj, {
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+        expect_length(targets::tar_outdated(callr_function = NULL), 0L)
+
+        writeLines(c("omics\tsample_id\tcanonical_id", "rnaseq\tS1\tX2"), map)
+        expect_true(all(c("multiomics_bundle_files", "multiomics_bundles")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        targets::tar_make(callr_function = NULL, reporter = "silent")
+
+        part <- file.path(paths[["proteomics"]], "parts", "de.rds")
+        Sys.chmod(part, "644")
+        saveRDS(list(b = 99), part)
+        expect_true(all(c("multiomics_bundle_files", "multiomics_bundles")
+                        %in% targets::tar_outdated(callr_function = NULL)))
+        expect_error(targets::tar_make(callr_function = NULL, reporter = "silent"),
+                     "checksum")
+    })
 })

@@ -13,7 +13,7 @@ mod_rnaseq_qc_pre <- function(pre, config, out_dir) {
 
     dirs <- create_legacy_output_dirs(out_dir, create = TRUE)
     out_qc <- dirs$diagnostic_plots
-    cfg <- config$modes$rna
+    cfg <- with_rna_sample_col(config$modes$rna)
 
     plots <- list()
     files <- character(0)
@@ -93,8 +93,7 @@ mod_rnaseq_qc_pre <- function(pre, config, out_dir) {
         # Kept at top level: build_shiny_payload_rnaseq() reads them from here
         norm_log_counts_pca = pca_obj,
         pca_scores = assert_pca_scores(scores, context = "rnaseq QC"),
-        # What produced expr_work (a failed VST falls back to TMMlogCPM), so
-        # mod_rnaseq_commentary() describes the plots by what ran, not the config.
+        # What produced expr_work (a failed VST falls back to TMMlogCPM).
         expr_work_method = pre$info$expr_work_method
     )
 }
@@ -153,6 +152,7 @@ rna_qc_color_values <- function(cfg) {
 draw_rna_sample_structure_plots <- function(qc_mat, meta, cfg, out_qc, stage = "rna",
                                             suffix = "", title_tag = NULL,
                                             reference = NULL) {
+    cfg <- with_rna_sample_col(cfg)
     plots <- list()
     files <- character(0)
     excluded <- list(pca_top = integer(0), heatmap = 0L)
@@ -497,6 +497,7 @@ rna_qc_heatmap_settings <- function(cfg) {
 #' @param out_file PNG path, or NULL (default) to build without writing.
 #' @return A pheatmap object.
 build_rna_dist_heatmap <- function(qc_mat, meta, cfg, title_tag = NULL, out_file = NULL) {
+    cfg <- with_rna_sample_col(cfg)
     settings <- rna_qc_heatmap_settings(cfg)
     cfg_temp <- cfg
     cfg_temp$effects$color <- rna_qc_color_values(cfg)[1]

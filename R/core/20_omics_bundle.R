@@ -100,6 +100,25 @@ bundle_provenance <- function(repo_dir = ".") {
 }
 
 
+#' Bundle identity of one single-omics run, read from its config
+#'
+#' Project and analysis round fall back exactly as \code{get_run_out_dir()}
+#' does (\code{"Project"}, \code{"Analysis"}), so a bundle always names the run
+#' its \code{Results_<name>_<round>} folder belongs to.
+#'
+#' @param config Validated config of the run.
+#' @param omics Omics name for the bundle (e.g. \code{"rnaseq"}).
+#' @return List with \code{omics}, \code{project}, \code{analysis_round} and
+#'   \code{run_name}, ready to pass to \code{write_omics_bundle()} as
+#'   \code{info}.
+omics_bundle_info <- function(config, omics) {
+    list(omics          = omics,
+         project        = as.character(config$project$name %||% "Project"),
+         analysis_round = as.character(config$project$analysis_round %||% "Analysis"),
+         run_name       = get_run_name(config))
+}
+
+
 #' Write a new, immutable omics bundle
 #'
 #' Each part is saved as its own RDS file under a hidden \code{.partial_*}
@@ -457,4 +476,39 @@ list_omics_bundles <- function(root, omics = NULL) {
     out <- out[order(out$omics, out$created_at_utc, out$bundle_id), , drop = FALSE]
     rownames(out) <- NULL
     out
+}
+
+
+#' Every file a bundle consists of
+#'
+#' The manifest, its checksum file and each part file the manifest lists, for
+#' a reader that has to track them -- a \code{format = "file"} target, so that
+#' a changed part reruns what reads the bundle and is then caught by
+#' \code{validate_omics_bundle()}. Nothing is verified here.
+#'
+#' @param path Bundle directory.
+#' @return Character vector of file paths, in a fixed order.
+omics_bundle_files <- function(path) {
+    assert_scalar_chr(path, "path")
+    m <- .read_bundle_manifest(path)
+    if (is.null(m)) {
+        stop("'", path, "' has no manifest.json: it is incomplete or not a bundle.",
+             call. = FALSE)
+    }
+    nms <- names(m$parts)
+    # Paths are built only from valid part names, as validate_omics_bundle()
+    # requires, so a manifest cannot name a file outside the bundle.
+    bad <- nms[is.na(nms) | !grepl(.BUNDLE_NAME_PATTERN, nms)]
+    if (length(nms) == 0 || length(bad) > 0) {
+        stop("Bundle '", path, "': the manifest has no parts or invalid part name(s) (",
+             paste(bad, collapse = ", "), ").", call. = FALSE)
+    }
+    files <- file.path(path, c("manifest.json", "checksums.sha256",
+                               file.path("parts", paste0(sort(nms), ".rds"))))
+    missing <- files[!file.exists(files)]
+    if (length(missing) > 0) {
+        stop("Bundle '", path, "' is missing file(s): ",
+             paste(basename(missing), collapse = ", "), ".", call. = FALSE)
+    }
+    files
 }

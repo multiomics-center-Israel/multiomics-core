@@ -22,21 +22,13 @@ if (!nzchar(Sys.getenv("RETICULATE_PYTHON"))) {
 # ------------------------------------------------------------------------------
 # Source R files in a strict dependency order:
 # 1) core     – generic utilities, no domain knowledge
-# 2) services – external-facing helpers (AI commentary, etc.)
-# 3) domain   – omics-specific logic (proteomics / rnaseq)
-# 4) modules  – target-ready wrappers (qc, de, clustering, etc.)
-# 5) pipeline – targets orchestration only
+# 2) domain   – omics-specific logic (proteomics / rnaseq)
+# 3) modules  – target-ready wrappers (qc, de, clustering, etc.)
+# 4) pipeline – targets orchestration only
 # ------------------------------------------------------------------------------
 
 core_files <- sort(list.files(
   "R/core",
-  pattern = "\\.R$",
-  full.names = TRUE,
-  recursive = TRUE
-))
-
-service_files <- sort(list.files(
-  "R/services",
   pattern = "\\.R$",
   full.names = TRUE,
   recursive = TRUE
@@ -56,8 +48,8 @@ module_files <- sort(list.files(
   recursive = TRUE
 ))
 
-# Source core -> services -> domain -> modules
-invisible(lapply(c(core_files, service_files, domain_files, module_files), tar_source))
+# Source core -> domain -> modules
+invisible(lapply(c(core_files, domain_files, module_files), tar_source))
 
 # Source pipelines LAST (they depend on everything above)
 pipeline_files <- sort(list.files(
@@ -140,6 +132,22 @@ list(
     cfg_raw <- yaml::read_yaml(cfg_path)
     mode_targets <- list()
 
+    # Bundle mode: multiomics reads explicitly selected omics bundles written by
+    # earlier single-omics runs, not this run's single-omics targets. The two
+    # input routes are not mixed, so no single-omics mode may be configured --
+    # which also leaves every branch below without targets to add.
+    if (!is.null(cfg_raw$modes$multiomics$bundles)) {
+      single <- intersect(c("rna", "proteomics", "metabolomics", "lipidomics"),
+                          names(cfg_raw$modes))
+      if (length(single) > 0) {
+        stop("modes.multiomics.bundles reads finished bundles, so it cannot be combined ",
+             "with single-omics modes (found: ", paste(single, collapse = ", "), "). ",
+             "Remove them, or remove 'bundles' to use the legacy input route.",
+             call. = FALSE)
+      }
+      mode_targets <- c(mode_targets, pipe_multiomics_bundle_inputs())
+    }
+
     # Single-omics pipelines — when multiomics is active, only run core
     # targets (load + preprocess + DE) needed by the integration pipeline;
     # skip all single-omics outputs (QC, reports, exports, etc.)
@@ -150,15 +158,19 @@ list(
     if (!is.null(cfg_raw$modes$metabolomics)) {
       met_chosen <- cfg_raw$modes$metabolomics$preprocessing$chosen_norm
       met_mcg    <- isTRUE(cfg_raw$modes$metabolomics$enrichment$mummichog$enabled)
-      # A disabled config runs no engine, so none is resolved or validated.
-      met_mcg_engine <- if (met_mcg) mmc_engine(cfg_raw) else NULL
+      # Checked while the plan is built, so a config asking for the removed
+      # python engine stops before any target runs. A disabled config is not
+      # checked: it runs no engine.
+      mmc_check_engine(cfg_raw)
       # Fingerprint the enrichment reference files now, so that an edited or
       # newly present GMT / mapping file changes the plan and reruns its readers.
       met_refs   <- metab_reference_fingerprints(cfg_raw)
-      mode_targets <- c(mode_targets, pipe_metabolomics(chosen_norm = met_chosen, skip_outputs = has_multiomics, mummichog_enabled = met_mcg, mummichog_engine = met_mcg_engine, reference_files = met_refs))
+      mode_targets <- c(mode_targets, pipe_metabolomics(chosen_norm = met_chosen, skip_outputs = has_multiomics, mummichog_enabled = met_mcg, reference_files = met_refs))
     }
-    
-    
+
+    # Lipidomics is a standalone mode: it is not an input of the multi-omics
+    # integration, so it always runs in full.
+    if (!is.null(cfg_raw$modes$lipidomics))   mode_targets <- c(mode_targets, pipe_lipidomics())
 
     # Multi-omics integration pipeline (runs AFTER single-omics pipelines)
     # Only enabled if ≥2 omics modes are present AND multiomics mode is configured

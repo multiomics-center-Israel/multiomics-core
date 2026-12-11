@@ -1,12 +1,14 @@
 # R/domain/metabolomics/06d_mummichog_model.R
 #
-# Model-selection layer for the pinned mummichog v2 engine (06c). Turns the
-# config's mummichog block into the concrete `-n <model>` argument the runner
-# needs, honouring this precedence:
+# Model-selection layer for the mummichog stage (05d). Turns the config's
+# mummichog block into the metabolic model file the engine reads, honouring
+# this precedence:
 #
 #     model_ref  (URL + sha256, fetched & verified, cached on disk)
 #   > model_json (a local path to a custom metabolic model)
-#   > "human_mfn" (mummichog's built-in human model)
+#
+# One of the two is required: the engine needs the model's compound masses and
+# pathway membership, and there is no built-in model.
 #
 # `model_ref` lets a project pin an organism-specific model published elsewhere
 # (e.g. the cre_kegg_* artifacts) without committing large JSON into this repo:
@@ -116,53 +118,28 @@ mmc_resolve_model <- function(model_ref,
   normalizePath(cache_file, winslash = "/", mustWork = TRUE)
 }
 
-#' Select the mummichog `-n` model from config, honouring model precedence
+#' Select the metabolic model from config, honouring model precedence
 #'
 #' Resolves the metabolic model for a mummichog run from the config's mummichog
-#' block: a URL+sha256 `model_ref` wins, then a local `model_json` path, then
-#' the built-in `"human_mfn"`. When falling back to the built-in model, the
-#' organism is checked — a non-human organism with no custom model is refused
-#' rather than silently analysed against the human network (a species mismatch
-#' that would otherwise pass unnoticed).
+#' block: a URL+sha256 `model_ref` wins, then a local `model_json` path. A
+#' config with neither stops: the engine has no built-in model. (The built-in
+#' `human_mfn` model belonged to the removed python engine.)
 #'
 #' @param mummi_cfg  The `modes.metabolomics.enrichment.mummichog` config list
-#'                   (may carry `model_ref`, `model_json`, `organisms`).
-#' @param organism   The general `modes.metabolomics.organism` value, used only
-#'                   for the human-only guard on the built-in model.
+#'                   (may carry `model_ref`, `model_json`).
 #' @param cache_dir  Directory for the model cache (passed to
 #'                   `mmc_resolve_model()`).
-#' @return A model spec for `run_mummichog(network = )`: a verified cached path
-#'   (model_ref), the configured local path (model_json), or `"human_mfn"`.
-mmc_select_model <- function(mummi_cfg, organism = NULL,
-                             cache_dir = "envs/mummichog-models") {
-  # Resolve the model by precedence:
-  #   1. model_ref  — fetch-and-verify a pinned remote model (cached path).
-  #   2. model_json — a local custom model, passed through as-is; run_mummichog()
-  #      normalises it if it exists (a non-file value is left for mummichog to
-  #      reject), matching the pre-model_ref behaviour.
-  #   3. built-in "human_mfn".
-  network <- if (!is.null(mummi_cfg$model_ref)) {
-    mmc_resolve_model(mummi_cfg$model_ref, cache_dir = cache_dir)
-  } else if (!is.null(mummi_cfg$model_json)) {
-    mummi_cfg$model_json
-  } else {
-    "human_mfn"
+#' @return The model path: a verified cached path (model_ref) or the configured
+#'   local path (model_json), as given. Whether a `model_json` file exists is
+#'   checked by its readers.
+mmc_select_model <- function(mummi_cfg, cache_dir = "envs/mummichog-models") {
+  if (!is.null(mummi_cfg$model_ref)) {
+    return(mmc_resolve_model(mummi_cfg$model_ref, cache_dir = cache_dir))
   }
-
-  # The built-in model is human-only. Refuse to run it on a non-human organism
-  # whether it was selected by default OR named explicitly (e.g.
-  # model_json: human_mfn) — a species mismatch here would otherwise pass with
-  # no warning. Guard on the RESOLVED model, not the config source.
-  if (identical(network, "human_mfn")) {
-    org <- organism %||% mummi_cfg$organisms
-    org <- tolower(trimws(paste(unlist(org), collapse = " ")))
-    if (nzchar(org) && !grepl("human|homo sapiens|\\bhsa\\b", org)) {
-      .mmc_stop(
-        "configured organism ('", org, "') is non-human, but the pinned engine's ",
-        "built-in model is human-only. Supply a custom model via 'model_ref' ",
-        "(URL + sha256) or 'model_json' (a local path), or set the organism to human."
-      )
-    }
-  }
-  network
+  if (!is.null(mummi_cfg$model_json)) return(mummi_cfg$model_json)
+  .mmc_stop("mummichog needs a metabolic model: set model_ref (a published ",
+            "model's URL and sha256) or model_json (a local model JSON). There ",
+            "is no built-in model; the built-in human model 'human_mfn' ",
+            "belonged to the removed python engine. See docs/mummichog.md, ",
+            "'Choosing a metabolic model'.")
 }

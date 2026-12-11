@@ -879,7 +879,9 @@ get_de_features <- function(de_res, cfg) {
 #' @param contrasts_df Optional contrasts data frame (with Contrast_name column).
 #'   When provided, contrast names from this table are used instead of filenames.
 #' @return List matching mod_proteomics_de() output: method, summary_df,
-#'   runs_de_tables, de_model, imputations, runs.
+#'   runs_de_tables, de_model, imputations, runs, and contrasts --
+#'   \code{contrasts_df} when its names labelled the tables, NULL when the
+#'   labels came from the file names instead.
 load_precomputed_proteomics_de <- function(config, contrasts_df = NULL) {
     cfg <- config$modes$proteomics
     de_cfg <- cfg$de %||% list()
@@ -1111,6 +1113,9 @@ load_precomputed_proteomics_de <- function(config, contrasts_df = NULL) {
         runs           = NULL,
         runs_de_tables = runs_de_tables,
         summary_df     = out,
-        de_model       = NULL
+        de_model       = NULL,
+        # The supplied contrast table only when its names labelled the tables; on
+        # the file-name fallback they did not, so it does not describe them.
+        contrasts      = if (labels_from_file) NULL else contrasts_df
     )
 }

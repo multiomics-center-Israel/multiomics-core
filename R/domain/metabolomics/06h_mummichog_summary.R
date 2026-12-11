@@ -192,9 +192,9 @@ mmc_nominal_sentence <- function(p, p_cutoff, analysis, padj = NULL,
 #'
 #' @param ora_table   The section's ORA table (`build_mummichog_pathway_table()`),
 #'   or NULL.
-#' @param gsea_table  The GSEA result table (`run_mummichog_gsea()$table`), or
+#' @param gsea_table  The GSEA result table (`mmc_ma_gsea()$table`), or
 #'   NULL when GSEA did not run.
-#' @param evidence    The evidence list (`build_mummichog_pathway_evidence()`),
+#' @param evidence    The evidence list (`build_mummichog_ma_pathway_evidence()`),
 #'   or NULL.
 #' @param pathway_ids Model pathway name -> id (`model$pathway_ids`), or NULL.
 #' @param identified  Result of `mmc_identified_support()`, or NULL.
@@ -298,8 +298,8 @@ build_mummichog_summary <- function(ora_table, gsea_table = NULL,
   ora_label <- ifelse(is.na(ora_p), "Not tested", paste("p =", fmt(ora_p)))
   # Three states, kept apart: GSEA did not run; the pathway is not in its
   # table (not tested); or it is in the table without a p-value, which the
-  # standard fgsea method reports when no permutation gave a score of the
-  # observed sign. The last is a tested pathway and must not read "Not tested".
+  # standard fgsea method reports when too few permutations gave a score of
+  # the observed sign. The last is a tested pathway and must not read "Not tested".
   gsea_label <- if (!is.data.frame(gsea_table)) rep("Not run", n) else
     ifelse(is.na(gsea_p),
            ifelse(pw %in% gsea_table$Pathway, .MMC_GSEA_P_UNAVAILABLE,

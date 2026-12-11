@@ -61,8 +61,8 @@ mod_mummichog_sections <- function(pathways, files, pre, de_res, config,
 #'
 #' Saves each section's presentation exports into `mummichog_pinned/` (plots as
 #' PNG + PDF, tables as TSV + CSV: the ORA bubble and pathway table, the GSEA
-#' scatter and table, the three evidence tables when they were built, and the
-#' Summary), plus one workbook for every contrast
+#' scatter and table, the three ORA evidence tables and the three GSEA Evidence
+#' tables when they were built, and the Summary), plus one workbook for every contrast
 #' (`mummichog_results_all_contrasts.xlsx`, 06v), named
 #' by the section's de-duplicated slug so labels that collapse to the same token
 #' cannot overwrite each other. The engine's own mcg_* result files are
@@ -86,7 +86,8 @@ mod_mummichog_exports <- function(sections, files, out_dir) {
                                             gsea      = s$gsea,
                                             gsea_plot = s$gsea_plot,
                                             evidence  = s$evidence,
-                                            summary   = s$summary))
+                                            summary   = s$summary,
+                                            gsea_evidence = s$gsea_evidence))
     }
 
     # A contrast the stage ran but that produced no section never reaches the

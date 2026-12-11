@@ -65,7 +65,8 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     plsda_res <- if (!is.null(feature_sel_res)) feature_sel_res$plsda else NULL
     if (!is.null(plsda_res) && !is.null(plsda_res$X)) {
         cv_result <- tryCatch(
-            compute_plsda_cv(plsda_res$X, plsda_res$condition),
+            compute_plsda_cv(plsda_res$X, plsda_res$condition,
+                             seed = config$params$seed %||% 1),
             error = function(e) {
                 warning("PLS-DA cross-validation failed: ", e$message)
                 NULL

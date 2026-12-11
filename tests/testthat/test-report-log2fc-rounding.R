@@ -9,8 +9,8 @@
 # tables, which read log2FC directly.
 #
 # resolve_log2fc() lives in R/core/02_validation.R and is shared by the report,
-# the PowerPoint deck, the executive summary, the static volcano tables and the
-# pathway ranking, so they all count the same features.
+# the executive summary, the static volcano tables and the pathway ranking, so
+# they all count the same features.
 
 # Five synthetic features whose true ratios sit just under 1.5, so their stored
 # linearFC rounds to 1.50 and the rebuilt log2 lands exactly on the threshold.
@@ -185,9 +185,8 @@ test_that("the helpers live in core, and this file defines no local copy", {
     expect_identical(grep("^signed_fc_to_log2 <- function", own), integer(0))
 })
 
-test_that("pptx, summary, volcano and pathway code read log2FC through the helper", {
+test_that("summary, volcano and pathway code read log2FC through the helper", {
     rel_paths <- c(
-        file.path("R", "domain", "proteomics", "11_powerpoint.R"),
         file.path("R", "domain", "proteomics", "09_executive_summary.R"),
         file.path("R", "domain", "proteomics", "07b_pathway.R"),
         file.path("R", "modules", "proteomics", "03_mod_qc_post.R")
@@ -203,12 +202,10 @@ test_that("pptx, summary, volcano and pathway code read log2FC through the helpe
     }
 })
 
-test_that("the pipeline summary and AI commentary no longer rebuild log2FC inline", {
+test_that("the pipeline summary no longer rebuilds log2FC inline", {
     checks <- list(
         list(rel = file.path("R", "domain", "proteomics", "10_pipeline_summary.R"),
-             inline = "log2(abs(fc_vals)) * sign(fc_vals)"),
-        list(rel = file.path("R", "domain", "proteomics", "09b_commentary.R"),
-             inline = "log2(pmax(abs(lfc_vals), 1e-10))")
+             inline = "log2(abs(fc_vals)) * sign(fc_vals)")
     )
     for (chk in checks) {
         f <- repo_file(chk$rel)

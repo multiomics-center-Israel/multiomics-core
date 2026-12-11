@@ -628,6 +628,43 @@ test_that("the DIABLO variable and interactive loadings plots are gone", {
     expect_false(any(grepl("plotVar|plot_diablo_loadings_interactive", diablo)))
 })
 
+# ---- DIABLO wording (ADR 0005) -----------------------------------------------
+
+test_that("the DIABLO text describes the non-sparse model and claims no DA evidence", {
+    src <- template_lines()
+    joined <- paste(src, collapse = "\n")
+    # Methods: the main model is block.plsda; only the separate stability
+    # analysis uses block.splsda, so the report must not call DIABLO sparse.
+    start <- grep('if ("DIABLO" %in% methods) {', src, fixed = TRUE)
+    expect_length(start, 1)
+    end <- start + which(grepl("step_num <- step_num + 1", src[start:length(src)], fixed = TRUE))[1] - 1
+    methods_txt <- paste(src[start:end], collapse = " ")
+    expect_false(grepl("sparse PLS-DA", methods_txt, fixed = TRUE))
+    expect_match(methods_txt, "non-sparse", fixed = TRUE)
+    expect_match(methods_txt, "block.plsda", fixed = TRUE)
+    expect_match(methods_txt, "not differential-abundance evidence", fixed = TRUE)
+
+    legends <- legend_calls(src)$text
+    sample <- legends[grepl("^DIABLO sample scores plot", legends)]
+    expect_length(sample, 1)
+    expect_match(sample, "does not demonstrate a reliable or predictive biomarker panel", fixed = TRUE)
+
+    circos <- legends[grepl("^DIABLO circos plot", legends)]
+    expect_length(circos, 1)
+    expect_false(grepl("absolute Pearson correlation above the cutoff", circos, fixed = TRUE))
+    expect_false(grepl("bar heights show DIABLO loading magnitude", circos, fixed = TRUE))
+    expect_match(circos, "component-derived associations", fixed = TRUE)
+    expect_match(circos, "do not show regulatory or causal relationships", fixed = TRUE)
+
+    # The top-feature tables say how they are ranked and what they are not.
+    expect_match(joined, "Top DIABLO features are ranked by absolute loading", fixed = TRUE)
+    expect_match(joined, "it is not a significance test, differential-abundance evidence or a validated biomarker",
+                 fixed = TRUE)
+    # The existing loadings-enrichment caveat stays.
+    expect_match(joined, "the FDR is not an independent, confirmatory error rate for a condition effect",
+                 fixed = TRUE)
+})
+
 # ---- figures dropped on request --------------------------------------------
 
 test_that("the combined MultiGSEA figure and the DIABLO log2FC loadings are gone", {

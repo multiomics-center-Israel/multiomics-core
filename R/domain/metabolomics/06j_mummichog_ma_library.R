@@ -30,9 +30,7 @@
 #   * pathway membership comes from the model's reactions (reactants + products
 #     of every reaction in the pathway), exactly as mummichog derives it from
 #     the same model (read_mummichog_model_pathways()), not from KEGG's own
-#     pathway-compound lists. A pathway therefore holds the compounds our python
-#     engine sees for it, which is what makes the two engines comparable on one
-#     model;
+#     pathway-compound lists. The evidence layer reads the same membership;
 #   * the "dpj_positive" adduct set is not built: no analysis mode the engine
 #     supports reads it.
 
@@ -192,7 +190,7 @@ mmc_ma_cpd_tree <- function(mz_mat) {
 #' }
 #'
 #' Pathway membership is read with `read_mummichog_model_pathways()`, the same
-#' reaction-derived membership the python engine and the evidence layer use.
+#' reaction-derived membership the evidence layer uses.
 #' Pathway compounds missing from the compound table are dropped (they can
 #' never be matched); upstream's own library builder keeps only compounds of
 #' its table the same way. Pathway names must be unique (MetaboAnalyst keys
@@ -234,8 +232,7 @@ mmc_ma_library_from_model <- function(path) {
               "' (e.g. '", paste(utils::head(dup, 3), collapse = "', '"),
               "'). The MetaboAnalyst-compatible engine identifies pathways by ",
               "name, as MetaboAnalyst does, so each name must be unique. Give ",
-              "the duplicated pathways distinct names in the model, or use ",
-              "engine: python.")
+              "the duplicated pathways distinct names in the model.")
   }
   pw_ids   <- unname(pw$pathway_ids[pw_names])
 

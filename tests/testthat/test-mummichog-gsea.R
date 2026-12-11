@@ -1,17 +1,13 @@
 # tests/testthat/test-mummichog-gsea.R
 #
 # Unit tests for the MetaboAnalyst-style MS peaks-to-pathways GSEA layer (06g):
-# the ranking-metric choice, the EmpiricalCompound score construction (signed
-# max over member features, with same-m/z features merged first), the
-# pathway -> detected-EC gene sets, the MetaboAnalyst-equivalent engine, the
-# NES interpretation, and the summary scatter's encodings.
+# the ranking-metric choice, the standard fgsea method and the
+# MetaboAnalyst-equivalent legacy engine, the method resolver, the NES
+# interpretation, and the summary scatter's encodings. The engine's own GSEA
+# entry point, mmc_ma_gsea() (06o), is tested in test-mummichog-ma-gsea.R.
 #
 # Parity against the pinned upstream implementation lives in
 # test-mummichog-gsea-parity.R; this file covers the surrounding contract.
-#
-# The EC-score semantics asserted here are MetaboAnalystR's, verified in
-# peaks_to_function.R (`ec.exp.vec <- unlist(lapply(ec_exp_dict, max))` in the
-# mumRT/v2 branch) — deliberately NOT mean or max(abs()).
 #
 # All fixtures are synthetic.
 
@@ -19,26 +15,7 @@
 # Fixtures
 # ---------------------------------------------------------------------------
 
-# Per-(EC, feature) frame in the shape read_mummichog_ec_features() returns.
-ec_features_fixture <- function() {
-  data.frame(
-    stringsAsFactors = FALSE,
-    EID        = c("E1", "E1", "E2", "E2", "E3"),
-    input_row  = paste0("row", 1:5),
-    feature_id = paste0("f", 1:5),
-    mz         = c(100, 200, 300, 300, 400),
-    retention_time = c(1, 1, 2, 2, 3),
-    p_value    = c(0.01, 0.02, 0.03, 0.04, 0.20),
-    statistic  = c(3, -5, 1, 3, -2),
-    adduct     = rep("M+H[1+]", 5)
-  )
-}
-
-feature_scores_fixture <- function() {
-  stats::setNames(c(3, -5, 1, 3, -2), paste0("f", 1:5))
-}
-
-# A GSEA result table in the shape run_mummichog_gsea()$table returns.
+# A GSEA result table in the shape mmc_ma_gsea()$table returns.
 gsea_table_fixture <- function() {
   data.frame(
     check.names = FALSE, stringsAsFactors = FALSE,
@@ -245,23 +222,12 @@ test_that("the engine refuses any gsea_param but the reference value", {
                "permutation")
 
   # Type before value. "1" would pass a numeric comparison and then fail inside
-  # abs(stats)^"1", where run_mummichog_gsea()'s tryCatch turns a caller error
-  # into "GSEA not applicable"; TRUE would run as 1 but be stored as TRUE.
+  # abs(stats)^"1" with an unrelated message; TRUE would run as 1 but be
+  # stored as TRUE.
   for (bad in list("1", TRUE, NA, c(1, 1), NULL)) {
     expect_error(mmc_gsea_metaboanalyst(pw, st, rk, gsea_param = bad),
                  "gsea_param must be the number 1")
   }
-})
-
-test_that("run_mummichog_gsea rejects gsea_param early, before any work", {
-  # Early and loud: inside the run it would be caught by the engine's tryCatch
-  # and degrade into a warning plus a NULL result, which reads like "GSEA was
-  # not applicable" rather than "you asked for something invalid".
-  expect_error(
-    run_mummichog_gsea(character(0), data.frame(feature_id = "f", logFC = 1),
-                       model = list(pathways = list(P = "C1")),
-                       de_method = "limma", gsea_param = 2),
-    "gsea_param must be the number 1")
 })
 
 test_that("an ES = 0 fallback propagates into NES, the p-value and the BH set", {
@@ -337,134 +303,6 @@ test_that("an empty engine result carries the same columns as a full one", {
   expect_type(no_pathways$es_reason, "character")
 })
 
-test_that("min_size is normalised once and reported as the value that ran", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # The engine clamps min_size to 1. Reporting the caller's 0 would describe a
-  # run that never happened, and make the result unreproducible from its own
-  # provenance.
-  res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                            de_method = "limma", min_size = 0)
-
-  expect_equal(res$params$min_size, 1)
-
-  # Legacy: 0 is not a departure from the reference either, because 1 is the
-  # reference. (Asserted on the legacy method: only it reports deviations, so
-  # on the default method this could not fail.)
-  old <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    min_size = 0, method = "metaboanalyst_legacy"))
-  expect_equal(old$params$min_size, 1)
-  expect_false(any(grepl("min_size", old$deviations)))
-  # ... while a real override IS reported there, so the check above can fail.
-  three <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    min_size = 3, method = "metaboanalyst_legacy"))
-  expect_true(any(grepl("min_size = 3", three$deviations)))
-
-  same <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                             de_method = "limma", min_size = 1)
-  expect_equal(res$table, same$table)
-})
-
-test_that("legacy: a non-default rank_metric is recorded as a deviation", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # Merging features that share an m/z by something other than the reference's
-  # "mean" changes every EC score, and so every statistic downstream of it.
-  res <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    rank_metric = "median", method = "metaboanalyst_legacy"))
-  expect_true(any(grepl("rank_metric = 'median'", res$deviations, fixed = TRUE)))
-
-  ref <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    method = "metaboanalyst_legacy"))
-  expect_false(any(grepl("rank_metric", ref$deviations)))
-  expect_identical(ref$params$rank_metric, "mean")
-
-  # Under the default method it is a setting, reported as the value that ran.
-  std <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                            de_method = "limma", rank_metric = "median")
-  expect_length(std$deviations, 0L)
-  expect_identical(std$params$rank_metric, "median")
-})
-
-test_that("an abbreviated rank_metric resolves before it is judged or reported", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # match.arg() accepts abbreviations, and mmc_ec_scores() resolves them in its
-  # own frame only. Left unresolved at the entry point, "mea" would run the
-  # reference "mean" aggregation while being announced as a methodological
-  # deviation that never happened, and reported under a name that is not a
-  # valid setting.
-  # Run on the legacy method, the only one that reports deviations: on the
-  # default method the "is not a deviation" check below could not fail.
-  legacy <- function(metric) with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    rank_metric = metric, method = "metaboanalyst_legacy"))
-  abbrev <- legacy("mea")
-
-  expect_identical(abbrev$params$rank_metric, "mean")
-  expect_false(any(grepl("rank_metric", abbrev$deviations)))
-
-  full <- legacy("mean")
-  expect_equal(abbrev$table, full$table)
-
-  # The default method resolves the abbreviation the same way.
-  std <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                            de_method = "limma", rank_metric = "mea")
-  expect_identical(std$params$rank_metric, "mean")
-
-  # A non-default abbreviation still resolves, and is still a deviation -- the
-  # normalisation must not swallow the departure along with the shorthand.
-  med <- with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, f$model, contrast = "c", de_method = "limma",
-    rank_metric = "medi", method = "metaboanalyst_legacy"))
-  expect_identical(med$params$rank_metric, "median")
-  expect_true(any(grepl("rank_metric = 'median'", med$deviations, fixed = TRUE)))
-
-  # Both entry points answer to the same list of allowed values.
-  expect_identical(.MMC_GSEA_RANK_METRICS[[1]], .MMC_GSEA_DEFAULTS$rank_metric)
-  expect_error(run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                                  de_method = "limma", rank_metric = "nope"))
-})
-
-test_that("legacy: the single-pathway branch is reproducible and declared unvalidated", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-  # One pathway -> the engine takes its seeded sample.int() loop instead of the
-  # batch call. Upstream leaves that loop to a non-deterministic worker RNG, so
-  # there is no reference draw to match: we offer reproducibility instead, and
-  # the result has to say so rather than imply parity.
-  one <- list(pathways = f$model$pathways["PW_pos"])
-
-  legacy <- function(model) with_legacy_gsea(run_mummichog_gsea(
-    f$files, f$de_table, model, contrast = "c", de_method = "limma",
-    method = "metaboanalyst_legacy"))
-  a <- legacy(one)
-  b <- legacy(one)
-
-  expect_equal(nrow(a$table), 1L)
-  expect_equal(a$table, b$table)          # seeded: identical across runs
-
-  expect_true(any(grepl("one permutable pathway", a$deviations)))
-  expect_true(any(grepl("not covered by the parity fixture", a$deviations)))
-
-  # More than one permutable pathway goes through the batch call and claims
-  # parity.
-  many <- legacy(f$model)
-  expect_gt(nrow(many$table), 1L)
-  expect_false(any(grepl("one permutable pathway", many$deviations)))
-})
-
 test_that("the fgsea compatibility policy is decided in one place", {
   skip_if_not_installed("fgsea")
   installed <- as.character(utils::packageVersion("fgsea"))
@@ -494,48 +332,11 @@ test_that("the fgsea compatibility policy is decided in one place", {
   }
 })
 
-test_that("the m/z merge weights a feature by its EC multiplicity (as built)", {
-  # DOCUMENTS CURRENT BEHAVIOUR. It is NOT an upstream-parity assertion: the
-  # m/z merge has no counterpart in the single-dataset path this engine's stage
-  # runs (upstream drops duplicate m/z rows before scores exist, and uses
-  # rank.metric only in its meta-analysis function). Pinned here so the choice
-  # is visible and cannot change unnoticed while the question is open.
-  #
-  # fA is mapped to TWO EmpiricalCompounds, so read_mummichog_ec_features()
-  # gives it two rows; fB shares its m/z and has one. With "mean" over rows,
-  # the shared m/z resolves to (2*3 + 0)/3 = 2, not the per-feature (3 + 0)/2.
-  ec_features <- data.frame(
-    stringsAsFactors = FALSE,
-    EID        = c("E1", "E2", "E3", "E4"),
-    feature_id = c("fA", "fA", "fB", "fC"),
-    mz         = c(100, 100, 100, 200))
-  scores <- c(fA = 3, fB = 0, fC = -5)
-
-  got <- mmc_ec_scores(ec_features, scores)
-
-  expect_equal(unname(got[["E1"]]), 2)   # row-weighted, not 1.5
-  expect_equal(unname(got[["E2"]]), 2)
-  expect_equal(unname(got[["E3"]]), 2)
-  expect_equal(unname(got[["E4"]]), -5)  # its own m/z, untouched by the merge
-
-  # The per-feature mean a de-duplicating implementation would give.
-  expect_false(isTRUE(all.equal(unname(got[["E1"]]), 1.5)))
-
-  # Step 2 is upstream's rule and is unaffected: an EC takes the SIGNED max of
-  # its members, so the negative score is kept rather than replaced by a
-  # larger magnitude.
-  expect_equal(unname(got[["E4"]]), -5)
-  expect_true(all(diff(unname(got)) <= 0))   # returned in decreasing order
-})
-
 test_that("the engine's whole-number settings are validated, not coerced", {
   pw <- list(PW = c("E1", "E2"))
   st <- stats::setNames(c(2, 1, -1), c("E1", "E2", "E3"))
   rk <- stats::setNames(c(1, 2, 3), c("E1", "E2", "E3"))
-  de    <- data.frame(feature_id = "f", logFC = 1, stringsAsFactors = FALSE)
-  model <- list(pathways = list(P = "C1"))
-
-  # All four go through .mmc_as_seed(), the pinned stage's existing validator:
+  # All four go through .mmc_as_seed(), the stage's shared validator (06c):
   # type and range before coercion, because as.integer() turns 1.5 into 1 and
   # "7" into 7 without a word, and a value past .Machine$integer.max into NA.
   for (bad in list(100.5, "100", TRUE, NA, c(10, 20), Inf,
@@ -547,21 +348,12 @@ test_that("the engine's whole-number settings are validated, not coerced", {
                "seed")
   expect_error(mmc_gsea_metaboanalyst(pw, st, rk, n_perm = 0),
                "n_perm must be at least 1")
-
-  # Both entry points refuse before any work, so the caller gets the error
-  # rather than "GSEA skipped".
-  expect_error(run_mummichog_gsea(character(0), de, model, de_method = "limma",
-                                  n_perm = 100.5), "n_perm")
-  expect_error(run_mummichog_gsea(character(0), de, model, de_method = "limma",
-                                  seed = 123.9), "seed")
 })
 
 test_that("an invalid size bound errors instead of emptying the result", {
   pw <- list(PW = c("E1", "E2"))
   st <- stats::setNames(c(2, 1, -1), c("E1", "E2", "E3"))
   rk <- stats::setNames(c(1, 2, 3), c("E1", "E2", "E3"))
-  de    <- data.frame(feature_id = "f", logFC = 1, stringsAsFactors = FALSE)
-  model <- list(pathways = list(P = "C1"))
 
   # The worst shape this class takes. `min_size <= sizes & sizes <= max_size`
   # is all-NA for an NA bound, which() returns nothing, and the run reports
@@ -571,8 +363,6 @@ test_that("an invalid size bound errors instead of emptying the result", {
     expect_error(mmc_gsea_metaboanalyst(pw, st, rk, min_size = bad), "min_size")
     expect_error(mmc_gsea_metaboanalyst(pw, st, rk, max_size = bad), "max_size")
   }
-  expect_error(run_mummichog_gsea(character(0), de, model, de_method = "limma",
-                                  max_size = NA), "max_size")
 
   # Inf is the reference default for the upper bound and must stay legal; the
   # lower bound has no such case.
@@ -697,47 +487,6 @@ test_that("an unpermutable pathway does not abort the permutation batch", {
   expect_identical(attr(res, "mmc_unpermutable"), 1L)
 })
 
-test_that("an engine failure is not reported as a size-filter miss", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # Stub by assignment into the function's own environment: these are sourced
-  # functions, not a package, so with_mocked_bindings() has nothing to rebind.
-  # The default method's engine is the one stubbed: it is what a run uses.
-  target <- environment(run_mummichog_gsea)
-  orig   <- get("mmc_gsea_fgsea", envir = target)
-  assign("mmc_gsea_fgsea",
-         function(...) stop("synthetic engine failure"), envir = target)
-  withr::defer(assign("mmc_gsea_fgsea", orig, envir = target))
-
-  msgs <- capture_messages(
-    expect_warning(
-      res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                                de_method = "limma"),
-      "engine failed"))
-
-  expect_null(res)
-  # The warning already named the real cause; saying the size filter emptied
-  # the result would dress an engine failure up as a finding about the data.
-  expect_false(any(grepl("size filter", msgs, fixed = TRUE)))
-})
-
-test_that("a genuinely empty result still names the size filter", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # The other side of the split: when filtering really did run and kept
-  # nothing, that is exactly what the message should say.
-  msgs <- capture_messages(
-    res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                              de_method = "limma", min_size = 1000))
-
-  expect_null(res)
-  expect_true(any(grepl("size filter", msgs, fixed = TRUE)))
-})
-
 test_that("the reference gsea_param is accepted in both numeric shapes", {
   for (pkg in c("fgsea", "fastmatch", "data.table", "BiocParallel")) {
     skip_if_not_installed(pkg)
@@ -754,85 +503,6 @@ test_that("the reference gsea_param is accepted in both numeric shapes", {
 })
 
 
-# ---------------------------------------------------------------------------
-# EmpiricalCompound scores (MetaboAnalyst v2 semantics)
-# ---------------------------------------------------------------------------
-
-test_that("an EC score is the SIGNED maximum of its member features", {
-  ec <- mmc_ec_scores(ec_features_fixture(), feature_scores_fixture())
-
-  # E1 = max(3, -5) = 3 — not the mean (-1) and not max(abs()) (5 / -5)
-  expect_equal(unname(ec[["E1"]]), 3)
-  expect_false(isTRUE(all.equal(unname(ec[["E1"]]), -1)))
-  expect_false(isTRUE(all.equal(unname(ec[["E1"]]), 5)))
-  # E3 keeps its negative score (no absolute value anywhere)
-  expect_equal(unname(ec[["E3"]]), -2)
-})
-
-test_that("features sharing one m/z are merged before the EC max", {
-  # f3 and f4 both sit at m/z 300 with scores 1 and 3 -> merged to mean 2,
-  # so E2 scores 2 rather than 3.
-  ec <- mmc_ec_scores(ec_features_fixture(), feature_scores_fixture())
-  expect_equal(unname(ec[["E2"]]), 2)
-
-  # the merge rule is selectable, matching MetaboAnalyst's rank.metric
-  expect_equal(unname(mmc_ec_scores(ec_features_fixture(),
-                                    feature_scores_fixture(),
-                                    rank_metric = "max")[["E2"]]), 3)
-  expect_equal(unname(mmc_ec_scores(ec_features_fixture(),
-                                    feature_scores_fixture(),
-                                    rank_metric = "min")[["E2"]]), 1)
-})
-
-test_that("the EC score vector is sorted decreasing and skips unscored features", {
-  ec <- mmc_ec_scores(ec_features_fixture(), feature_scores_fixture())
-  expect_identical(names(ec), c("E1", "E2", "E3"))
-  expect_true(all(diff(unname(ec)) <= 0))
-
-  # a feature with no DE score simply does not contribute
-  partial <- feature_scores_fixture()[c("f1", "f5")]
-  ec2 <- mmc_ec_scores(ec_features_fixture(), partial)
-  expect_setequal(names(ec2), c("E1", "E3"))
-  expect_equal(unname(ec2[["E1"]]), 3)
-})
-
-test_that("EC scores are empty when there is nothing to score", {
-  expect_length(mmc_ec_scores(NULL, feature_scores_fixture()), 0)
-  expect_length(mmc_ec_scores(ec_features_fixture(),
-                              stats::setNames(numeric(0), character(0))), 0)
-  expect_length(mmc_ec_scores(ec_features_fixture()[0, ],
-                              feature_scores_fixture()), 0)
-})
-
-
-# ---------------------------------------------------------------------------
-# pathway -> detected EC sets
-# ---------------------------------------------------------------------------
-
-test_that("pathway EC sets collect every EC with a candidate in the pathway", {
-  cand <- data.frame(
-    stringsAsFactors = FALSE,
-    EID         = c("E1", "E1", "E2", "E3"),
-    compound_id = c("C1", "C2", "C2", "C9"),
-    compound_name = c("a", "b", "b", "i")
-  )
-  sets <- mmc_pathway_ec_sets(list(P1 = c("C1", "C3"), P2 = c("C2"),
-                                   P3 = c("C7")),
-                              cand, ec_ids = c("E1", "E2", "E3"))
-
-  expect_setequal(names(sets), c("P1", "P2"))       # P3 has no detected EC
-  expect_setequal(sets$P1, "E1")
-  expect_setequal(sets$P2, c("E1", "E2"))           # both ECs carry C2
-})
-
-test_that("pathway EC sets are restricted to the ranked universe", {
-  cand <- data.frame(EID = c("E1", "E2"), compound_id = c("C1", "C1"),
-                     compound_name = c("a", "a"), stringsAsFactors = FALSE)
-  sets <- mmc_pathway_ec_sets(list(P1 = "C1"), cand, ec_ids = "E1")
-  expect_setequal(sets$P1, "E1")
-  expect_length(mmc_pathway_ec_sets(list(P1 = "C1"), cand, character(0)), 0)
-  expect_length(mmc_pathway_ec_sets(list(), cand, "E1"), 0)
-})
 
 
 # ---------------------------------------------------------------------------
@@ -915,103 +585,6 @@ test_that("no biological-direction wording survives anywhere in the GSEA layer",
     expect_false(grepl("toward hl|toward ll", txt, fixed = FALSE),
                  info = paste("group-direction wording in", basename(f)))
   }
-})
-
-test_that("the GSEA result table carries no Direction column", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-  res  <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "HL_vs_LL",
-                             de_method = "limma")
-
-  expect_false("Direction" %in% names(res$table))
-  expect_false(any(grepl("direction", tolower(names(res$table)))))
-  expect_null(res$direction_note)
-  expect_identical(res$nes_note, mmc_gsea_nes_note())
-  # the contrast is carried as provenance only
-  expect_identical(res$contrast, "HL_vs_LL")
-})
-
-
-# ---------------------------------------------------------------------------
-# end-to-end GSEA run
-# ---------------------------------------------------------------------------
-
-test_that("GSEA runs over the full ranked EC list and preserves NES sign", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "HL_vs_LL",
-                             de_method = "limma")
-  expect_false(is.null(res))
-
-  # the FULL EC universe is ranked, not only the ORA-significant overlap
-  expect_equal(res$n_ec, 24L)
-  expect_identical(res$metric, "t_statistic")
-  expect_setequal(res$table$Pathway, c("PW_pos", "PW_mid", "PW_neg"))
-
-  expect_true(all(c("Pathway", "Pathway size (model compounds)", "Detected ECs",
-                    "Tested size", "ES", "NES", "P.Value", "padj",
-                    "Leading-edge EmpiricalCompounds") %in% names(res$table)))
-
-  # signed ES/NES are preserved (not flattened to absolute values)
-  expect_true(any(res$table$NES < 0) || any(res$table$ES < 0))
-  expect_true(all(is.finite(res$table$NES)))
-
-  # engine settings are the MetaboAnalyst-equivalent defaults
-  expect_identical(res$params$n_perm, 100L)
-  expect_equal(res$params$gsea_param, 1)
-  expect_equal(res$params$min_size, 1)
-  expect_equal(res$params$max_size, Inf)
-  expect_identical(res$params$seed, 123L)
-
-  # sorted by ascending raw p, and the size columns are distinct concepts
-  expect_equal(res$table[["P.Value"]], sort(res$table[["P.Value"]]))
-  expect_true(all(res$table[["Pathway size (model compounds)"]] == 8))
-  expect_true(all(res$table[["Detected ECs"]] <= 8))
-
-  # BH is taken over the tested pathways only
-  expect_equal(res$table$padj,
-               stats::p.adjust(res$table[["P.Value"]], method = "fdr"),
-               tolerance = 1e-12)
-})
-
-test_that("GSEA is reproducible for a fixed seed", {
-  skip_if_not_installed("fgsea")
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  a <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "HL_vs_LL",
-                             de_method = "limma")
-  b <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "HL_vs_LL",
-                             de_method = "limma")
-  expect_equal(a$table[["P.Value"]], b$table[["P.Value"]])
-  expect_equal(a$table$NES, b$table$NES)
-  expect_equal(a$table$ES, b$table$ES)
-  # and the default seed is upstream's, not an invented one
-  expect_identical(a$params$seed, 123L)
-})
-
-test_that("GSEA skips gracefully when a prerequisite is missing", {
-  root <- withr::local_tempdir()
-  f    <- build_gsea_fixture(root)
-
-  # no model
-  expect_message(expect_null(
-    run_mummichog_gsea(f$files, f$de_table, NULL, contrast = "c")),
-    "no metabolic model")
-  # no usable ranking statistic
-  expect_message(expect_null(
-    run_mummichog_gsea(f$files, data.frame(feature_id = "x", AveExpr = 1),
-                       f$model, contrast = "c")),
-    "no usable ranking statistic")
-  # no EC tables among the files
-  empty <- withr::local_tempdir()
-  expect_message(expect_null(
-    run_mummichog_gsea(list_mummichog_files(empty), f$de_table, f$model,
-                       contrast = "c")),
-    "no EmpiricalCompound tables")
 })
 
 
@@ -1122,15 +695,17 @@ test_that("an unknown gsea_method stops instead of falling back", {
   }
   # ... and the functions that take the method validate it the same way.
   expect_error(mmc_gsea_method_label("metaboanalyst"), "gsea_method")
-  expect_error(run_mummichog_gsea(character(0), data.frame(feature_id = "f", logFC = 1),
-                                  list(pathways = list()), method = "metaboanalyst"),
+  expect_error(mmc_ma_gsea(list(), list(), method = "metaboanalyst"),
                "gsea_method")
 })
 
 test_that("each method is described once, and the descriptions do not overlap", {
   std <- mmc_gsea_method_label("fgsea", "1.36.2")
   old <- mmc_gsea_method_label("metaboanalyst_legacy", "1.36.2")
-  expect_match(std, "fgsea::fgseaSimple, fgsea 1.36.2", fixed = TRUE)
+  expect_match(std, "fgsea::fgsea, adaptive multilevel, fgsea 1.36.2", fixed = TRUE)
+  # "fgsea::fgsea" is a prefix of the earlier default's function name, so the
+  # match above would not notice that name coming back.
+  expect_false(grepl("fgseaSimple", std, fixed = TRUE))
   expect_match(std, "one ranking position per EC", fixed = TRUE)
   expect_false(grepl("MetaboAnalyst", std, fixed = TRUE))
   expect_match(old, "legacy MetaboAnalyst-compatible GSEA", fixed = TRUE)
@@ -1143,7 +718,8 @@ test_that("each method is described once, and the descriptions do not overlap", 
 
 
 # ---------------------------------------------------------------------------
-# the default method: standard fgsea::fgseaSimple() on the signed EC scores
+# the default method: standard fgsea::fgsea() (multilevel) on the signed EC
+# scores, through the pipeline's shared run_fgsea_core()
 # ---------------------------------------------------------------------------
 
 test_that("standard fgsea weights each EC by its own signed score (hand-calculated)", {
@@ -1155,14 +731,17 @@ test_that("standard fgsea weights each EC by its own signed score (hand-calculat
   ec <- c(A = 3, B = 1, D = 0.5, E = -2, C = -5)
   pw <- list(P1 = c("A", "B"), P2 = c("A", "C"))
 
-  res <- mmc_gsea_fgsea(pw, ec, n_perm = 100)
+  res <- mmc_gsea_fgsea(pw, ec)
   expect_identical(res$pathway, c("P1", "P2"))
   expect_equal(res$ES, c(1, -5 / 8), tolerance = 1e-9)
   expect_identical(res$leadingEdge, c("A; B", "C"))
   expect_identical(res$size, c(2, 2))
   expect_false(any(res$es_defaulted))
   expect_true(all(is.na(res$es_reason)))
-  expect_identical(names(res), names(mmc_gsea_metaboanalyst(list(), numeric(0), numeric(0))))
+  # The legacy engine's columns, in its order, then fgsea's log2err.
+  expect_identical(names(res), c(
+    names(mmc_gsea_metaboanalyst(list(), numeric(0), numeric(0))), "log2err"))
+  expect_true(all(is.na(res$nMoreExtreme)))            # multilevel reports none
 
   # Historical compatibility, on the same input: the legacy engine weights P2's
   # hits by scores that are not theirs, so its ES is positive and its leading
@@ -1190,7 +769,7 @@ test_that("standard fgsea equals fgsea::calcGseaStat with tied ECs ordered by id
   expect_gt(anyDuplicated(fx$ec), 0L)                  # tied scores are present
   expect_true(any(fx$ec < 0) && any(fx$ec > 0))        # and both signs
 
-  res <- suppressWarnings(mmc_gsea_fgsea(fx$sets, fx$ec, n_perm = 100))
+  res <- suppressWarnings(mmc_gsea_fgsea(fx$sets, fx$ec))
 
   # The documented order: score decreasing, equal scores by EC id (C locale).
   # fgsea's own primitive on that order is the expected value, so this fails
@@ -1217,7 +796,7 @@ test_that("standard fgsea is reproducible and does not depend on input order", {
   skip_if_not_installed("fgsea")
   fx <- gsea_tied_fixture()
   run <- function(sets, ec, seed = 5) {
-    suppressWarnings(mmc_gsea_fgsea(sets, ec, n_perm = 100, seed = seed))
+    suppressWarnings(mmc_gsea_fgsea(sets, ec, seed = seed))
   }
   a <- run(fx$sets, fx$ec)
   expect_identical(a, run(fx$sets, fx$ec))             # same seed, same result
@@ -1227,7 +806,7 @@ test_that("standard fgsea is reproducible and does not depend on input order", {
   shuffled <- withr::with_seed(99, fx$ec[sample(length(fx$ec))])
   expect_equal(a, run(lapply(fx$sets, rev), shuffled))
 
-  # A single pathway takes fgsea's own seeded loop: reproducible too.
+  # A single pathway is reproducible too.
   one <- run(fx$sets[1], fx$ec)
   expect_identical(nrow(one), 1L)
   expect_identical(one, run(fx$sets[1], fx$ec))
@@ -1246,7 +825,7 @@ test_that("tied ECs keep their own positions: scored, counted and flagged exactl
              clean  = c("E1", "E7"),   # no tied member
              neg    = c("E5", "E7"))   # E5 is tied with the non-member E6
 
-  expect_warning(res <- mmc_gsea_fgsea(pw, ec, n_perm = 100),
+  expect_warning(res <- mmc_gsea_fgsea(pw, ec),
                  "can depend on the order")
   expect_identical(res$pathway, names(pw))
 
@@ -1312,34 +891,34 @@ test_that("fgsea's own warnings reach the caller, except the tie warning it repl
   # All scores positive: fgsea's scoreType advice has nothing to do with ties
   # and must not be swallowed.
   pos <- c(E1 = 4, E2 = 3, E3 = 2, E4 = 1, E5 = 0.5)
-  expect_warning(mmc_gsea_fgsea(list(P = c("E1", "E2")), pos, n_perm = 100),
+  expect_warning(mmc_gsea_fgsea(list(P = c("E1", "E2")), pos),
                  "greater than zero")
 
   # Tied scores: fgsea would say their order is arbitrary. It is not here, so
   # that one warning is replaced by ours, which says what the order is.
   tied <- c(E1 = 3, E2 = 2, E3 = 2, E4 = -1, E5 = -2)
   w <- testthat::capture_warnings(
-    mmc_gsea_fgsea(list(P = c("E1", "E2")), tied, n_perm = 100))
+    mmc_gsea_fgsea(list(P = c("E1", "E2")), tied))
   expect_false(any(grepl("arbitrary", w, fixed = TRUE)))
   expect_true(any(grepl("can depend on the order", w, fixed = TRUE)))
 
   # No ties, both signs: nothing to warn about.
   quiet <- c(E1 = 3, E2 = 2, E3 = 1, E4 = -1, E5 = -2)
-  expect_warning(mmc_gsea_fgsea(list(P = c("E1", "E2")), quiet, n_perm = 100), NA)
+  expect_warning(mmc_gsea_fgsea(list(P = c("E1", "E2")), quiet), NA)
 })
 
 test_that("standard fgsea validates its settings and returns one shape when empty", {
   skip_if_not_installed("fgsea")
   ec <- c(E1 = 3, E2 = 1, E3 = -1, E4 = -2)
   pw <- list(P = c("E1", "E2"))
-  expect_error(mmc_gsea_fgsea(pw, ec, n_perm = 1.5), "n_perm")
-  expect_error(mmc_gsea_fgsea(pw, ec, n_perm = 0), "at least 1")
+  # No permutation count to set: nPermSimple is fixed (see the test below).
+  expect_false("n_perm" %in% names(formals(mmc_gsea_fgsea)))
   expect_error(mmc_gsea_fgsea(pw, ec, seed = "7"), "seed")
   expect_error(mmc_gsea_fgsea(pw, ec, min_size = NA), "min_size")
   expect_error(mmc_gsea_fgsea(pw, ec, max_size = NA), "max_size")
   expect_error(mmc_gsea_fgsea(pw, c(E1 = 3, E1 = 1, E2 = -1)), "one score per EC id")
 
-  cols <- names(mmc_gsea_fgsea(pw, ec, n_perm = 100))
+  cols <- names(mmc_gsea_fgsea(pw, ec))
   expect_identical(names(mmc_gsea_fgsea(list(), ec)), cols)
   expect_identical(names(mmc_gsea_fgsea(pw, ec, min_size = 3)), cols)   # filtered out
   expect_identical(nrow(mmc_gsea_fgsea(pw, ec, min_size = 3)), 0L)
@@ -1347,123 +926,132 @@ test_that("standard fgsea validates its settings and returns one shape when empt
   # ECs without a finite score are not ranked, as in the legacy method; a
   # pathway holding every ranked EC is not tested (fgsea's size cap).
   with_na <- c(ec, E5 = NA_real_)
-  expect_equal(mmc_gsea_fgsea(pw, with_na, n_perm = 100)$ES,
-               mmc_gsea_fgsea(pw, ec, n_perm = 100)$ES)
+  expect_equal(mmc_gsea_fgsea(pw, with_na)$ES, mmc_gsea_fgsea(pw, ec)$ES)
   expect_identical(nrow(mmc_gsea_fgsea(list(all = names(ec)), ec)), 0L)
 })
 
-
-# ---------------------------------------------------------------------------
-# the python adapter: default method, legacy method, missing p-values
-# ---------------------------------------------------------------------------
-
-test_that("the python adapter runs standard fgsea by default and records it", {
+test_that("the default method is the pipeline's shared fgsea::fgsea() multilevel call", {
   skip_if_not_installed("fgsea")
-  f   <- build_gsea_fixture(withr::local_tempdir())
-  res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                            de_method = "limma")
+  skip_if_not_installed("BiocParallel")
+  # One nPermSimple for every GSEA in the pipeline: the mummichog constant is
+  # the shared wrapper's own default, so neither can drift from the other.
+  expect_identical(.MMC_GSEA_NPERM_SIMPLE, 10000L)
+  expect_identical(.MMC_GSEA_NPERM_SIMPLE, formals(run_fgsea_core)$n_perm_simple)
+  # The call sets no eps, so fgsea's own default is the p-value floor. The
+  # report and the docs state it as 1e-50; this fails if fgsea's default is,
+  # or becomes, anything else. Identical, not equal: no tolerance may hide a
+  # different floor.
+  expect_identical(eval(formals(fgsea::fgseaMultilevel)$eps), 1e-50)
 
-  expect_identical(res$method, "fgsea")
-  expect_match(res$method_label, "fgsea::fgseaSimple", fixed = TRUE)
-  expect_identical(res$reference$method, "fgsea::fgseaSimple")
-  expect_null(res$reference$commit)              # no MetaboAnalystR pin claimed
-  expect_length(res$deviations, 0L)
-  expect_identical(res$nes_note, mmc_gsea_nes_note("fgsea"))
-  expect_null(res$stats)
-  expect_null(res$tie_ranks)
-  expect_identical(res$n_positions, res$n_ec)    # one ranked position per EC
-  expect_identical(res$ties$n_ec, 24L)
-  expect_identical(res$ties$n_tied_ec, 0L)
-  expect_identical(res$n_p_unavailable, 0L)
+  fx  <- gsea_tied_fixture()
+  res <- suppressWarnings(mmc_gsea_fgsea(fx$sets, fx$ec, seed = 7))
 
-  # It is mmc_gsea_fgsea() on the adapter's own EC scores and pathway sets.
-  sets <- mmc_pathway_ec_sets(f$model$pathways,
-                              read_mummichog_ec_candidates(f$files),
-                              names(res$ranks))
-  direct <- mmc_gsea_fgsea(sets, res$ranks)
-  k <- match(res$table$Pathway, direct$pathway)
-  expect_equal(res$table[["P.Value"]], direct$pval[k])
-  expect_equal(res$table$ES, round(direct$ES[k], 4))
+  # The same call made directly, on the documented ordering and seed. Every
+  # statistic is fgsea's: nothing is recomputed around it.
+  ordered <- fx$ec[order(-fx$ec, names(fx$ec), method = "radix")]
+  want <- suppressWarnings(withr::with_seed(7, fgsea::fgsea(
+    pathways = fx$sets, stats = ordered, minSize = 1L, maxSize = Inf,
+    nPermSimple = 10000L, BPPARAM = BiocParallel::SerialParam())))
+  want <- as.data.frame(want)
+  # Multilevel output: an error estimate, and no permutation tally.
+  expect_true("log2err" %in% names(want))
+  expect_false("nMoreExtreme" %in% names(want))
+  want <- want[match(names(fx$sets), want$pathway), , drop = FALSE]
 
-  # The fixture's three disjoint pathways hold the 8 highest, the 8 middle and
-  # the 8 lowest scores, so the signed ranking gives +1 and -1 at the ends and
-  # the leading edge names the pathway's own ECs.
-  es <- stats::setNames(res$table$ES, res$table$Pathway)
-  expect_equal(es[["PW_pos"]], 1)
-  expect_equal(es[["PW_neg"]], -1)
-  le <- stats::setNames(res$table[["Leading-edge EmpiricalCompounds"]],
-                        res$table$Pathway)
-  expect_identical(le[["PW_pos"]], paste(sprintf("E%03d", 1:8), collapse = "; "))
-  expect_setequal(strsplit(le[["PW_neg"]], "; ", fixed = TRUE)[[1]],
-                  sprintf("E%03d", 17:24))
-
-  # The table schema is the one the legacy method writes.
-  expect_true(all(c("ES defaulted by reference implementation",
-                    "ES fallback reason") %in% names(res$table)))
-  expect_false(any(res$table[["ES defaulted by reference implementation"]]))
+  expect_identical(res$pathway, as.character(want$pathway))
+  expect_equal(res$ES, want$ES)
+  expect_equal(res$NES, want$NES)
+  expect_equal(res$pval, want$pval)
+  expect_equal(res$padj, want$padj)
+  expect_equal(res$log2err, want$log2err)
+  expect_equal(res$size, as.numeric(want$size))
+  expect_identical(res$leadingEdge,
+                   vapply(want$leadingEdge, paste, character(1),
+                          collapse = "; ", USE.NAMES = FALSE))
 })
 
-test_that("the legacy method stays reachable, warns, and is recorded as legacy", {
+test_that("the shared fgsea wrapper joins the leading edge with ',' unless asked", {
   skip_if_not_installed("fgsea")
-  f <- build_gsea_fixture(withr::local_tempdir())
-
-  expect_warning(
-    res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                              de_method = "limma",
-                              method = "metaboanalyst_legacy"),
-    "known defects")
-  expect_identical(res$method, "metaboanalyst_legacy")
-  expect_match(res$method_label, "legacy MetaboAnalyst-compatible", fixed = TRUE)
-  expect_identical(res$reference$commit, .MMC_GSEA_REF_COMMIT)
-  expect_identical(res$nes_note, mmc_gsea_nes_note("metaboanalyst_legacy"))
-  expect_null(res$ties)
-  expect_identical(res$n_p_unavailable, 0L)
-
-  # It is the engine the parity fixture pins, on the adapter's own inputs.
-  ri <- mmc_gsea_ranked_inputs(res$ranks)
-  expect_identical(res$stats, ri$stats)
-  # (values only: fastmatch leaves a lookup-table attribute on the names of
-  # the vector the engine was given)
-  expect_equal(as.numeric(res$tie_ranks), as.numeric(ri$ranks))
-  expect_identical(res$n_positions, length(ri$stats))
-
-  # The default run gives no such warning, and both test the same pathways on
-  # the same EC scores.
-  expect_warning(
-    std <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                              de_method = "limma"), NA)
-  expect_identical(std$ranks, res$ranks)
-  expect_setequal(std$table$Pathway, res$table$Pathway)
+  skip_if_not_installed("BiocParallel")
+  ranks <- c(g1 = 3, g2 = 2, g3 = 1, g4 = -1, g5 = -2, g6 = -3)
+  sets  <- list(top = c("g1", "g2"))
+  run <- function(...) run_fgsea_core(ranks, sets, min_size = 1, seed = 1L,
+                                      bpparam = BiocParallel::SerialParam(), ...)
+  expect_identical(formals(run_fgsea_core)$leading_edge_sep, ",")
+  expect_identical(run()$leadingEdge, "g1,g2")
+  expect_identical(run(leading_edge_sep = "; ")$leadingEdge, "g1; g2")
 })
 
-test_that("a tested pathway without a p-value is counted and kept, with NA", {
-  skip_if_not_installed("fgsea")
-  f <- build_gsea_fixture(withr::local_tempdir())
+test_that("gsea_permutations is the legacy method's setting and is refused otherwise", {
+  # With the default method the key has nothing to set. It is not ignored and
+  # not read as nPermSimple: the run stops and says what to do.
+  expect_error(mmc_gsea_method(list(gsea_permutations = 100)),
+               "gsea_permutations")
+  expect_error(mmc_gsea_method(list(gsea_method = "fgsea",
+                                    gsea_permutations = 10000)),
+               "metaboanalyst_legacy")
+  # With GSEA switched off nothing reads the key: it must not stop the ORA.
+  expect_identical(mmc_gsea_method(list(gsea_enabled = FALSE,
+                                        gsea_permutations = 100)), "fgsea")
+  expect_error(mmc_gsea_method(list(gsea_enabled = TRUE,
+                                    gsea_permutations = 100)),
+               "gsea_permutations")
+  # (an invalid method is still a config error either way)
+  expect_error(mmc_gsea_method(list(gsea_enabled = FALSE, gsea_method = "x")),
+               "gsea_method")
+  # The message does not offer the legacy method as a way back to a result of
+  # the default method's former fgseaSimple calculation.
+  msg <- tryCatch(mmc_gsea_method(list(gsea_permutations = 100)),
+                  error = conditionMessage)
+  expect_match(msg, "it does not reproduce a result", fixed = TRUE)
+  expect_false(grepl("written for", msg, fixed = TRUE))
+  # The legacy method keeps the key, with its meaning unchanged.
+  expect_identical(mmc_gsea_method(list(gsea_method = "metaboanalyst_legacy",
+                                        gsea_permutations = 200)),
+                   "metaboanalyst_legacy")
+  expect_identical(mmc_gsea_method(list()), "fgsea")
+  expect_identical(.MMC_GSEA_DEFAULTS$n_perm, 100L)
 
-  # fgsea gives no p-value when no permutation produced a score of the observed
-  # sign. That cannot be arranged reliably from inputs, so the engine is
-  # stubbed to return one such row, in the shape mmc_gsea_fgsea() returns.
-  target <- environment(run_mummichog_gsea)
-  orig   <- get("mmc_gsea_fgsea", envir = target)
-  assign("mmc_gsea_fgsea", function(pathways, ec_scores, ...) {
-    out <- data.frame(
-      pathway = c("PW_pos", "PW_mid", "PW_neg"), pval = c(0.01, NA, 0.02),
-      padj = c(0.03, NA, 0.03), ES = c(1, 0.2, -1), NES = c(2, NA, -2),
-      nMoreExtreme = c(0, 0, 0), size = c(8, 8, 8),
-      leadingEdge = c("E001", NA, "E024"), es_defaulted = FALSE,
-      es_reason = NA_character_, stringsAsFactors = FALSE)
-    attr(out, "mmc_ties") <- mmc_gsea_tie_summary(ec_scores, pathways)
-    out
-  }, envir = target)
-  withr::defer(assign("mmc_gsea_fgsea", orig, envir = target))
-
-  msgs <- capture_messages(
-    res <- run_mummichog_gsea(f$files, f$de_table, f$model, contrast = "c",
-                              de_method = "limma"))
-  expect_identical(res$n_p_unavailable, 1L)
-  expect_true(any(grepl("have no p-value", msgs, fixed = TRUE)))
-  # kept as a tested pathway, sorted after the pathways that have a p-value
-  expect_identical(res$table$Pathway, c("PW_pos", "PW_neg", "PW_mid"))
-  expect_true(is.na(res$table[["P.Value"]][3]))
-  expect_identical(res$n_pathways, 3L)
+  # The same rule for direct callers of the engine's GSEA.
+  expect_error(mmc_ma_gsea(list(), list(), n_perm = 100L),
+               "n_perm is the legacy method")
 })
+
+test_that("a result's p-value estimation is described from its own settings", {
+  # multilevel result
+  expect_identical(mmc_gsea_permutation_label(list(nperm_simple = 10000L)),
+                   "adaptive multilevel p-values, nPermSimple = 10000")
+  # fixed-permutation result: the legacy method, or the earlier default
+  expect_identical(mmc_gsea_permutation_label(list(n_perm = 100L)),
+                   "100 permutations")
+  # A field that merely starts with "n_perm" is not a permutation count.
+  expect_identical(mmc_gsea_permutation_label(list(n_perm_other = 5L)),
+                   "p-value estimation not recorded")
+  # neither recorded: said, not guessed
+  expect_identical(mmc_gsea_permutation_label(list(seed = 1L)),
+                   "p-value estimation not recorded")
+  expect_identical(mmc_gsea_permutation_label(NULL),
+                   "p-value estimation not recorded")
+})
+
+test_that("fgsea's error estimate is summarised, and absent for the legacy method", {
+  s <- mmc_gsea_log2err_summary(data.frame(pval = c(0.01, 0.2, 1e-50, NA),
+                                           log2err = c(0.1, 0.3, NA, NA)))
+  expect_equal(s$max, 0.3)
+  # one pathway has a p-value without an estimate; the one without a p-value
+  # is not counted here (it is counted as having no p-value)
+  expect_identical(s$n_unavailable, 1L)
+
+  none <- mmc_gsea_log2err_summary(data.frame(pval = c(0.5, NA),
+                                              log2err = c(NA_real_, NA_real_)))
+  expect_null(none$max)
+  expect_identical(none$n_unavailable, 1L)
+
+  # The legacy engine's table has no log2err column.
+  expect_null(mmc_gsea_log2err_summary(
+    mmc_gsea_metaboanalyst(list(), numeric(0), numeric(0))))
+  expect_null(mmc_gsea_log2err_summary(NULL))
+})
+
+
+

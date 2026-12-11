@@ -152,16 +152,11 @@ test_that("clust_patterns_list stays present as NULL when patterns have no list"
 
 # --- mummichog extension --------------------------------------------------
 
-# Columns as mummichog delivers them (literal `p-value`), see test-mummichog-plots.R.
+# Columns as the engine's table reader delivers them (helper-mummichog-ma.R).
 make_mummichog_pathways <- function() {
-    data.frame(
-        check.names      = FALSE,
-        stringsAsFactors = FALSE,
-        pathway      = c("Pathway one", "Pathway two", "Pathway three"),
-        overlap_size = c(5, 3, 8),
-        pathway_size = c(10, 6, 12),
-        "p-value"    = c(0.02, 0.20, 0.60)
-    )
+    ma_pathway_table(c("Pathway one", "Pathway two", "Pathway three"),
+                     overlap = c(5, 3, 8), size = c(10, 6, 12),
+                     p = c(0.02, 0.20, 0.60))
 }
 
 test_that("mummichog is NULL, with the key present, when it did not run or has no result", {
@@ -179,7 +174,7 @@ test_that("mummichog sections match build_mummichog_report_sections() output", {
     by_contrast <- list(A_vs_B = make_mummichog_pathways())
 
     p      <- build_metab_payload(fx, mummichog_pathways = by_contrast)
-    direct <- build_mummichog_report_sections(by_contrast, fx$config)
+    direct <- suppressWarnings(build_mummichog_report_sections(by_contrast, fx$config))
 
     expect_named(p$mummichog, names(direct))
     sec <- p$mummichog[["A_vs_B"]]
@@ -191,7 +186,9 @@ test_that("mummichog sections match build_mummichog_report_sections() output", {
                         "overview_table", "ora_detail_table", "input_counts",
                         "evidence_pathway_table", "evidence_ec_table",
                         "evidence_feature_table", "evidence_note",
-                        "evidence_log2fc_note", "p_cutoff"))
+                        "evidence_log2fc_note", "p_cutoff",
+                        "gsea_evidence_pathway_table", "gsea_evidence_ec_table",
+                        "gsea_evidence_feature_table", "gsea_evidence_note"))
     expect_identical(sec$title, dir$title)
     expect_identical(sec$subtitle, dir$subtitle)
     expect_identical(sec$slug, dir$slug)
@@ -329,22 +326,22 @@ MUMMICHOG_REPORT_KEYS <- c("overview_table", "ora_detail_table", "input_counts",
                            "evidence_pathway_table", "evidence_ec_table",
                            "evidence_feature_table", "evidence_note",
                            "evidence_log2fc_note", "p_cutoff")
+MUMMICHOG_GSEA_EVIDENCE_KEYS <- c("gsea_evidence_pathway_table",
+                                  "gsea_evidence_ec_table",
+                                  "gsea_evidence_feature_table",
+                                  "gsea_evidence_note")
 MUMMICHOG_ALL_KEYS    <- c(MUMMICHOG_LEGACY_KEYS, MUMMICHOG_ADDED_KEYS,
-                           MUMMICHOG_REPORT_KEYS)
+                           MUMMICHOG_REPORT_KEYS, MUMMICHOG_GSEA_EVIDENCE_KEYS)
 
 # More pathways than the Summary keeps, so a truncated table would show.
 make_many_mummichog_pathways <- function(n = 30) {
-    data.frame(
-        check.names      = FALSE,
-        stringsAsFactors = FALSE,
-        pathway      = sprintf("Pathway %02d", seq_len(n)),
-        overlap_size = rep(c(5, 3, 8), length.out = n),
-        pathway_size = rep(c(10, 6, 12), length.out = n),
-        "p-value"    = seq(0.001, 0.9, length.out = n)
-    )
+    ma_pathway_table(sprintf("Pathway %02d", seq_len(n)),
+                     overlap = rep(c(5, 3, 8), length.out = n),
+                     size = rep(c(10, 6, 12), length.out = n),
+                     p = seq(0.001, 0.9, length.out = n))
 }
 
-# Shaped like run_mummichog_gsea()$table: one row per tested pathway.
+# Shaped like mmc_ma_gsea()$table: one row per tested pathway.
 make_mummichog_gsea_table <- function(n = 30) {
     data.frame(
         check.names      = FALSE,
@@ -362,10 +359,10 @@ make_mummichog_gsea_table <- function(n = 30) {
 # Two contrasts as the sections target holds them: the first with GSEA, the
 # second without (GSEA switched off or unavailable for it).
 make_mummichog_sections <- function(fx) {
-    sections <- suppressMessages(build_mummichog_report_sections(
+    sections <- suppressWarnings(suppressMessages(build_mummichog_report_sections(
         list(A_vs_B = make_many_mummichog_pathways(),
              C_vs_B = make_mummichog_pathways()),
-        fx$config))
+        fx$config)))
     gsea_tbl <- make_mummichog_gsea_table()
     sections$A_vs_B$gsea <- list(table = gsea_tbl, metric_label = "t-statistic")
     # A stand-in for the scatter: the payload passes the section's plot object
@@ -387,6 +384,74 @@ test_that("every mummichog entry keeps its ten fields first, then the report obj
     }
     expect_identical(.METAB_SHINY_MUMMICHOG_ADDED_KEYS, MUMMICHOG_ADDED_KEYS)
     expect_identical(.METAB_SHINY_MUMMICHOG_REPORT_KEYS, MUMMICHOG_REPORT_KEYS)
+    expect_identical(.METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS, MUMMICHOG_GSEA_EVIDENCE_KEYS)
+})
+
+# ---- GSEA Evidence fields (appended after the nineteen earlier ones) ---------------
+
+test_that("the four GSEA Evidence fields are the section's GSEA Evidence, after every earlier field", {
+    secs <- ma_two_contrast_sections()$sections
+    for (ct in names(secs)) {
+        s <- secs[[ct]]
+        entry <- metab_shiny_mummichog_entry(s)
+        expect_named(entry, MUMMICHOG_ALL_KEYS)
+        gev <- s$gsea_evidence
+        expect_false(is.null(gev), info = ct)
+        expect_identical(entry$gsea_evidence_pathway_table, gev$pathway_summary)
+        expect_identical(entry$gsea_evidence_ec_table, gev$ec_table)
+        expect_null(entry$gsea_evidence_note)
+        # Plain columns, numeric statistics stay numeric, flags stay logical.
+        ft <- entry$gsea_evidence_feature_table
+        expect_false(any(vapply(ft, is.list, logical(1))))
+        expect_type(ft[["EC score"]], "double")
+        expect_type(ft[["Determines EC score"]], "logical")
+        expect_type(entry$gsea_evidence_ec_table[["In leading edge"]], "logical")
+        # The feature table gains the same candidate-name column as the ORA one.
+        cand <- match("Pathway candidate(s) matched by feature", names(ft))
+        expect_identical(names(ft)[cand + 1L], "Candidate metabolite name(s) (putative)")
+        expect_identical(ft[, names(gev$feature_table)], gev$feature_table)
+    }
+})
+
+test_that("adding the GSEA Evidence fields changes none of the nineteen earlier ones", {
+    secs <- ma_two_contrast_sections()$sections
+    earlier <- c(MUMMICHOG_LEGACY_KEYS, MUMMICHOG_ADDED_KEYS, MUMMICHOG_REPORT_KEYS)
+    for (ct in names(secs)) {
+        s <- secs[[ct]]
+        bare <- s
+        bare$gsea_evidence <- NULL
+        bare$gsea_evidence_note <- NULL
+        bare$gsea_evidence_log2fc_note <- NULL
+        a <- metab_shiny_mummichog_entry(s)
+        b <- metab_shiny_mummichog_entry(bare)
+        expect_identical(names(a)[seq_along(earlier)], earlier)
+        expect_identical(a[earlier], b[earlier], info = ct)
+        # Without the GSEA Evidence the four names stay, as NULL.
+        expect_named(b, MUMMICHOG_ALL_KEYS)
+        for (key in MUMMICHOG_GSEA_EVIDENCE_KEYS) expect_null(b[[key]], info = key)
+    }
+})
+
+test_that("unbuilt GSEA Evidence keeps its reason; no GSEA leaves all four NULL", {
+    fx <- ma_evidence_fixture(provenance = FALSE)
+    s <- suppressWarnings(suppressMessages(build_mummichog_report_sections(
+        list(HL_vs_LL = fx$pathways), fx$config, files = fx$files,
+        row_data = fx$row_data, de_res = fx$de_res, model = fx$model)))[["HL_vs_LL"]]
+    entry <- metab_shiny_mummichog_entry(s)
+    for (key in MUMMICHOG_GSEA_EVIDENCE_KEYS[1:3]) expect_null(entry[[key]], info = key)
+    expect_identical(entry$gsea_evidence_note, s$gsea_evidence_note)
+    expect_match(entry$gsea_evidence_note, "Re-run the mummichog stage")
+    # The ORA evidence is unaffected.
+    expect_false(is.null(entry$evidence_pathway_table))
+
+    fx0 <- make_metab_export_fixture()
+    p <- build_metab_payload(fx0, mummichog_sections = make_mummichog_sections(fx0))
+    for (ct in names(p$mummichog)) {
+        expect_named(p$mummichog[[ct]], MUMMICHOG_ALL_KEYS, info = ct)
+        for (key in MUMMICHOG_GSEA_EVIDENCE_KEYS) {
+            expect_null(p$mummichog[[ct]][[key]], info = paste(ct, key))
+        }
+    }
 })
 
 test_that("the original mummichog fields are the section's own, unchanged", {

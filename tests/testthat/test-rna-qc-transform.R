@@ -492,7 +492,7 @@ report_norm_for <- function(configured, ran) {
     env$rna_norm_res
 }
 
-test_that("summary, report and commentary report the same normalization", {
+test_that("summary and report report the same normalization", {
     for (nm in names(norm_scenarios)) {
         s <- norm_scenarios[[nm]]
         expected <- resolve_rna_norm_method(list(expr_work_method = s$ran), list(method = s$configured))
@@ -504,11 +504,9 @@ test_that("summary, report and commentary report the same normalization", {
 
         summary_norm <- collect_pipeline_stats(config, pre, de_res = list())$methods$normalization
         report_norm <- report_norm_for(s$configured, s$ran)
-        commentary_norm <- build_extra_data(list(), list(expr_work_method = s$ran), config)$norm_method
 
         expect_identical(summary_norm, expected, info = nm)
         expect_identical(report_norm, expected, info = nm)
-        expect_identical(commentary_norm, expected$label, info = nm)
     }
 })
 
@@ -552,16 +550,9 @@ test_that("the report's methods text does not claim normalization for preprocess
 })
 
 test_that("no reader resolves the normalization on its own", {
-    # The PowerPoint builder needs officer and a full run to call, so check its
-    # source: it must take the method from the shared resolver.
-    pptx_src <- paste(deparse(generate_rnaseq_pptx), collapse = "\n")
-    expect_match(pptx_src, "resolve_rna_norm_method(pre$info, norm_cfg)$label", fixed = TRUE)
-
     # No consumer re-implements "what ran, else config" inline.
     readers <- file.path(root_dir, c(
         "R/domain/rnaseq/10_pipeline_summary.R",
-        "R/domain/rnaseq/11_powerpoint.R",
-        "R/modules/rnaseq/06_mod_commentary.R",
         "R/domain/rnaseq/report_template.Rmd"))
     for (f in readers) {
         src <- paste(readLines(f, warn = FALSE), collapse = "\n")

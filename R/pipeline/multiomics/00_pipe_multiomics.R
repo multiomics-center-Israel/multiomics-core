@@ -325,28 +325,6 @@ pipe_multiomics <- function() {
             }
         ),
 
-        # Commentary generation
-        tar_target(
-            multiomics_commentary,
-            {
-                if (is.null(multiomics_harmonization)) {
-                    message("Skipping commentary: harmonization failed")
-                    return(NULL)
-                }
-
-                mod_multiomics_commentary(
-                    harmonization_res = multiomics_harmonization,
-                    integration_res = multiomics_integration,
-                    foundational_res = multiomics_foundational,
-                    mechanistic_res = multiomics_mechanistic,
-                    consensus_res = multiomics_consensus,
-                    enrichment_res = multiomics_cross_enrichment,
-                    config = config,
-                    out_dir = file.path(multiomics_out_dir, "commentary")
-                )
-            }
-        ),
-
         # Final report
         tar_target(
             multiomics_report,
@@ -360,7 +338,6 @@ pipe_multiomics <- function() {
                 force(multiomics_foundational)
                 force(multiomics_mechanistic)
                 force(multiomics_consensus)
-                force(multiomics_commentary)
                 force(multiomics_loadings_enrichment)
                 force(multiomics_enzyme_metabolite)
 
@@ -376,6 +353,137 @@ pipe_multiomics <- function() {
                 )
             },
             format = "file"
+        )
+    )
+}
+
+
+#' Multi-omics from omics bundles (bundle mode)
+#'
+#' Used instead of \code{pipe_multiomics()} when \code{modes.multiomics.bundles}
+#' selects finished bundles. Builds the inputs (MVP WP3) -- loaded and
+#' validated bundles, sample links, contrast correspondence, a union-sample
+#' MultiAssayExperiment and standardized DE tables -- then the data-driven
+#' engines (WP4a, \code{pipe_multiomics_bundle_engines()}). Domain logic:
+#' \code{R/domain/multiomics/00b_bundle_inputs.R}, \code{04c_engine_inputs.R}.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_inputs <- function() {
+    c(list(
+        # Every file of every selected bundle -- manifest, checksums and each
+        # part -- plus the sample mapping file, so any change reruns the
+        # loader, whose checksum check then refuses a changed part.
+        tar_target(
+            multiomics_bundle_files,
+            bundle_input_files(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_bundles,
+            {
+                multiomics_bundle_files
+                load_selected_bundles(config)
+            }
+        ),
+        # Reads the sample mapping file itself, so it depends on the file
+        # target directly: an edited mapping can leave multiomics_bundles
+        # unchanged, and the links must still be rebuilt.
+        tar_target(
+            multiomics_sample_links,
+            {
+                multiomics_bundle_files
+                link_bundle_samples(multiomics_bundles, config)
+            }
+        ),
+        tar_target(
+            multiomics_contrasts,
+            resolve_bundle_contrasts(multiomics_bundles, multiomics_sample_links, config)
+        ),
+        tar_target(
+            multiomics_mae,
+            build_mae_from_bundles(multiomics_sample_links, multiomics_bundles)
+        ),
+        tar_target(
+            multiomics_de_std,
+            standardize_bundle_de(multiomics_bundles, multiomics_contrasts)
+        )
+    ), pipe_multiomics_bundle_engines())
+}
+
+
+#' Data-driven integration engines in bundle mode (MVP WP4a)
+#'
+#' One target per engine. Each reads the union-sample MAE (and selects its
+#' features, label-free, on the samples it analyses), only its own config
+#' slice (never \code{config} itself) and its own software check, so editing one engine's parameters reruns that engine alone, and
+#' installing an engine's missing software reruns it. Each is a file target over everything
+#' it wrote, its engine_status.csv and MOFA2's model file included, so a
+#' deleted output reruns it. A failed engine errors after recording why
+#' (\code{error = "continue"}: the other engines go on, and it is retried on
+#' the next run). \code{multiomics_engine_status} collects the records and
+#' errors when no engine produced a result. Module logic:
+#' \code{mod_multiomics_engine()} in \code{R/modules/multiomics/02_mod_integration.R}.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_engines <- function() {
+    list(
+        tar_target(
+            multiomics_out_dir,
+            get_mode_out_dir(run_dir, "multiomics")
+        ),
+        tar_target(multiomics_engine_cfg_mofa,   multiomics_engine_config(config, "MOFA2")),
+        tar_target(multiomics_engine_cfg_diablo, multiomics_engine_config(config, "DIABLO")),
+        tar_target(multiomics_engine_cfg_snf,    multiomics_engine_config(config, "SNF")),
+        # Re-checked every run: installing a missing package or backend (or a
+        # new version) changes the value, so the engine reruns rather than
+        # keeping a cached skip.
+        # MOFA2's check starts Python, so it runs only when MOFA2 is requested.
+        tar_target(multiomics_engine_sw_mofa,
+                   engine_software("MOFA2",
+                                   multiomics_engine_cfg_mofa$modes$multiomics$engine$requested),
+                   cue = tar_cue(mode = "always")),
+        tar_target(multiomics_engine_sw_diablo, engine_software("DIABLO"),
+                   cue = tar_cue(mode = "always")),
+        tar_target(multiomics_engine_sw_snf, engine_software("SNF"),
+                   cue = tar_cue(mode = "always")),
+        tar_target(
+            multiomics_mofa,
+            mod_multiomics_engine("MOFA2", multiomics_mae, multiomics_engine_cfg_mofa,
+                                  file.path(multiomics_out_dir, "integration"),
+                                  multiomics_engine_sw_mofa),
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
+        ),
+        tar_target(
+            multiomics_diablo,
+            mod_multiomics_engine("DIABLO", multiomics_mae, multiomics_engine_cfg_diablo,
+                                  file.path(multiomics_out_dir, "integration"),
+                                  multiomics_engine_sw_diablo),
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
+        ),
+        tar_target(
+            multiomics_snf,
+            mod_multiomics_engine("SNF", multiomics_mae, multiomics_engine_cfg_snf,
+                                  file.path(multiomics_out_dir, "integration"),
+                                  multiomics_engine_sw_snf),
+            format = "file",
+            # A failed engine errors after recording why; the others go on,
+            # and {targets} retries it on the next run.
+            error = "continue"
+        ),
+        # Errors when an engine failed or none produced a result, so the run
+        # ends saying so instead of "Pipeline complete.".
+        tar_target(
+            multiomics_engine_status,
+            summarize_engine_status(c(multiomics_mofa, multiomics_diablo, multiomics_snf),
+                                    file.path(multiomics_out_dir, "integration")),
+            format = "file",
+            error = "continue"
         )
     )
 }
