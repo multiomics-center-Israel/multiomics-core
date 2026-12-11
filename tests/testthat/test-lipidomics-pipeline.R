@@ -359,36 +359,52 @@ test_that("the pass flags follow de.use_adjusted_pval through the shared resolve
 # --- class analysis -------------------------------------------------------------
 
 test_that("class totals are sums of normalized intensities", {
-  s    <- .lipid_setup()
-  comp <- compute_lipid_class_composition(s$pre_bio, s$config)
-  lin  <- s$pre_bio$expr_norm_lin
-  cls  <- s$pre_bio$row_data$lipid_class
-  expect_equal(comp$per_sample_abs["PC", ], colSums(lin[cls == "PC", ]))
-  expect_equal(unname(colSums(comp$per_sample_norm)), rep(100, ncol(lin)))
+  s   <- .lipid_setup()
+  ctx <- lipid_class_context(s$pre_bio, s$config)
+  ab  <- class_abundance_analysis(ctx, lipid_annotation(s$pre_bio$row_data))
+  lin <- s$pre_bio$expr_norm_lin
+  cls <- s$pre_bio$row_data$lipid_class
+  expect_equal(ab$totals["PC", ], colSums(lin[cls == "PC", ]))
   # Not the raw matrix: B is half-loaded there.
-  expect_false(isTRUE(all.equal(comp$per_sample_abs["PC", ],
+  expect_false(isTRUE(all.equal(ab$totals["PC", ],
                                 colSums(s$pre_bio$expr_filt[cls == "PC", ]))))
+  # Biological samples only: the pools never reach a total.
+  expect_identical(colnames(ab$totals), s$fx$bio)
 })
 
-test_that("chain-plot stars are BH-adjusted across the panels", {
-  per_sample <- withr::with_seed(7, data.frame(
-    bond_type = "Acyl",
-    category  = rep(c("c1", "c2", "c3", "c4"), each = 10),
-    group     = rep(rep(c("A", "B"), each = 5), 4),
-    intensity = c(stats::rnorm(5, 10, 1), stats::rnorm(5, 20, 1),   # clear
-                  stats::rnorm(5, 10, 1), stats::rnorm(5, 11.6, 1), # borderline
-                  stats::rnorm(10, 10, 1), stats::rnorm(10, 10, 1)),
-    stringsAsFactors = FALSE))
-  annot <- .compute_chain_significance(per_sample, cat_col = "category")
-  expect_true(all(c("p_value", "p_adj", "label") %in% names(annot)))
-  expect_true("c1" %in% annot$category)
-  expect_true(all(annot$p_adj >= annot$p_value))
-  expect_identical(annot$label, add_significance_stars(annot$p_adj))
+test_that("preprocessing stores one lipid class vocabulary for every later stage", {
+  dir <- withr::local_tempdir()
+  fx  <- .lipid_fixture()
+  n   <- nrow(fx$mat)
+  rownames(fx$mat)[(n - 2):n] <- c("Co(Q8)", "HexCer 18:1;O2/16:0", "SPB 18:1;O2")
+  .write_lipid_fixture(fx, dir)
+  config <- .lipid_test_config(dir)
+  pre <- suppressMessages(preprocess_lipidomics(load_lipidomics_inputs(config), config))
+  rd  <- pre$row_data
 
-  # Three groups: no two-group test is defined, so nothing is starred.
-  per_sample$group[1:3] <- "C"
-  expect_null(.compute_chain_significance(per_sample, cat_col = "category"))
+  # Identity is untouched; the chemistry is read from the name column.
+  expect_identical(rd$feature_id, rownames(pre$expr_filt))
+  expect_identical(pre$info$shorthand_source, "Name")
+  expect_identical(rd$shorthand_name[match("Co(Q8)", rd$feature_id)], "Co(Q8)")
+  class_of <- function(id) rd$lipid_class[rd$feature_id == id]
+  expect_identical(class_of("Co(Q8)"), "Co(Q8)")
+  expect_identical(class_of("HexCer 18:1;O2/16:0"), "HexCer")
+  expect_identical(class_of("SPB 18:1;O2"), "SPB")
+  expect_identical(class_of("PC 34:1"), "PC")
+
+  # The biological view, the display-name step and the class analysis all
+  # carry that same column: there is no second class definition downstream.
+  bio <- suppressMessages(lipid_biological_pre(pre, config))
+  expect_identical(bio$row_data$lipid_class, rd$lipid_class)
+  shown <- annotate_lipid_row_data(bio$row_data)
+  expect_identical(shown$lipid_class, rd$lipid_class)
+  expect_identical(shown$shorthand_name, rd$shorthand_name)
+  ab <- class_abundance_analysis(lipid_class_context(bio, config), lipid_annotation(shown))
+  expect_setequal(rownames(ab$totals), unique(rd$lipid_class))
 })
+
+# The class statistics, the chain parser and the ORA are covered in
+# test-lipidomics-class-analysis.R.
 
 
 # --- permutation steps are seeded -----------------------------------------------
@@ -616,7 +632,8 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
 
   # Outputs of each integrated stage.
   expect_false(is.null(env$lipid_qc_pre_obj$plots))
-  expect_false(is.null(env$lipid_class_res$class_comp))
+  expect_false(is.null(env$lipid_class_res$abundance$stats))
+  expect_false(is.null(env$lipid_class_res$ora))
   expect_type(env$lipid_clustering_obj, "list")
   expect_false(is.null(env$lipid_pool_cv$cv_result))
   expect_null(env$lipid_biomarker_res)

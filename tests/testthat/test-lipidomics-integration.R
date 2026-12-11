@@ -119,7 +119,7 @@ test_that("lipidomics: feature selection returns real results for each installed
   }
 })
 
-test_that("lipidomics: lipid-class analysis computes class composition", {
+test_that("lipidomics: lipid-class analysis computes class abundance and chains", {
   skip_if_not_installed("ggplot2")
 
   config  <- lipid_config_fast()
@@ -127,13 +127,16 @@ test_that("lipidomics: lipid-class analysis computes class composition", {
   pre     <- preprocess_lipidomics(load_lipidomics_inputs(config), config)
   de_res  <- mod_lipidomics_de(pre, config, out_dir)
 
-  # Class composition is computed from the lipid_class column parsed at
-  # preprocessing, so it must be present for this fixture (the module otherwise
-  # swallows per-computation errors and still returns a list).
+  # The module no longer swallows per-analysis errors: a failure here is a
+  # failure of the call. The fixture names two ceramides by their chains, so
+  # the chain-level analyses have something to work on.
   class_res <- mod_lipidomics_class_analysis(pre, de_res, config, out_dir)
   expect_type(class_res, "list")
-  expect_false(is.null(class_res$class_comp))
-  expect_false(is.null(class_res$class_comp$class_norm))
+  expect_gt(nrow(class_res$abundance$totals), 1L)
+  expect_identical(nrow(class_res$class_summary), nrow(class_res$abundance$totals))
+  expect_gt(class_res$coverage$n_contributing, 0L)
+  expect_lte(class_res$coverage$n_contributing, class_res$coverage$n_resolved)
+  expect_true(all(file.exists(class_res$files)))
 })
 
 test_that("lipidomics: HTML report renders", {

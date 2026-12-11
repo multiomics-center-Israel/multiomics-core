@@ -60,5 +60,5 @@ test_that("lipidomics writes its report and final-results files (full run)", {
   expect_true(all(file.size(xlsx) > 0))
   expect_true(any(basename(files) == "Final_results_lipidomics.tsv"))
   expect_true(any(basename(files) == "report_lipidomics.html"))
-  expect_false(is.null(res$values[["lipid_class_res"]]$class_comp))
+  expect_false(is.null(res$values[["lipid_class_res"]]$abundance))
 })

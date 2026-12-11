@@ -129,12 +129,9 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
         if (!is.null(class_res$class_summary) && is.data.frame(class_res$class_summary)) {
             n_lipid_classes <- nrow(class_res$class_summary)
         }
+        # Directional ORA: one row per contrast, direction and class.
         if (!is.null(class_res$ora) && is.data.frame(class_res$ora)) {
-            padj_col <- intersect(c("padj", "adj.P.Val", "p.adjusted", "p.adjust"), names(class_res$ora))[1]
-            if (!is.na(padj_col)) {
-                n_class_ora_sig <- sum(!is.na(class_res$ora[[padj_col]]) &
-                                        class_res$ora[[padj_col]] < 0.05, na.rm = TRUE)
-            }
+            n_class_ora_sig <- sum(!is.na(class_res$ora$fdr) & class_res$ora$fdr < 0.05)
         }
     }
 
@@ -504,7 +501,7 @@ generate_lipid_summary_body_r <- function(stats) {
 
     # Step 7: Lipid Class Analysis
     class_desc <- if (isTRUE(stats$feature_flags$class_analysis_enabled))
-        sprintf("Lipid class composition and enrichment analysis. %d classes detected, %d significant in ORA (adj. p &lt; 0.05).",
+        sprintf("Lipid class abundance, chain profiles and directional class over-representation. %d classes detected, %d class / direction / contrast combinations over-represented (FDR &lt; 0.05).",
                 stats$lipid_class$n_classes, stats$lipid_class$n_ora_sig)
     else "Lipid class analysis not enabled for this run."
     class_tags <- if (isTRUE(stats$feature_flags$class_analysis_enabled))

@@ -64,8 +64,8 @@ write_lipidomics_outputs <- function(pre, config, out_dir) {
 #' workbook writer through \code{de_uses_adjusted_p()}, the resolver
 #' \code{run_lipidomics_de()} uses for the pass flags.
 #'
-#' Adapted from Ifat Gavish-Abramovich's write_lipidomics_final_results()
-#' (PR #496).
+#' Adapted from write_lipidomics_final_results() of the reference
+#' implementation (PR #496).
 #'
 #' @param pre Preprocessing results for the analysed samples (expr_work, meta,
 #'   row_data); the pipeline passes \code{lipid_biological_pre()}.
