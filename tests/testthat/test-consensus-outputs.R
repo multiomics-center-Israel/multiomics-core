@@ -120,3 +120,17 @@ test_that("the pipeline clears consensus outputs when it never calls the module"
     # And that is the directory the module writes its consensus into.
     expect_match(block, 'out_dir = file.path(multiomics_out_dir, "consensus")', fixed = TRUE)
 })
+
+test_that("the compute_ari fallback matches aricode on degenerate labellings", {
+    # aricode is in renv.lock, so the base-R fallback runs only without it.
+    # Reach that path with a copy whose requireNamespace() reports it missing.
+    ari_fallback <- compute_ari
+    environment(ari_fallback) <- list2env(
+        list(requireNamespace = function(...) FALSE),
+        parent = environment(compute_ari))
+
+    # As aricode::ARI(): one cluster on both sides agrees perfectly, and
+    # all-singleton labellings (no pairs at all) give NaN.
+    expect_identical(ari_fallback(rep("a", 4), rep("b", 4)), 1)
+    expect_true(is.nan(ari_fallback(1:4, 4:1)))
+})

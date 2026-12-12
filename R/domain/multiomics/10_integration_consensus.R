@@ -474,6 +474,10 @@ compute_ari <- function(clust1, clust2) {
     expected <- (sum_rows * sum_cols) / choose(n, 2)
     max_index <- (sum_rows + sum_cols) / 2
 
+    # Same rule as aricode::ARI() (1.0.3): identical one-cluster labellings
+    # agree perfectly instead of dividing 0 by 0.
+    if (expected == max_index && sum_comb != 0) return(1)
+
     ari <- (sum_comb - expected) / (max_index - expected)
     return(ari)
 }
