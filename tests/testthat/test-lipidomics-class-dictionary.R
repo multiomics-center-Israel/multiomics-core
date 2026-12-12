@@ -212,3 +212,43 @@ test_that("category composition conserves intensity when a class gains a categor
   expect_equal(unname(per_sample["Unknown", ]), unname(mat["F3", ] + mat["F4", ]))
   expect_equal(unname(colSums(comp$per_sample_norm)), rep(100, 4))
 })
+
+test_that("the category donut labels large slices and lists every category in the legend", {
+  skip_if_not_installed("ggplot2")
+  # Percent of summed intensity per category, one group. ST and the
+  # unresolved share are too small to carry a label inside their slice.
+  cat_norm <- matrix(c(70, 22, 4, 3.96, 0.04), ncol = 1,
+                     dimnames = list(c("GP", "SP", "GL", "ST", "Unknown"), "A"))
+  p <- plot_lipid_category_donut(list(cat_norm = cat_norm), group = "A")
+
+  # Every category is in the legend, with its full name and its percentage.
+  expect_identical(p$data$legend_label,
+                   c("Glycerophospholipid (GP): 70.0%", "Sphingolipid (SP): 22.0%",
+                     "Glycerolipid (GL): 4.0%", "Sterol lipid (ST): 4.0%",
+                     "Unknown: <0.1%"))
+  # Only slices of at least 5% are labelled inside the ring.
+  expect_identical(p$layers[[2]]$data$label, c("GP", "SP"))
+
+  # Slices and colours are what they were: one rectangle per category, its
+  # extent the category's share, its colour the category's own.
+  built <- ggplot2::ggplot_build(p)$data[[1]]
+  expect_equal(built$ymax - built$ymin, c(70, 22, 4, 3.96, 0.04) / 100)
+  expect_identical(built$fill, c("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#bcbd22"))
+})
+
+test_that("the two-ring donut applies the same rule to its category ring", {
+  skip_if_not_installed("ggplot2")
+  cat_norm <- matrix(c(90, 8, 2), ncol = 1, dimnames = list(c("GP", "SP", "ST"), "A"))
+  class_norm <- matrix(c(60, 30, 8, 2), ncol = 1,
+                       dimnames = list(c("PC", "PE", "SM", "CE"), "A"))
+  p <- plot_lipid_category_donut(list(cat_norm = cat_norm, class_norm = class_norm), group = "A")
+
+  inner <- p$data[p$data$ring == "inner", ]
+  expect_identical(inner$legend_label,
+                   c("Glycerophospholipid (GP): 90.0%", "Sphingolipid (SP): 8.0%",
+                     "Sterol lipid (ST): 2.0%"))
+  # Classes keep their own legend entries.
+  expect_identical(p$data$legend_label[p$data$ring == "outer"], c("PC", "PE", "SM", "CE"))
+  # The 2% category is in the legend only.
+  expect_identical(p$layers[[2]]$data$label, c("GP", "SP"))
+})

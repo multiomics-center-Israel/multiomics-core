@@ -412,9 +412,29 @@ compute_lipid_category_composition <- function(pre, config) {
 #'   \code{class_norm} matrix (classes x groups, percent).
 #'   When \code{class_norm} is absent, only the single-ring category donut is
 #'   drawn.
+#'
+#' A category is labelled inside its slice only when the slice is at least 5%
+#' of the ring: labels of smaller slices overlap. The legend lists every
+#' category, the small ones included, with its full name and its percentage.
+#'
 #' @param group Character scalar. If NULL, averages across all groups.
 #' @return ggplot object.
 plot_lipid_category_donut <- function(cat_data, group = NULL) {
+
+    # A slice narrower than this fraction of the ring gets no label inside it.
+    min_label_fraction <- 0.05
+
+    # Legend entry of a category: full name, code and percentage. The names
+    # are the dictionary's; "Unknown" has no other name.
+    dict_categories <- lipid_class_dictionary()
+    category_names <- stats::setNames(dict_categories$category,
+                                      dict_categories$lipid_maps_category)
+    category_legend <- function(code, fraction) {
+        full <- unname(category_names[code])
+        name <- ifelse(is.na(full), code, paste0(full, " (", code, ")"))
+        pct  <- fraction * 100
+        paste0(name, ": ", ifelse(pct < 0.1, "<0.1", sprintf("%.1f", pct)), "%")
+    }
 
     # ---- category (inner) ring data ----
     cat_mat <- cat_data$cat_norm
@@ -539,15 +559,12 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
         )
 
         # Build named colour vector for legend (categories + classes)
+        inner_legend <- category_legend(inner_df$label, inner_df$fraction)
         legend_fills <- c(
-            stats::setNames(inner_df$fill, paste0(inner_df$label, " (", round(inner_df$fraction * 100, 1), "%)")),
+            stats::setNames(inner_df$fill, inner_legend),
             stats::setNames(outer_df$fill, outer_df$label)
         )
-        combined$legend_label <- ifelse(
-            combined$ring == "inner",
-            paste0(combined$label, " (", round(combined$ymax * 100 - combined$ymin * 100, 1), "%)"),
-            combined$label
-        )
+        combined$legend_label <- c(inner_legend, outer_df$label)
 
         p <- ggplot2::ggplot(combined) +
             ggplot2::geom_rect(
@@ -557,10 +574,13 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
             ) +
             ggplot2::scale_fill_manual(
                 values = legend_fills,
+                breaks = names(legend_fills),
                 name = NULL
             ) +
             ggplot2::geom_text(
-                data = combined[combined$ring == "inner", , drop = FALSE],
+                data = combined[combined$ring == "inner" &
+                                combined$ymax - combined$ymin >= min_label_fraction, ,
+                                drop = FALSE],
                 ggplot2::aes(x = (xmin + xmax) / 2, y = ymid, label = label),
                 size = 3.5, fontface = "bold"
             ) +
@@ -580,7 +600,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
                 legend.position = "bottom",
                 legend.text = ggplot2::element_text(size = 8)
             ) +
-            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 4))
+            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 3))
     } else {
         # Single ring (category only)
         cat_df$xmin <- 2
@@ -589,7 +609,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
         cat_df$fill <- cat_colours[cat_df$label]
         cat_df$fill[is.na(cat_df$fill)] <- "#bcbd22"
 
-        cat_df$legend_label <- paste0(cat_df$label, " (", round(cat_df$fraction * 100, 1), "%)")
+        cat_df$legend_label <- category_legend(cat_df$label, cat_df$fraction)
         legend_fills_single <- stats::setNames(cat_df$fill, cat_df$legend_label)
 
         p <- ggplot2::ggplot(cat_df) +
@@ -600,9 +620,11 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
             ) +
             ggplot2::scale_fill_manual(
                 values = legend_fills_single,
+                breaks = names(legend_fills_single),
                 name = NULL
             ) +
             ggplot2::geom_text(
+                data = cat_df[cat_df$fraction >= min_label_fraction, , drop = FALSE],
                 ggplot2::aes(x = 3, y = ymid, label = label),
                 size = 3.5, fontface = "bold"
             ) +
@@ -616,7 +638,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
                 legend.position = "bottom",
                 legend.text = ggplot2::element_text(size = 8)
             ) +
-            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 4))
+            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 3))
     }
 
     p
