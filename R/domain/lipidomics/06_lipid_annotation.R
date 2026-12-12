@@ -178,7 +178,7 @@ annotate_lipid_row_data <- function(row_data) {
 #' Display names stay unique, because plots and the report's Lipid Explorer
 #' look features up by them: the second and later features that share a name
 #' get " [2]", " [3]", ... in the order of \code{row_data}; the first keeps the
-#' plain name.
+#' plain name. A number already used by another feature's label is skipped.
 #'
 #' @param row_data Feature annotations with \code{feature_id} and, when the
 #'   annotation was resolved, \code{shorthand_name}.
@@ -195,10 +195,14 @@ lipid_display_names <- function(row_data) {
         source[has_name] <- shorthand[has_name]
     }
     display <- format_lipid_display_name(source)
-    is_copy <- duplicated(display)
-    if (any(is_copy)) {
-        copy <- stats::ave(seq_along(display), display, FUN = seq_along)
-        display[is_copy] <- paste0(display[is_copy], " [", copy[is_copy], "]")
+    # A suffix is taken only if no feature already carries that label, whether
+    # it came with the data ("unknown [2]") or was given to an earlier copy.
+    taken <- unique(display)
+    for (i in which(duplicated(display))) {
+        k <- 2L
+        while (paste0(display[i], " [", k, "]") %in% taken) k <- k + 1L
+        display[i] <- paste0(display[i], " [", k, "]")
+        taken <- c(taken, display[i])
     }
     display
 }

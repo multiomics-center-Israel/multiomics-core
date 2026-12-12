@@ -144,6 +144,24 @@ test_that("display names come from the annotation, not the feature ID", {
   expect_false(anyDuplicated(display) > 0)
 })
 
+test_that("a suffix never collides with a label a feature already has", {
+  # Distinct features, two of which share a name while a third already
+  # carries the label the second copy would otherwise be given.
+  display <- lipid_display_names(data.frame(
+    feature_id     = c("F1", "F2", "F3", "F4"),
+    shorthand_name = c("unknown", "unknown", "unknown [2]", "unknown"),
+    stringsAsFactors = FALSE))
+  expect_identical(display, c("unknown", "unknown [3]", "unknown [2]", "unknown [4]"))
+  expect_false(anyDuplicated(display) > 0)
+
+  # Three copies of a lipid name are numbered in row order.
+  copies <- lipid_display_names(data.frame(
+    feature_id     = c("PC 34:1", "PC 34:1_1", "PC 34:1_2"),
+    shorthand_name = "PC 34:1", stringsAsFactors = FALSE))
+  expect_identical(copies, c("Phosphatidylcholine (34:1)", "Phosphatidylcholine (34:1) [2]",
+                             "Phosphatidylcholine (34:1) [3]"))
+})
+
 test_that("a feature without a shorthand name is displayed by its feature ID", {
   display <- lipid_display_names(data.frame(
     feature_id     = c("PC 34:1", "lipid_2", "lipid_3"),
