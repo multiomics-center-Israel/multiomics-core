@@ -85,7 +85,8 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
   # ---- Build sample subsets: "all" and "noQC" ----
   sample_col <- cfg$effects$samples %||% "sample_id"
   subsets <- if (is.null(qc_view)) {
-    build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col, qc_cfg = cfg$qc)
+    build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col,
+                     is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]]))
   } else {
     # The QC samples were removed from pre after normalization: "all" is the
     # view that still has them, "noQC" is pre itself.
@@ -359,10 +360,11 @@ build_norm_label <- function(norm_applied) {
 
 #' Build sample subsets for QC: all samples and (if QCs exist) without QC
 #'
-#' QC samples are the ones \code{metab_qc_flag_mask()} flags
-#' (\code{qc.qc_flag_column}, default \code{is_QC}). When that flags none, a
-#' \code{treatment} value of "qc" (any case) still counts, as it did before the
-#' flag column was read here.
+#' Metabolomics passes \code{is_qc}, the explicit mask from
+#' \code{metab_qc_flag_mask()}, and only those samples are QC. Lipidomics does
+#' not pass it and keeps the older reading: the \code{is_QC} column (a flag, or
+#' the text "qc"), and when that flags none, a \code{treatment} value of "qc"
+#' (any case).
 #' Returns a list of subset descriptors, each with: tag, label, expr_work,
 #' expr_filt, expr_log, meta.
 #'
@@ -371,12 +373,14 @@ build_norm_label <- function(norm_applied) {
 #' @param meta       Metadata data.frame.
 #' @param sample_col Column name for sample IDs.
 #' @param expr_log   Transform-only matrix (no scaling), used for DE. NULL if no scaling applied.
-#' @param qc_cfg     The \code{qc:} config block, passed to
-#'   \code{metab_qc_flag_mask()}. NULL reads the default \code{is_QC} column.
+#' @param is_qc      Logical vector, one element per row of \code{meta} and
+#'   computed from that same \code{meta} (TRUE = QC). NULL, the default,
+#'   selects the lipidomics reading; a vector that is all FALSE means "no QC
+#'   samples" and yields the single all-samples subset.
 #' @return list of subset descriptors.
 
 build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = NULL,
-                             qc_cfg = NULL) {
+                             is_qc = NULL) {
   all_subset <- list(
     tag       = "",
     label     = "",
@@ -388,11 +392,22 @@ build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = 
 
   subsets <- list(all_subset)
 
-  is_qc <- metab_qc_flag_mask(meta, qc_cfg) %||% rep(FALSE, nrow(meta))
-  if (!any(is_qc) && "treatment" %in% colnames(meta)) {
-    is_qc <- tolower(trimws(as.character(meta$treatment))) %in% "qc"
+  if (!is.null(is_qc)) {
+    stopifnot(is.logical(is_qc), length(is_qc) == nrow(meta), !anyNA(is_qc))
+  } else {
+    is_qc <- rep(FALSE, nrow(meta))
+    if ("is_QC" %in% colnames(meta)) {
+      flag  <- meta[["is_QC"]]
+      is_qc <- isTRUE_vec(flag) |
+        (!is.na(flag) & tolower(trimws(as.character(flag))) == "qc")
+    }
+    if (!any(is_qc) && "treatment" %in% colnames(meta)) {
+      is_qc <- tolower(trimws(as.character(meta$treatment))) %in% "qc"
+    }
   }
   if (any(is_qc) && !all(is_qc)) {
+    # Subset by sample ID, not by position: the matrices are not guaranteed to
+    # share the metadata's row order.
     keep_ids <- as.character(meta[[sample_col]][!is_qc])
     subsets[[2]] <- list(
       tag       = "_noQC",

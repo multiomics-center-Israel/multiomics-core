@@ -8,13 +8,17 @@
 #' \strong{pre} (\code{metab_pre}): \code{expr_raw}, \code{expr_filt},
 #' \code{expr_log}, \code{expr_work}, \code{expr_unscaled}, \code{meta},
 #' \code{row_data} and \code{info}. \code{expr_unscaled} is the matrix the
-#' computed DE tests, but over every sample of the run: QC, blank and pool
+#' computed DE tests, but over every sample of the run: the configured QC
 #' samples are dropped inside DE, so the exact samples tested are recorded in
 #' \code{de$de_input$samples}. \code{info$normalization$transform} is the
 #' configured transform. It is not necessarily the transform applied:
 #' \code{tss}, \code{pqn}, \code{eigenms}, \code{eigenms_forced} and
 #' \code{bio_factor} always apply \code{log2(x + pseudocount)}. Dropped:
-#' \code{info$norm_comparison_file} (an output path).
+#' \code{info$norm_comparison_file} (an output path). Added:
+#' \code{info$qc_samples}, the IDs of the samples the run's config names as QC
+#' (\code{metab_qc_flag_mask()}; empty when there are none). A reader that has
+#' no \code{de$de_input$samples} to go by (pre-computed DE) excludes exactly
+#' these, instead of re-deriving a rule from the recorded config.
 #'
 #' \strong{de} (\code{metab_de_res}): \code{de_tables}, \code{summary_df},
 #' \code{method}, \code{padj_provenance}, \code{contrasts} and
@@ -77,6 +81,10 @@ build_metabolomics_bundle_parts <- function(pre, de_res, enrichment_res = NULL,
     # object they are removed from.
     # A NULL entry (a method that did not run) is left as it is.
     if (is.list(pre$info)) pre$info$norm_comparison_file <- NULL
+    mcfg <- config$modes$metabolomics
+    pre$info$qc_samples <- as.character(
+        pre$meta[[mcfg$effects$samples %||% "sample_id"]]
+    )[metab_qc_flag_mask(pre$meta, mcfg[["qc"]])]
     de_res$de_model <- NULL
     de_res$plots    <- NULL
     de_res$files    <- NULL

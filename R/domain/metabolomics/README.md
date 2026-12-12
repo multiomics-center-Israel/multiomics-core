@@ -81,6 +81,17 @@ There is no separate `normalization:` block.
     with `scaling` other than `"none"` the run stops, because the correction is
     not valid on centered or scaled features (see #362).
 
+## QC samples: `qc.qc_flag_column` and `qc.qc_flag_value`
+
+Both keys are required. A sample is pooled QC when its value in
+`qc_flag_column` equals `qc_flag_value`; two `null`s declare an experiment
+without QC samples. `metab_qc_flag_mask()` (`00_inputs.R`) is the only reader,
+and differential abundance, QEA/ssGSEA, clustering and the "without QC" plots
+all use it. `mod_met_raw()` warns once when the value matches no loaded
+sample. The reasons and the consequences for existing projects are in
+[ADR 0008](../../../docs/adr/0008-metabolomics-qc-samples-named-explicitly.md);
+the template comments show how to write the keys.
+
 ## Main targets after `metab_pre`
 
 | Target | Built by | Domain code |

@@ -53,8 +53,10 @@ isTRUE_vec <- function(x) {
 #' The rule \code{filter_to_biological()} applies, as a mask: a sample is
 #' technical when its \code{condition_col} value or sample ID carries a
 #' qc/blank/pool token, when \code{is_QC} or \code{is_blank} flags it, or when
-#' \code{qc_flag_column} holds such a token. Metabolomics and lipidomics both
-#' decide "who is tested" here.
+#' \code{qc_flag_column} holds such a token. Lipidomics decides "who is
+#' tested" here. Metabolomics does not: it names its QC samples explicitly
+#' (\code{metab_qc_flag_mask()}) and hands \code{filter_to_biological()} that
+#' mask instead.
 #'
 #' @param meta          data.frame with at least \code{sample_col} and
 #'                      \code{condition_col}.
@@ -94,24 +96,46 @@ is_biological_sample <- function(meta, condition_col, sample_col,
 }
 
 
-#' Filter a matrix + metadata to biological samples only (exclude QC/blanks)
+#' Filter a matrix + metadata to biological samples only
 #'
-#' Removes the samples \code{is_biological_sample()} marks as technical.
+#' Metabolomics passes \code{is_qc}, the explicit mask from
+#' \code{metab_qc_flag_mask()}, and exactly those samples are removed. Without
+#' it, the samples \code{is_biological_sample()} marks as technical are
+#' removed, which is the lipidomics behaviour.
 #'
 #' @param mat           Numeric matrix (features x samples).
 #' @inheritParams is_biological_sample
 #' @param label         Character label for log messages.
+#' @param is_qc         Logical vector, one element per row of \code{meta} and
+#'   computed from that same \code{meta} (TRUE = remove). NULL, the default,
+#'   selects the name-based rule; a vector that is all FALSE means "no QC
+#'   samples" and removes nothing. When given, \code{qc_flag_column} is ignored.
 #' @return list(mat, meta, condition) — filtered matrix, metadata, and factor.
 #' @keywords internal
 filter_to_biological <- function(mat, meta, condition_col, sample_col,
-                                 label = "metabolomics", qc_flag_column = NULL) {
-  is_bio <- is_biological_sample(meta, condition_col, sample_col, qc_flag_column)
+                                 label = "metabolomics", qc_flag_column = NULL,
+                                 is_qc = NULL) {
+  if (!is.null(is_qc)) {
+    # An explicit mask is the whole answer, even when it is all FALSE: falling
+    # through to the name-based rule would drop a biological group that
+    # happens to be called "pool_A".
+    if (!is.logical(is_qc) || length(is_qc) != nrow(meta) || anyNA(is_qc)) {
+      stop(label, ": is_qc must be a logical vector with one non-missing ",
+           "element per metadata row (", nrow(meta), "), computed from the ",
+           "same metadata that is being filtered.", call. = FALSE)
+    }
+    is_bio   <- !is_qc
+    excluded <- "QC"
+  } else {
+    is_bio   <- is_biological_sample(meta, condition_col, sample_col, qc_flag_column)
+    excluded <- "QC/blank/pool"
+  }
 
   n_excluded <- sum(!is_bio)
   if (n_excluded > 0L) {
     message(sprintf(
-      "%s: excluding %d non-biological sample(s) (QC/blank/pool); retaining %d",
-      label, n_excluded, sum(is_bio)
+      "%s: excluding %d non-biological sample(s) (%s); retaining %d",
+      label, n_excluded, excluded, sum(is_bio)
     ))
     # Subset by sample-ID name (character-coerced) so numeric/factor IDs are not
     # interpreted as positional column indices.
@@ -484,12 +508,12 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # Align metadata to matrix columns
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
 
-    # Exclude QC/blank samples before DE so the limma fit and its variance
-    # estimate use only biological samples (restores the 2b behavior). No-op
-    # when there are no QC/blank samples.
+    # Exclude the configured QC samples before DE so the limma fit and its
+    # variance estimate use only biological samples. The mask comes from the
+    # metadata just aligned to the matrix, so the two cannot be out of order.
     bio          <- filter_to_biological(mat_for_test, meta, condition_col,
                                          sample_col, label = "metabolomics DE",
-                                         qc_flag_column = cfg$qc$qc_flag_column)
+                                         is_qc = metab_qc_flag_mask(meta, cfg[["qc"]]))
     mat_for_test <- bio$mat
     meta         <- bio$meta
     condition    <- bio$condition

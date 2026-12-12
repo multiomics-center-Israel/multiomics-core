@@ -41,10 +41,14 @@ STAT_COLS <- c("logFC", "AveExpr", "P.Value", "adj.P.Val")
        meta = meta)
 }
 
-.model_config <- function(method = "limma") {
+.model_config <- function(method = "limma", with_qc = TRUE) {
   list(modes = list(metabolomics = list(
     preprocessing = list(chosen_norm = "pqn", transform = "log2", scaling = "none"),
     effects = list(samples = "sample_id", color = "grp"),
+    # The fixture's QC samples are the "QC" group; without them the config
+    # declares that there are none.
+    qc      = list(qc_flag_column = if (with_qc) "grp",
+                   qc_flag_value  = if (with_qc) "QC"),
     de      = list(method = method, condition_column = "grp",
                    p_cutoff = 0.05, linear_fc_cutoff = 1.5),
     excel   = list(group_cv = FALSE)
@@ -53,7 +57,8 @@ STAT_COLS <- c("logFC", "AveExpr", "P.Value", "adj.P.Val")
 
 .model_de <- function(pre = .model_fixture(), method = "limma",
                       contrasts = .model_contrasts) {
-  suppressMessages(run_metabolomics_de(pre, .model_config(method), contrasts))
+  config <- .model_config(method, with_qc = "QC" %in% pre$meta$grp)
+  suppressMessages(run_metabolomics_de(pre, config, contrasts))
 }
 
 # The call the Shiny app makes for its volcano and MA plots.

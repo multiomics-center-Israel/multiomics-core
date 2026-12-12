@@ -13,6 +13,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0005](0005-diablo-exploratory-integration-not-da-evidence.md) | DIABLO is exploratory supervised integration; its loadings, top features and cross-omics links are not differential-abundance evidence | Accepted |
 | [0006](0006-remove-commentary-ai-and-services-layer.md) | Reports are deterministic: no AI commentary, AI summaries, PowerPoint decks or `R/services/` layer | Accepted |
 | [0007](0007-lipidomics-biological-samples-and-fold-changes.md) | Lipidomics group analyses read one biological-samples view; fold changes and class totals describe normalized data | Accepted |
+| [0008](0008-metabolomics-qc-samples-named-explicitly.md) | Metabolomics QC samples are named explicitly by two required config keys, read by one function | Accepted |
 
 ## Format
 

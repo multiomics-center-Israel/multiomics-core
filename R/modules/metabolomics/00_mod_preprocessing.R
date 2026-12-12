@@ -85,6 +85,22 @@ mod_met_raw <- function(inp, config) {
   expr_raw <- align_matrix_to_meta(expr_raw, meta, sample_col)
   meta <- align_meta_to_matrix(colnames(expr_raw), meta, sample_col)
   
+  # Every loaded sample is in `meta` here, before any sample filter, and this
+  # runs once per run in every mode, QC review included. So this is where a QC
+  # value that matches no sample is reported; a configured column the metadata
+  # lacks stops the run here too.
+  is_qc <- metab_qc_flag_mask(meta, cfg[["qc"]])
+  if (!is.null(cfg[["qc"]][["qc_flag_column"]]) && !any(is_qc)) {
+    warning(sprintf(paste0(
+      "metabolomics: no sample has the value '%s' in metadata column '%s' ",
+      "(qc.qc_flag_value / qc.qc_flag_column), so no sample is treated as QC: ",
+      "none is left out of differential abundance, QEA or clustering, and the ",
+      "'without QC' plots are skipped. If the experiment has no QC samples, ",
+      "set both keys to null; otherwise check the value against the column."),
+      as.character(cfg[["qc"]][["qc_flag_value"]]),
+      cfg[["qc"]][["qc_flag_column"]]), call. = FALSE)
+  }
+
   # Apply optional sample filter (QC/blank exclusion)
   rules <- get_sample_filter_rules_metab(cfg)
   if (!is.null(rules)) {
