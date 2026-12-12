@@ -84,9 +84,6 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
     plots_dir <- file.path(out_dir, "plots")
     dir.create(plots_dir, showWarnings = FALSE)
 
-    # Convert MAE to legacy format for compatibility
-    mae_data <- .mae_to_legacy_consensus(mae, config)
-
     # 1. Sample clustering comparison
     sample_comparison <- compare_sample_clustering(
         integration_results = integration_results,
@@ -134,7 +131,6 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
         meta_integration <- tryCatch(
             run_meta_integration(
                 integration_results = integration_results,
-                mae_data = mae_data,
                 config = config,
                 output_dir = out_dir
             ),
@@ -173,27 +169,6 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
 
     message("Integration consensus analysis complete!")
     return(results)
-}
-
-# -----------------------------------------------------------------------------
-# MAE to Legacy Adapter
-# -----------------------------------------------------------------------------
-
-#' Convert MAE to legacy format for consensus analysis
-#' @param mae MultiAssayExperiment object
-#' @return Legacy-format list
-.mae_to_legacy_consensus <- function(mae, config = NULL) {
-    metadata <- as.data.frame(MultiAssayExperiment::colData(mae))
-    common_samples <- colnames(mae)
-
-    condition_col <- config$design$condition_column %||% "condition"
-
-    list(
-        mae = mae,
-        metadata = metadata,
-        common_samples = common_samples,
-        config = list(design = list(condition_column = condition_col))
-    )
 }
 
 # -----------------------------------------------------------------------------
@@ -862,11 +837,10 @@ identify_method_specific_patterns <- function(feature_comparison, config, output
 #' Run Meta-Integration Analysis
 #'
 #' @param integration_results Integration results list
-#' @param mae_data MAE data object
 #' @param config Pipeline configuration
 #' @param output_dir Output directory
 #' @return Meta-integration results
-run_meta_integration <- function(integration_results, mae_data, config, output_dir) {
+run_meta_integration <- function(integration_results, config, output_dir) {
     message("Running meta-integration...")
 
     # Combine latent factors from all methods
@@ -967,21 +941,6 @@ run_meta_integration <- function(integration_results, mae_data, config, output_d
     }
     meta_clusters <- kmeans(meta_factors, centers = best_k, nstart = 25)$cluster
 
-    # Association with condition
-    condition_assoc <- NULL
-    if (!is.null(mae_data$metadata)) {
-        condition_col <- mae_data$config$design$condition_column %||% "condition"
-        if (condition_col %in% colnames(mae_data$metadata)) {
-            condition <- mae_data$metadata[[condition_col]][match(common_samples, rownames(mae_data$metadata))]
-
-            # Test each meta-factor for association
-            condition_assoc <- sapply(1:ncol(meta_factors), function(i) {
-                anova_test <- aov(meta_factors[, i] ~ factor(condition))
-                summary(anova_test)[[1]]["Pr(>F)"][1, 1]
-            })
-        }
-    }
-
     # Save results
     meta_df <- data.frame(
         sample_id = common_samples,
@@ -994,8 +953,7 @@ run_meta_integration <- function(integration_results, mae_data, config, output_d
     return(list(
         factors = meta_factors,
         clusters = meta_clusters,
-        pca = meta_pca,
-        condition_association = condition_assoc
+        pca = meta_pca
     ))
 }
 
