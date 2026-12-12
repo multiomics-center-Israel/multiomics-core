@@ -2,8 +2,9 @@
 #
 # QC samples in the metabolomics sample filter and QC diagnostics:
 #   - metab_qc_flag_mask() is the one reader of qc.qc_flag_column /
-#     qc.qc_flag_value for the QC views;
-#   - build_qc_subsets() uses it, and still honours treatment == "qc";
+#     qc.qc_flag_value (its config contract is in test-metab-qc-samples.R);
+#   - build_qc_subsets() applies an explicit mask, and without one keeps the
+#     lipidomics reading (is_QC, then treatment == "qc");
 #   - mod_met_raw() keeps the QC samples in phase 1 of the sample filter when
 #     sample_filter.exclude_after_norm is set, and removes them otherwise;
 #   - mod_metabolomics_qc_pre() keys the without-QC PCA "_noQC" (what the
@@ -18,7 +19,7 @@
 
 # --- metab_qc_flag_mask ---------------------------------------------------------
 
-test_that("metab_qc_flag_mask() reads the configured flag column and value", {
+test_that("metab_qc_flag_mask() matches the configured value in the configured column only", {
   meta <- data.frame(
     sample_id = paste0("s", 1:6),
     is_QC     = c(FALSE, FALSE, TRUE, NA, TRUE, FALSE),
@@ -26,35 +27,38 @@ test_that("metab_qc_flag_mask() reads the configured flag column and value", {
     treatment = c("A", "B", "QC", " qc ", "pool", NA),
     stringsAsFactors = FALSE
   )
-  # Default: the logical is_QC column; a missing flag is not QC.
-  expect_identical(metab_qc_flag_mask(meta),
-                   c(FALSE, FALSE, TRUE, FALSE, TRUE, FALSE))
-  expect_identical(metab_qc_flag_mask(meta, list()), metab_qc_flag_mask(meta))
-  # Text column: "true"/"1" in any case, or the flag value ("qc" by default).
-  expect_identical(metab_qc_flag_mask(meta, list(qc_flag_column = "flag_txt")),
-                   c(TRUE, TRUE, TRUE, FALSE, FALSE, TRUE))
-  # A value column: only an exact, case-insensitive, trimmed match counts.
-  expect_identical(metab_qc_flag_mask(meta, list(qc_flag_column = "treatment")),
-                   c(FALSE, FALSE, TRUE, TRUE, FALSE, FALSE))
-  expect_identical(
-    metab_qc_flag_mask(meta, list(qc_flag_column = "treatment", qc_flag_value = "Pool")),
-    c(FALSE, FALSE, FALSE, FALSE, TRUE, FALSE))
-  # Column not in the metadata: NULL, which callers report as "no flag column".
-  expect_null(metab_qc_flag_mask(meta, list(qc_flag_column = "absent")))
-  expect_null(metab_qc_flag_mask(meta[, c("sample_id", "treatment")]))
+  mask <- function(column, value) {
+    metab_qc_flag_mask(meta, list(qc_flag_column = column, qc_flag_value = value))
+  }
+  # A logical column with the value TRUE; a missing flag is not QC.
+  expect_identical(mask("is_QC", TRUE), c(FALSE, FALSE, TRUE, FALSE, TRUE, FALSE))
+  # A text column: only an exact, case-insensitive, trimmed match counts. "1"
+  # is not read as TRUE, and "qc" is not QC unless it is the configured value.
+  expect_identical(mask("flag_txt", "true"), c(TRUE, FALSE, TRUE, FALSE, FALSE, FALSE))
+  expect_identical(mask("treatment", "QC"), c(FALSE, FALSE, TRUE, TRUE, FALSE, FALSE))
+  expect_identical(mask("treatment", "Pool"), c(FALSE, FALSE, FALSE, FALSE, TRUE, FALSE))
+  # The is_QC column is not consulted unless it is the configured one.
+  expect_identical(mask("treatment", "B"), c(FALSE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  # Nothing is assumed: no config, or a column the metadata lacks, is an error.
+  expect_error(metab_qc_flag_mask(meta, NULL), "are not set")
+  expect_error(metab_qc_flag_mask(meta, list()), "are not set")
+  expect_error(mask("absent", "QC"), "no such column")
 })
 
 # --- build_qc_subsets -----------------------------------------------------------
 
-test_that("build_qc_subsets() splits off the flagged QC samples", {
+test_that("build_qc_subsets() splits off the samples of an explicit mask", {
   m <- matrix(as.numeric(1:12), nrow = 2,
               dimnames = list(c("f1", "f2"), paste0("s", 1:6)))
   meta <- data.frame(sample_id = paste0("s", 1:6),
                      group = c("A", "A", "B", "B", "Pool", "Pool"),
                      is_QC = c(FALSE, FALSE, FALSE, FALSE, TRUE, TRUE),
                      stringsAsFactors = FALSE)
+  qc_mask <- function(column, value) {
+    metab_qc_flag_mask(meta, list(qc_flag_column = column, qc_flag_value = value))
+  }
 
-  subs <- build_qc_subsets(m, m, meta, "sample_id")
+  subs <- build_qc_subsets(m, m, meta, "sample_id", is_qc = qc_mask("is_QC", TRUE))
   expect_length(subs, 2)
   expect_identical(subs[[1]]$expr_work, m)
   expect_identical(subs[[2]]$tag, "_noQC")
@@ -63,19 +67,16 @@ test_that("build_qc_subsets() splits off the flagged QC samples", {
   expect_identical(subs[[2]]$meta$sample_id, paste0("s", 1:4))
 
   # A configured value column is read the way the QC suite reads it.
-  subs <- build_qc_subsets(m, m, meta[, c("sample_id", "group")], "sample_id",
-                           qc_cfg = list(qc_flag_column = "group",
-                                         qc_flag_value = "pool"))
+  subs <- build_qc_subsets(m, m, meta, "sample_id", is_qc = qc_mask("group", "pool"))
   expect_identical(colnames(subs[[2]]$expr_work), paste0("s", 1:4))
 
-  # No flag column and nothing configured: a single, all-samples subset.
-  expect_length(build_qc_subsets(m, m, meta[, c("sample_id", "group")], "sample_id"), 1)
-  # Every sample flagged: no "without QC" subset.
-  meta$is_QC <- TRUE
-  expect_length(build_qc_subsets(m, m, meta, "sample_id"), 1)
+  # A mask that flags nobody, or everybody: a single, all-samples subset. The
+  # is_QC column does not bring the QC samples back.
+  expect_length(build_qc_subsets(m, m, meta, "sample_id", is_qc = rep(FALSE, 6)), 1)
+  expect_length(build_qc_subsets(m, m, meta, "sample_id", is_qc = rep(TRUE, 6)), 1)
 })
 
-test_that("build_qc_subsets() still honours treatment == 'qc' without a flag", {
+test_that("build_qc_subsets() without a mask keeps the lipidomics reading", {
   m <- matrix(as.numeric(1:8), nrow = 2,
               dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
   meta <- data.frame(sample_id = paste0("s", 1:4),
@@ -89,22 +90,17 @@ test_that("build_qc_subsets() still honours treatment == 'qc' without a flag", {
   meta$is_QC <- FALSE
   expect_identical(colnames(build_qc_subsets(m, m, meta, "sample_id")[[2]]$expr_work),
                    c("s1", "s2"))
-})
+  # An is_QC column that flags a sample wins over treatment.
+  meta$is_QC <- c(FALSE, FALSE, FALSE, TRUE)
+  expect_identical(colnames(build_qc_subsets(m, m, meta, "sample_id")[[2]]$expr_work),
+                   c("s1", "s2", "s3"))
+  # Neither column: a single subset.
+  expect_length(build_qc_subsets(m, m, meta["sample_id"], "sample_id"), 1)
 
-test_that("conflicting QC indicators: the flag column wins over treatment", {
-  m <- matrix(as.numeric(1:8), nrow = 2,
-              dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
-  # treatment calls s3 and s4 QC; is_QC flags s4 only.
-  meta <- data.frame(sample_id = paste0("s", 1:4),
-                     treatment = c("ctrl", "drug", "qc", "qc"),
-                     is_QC     = c(FALSE, FALSE, FALSE, TRUE),
-                     stringsAsFactors = FALSE)
-  subs <- build_qc_subsets(m, m, meta, "sample_id")
-  expect_identical(colnames(subs[[2]]$expr_work), c("s1", "s2", "s3"))
-  # Pointing qc_flag_column at treatment makes that column the indicator.
+  # With an explicit mask neither column is consulted.
   subs <- build_qc_subsets(m, m, meta, "sample_id",
-                           qc_cfg = list(qc_flag_column = "treatment"))
-  expect_identical(colnames(subs[[2]]$expr_work), c("s1", "s2"))
+                           is_qc = c(TRUE, FALSE, FALSE, FALSE))
+  expect_identical(colnames(subs[[2]]$expr_work), c("s2", "s3", "s4"))
 })
 
 # --- one reading of flag columns ----------------------------------------------------
@@ -120,9 +116,11 @@ test_that("read_flag() reads logical, numeric and text flags the same way", {
   expect_identical(isTRUE_vec(c("1", "0", "yes", NA)), c(TRUE, FALSE, FALSE, FALSE))
 })
 
-test_that("a QC flag written as text 1/0 means the same to every reader", {
-  # Before, the QC plots read "1" as QC while the sample filter, differential
-  # abundance and drift correction read it as "not QC".
+test_that("a QC flag written as text 1/0 means the same to every flag reader", {
+  # The readers of the literal flag columns: the sample filter, the name-based
+  # biological rule (lipidomics) and drift correction. The metabolomics QC mask
+  # is not one of them: it matches a configured value, see
+  # test-metab-qc-samples.R.
   ids  <- sprintf("s%02d", 1:16)
   qc   <- rep(c(TRUE, FALSE), 8)                 # first and last-but-one injected
   qc[16] <- TRUE; qc[15] <- FALSE
@@ -141,7 +139,6 @@ test_that("a QC flag written as text 1/0 means the same to every reader", {
     meta <- base
     meta$is_QC <- flag
     list(
-      qc_plots = metab_qc_flag_mask(meta),
       kept     = apply_sample_filter_metab(ids, meta, list(exclude_qc = TRUE), "sample_id"),
       tested   = is_biological_sample(meta, "group", "sample_id"),
       drift_ok = check_drift_preconditions(meta, "injection_order", "is_QC")$can_apply,
@@ -150,7 +147,6 @@ test_that("a QC flag written as text 1/0 means the same to every reader", {
   })
 
   ref <- results$logical
-  expect_identical(ref$qc_plots, qc)
   expect_identical(ref$kept, ids[!qc])
   expect_identical(ref$tested, !qc)
   expect_true(ref$drift_ok)
@@ -264,6 +260,7 @@ test_that("without exclude_after_norm the QC samples go when the data is loaded"
 
 .qcv_config <- list(modes = list(metabolomics = list(
   effects = list(samples = "sample_id", color = "condition"),
+  qc = list(qc_flag_column = "is_QC", qc_flag_value = TRUE),
   de = list(condition_column = "condition")
 )))
 

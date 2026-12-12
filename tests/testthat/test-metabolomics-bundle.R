@@ -45,6 +45,7 @@ metab_bundle_config <- function(method = "limma") {
         modes = list(metabolomics = list(
             preprocessing = list(chosen_norm = "pqn", scaling = "auto"),
             effects = list(samples = "sample_id", color = "condition"),
+            qc = list(qc_flag_column = "condition", qc_flag_value = "QC"),
             de = list(method = method, condition_column = "condition",
                       p_cutoff = 0.05, linear_fc_cutoff = 1.5)
         )),

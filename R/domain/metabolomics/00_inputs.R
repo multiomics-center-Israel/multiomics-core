@@ -171,6 +171,10 @@ validate_metabolomics_config <- function(cfg) {
          "Leaving it in place would silently fall back to defaults and change your results.")
   }
 
+  # Which samples are QC must be stated, not inferred: fail here, before any
+  # computation, when the two QC keys are absent or only half set.
+  metab_qc_flag_mask(NULL, cfg[["qc"]])
+
   norm <- cfg$preprocessing
   if (!is.null(norm)) {
     assert_one_of(norm$sample_norm, "preprocessing$sample_norm",
@@ -1021,39 +1025,108 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
 }
 
 
-#' Flag the QC (pooled) samples named by the QC config
+#' Flag the pooled-QC samples named by the explicit QC config
 #'
-#' The single reader of \code{qc.qc_flag_column} and \code{qc.qc_flag_value}
-#' for the QC views: the QC suite's "without QC" subset and the "without QC"
-#' diagnostics of the analysis run both call it, so they cannot disagree about
-#' which samples are QC. A sample is QC when \code{read_flag()} reads the flag
-#' column as TRUE, or when it equals \code{qc_flag_value} ignoring case.
+#' The single reader of \code{qc.qc_flag_column} and \code{qc.qc_flag_value}.
+#' Differential abundance, QEA/ssGSEA, clustering, the QC suite's "without QC"
+#' subset and the "without QC" diagnostics all take their QC samples from it,
+#' so they cannot disagree about which samples are QC.
 #'
-#' It deliberately does not cover the other, separately configured readers:
-#' \code{filter_to_biological()} (which samples are tested),
+#' Both keys must be written in the config. With values they name the QC
+#' samples; with two explicit \code{null}s they state that the experiment has
+#' none. A key that is absent is an error, never "no QC": guessing that would
+#' let QC samples into the statistical test of a config that predates the keys.
+#'
+#' A sample is QC when its value in the configured column equals the configured
+#' value, ignoring case and surrounding spaces. Nothing else is inspected: not
+#' sample names, not group names, not an \code{is_QC} column that is not the
+#' configured one.
+#'
+#' It deliberately does not cover the separately configured readers:
 #' \code{sample_filter.rules.exclude_qc} (the literal \code{is_QC} column) and
 #' \code{preprocessing.drift_correction.qc_flag_col}.
 #'
-#' @param meta   Sample metadata data.frame.
-#' @param qc_cfg The \code{qc:} block of the metabolomics config (may be NULL).
-#'   \code{qc_flag_column} defaults to \code{"is_QC"}, \code{qc_flag_value} to
-#'   \code{"qc"}.
-#' @return Logical vector with one value per row of \code{meta} (TRUE = QC
-#'   sample; a missing flag is FALSE), or NULL when the flag column is not in
-#'   \code{meta}.
+#' @param meta   Sample metadata data.frame, or NULL to validate \code{qc_cfg}
+#'   alone, before any metadata is loaded.
+#' @param qc_cfg The \code{qc:} block of the metabolomics config.
+#' @param warn_unmatched Warn when no sample carries the configured value.
+#'   Callers that may be handed a subset of the samples (one contrast's two
+#'   groups, from which the QC samples are already gone) turn this off.
+#' @return Logical vector with one value per row of \code{meta}, in its row
+#'   order (TRUE = QC sample; a missing value is FALSE). Invisible NULL when
+#'   \code{meta} is NULL.
 #' @examples
-#' meta <- data.frame(sample_id = c("S1", "S2", "P1"), is_QC = c(FALSE, FALSE, TRUE))
-#' metab_qc_flag_mask(meta)
-metab_qc_flag_mask <- function(meta, qc_cfg = NULL) {
-  flag_col <- qc_cfg$qc_flag_column %||% "is_QC"
-  if (!flag_col %in% colnames(meta)) return(NULL)
+#' meta <- data.frame(sample_id = c("S1", "S2", "P1"),
+#'                    treatment = c("A", "pool_A", "QC"))
+#' metab_qc_flag_mask(meta, list(qc_flag_column = "treatment", qc_flag_value = "QC"))
+#' metab_qc_flag_mask(meta, list(qc_flag_column = NULL, qc_flag_value = NULL))
+metab_qc_flag_mask <- function(meta, qc_cfg, warn_unmatched = TRUE) {
+  how_to <- paste0(
+    "Write both keys under modes.metabolomics.qc, in one of two ways.\n",
+    "  With pooled QC samples (the metadata column and the value marking them):\n",
+    "    qc:\n",
+    "      qc_flag_column: \"treatment\"\n",
+    "      qc_flag_value: \"QC\"\n",
+    "  Without QC samples (say so explicitly):\n",
+    "    qc:\n",
+    "      qc_flag_column: null\n",
+    "      qc_flag_value: null"
+  )
+  keys    <- c("qc_flag_column", "qc_flag_value")
+  missing <- setdiff(keys, names(qc_cfg))
+  if (length(missing) > 0L) {
+    stop("metabolomics config: qc.", paste(missing, collapse = " and qc."),
+         " ", if (length(missing) == 1L) "is" else "are", " not set. ",
+         "A missing key is not read as 'no QC samples', because that could ",
+         "put QC samples into the differential-abundance test unnoticed.\n",
+         how_to, call. = FALSE)
+  }
 
-  flag_vals <- meta[[flag_col]]
-  if (is.logical(flag_vals)) return(isTRUE_vec(flag_vals))
+  column <- qc_cfg[["qc_flag_column"]]
+  value  <- qc_cfg[["qc_flag_value"]]
+  if (is.null(column) != is.null(value)) {
+    stop("metabolomics config: qc.qc_flag_column and qc.qc_flag_value must be ",
+         "set together or both be null, but only qc.",
+         if (is.null(column)) "qc_flag_value" else "qc_flag_column",
+         " has a value.\n", how_to, call. = FALSE)
+  }
 
-  # A flag (read_flag(): the same reading as every other flag column), or the
-  # configured value of a label column such as treatment == "qc".
-  char_vals  <- tolower(trimws(as.character(flag_vals)))
-  flag_value <- tolower(trimws(qc_cfg$qc_flag_value %||% "qc"))
-  isTRUE_vec(flag_vals) | (!is.na(flag_vals) & char_vals == flag_value)
+  if (!is.null(column)) {
+    if (!is.character(column) || length(column) != 1L || is.na(column) ||
+        !nzchar(trimws(column))) {
+      stop("metabolomics config: qc.qc_flag_column must be the name of one ",
+           "metadata column.\n", how_to, call. = FALSE)
+    }
+    if (!is.atomic(value) || length(value) != 1L || is.na(value) ||
+        !nzchar(trimws(as.character(value)))) {
+      stop("metabolomics config: qc.qc_flag_value must be a single value.\n",
+           how_to, call. = FALSE)
+    }
+  }
+
+  if (is.null(meta)) return(invisible(NULL))
+  if (is.null(column)) return(rep(FALSE, nrow(meta)))
+
+  if (!column %in% colnames(meta)) {
+    stop(sprintf(paste0(
+      "metabolomics: qc.qc_flag_column is '%s', but the sample metadata has no ",
+      "such column. Available columns: %s. Point qc_flag_column at the column ",
+      "that marks the pooled QC samples, or set both QC keys to null if this ",
+      "experiment has none."),
+      column, paste(colnames(meta), collapse = ", ")), call. = FALSE)
+  }
+
+  wanted <- tolower(trimws(as.character(value)))
+  found  <- tolower(trimws(as.character(meta[[column]])))
+  is_qc  <- !is.na(found) & found == wanted
+  if (!any(is_qc) && isTRUE(warn_unmatched)) {
+    warning(sprintf(paste0(
+      "metabolomics: no sample has the value '%s' in metadata column '%s' ",
+      "(qc.qc_flag_value / qc.qc_flag_column), so no sample is treated as QC. ",
+      "This is expected when sample_filter already removed the QC samples. ",
+      "If the experiment has no QC samples, set both keys to null; otherwise ",
+      "check the value against the column."),
+      as.character(value), column), call. = FALSE)
+  }
+  is_qc
 }

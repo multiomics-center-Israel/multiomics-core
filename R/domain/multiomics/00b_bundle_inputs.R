@@ -221,9 +221,17 @@ bundle_analysis_samples <- function(b, om) {
              "samples by the DE rule.", call. = FALSE)
     }
     meta <- meta[match(cols, meta[[sample_col]]), , drop = FALSE]
+    # A bundle records the config of the run that wrote it and cannot be
+    # edited. One written with both QC keys gets the explicit mask its own DE
+    # would use; an older one, written before the keys were required, keeps
+    # the name-based rule that run's DE applied.
+    is_qc <- if (all(c("qc_flag_column", "qc_flag_value") %in% names(mcfg$qc))) {
+        metab_qc_flag_mask(meta, mcfg$qc, warn_unmatched = FALSE)
+    }
     bio <- filter_to_biological(b$pre$expr_work, meta, cond_col, sample_col,
                                 label = "metabolomics bundle",
-                                qc_flag_column = mcfg$qc$qc_flag_column)
+                                qc_flag_column = mcfg$qc$qc_flag_column,
+                                is_qc = is_qc)
     list(samples = colnames(bio$mat), rule = "filter_to_biological")
 }
 
