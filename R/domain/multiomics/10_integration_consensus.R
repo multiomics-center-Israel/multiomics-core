@@ -90,7 +90,6 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
     # 1. Sample clustering comparison
     sample_comparison <- compare_sample_clustering(
         integration_results = integration_results,
-        mae_data = mae_data,
         output_dir = out_dir
     )
 
@@ -204,10 +203,9 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
 #' Compare Sample Clustering Across Methods
 #'
 #' @param integration_results Integration results list
-#' @param mae_data MAE data object
 #' @param output_dir Output directory
 #' @return List with clustering comparison metrics
-compare_sample_clustering <- function(integration_results, mae_data, output_dir) {
+compare_sample_clustering <- function(integration_results, output_dir) {
     message("Comparing sample clustering across methods...")
 
     # Check for aricode package
@@ -275,28 +273,6 @@ compare_sample_clustering <- function(integration_results, mae_data, output_dir)
     diag(ari_matrix) <- 1
     diag(nmi_matrix) <- 1
 
-    # Compare with ground truth (condition labels)
-    ground_truth <- NULL
-    condition_ari <- NULL
-    condition_nmi <- NULL
-
-    if (!is.null(mae_data$metadata)) {
-        condition_col <- mae_data$config$design$condition_column %||% "condition"
-        if (condition_col %in% colnames(mae_data$metadata)) {
-            ground_truth <- mae_data$metadata[[condition_col]][match(common_samples, rownames(mae_data$metadata))]
-
-            if (!all(is.na(ground_truth))) {
-                condition_ari <- sapply(aligned_clusters, function(clust) {
-                    compute_ari(clust, ground_truth)
-                })
-
-                condition_nmi <- sapply(aligned_clusters, function(clust) {
-                    compute_nmi(clust, ground_truth)
-                })
-            }
-        }
-    }
-
     # Compute consensus clustering
     consensus_clusters <- compute_consensus_clustering(aligned_clusters)
 
@@ -317,8 +293,6 @@ compare_sample_clustering <- function(integration_results, mae_data, output_dir)
         consensus = consensus_clusters,
         ari_matrix = ari_matrix,
         nmi_matrix = nmi_matrix,
-        condition_ari = condition_ari,
-        condition_nmi = condition_nmi,
         common_samples = common_samples
     ))
 }
