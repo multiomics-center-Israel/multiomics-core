@@ -15,9 +15,34 @@
 #' Maps abbreviations to full names, categories, and LIPID MAPS two-letter
 #' category codes.
 #'
+#' A row names a token; it does not say the token is an official shorthand
+#' class. Tokens differ in standing, and the comments beside the rows give the
+#' evidence for the ones that were checked:
+#' \itemize{
+#'   \item classes of the LIPID MAPS shorthand, cited by table of Liebisch et
+#'     al., J Lipid Res 2020;61:1539-1555 (doi:10.1194/jlr.S120001025);
+#'   \item abbreviations supported by another named source (MS-DIAL
+#'     nomenclature, Goslin, LIPID MAPS LMSD records);
+#'   \item names of specific members of a broader class (Sph, sphingosine, is a
+#'     member of the sphingoid bases, SPB): kept with their specific name, and
+#'     not aliases;
+#'   \item aliases: another spelling of one class, named in \code{alias_of}.
+#' }
+#'
+#' \code{alias_of} is descriptive metadata. Nothing resolves it: a feature
+#' keeps the \code{lipid_class} it was annotated with, and an alias row simply
+#' carries the name and category of the class it spells.
+#'
 #' @return data.frame with columns: abbreviation, full_name, category,
-#'   lipid_maps_category
+#'   lipid_maps_category, alias_of (the canonical token an alias spells; NA for
+#'   every other row).
 lipid_class_dictionary <- function() {
+    # Tokens that are another spelling of one class: alias = canonical token.
+    aliases <- c("PE-Cer"      = "EPC",      # Liebisch 2020, Table 5A names the class EPC
+                 "SulfoHexCer" = "SHexCer",  # Liebisch 2020, Table 5A names the class SHexCer
+                 "LysoSM"      = "LSM",      # Liebisch 2020, Table 5B names the class LSM
+                 "MLCL"        = "LCL")      # Liebisch 2020, Table 4B names the class LCL
+
     rows <- list(
         # ---- Glycerophospholipids (GP) ----
         c("PC",      "Phosphatidylcholine",                   "Glycerophospholipid", "GP"),
@@ -38,6 +63,9 @@ lipid_class_dictionary <- function() {
         c("PIP2",    "Phosphatidylinositol bisphosphate",     "Glycerophospholipid", "GP"),
         c("PIP3",    "Phosphatidylinositol trisphosphate",    "Glycerophospholipid", "GP"),
         c("PEth",    "Phosphatidylethanol",                   "Glycerophospholipid", "GP"),
+        c("LCL",     "Lysocardiolipin",                       "Glycerophospholipid", "GP"),  # Liebisch 2020, Table 4B
+        c("MLCL",    "Lysocardiolipin",                       "Glycerophospholipid", "GP"),  # alias of LCL
+        c("DLCL",    "Dilysocardiolipin",                     "Glycerophospholipid", "GP"),  # MS-DIAL nomenclature; Goslin
         c("PC-O",    "Plasmanyl-phosphatidylcholine",         "Glycerophospholipid", "GP"),
         c("PC-P",    "Plasmenyl-phosphatidylcholine",         "Glycerophospholipid", "GP"),
         c("PE-O",    "Plasmanyl-phosphatidylethanolamine",    "Glycerophospholipid", "GP"),
@@ -48,15 +76,27 @@ lipid_class_dictionary <- function() {
         # ---- Sphingolipids (SP) ----
         c("SM",      "Sphingomyelin",                         "Sphingolipid",        "SP"),
         c("Cer",     "Ceramide",                              "Sphingolipid",        "SP"),
-        c("CerP",    "Ceramide-1-phosphate",                  "Sphingolipid",        "SP"),
+        # The shorthand tells a known phosphate position from an unknown one,
+        # so the class names of CerP and SPBP do not assume position 1.
+        c("CerP",    "Ceramide phosphate",                    "Sphingolipid",        "SP"),
         c("HexCer",  "Hexosylceramide",                       "Sphingolipid",        "SP"),
-        c("Hex2Cer", "Dihexosylceramide (Lactosylceramide)",  "Sphingolipid",        "SP"),
+        c("Hex2Cer", "Dihexosylceramide",                     "Sphingolipid",        "SP"),
         c("Hex3Cer", "Trihexosylceramide",                    "Sphingolipid",        "SP"),
         c("GlcCer",  "Glucosylceramide",                      "Sphingolipid",        "SP"),
         c("GalCer",  "Galactosylceramide",                    "Sphingolipid",        "SP"),
         c("LacCer",  "Lactosylceramide",                      "Sphingolipid",        "SP"),
-        c("SulfoHexCer", "Sulfatide",                         "Sphingolipid",        "SP"),
-        c("PE-Cer",  "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),
+        c("SHexCer", "Sulfatide",                             "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("SulfoHexCer", "Sulfatide",                         "Sphingolipid",        "SP"),  # alias of SHexCer
+        c("EPC",     "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("PE-Cer",  "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),  # alias of EPC
+        c("SPB",     "Sphingoid base",                        "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("SPBP",    "Sphingoid base phosphate",              "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("LSM",     "Lysosphingomyelin",                     "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5B
+        c("LysoSM",  "Lysosphingomyelin",                     "Sphingolipid",        "SP"),  # alias of LSM
+        # Sph, SphP, S1P, dhSph, dhCer and phSM name specific members of the
+        # classes above (sphingosine is one sphingoid base). They keep their
+        # specific names and are not aliases of the broader class.
+        c("S1P",     "Sphingosine-1-phosphate",               "Sphingolipid",        "SP"),
         c("Sph",     "Sphingosine",                           "Sphingolipid",        "SP"),
         c("SphP",    "Sphingosine-1-phosphate",               "Sphingolipid",        "SP"),
         c("dhSph",   "Dihydrosphingosine (Sphinganine)",      "Sphingolipid",        "SP"),
@@ -70,6 +110,11 @@ lipid_class_dictionary <- function() {
         c("GD2",     "Ganglioside GD2",                       "Sphingolipid",        "SP"),
         c("GD3",     "Ganglioside GD3",                       "Sphingolipid",        "SP"),
         c("GT1b",    "Ganglioside GT1b",                      "Sphingolipid",        "SP"),
+        # GT1a, GT1c, GT2, GT3: LIPID MAPS LMSD records (not the 2020 tables).
+        c("GT1a",    "Ganglioside GT1a",                      "Sphingolipid",        "SP"),
+        c("GT1c",    "Ganglioside GT1c",                      "Sphingolipid",        "SP"),
+        c("GT2",     "Ganglioside GT2",                       "Sphingolipid",        "SP"),
+        c("GT3",     "Ganglioside GT3",                       "Sphingolipid",        "SP"),
         c("GQ1b",    "Ganglioside GQ1b",                      "Sphingolipid",        "SP"),
 
         # ---- Glycerolipids (GL) ----
@@ -79,6 +124,10 @@ lipid_class_dictionary <- function() {
         c("MGDG",    "Monogalactosyldiacylglycerol",          "Glycerolipid",        "GL"),
         c("DGDG",    "Digalactosyldiacylglycerol",            "Glycerolipid",        "GL"),
         c("SQDG",    "Sulfoquinovosyldiacylglycerol",         "Glycerolipid",        "GL"),
+        # MGMG, DGMG, SQMG: Liebisch 2020, Table 3A.
+        c("MGMG",    "Monogalactosylmonoacylglycerol",        "Glycerolipid",        "GL"),
+        c("DGMG",    "Digalactosylmonoacylglycerol",          "Glycerolipid",        "GL"),
+        c("SQMG",    "Sulfoquinovosylmonoacylglycerol",       "Glycerolipid",        "GL"),
         c("DGTS",    "Diacylglyceryl trimethylhomoserine",    "Glycerolipid",        "GL"),
         c("LDGTS",   "Lysodiacylglyceryl trimethylhomoserine","Glycerolipid",        "GL"),
 
@@ -89,6 +138,9 @@ lipid_class_dictionary <- function() {
         c("SE",      "Steryl ester",                          "Sterol lipid",        "ST"),
         c("BA",      "Bile acid",                             "Sterol lipid",        "ST"),
         c("SHex",    "Steryl hexoside",                       "Sterol lipid",        "ST"),
+        # SG, ASG: Liebisch 2020, Table 6A.
+        c("SG",      "Steryl glycoside",                      "Sterol lipid",        "ST"),
+        c("ASG",     "Acylated steryl glycoside",             "Sterol lipid",        "ST"),
         c("BASulfate","Bile acid sulfate",                    "Sterol lipid",        "ST"),
 
         # ---- Fatty acyls (FA) ----
@@ -121,6 +173,7 @@ lipid_class_dictionary <- function() {
         lipid_maps_category = vapply(rows, `[`, character(1), 4),
         stringsAsFactors   = FALSE
     )
+    df$alias_of <- unname(aliases[df$abbreviation])
     rownames(df) <- NULL
     df
 }
