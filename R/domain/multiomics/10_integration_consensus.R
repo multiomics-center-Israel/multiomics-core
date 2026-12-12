@@ -511,8 +511,9 @@ compute_nmi <- function(clust1, clust2) {
     h_i <- -sum(p_i[p_i > 0] * log(p_i[p_i > 0]))
     h_j <- -sum(p_j[p_j > 0] * log(p_j[p_j > 0]))
 
-    # aricode::NMI(variant = "max"): MI normalized by the larger entropy
-    nmi <- mi / max(h_i, h_j)
+    # aricode::NMI(variant = "max"): MI normalized by the larger entropy.
+    # unname(): p_i[i] carries its cluster label into mi; aricode returns none.
+    nmi <- unname(mi / max(h_i, h_j))
     return(nmi)
 }
 
