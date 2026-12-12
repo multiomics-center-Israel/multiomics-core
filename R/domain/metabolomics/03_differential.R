@@ -509,8 +509,8 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
 
     # Exclude the configured QC samples before DE so the limma fit and its
-    # variance estimate use only biological samples. The mask is computed from
-    # the metadata just aligned to the matrix, so it cannot be out of order.
+    # variance estimate use only biological samples. The mask comes from the
+    # metadata just aligned to the matrix, so the two cannot be out of order.
     bio          <- filter_to_biological(mat_for_test, meta, condition_col,
                                          sample_col, label = "metabolomics DE",
                                          is_qc = metab_qc_flag_mask(meta, cfg[["qc"]]))

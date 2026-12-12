@@ -173,7 +173,7 @@ test_that(".metab_de_matrix_condition drops the configured QC samples and matche
 })
 
 
-test_that(".metab_de_matrix_condition takes QC from the config, not from the grouping column", {
+test_that(".metab_de_matrix_condition takes QC from the config, not from a group value", {
     work <- matrix(1:15, nrow = 3,
                    dimnames = list(c("f1","f2","f3"),
                                    c("s1","s2","s3","s4","s5")))
@@ -189,26 +189,19 @@ test_that(".metab_de_matrix_condition takes QC from the config, not from the gro
         effects = list(samples = "sample_id", color = "sample_type"),
         qc = qc
     )))
-    no_qc   <- mk_config(list(qc_flag_column = NULL, qc_flag_value = NULL))
-    with_qc <- mk_config(list(qc_flag_column = "treatment", qc_flag_value = "QC"))
 
-    # Declared QC-free: s5 stays, even when the caller groups by the column
-    # whose value reads "QC". Group values are never inspected.
+    # Declared QC-free: s5 stays, although a column reads "QC" for it.
+    no_qc <- mk_config(list(qc_flag_column = NULL, qc_flag_value = NULL))
     expect_true("s5" %in% colnames(.metab_de_matrix_condition(pre, no_qc)$mat))
-    expect_true("s5" %in% colnames(
-        .metab_de_matrix_condition(pre, no_qc, group_col = "treatment")$mat))
 
-    # Configured: s5 goes, whatever column the caller groups by.
-    out <- .metab_de_matrix_condition(pre, with_qc)
+    # Configured: s5 goes.
+    out <- .metab_de_matrix_condition(
+        pre, mk_config(list(qc_flag_column = "treatment", qc_flag_value = "QC")))
     expect_setequal(colnames(out$mat), c("s1","s2","s3","s4"))
     expect_false("QC" %in% out$meta$treatment)
     # The returned condition is still DE's, aligned to the retained columns.
     expect_equal(as.character(out$condition),
                  out$meta$sample_type[match(colnames(out$mat), out$meta$sample_id)])
-    for (col in c("treatment", "sample_type", "missing")) {
-        expect_equal(.metab_de_matrix_condition(pre, with_qc, group_col = col),
-                     out, info = col)
-    }
 })
 
 test_that(".metab_de_matrix_condition removes configured QC when DE's column is absent", {
@@ -231,7 +224,7 @@ test_that(".metab_de_matrix_condition removes configured QC when DE's column is 
         qc = list(qc_flag_column = "enr_group", qc_flag_value = "QC")
     )))
 
-    out <- .metab_de_matrix_condition(pre, config, group_col = "enr_group")
+    out <- .metab_de_matrix_condition(pre, config)
     expect_setequal(colnames(out$mat), c("s1","s2","s3","s4","QC_2"))
     expect_equal(out$meta$sample_id, colnames(out$mat))
 })

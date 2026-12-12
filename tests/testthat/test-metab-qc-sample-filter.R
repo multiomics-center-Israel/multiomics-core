@@ -207,6 +207,7 @@ test_that("an exclusion rule never keeps a sample whose flag it cannot read", {
   list(modes = list(metabolomics = list(
     input   = list(format = "processed_wide"),
     effects = list(samples = "sample_id", color = "grp"),
+    qc = list(qc_flag_column = "is_QC", qc_flag_value = TRUE),
     id_columns = list(name_col = "Name"),
     sample_filter = list(enabled = TRUE, exclude_after_norm = exclude_after_norm,
                          rules = list(exclude_qc = exclude_qc, exclude_blanks = TRUE,
@@ -235,6 +236,31 @@ test_that("without exclude_after_norm the QC samples go when the data is loaded"
     raw <- .sf_raw(.sf_config(exclude_after_norm = flag, exclude_qc = FALSE))
     expect_setequal(colnames(raw$expr_raw), c("S1", "S3", "S4", "Pool1", "Pool2"))
   }
+})
+
+test_that("loading warns once when the configured QC value matches no sample", {
+  # The QC warnings one load raises; other warnings are not this test's business.
+  qc_warnings <- function(qc) {
+    config <- .sf_config(exclude_qc = FALSE)
+    config$modes$metabolomics$qc <- qc
+    seen <- character(0)
+    withCallingHandlers(
+      suppressMessages(mod_met_raw(.sf_inputs(), config)),
+      warning = function(w) {
+        seen <<- c(seen, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      })
+    grep("no sample has the value", seen, value = TRUE)
+  }
+  unmatched <- qc_warnings(list(qc_flag_column = "grp", qc_flag_value = "reference"))
+  expect_length(unmatched, 1L)
+  expect_match(unmatched, "'reference' in metadata column 'grp'")
+  # A value that matches, or an experiment declared QC-free, loads quietly.
+  expect_length(qc_warnings(list(qc_flag_column = "grp", qc_flag_value = "pool")), 0L)
+  expect_length(qc_warnings(list(qc_flag_column = NULL, qc_flag_value = NULL)), 0L)
+  # A configured column the metadata lacks stops the run at load.
+  expect_error(qc_warnings(list(qc_flag_column = "absent", qc_flag_value = "QC")),
+               "no such column")
 })
 
 # --- mod_metabolomics_qc_pre: plot keys and the QC view ---------------------------

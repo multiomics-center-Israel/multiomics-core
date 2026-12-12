@@ -1042,6 +1042,10 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
 #' sample names, not group names, not an \code{is_QC} column that is not the
 #' configured one.
 #'
+#' It only reads: it says nothing when no sample matches, because its callers
+#' are often handed a subset of the samples. \code{mod_met_raw()}, which sees
+#' every loaded sample once per run, is where that is reported.
+#'
 #' It deliberately does not cover the separately configured readers:
 #' \code{sample_filter.rules.exclude_qc} (the literal \code{is_QC} column) and
 #' \code{preprocessing.drift_correction.qc_flag_col}.
@@ -1049,9 +1053,6 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
 #' @param meta   Sample metadata data.frame, or NULL to validate \code{qc_cfg}
 #'   alone, before any metadata is loaded.
 #' @param qc_cfg The \code{qc:} block of the metabolomics config.
-#' @param warn_unmatched Warn when no sample carries the configured value.
-#'   Callers that may be handed a subset of the samples (one contrast's two
-#'   groups, from which the QC samples are already gone) turn this off.
 #' @return Logical vector with one value per row of \code{meta}, in its row
 #'   order (TRUE = QC sample; a missing value is FALSE). Invisible NULL when
 #'   \code{meta} is NULL.
@@ -1060,7 +1061,7 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
 #'                    treatment = c("A", "pool_A", "QC"))
 #' metab_qc_flag_mask(meta, list(qc_flag_column = "treatment", qc_flag_value = "QC"))
 #' metab_qc_flag_mask(meta, list(qc_flag_column = NULL, qc_flag_value = NULL))
-metab_qc_flag_mask <- function(meta, qc_cfg, warn_unmatched = TRUE) {
+metab_qc_flag_mask <- function(meta, qc_cfg) {
   how_to <- paste0(
     "Write both keys under modes.metabolomics.qc, in one of two ways.\n",
     "  With pooled QC samples (the metadata column and the value marking them):\n",
@@ -1091,17 +1092,14 @@ metab_qc_flag_mask <- function(meta, qc_cfg, warn_unmatched = TRUE) {
          " has a value.\n", how_to, call. = FALSE)
   }
 
-  if (!is.null(column)) {
-    if (!is.character(column) || length(column) != 1L || is.na(column) ||
-        !nzchar(trimws(column))) {
-      stop("metabolomics config: qc.qc_flag_column must be the name of one ",
-           "metadata column.\n", how_to, call. = FALSE)
-    }
-    if (!is.atomic(value) || length(value) != 1L || is.na(value) ||
-        !nzchar(trimws(as.character(value)))) {
-      stop("metabolomics config: qc.qc_flag_value must be a single value.\n",
-           how_to, call. = FALSE)
-    }
+  # A vector here would be recycled against the samples and select the wrong
+  # ones without a word, so anything but one column name and one value stops.
+  is_one <- function(x) is.atomic(x) && length(x) == 1L && !is.na(x) &&
+    nzchar(trimws(as.character(x)))
+  if (!is.null(column) && !(is.character(column) && is_one(column) && is_one(value))) {
+    stop("metabolomics config: qc.qc_flag_column must be the name of one ",
+         "metadata column and qc.qc_flag_value a single value.\n", how_to,
+         call. = FALSE)
   }
 
   if (is.null(meta)) return(invisible(NULL))
@@ -1118,15 +1116,5 @@ metab_qc_flag_mask <- function(meta, qc_cfg, warn_unmatched = TRUE) {
 
   wanted <- tolower(trimws(as.character(value)))
   found  <- tolower(trimws(as.character(meta[[column]])))
-  is_qc  <- !is.na(found) & found == wanted
-  if (!any(is_qc) && isTRUE(warn_unmatched)) {
-    warning(sprintf(paste0(
-      "metabolomics: no sample has the value '%s' in metadata column '%s' ",
-      "(qc.qc_flag_value / qc.qc_flag_column), so no sample is treated as QC. ",
-      "This is expected when sample_filter already removed the QC samples. ",
-      "If the experiment has no QC samples, set both keys to null; otherwise ",
-      "check the value against the column."),
-      as.character(value), column), call. = FALSE)
-  }
-  is_qc
+  !is.na(found) & found == wanted
 }

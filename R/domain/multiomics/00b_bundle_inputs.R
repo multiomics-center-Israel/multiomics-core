@@ -226,7 +226,7 @@ bundle_analysis_samples <- function(b, om) {
     # would use; an older one, written before the keys were required, keeps
     # the name-based rule that run's DE applied.
     is_qc <- if (all(c("qc_flag_column", "qc_flag_value") %in% names(mcfg$qc))) {
-        metab_qc_flag_mask(meta, mcfg$qc, warn_unmatched = FALSE)
+        metab_qc_flag_mask(meta, mcfg$qc)
     }
     bio <- filter_to_biological(b$pre$expr_work, meta, cond_col, sample_col,
                                 label = "metabolomics bundle",

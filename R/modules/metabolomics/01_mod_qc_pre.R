@@ -86,8 +86,7 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
   sample_col <- cfg$effects$samples %||% "sample_id"
   subsets <- if (is.null(qc_view)) {
     build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col,
-                     is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]],
-                                                warn_unmatched = FALSE))
+                     is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]]))
   } else {
     # The QC samples were removed from pre after normalization: "all" is the
     # view that still has them, "noQC" is pre itself.
@@ -394,11 +393,7 @@ build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = 
   subsets <- list(all_subset)
 
   if (!is.null(is_qc)) {
-    if (!is.logical(is_qc) || length(is_qc) != nrow(meta) || anyNA(is_qc)) {
-      stop("build_qc_subsets: is_qc must be a logical vector with one ",
-           "non-missing element per metadata row (", nrow(meta), ").",
-           call. = FALSE)
-    }
+    stopifnot(is.logical(is_qc), length(is_qc) == nrow(meta), !anyNA(is_qc))
   } else {
     is_qc <- rep(FALSE, nrow(meta))
     if ("is_QC" %in% colnames(meta)) {

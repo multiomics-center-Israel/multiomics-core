@@ -25,8 +25,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
     cfg$effects$color %||% "sample_type"
   bio <- filter_to_biological(pre$expr_work, pre$meta, condition_col,
                               sample_col, label = "metabolomics clustering",
-                              is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]],
-                                                         warn_unmatched = FALSE))
+                              is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]]))
   pre$expr_work <- bio$mat
   pre$meta      <- bio$meta
   

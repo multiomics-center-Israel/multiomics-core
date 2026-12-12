@@ -83,37 +83,14 @@ There is no separate `normalization:` block.
 
 ## QC samples: `qc.qc_flag_column` and `qc.qc_flag_value`
 
-Which samples are pooled QC is stated in the config and nowhere else
-([ADR 0008](../../../docs/adr/0008-metabolomics-qc-samples-named-explicitly.md)).
-Both keys are required; `validate_metabolomics_config()` rejects a config that
-lacks either one, or sets only one of them.
-
-```yaml
-qc:
-  qc_flag_column: "is_QC"   # metadata column that marks the QC samples
-  qc_flag_value: true       # value in that column meaning "QC"
-```
-
-An experiment without QC samples says so explicitly:
-
-```yaml
-qc:
-  qc_flag_column: null
-  qc_flag_value: null
-```
-
-- The match is exact, ignoring case and surrounding spaces, on that column
-  only. Sample names and group names are not inspected, so a biological group
-  called `pool_A` is kept.
-- `metab_qc_flag_mask()` (`00_inputs.R`) is the one function that reads these
-  keys. The differential-abundance test, QEA/ssGSEA, clustering and the
-  "without QC" plots all take their QC samples from it.
-- A column that is not in the sample metadata stops the run. A value that no
-  sample carries gives a warning and removes nothing.
-- A missing key is not read as "no QC": a config written before these keys
-  were required must be updated before it runs.
-- Blanks are not handled here. Drift correction, the PQN `pooled_qc` reference
-  and `sample_filter.rules.exclude_qc` keep their own columns.
+Both keys are required. A sample is pooled QC when its value in
+`qc_flag_column` equals `qc_flag_value`; two `null`s declare an experiment
+without QC samples. `metab_qc_flag_mask()` (`00_inputs.R`) is the only reader,
+and differential abundance, QEA/ssGSEA, clustering and the "without QC" plots
+all use it. `mod_met_raw()` warns once when the value matches no loaded
+sample. The reasons and the consequences for existing projects are in
+[ADR 0008](../../../docs/adr/0008-metabolomics-qc-samples-named-explicitly.md);
+the template comments show how to write the keys.
 
 ## Main targets after `metab_pre`
 

@@ -23,7 +23,8 @@ such as `pool`, with only a count in the log.
 3. **No silent default.** Both keys are required. Two explicit `null`s declare
    an experiment without QC samples. A missing key, or only one of the two, is
    rejected at config validation. A configured column absent from the metadata
-   stops the run; a value no sample carries gives a warning.
+   stops the run; a value no loaded sample carries gives one warning, when the
+   data is loaded.
 4. **Scope is metabolomics, and pooled QC only.** Blanks are expected to be
    removed before the table reaches the pipeline, or by `sample_filter`.
 

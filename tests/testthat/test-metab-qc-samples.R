@@ -2,52 +2,58 @@
 #
 # Which metabolomics samples are QC is decided by qc.qc_flag_column and
 # qc.qc_flag_value alone (metab_qc_flag_mask()). These tests pin:
-#   - the config contract: values, two explicit nulls, or an error;
-#   - that a missing key and an explicit null stay distinguishable after a
-#     config is read from a YAML file;
-#   - exact matching, with no detection from sample or group names;
-#   - that DE, QEA/ssGSEA, clustering and the "without QC" plots receive the
-#     same biological samples;
-#   - that the functions shared with lipidomics behave as before when they are
-#     not given an explicit mask.
+#   - the config contract: values, two explicit nulls, or an error, and that a
+#     missing key and an explicit null stay distinct after reading YAML;
+#   - that nothing is detected from sample or group names;
+#   - that differential abundance, QEA/ssGSEA, clustering and the "without QC"
+#     plots end up with the same biological samples, read from their outputs;
+#   - that the functions shared with lipidomics keep the name-based rule when
+#     they are not given an explicit mask.
 #
-# All data is synthetic.
+# The value matching itself, build_qc_subsets() and the load-time warning are
+# in test-metab-qc-sample-filter.R. All data is synthetic and seeded.
 
 # ---- fixtures ----------------------------------------------------------------
 
-QC_NONE <- list(qc_flag_column = NULL, qc_flag_value = NULL)
+QC_NONE      <- list(qc_flag_column = NULL, qc_flag_value = NULL)
 QC_TREATMENT <- list(qc_flag_column = "treatment", qc_flag_value = "QC")
 
-# Three biological groups, one of them named like a pool, one biological sample
-# whose id starts with "QC", and two pooled-QC samples whose value differs from
-# the configured one in case and surrounding spaces only.
-.qc_fixture <- function(shuffle_meta = FALSE) {
-  ids       <- c("S1", "S2", "S3", "S4", "S5", "S6", "QC_run1", "Q1", "Q2")
-  treatment <- c("A", "A", "B", "B", "pool_A", "pool_A", "A", "QC", " qc ")
+# Three biological groups of four, one of them named like a pool and one sample
+# whose id starts with "QC", plus two pooled-QC samples. Six features differ
+# between A and B, so differential abundance has features to hand to clustering.
+.qc_fixture <- function() {
+  bio_ids   <- c("S1", "S2", "S3", "QC_run1", "S5", "S6", "S7", "S8",
+                 "S9", "S10", "S11", "S12")
+  qc_ids    <- c("Q1", "Q2")
+  ids       <- c(bio_ids, qc_ids)
+  treatment <- c(rep(c("A", "B", "pool_A"), each = 4), "QC", "QC")
   mat <- withr::with_seed(11, matrix(
-    stats::rnorm(6 * length(ids), mean = 10, sd = 0.5), nrow = 6,
-    dimnames = list(paste0("f", 1:6), ids)
+    stats::rnorm(20 * length(ids), mean = 10, sd = 0.3), nrow = 20,
+    dimnames = list(sprintf("f%02d", 1:20), ids)
   ))
+  mat[1:6, treatment == "B"] <- mat[1:6, treatment == "B"] + 3
   meta <- data.frame(sample_id = ids, treatment = treatment,
                      stringsAsFactors = FALSE)
-  if (shuffle_meta) {
-    meta <- meta[withr::with_seed(5, sample(nrow(meta))), , drop = FALSE]
-  }
-  pre <- list(expr_raw = mat, expr_filt = mat, expr_work = mat, expr_log = mat,
-              meta = meta,
+  pre <- list(expr_raw = 2^mat, expr_filt = 2^mat, expr_log = mat,
+              expr_work = mat, expr_unscaled = mat, meta = meta,
               row_data = data.frame(feature_id = rownames(mat),
+                                    row.names = rownames(mat),
                                     stringsAsFactors = FALSE),
               info = list(normalization = list(scaling = "none")))
-  list(mat = mat, meta = meta, pre = pre,
-       bio_ids = c("S1", "S2", "S3", "S4", "S5", "S6", "QC_run1"),
-       qc_ids  = c("Q1", "Q2"))
+  list(mat = mat, meta = meta, pre = pre, bio_ids = bio_ids, qc_ids = qc_ids,
+       contrasts = data.frame(Numerator = "B", Denominator = "A",
+                              Contrast_name = "B_vs_A", stringsAsFactors = FALSE))
 }
 
 .qc_config <- function(qc) {
   list(modes = list(metabolomics = list(
     effects    = list(samples = "sample_id", color = "treatment"),
-    de         = list(method = "t_test", condition_column = "treatment"),
-    clustering = list(enabled = FALSE),
+    de         = list(method = "limma", condition_column = "treatment",
+                      p_cutoff = 0.05, linear_fc_cutoff = 1.5),
+    clustering = list(enabled = TRUE, steps = list(
+      hierarchical    = list(enabled = TRUE),
+      partition       = list(enabled = FALSE),
+      binary_patterns = list(enabled = FALSE))),
     qc         = qc
   )))
 }
@@ -61,64 +67,18 @@ QC_TREATMENT <- list(qc_flag_column = "treatment", qc_flag_value = "QC")
   cfg
 }
 
-# Stub by assignment into the functions' own environment (these are sourced
-# functions, not a package, so with_mocked_bindings() has nothing to rebind).
-.local_qc_stubs <- function(stubs, env = parent.frame()) {
-  target <- environment(filter_to_biological)
-  old <- lapply(names(stubs), get, envir = target, inherits = FALSE)
-  names(old) <- names(stubs)
-  withr::defer(
-    for (nm in names(old)) assign(nm, old[[nm]], envir = target),
-    envir = env
-  )
-  for (nm in names(stubs)) assign(nm, stubs[[nm]], envir = target)
-  invisible(NULL)
-}
-
 
 # ---- the config contract -----------------------------------------------------
-
-test_that("a column and a value name the QC samples by exact, case-insensitive match", {
-  fx <- .qc_fixture()
-  is_qc <- metab_qc_flag_mask(fx$meta, QC_TREATMENT)
-
-  expect_type(is_qc, "logical")
-  expect_length(is_qc, nrow(fx$meta))
-  # "QC" and " qc " match; "pool_A" and the sample called QC_run1 do not.
-  expect_identical(fx$meta$sample_id[is_qc], fx$qc_ids)
-})
-
-test_that("the value is matched whole, never as a fragment", {
-  meta <- data.frame(sample_id = paste0("S", 1:5),
-                     treatment = c("QC", "QC2", "pooled_QC", "not qc", NA),
-                     stringsAsFactors = FALSE)
-  expect_identical(metab_qc_flag_mask(meta, QC_TREATMENT),
-                   c(TRUE, FALSE, FALSE, FALSE, FALSE))
-})
-
-test_that("a logical flag column works with a logical value", {
-  meta <- data.frame(sample_id = paste0("S", 1:3),
-                     is_pooled = c(FALSE, TRUE, NA))
-  expect_identical(
-    metab_qc_flag_mask(meta, list(qc_flag_column = "is_pooled", qc_flag_value = TRUE)),
-    c(FALSE, TRUE, FALSE))
-})
-
-test_that("two explicit nulls mean no QC samples, without a warning", {
-  fx <- .qc_fixture()
-  expect_silent(is_qc <- metab_qc_flag_mask(fx$meta, QC_NONE))
-  expect_identical(is_qc, rep(FALSE, nrow(fx$meta)))
-})
 
 test_that("missing QC keys are a config error that shows both ways to write them", {
   fx <- .qc_fixture()
   for (qc in list(NULL, list(), list(enabled = TRUE))) {
     expect_error(metab_qc_flag_mask(fx$meta, qc), "are not set")
-    expect_error(metab_qc_flag_mask(NULL, qc), "are not set")
+    expect_error(validate_metabolomics_config(.valid_mode_cfg(qc)), "are not set")
   }
-  # Only one of the two keys written.
-  expect_error(metab_qc_flag_mask(fx$meta, list(qc_flag_column = "treatment")),
-               "qc\\.qc_flag_value is not set")
+  expect_error(validate_metabolomics_config(
+    .valid_mode_cfg(list(qc_flag_column = "treatment"))),
+    "qc\\.qc_flag_value is not set")
   expect_error(metab_qc_flag_mask(fx$meta, list(qc_flag_value = "QC")),
                "qc\\.qc_flag_column is not set")
 
@@ -128,55 +88,25 @@ test_that("missing QC keys are a config error that shows both ways to write them
   expect_match(msg, "qc_flag_value: \"QC\"", fixed = TRUE)
   expect_match(msg, "qc_flag_column: null", fixed = TRUE)
   expect_match(msg, "qc_flag_value: null", fixed = TRUE)
-})
-
-test_that("one key with a value and the other null is a config error", {
-  expect_error(
-    metab_qc_flag_mask(NULL, list(qc_flag_column = "treatment", qc_flag_value = NULL)),
-    "set together or both be null")
-  expect_error(
-    metab_qc_flag_mask(NULL, list(qc_flag_column = NULL, qc_flag_value = "QC")),
-    "set together or both be null")
-  expect_error(
-    metab_qc_flag_mask(NULL, list(qc_flag_column = "", qc_flag_value = "QC")),
-    "name of one metadata column")
-  expect_error(
-    metab_qc_flag_mask(NULL, list(qc_flag_column = "treatment", qc_flag_value = c("QC", "pool"))),
-    "single value")
-})
-
-test_that("a configured column that the metadata lacks stops the run", {
-  fx <- .qc_fixture()
-  expect_error(
-    metab_qc_flag_mask(fx$meta, list(qc_flag_column = "sample_kind", qc_flag_value = "QC")),
-    "no such column")
-})
-
-test_that("a value no sample carries warns and marks nothing", {
-  fx <- .qc_fixture()
-  qc <- list(qc_flag_column = "treatment", qc_flag_value = "reference")
-  expect_warning(is_qc <- metab_qc_flag_mask(fx$meta, qc),
-                 "no sample has the value 'reference'")
-  expect_false(any(is_qc))
-  # Callers working on one contrast's subset turn the warning off.
-  expect_silent(metab_qc_flag_mask(fx$meta, qc, warn_unmatched = FALSE))
-})
-
-test_that("validation fails early on missing QC keys and accepts both valid states", {
-  expect_error(validate_metabolomics_config(.valid_mode_cfg(NULL)),
-               "are not set")
-  expect_error(validate_metabolomics_config(.valid_mode_cfg(list(enabled = TRUE))),
-               "are not set")
-  expect_error(
-    validate_metabolomics_config(.valid_mode_cfg(list(qc_flag_column = "treatment"))),
-    "qc\\.qc_flag_value is not set")
 
   expect_silent(validate_metabolomics_config(.valid_mode_cfg(QC_NONE)))
   expect_silent(validate_metabolomics_config(.valid_mode_cfg(QC_TREATMENT)))
 })
 
-
-# ---- missing key vs explicit null, through a YAML file -----------------------
+test_that("a half-set or non-scalar QC config stops instead of selecting samples", {
+  fx <- .qc_fixture()
+  for (qc in list(list(qc_flag_column = "treatment", qc_flag_value = NULL),
+                  list(qc_flag_column = NULL, qc_flag_value = "QC"))) {
+    expect_error(metab_qc_flag_mask(fx$meta, qc), "set together or both be null")
+  }
+  # A vector would be recycled against the samples; an empty name matches none.
+  for (qc in list(list(qc_flag_column = "treatment", qc_flag_value = c("QC", "pool_A")),
+                  list(qc_flag_column = c("treatment", "sample_id"), qc_flag_value = "QC"),
+                  list(qc_flag_column = "", qc_flag_value = "QC"),
+                  list(qc_flag_column = "treatment", qc_flag_value = NA))) {
+    expect_error(metab_qc_flag_mask(fx$meta, qc), "one metadata column")
+  }
+})
 
 test_that("a missing key and an explicit null stay distinct after loading YAML", {
   skip_if_not_installed("yaml")
@@ -205,7 +135,8 @@ test_that("a missing key and an explicit null stay distinct after loading YAML",
     expect_true(all(c("qc_flag_column", "qc_flag_value") %in% names(cfg$qc)),
                 info = null)
     expect_silent(validate_metabolomics_config(cfg))
-    expect_false(any(metab_qc_flag_mask(fx$meta, cfg$qc)), info = null)
+    expect_identical(metab_qc_flag_mask(fx$meta, cfg$qc), rep(FALSE, nrow(fx$meta)),
+                     info = null)
   }
 
   # Keys absent: the same file without the two lines is rejected.
@@ -221,8 +152,7 @@ test_that("a missing key and an explicit null stay distinct after loading YAML",
   cfg <- write_cfg(c("      qc_flag_column: \"treatment\"",
                      "      qc_flag_value: \"QC\""))
   expect_silent(validate_metabolomics_config(cfg))
-  expect_identical(fx$meta$sample_id[metab_qc_flag_mask(fx$meta, cfg$qc)],
-                   fx$qc_ids)
+  expect_identical(fx$meta$sample_id[metab_qc_flag_mask(fx$meta, cfg$qc)], fx$qc_ids)
 })
 
 test_that("the shipped metabolomics template states its QC samples", {
@@ -236,21 +166,23 @@ test_that("the shipped metabolomics template states its QC samples", {
 })
 
 
-# ---- filter_to_biological(): explicit mask vs name-based detection -----------
+# ---- filter_to_biological(): explicit mask vs name-based rule ----------------
 
 test_that("an explicit mask removes exactly the masked samples, by sample id", {
-  fx <- .qc_fixture(shuffle_meta = TRUE)
-  is_qc <- metab_qc_flag_mask(fx$meta, QC_TREATMENT)
+  fx <- .qc_fixture()
+  # Metadata in a different order from the matrix columns.
+  meta  <- fx$meta[withr::with_seed(5, sample(nrow(fx$meta))), , drop = FALSE]
+  is_qc <- metab_qc_flag_mask(meta, QC_TREATMENT)
 
   res <- suppressMessages(
-    filter_to_biological(fx$mat, fx$meta, "treatment", "sample_id",
+    filter_to_biological(fx$mat, meta, "treatment", "sample_id",
                          label = "test", is_qc = is_qc))
 
   expect_setequal(colnames(res$mat), fx$bio_ids)
-  # Matrix columns follow the metadata that produced the mask, value for value.
+  # Each column still holds its own sample's values.
   expect_identical(colnames(res$mat), res$meta$sample_id)
   expect_identical(res$mat, fx$mat[, res$meta$sample_id, drop = FALSE])
-  # The biological group called pool_A is a level of the condition.
+  # The group called pool_A and the sample called QC_run1 are biological.
   expect_setequal(levels(res$condition), c("A", "B", "pool_A"))
 })
 
@@ -260,15 +192,15 @@ test_that("an all-FALSE mask keeps every sample; only a missing mask uses names"
   # Declared QC-free: nothing goes, although ids and groups look like QC/pool.
   none <- filter_to_biological(fx$mat, fx$meta, "treatment", "sample_id",
                                label = "test",
-                               is_qc = rep(FALSE, nrow(fx$meta)))
+                               is_qc = metab_qc_flag_mask(fx$meta, QC_NONE))
   expect_identical(colnames(none$mat), colnames(fx$mat))
   expect_identical(none$meta, fx$meta)
 
-  # No mask at all is the lipidomics path, and it still detects by name.
+  # No mask at all is the lipidomics path: the name-based rule, which drops
+  # the pool_A group and the QC-named sample as well.
   legacy <- suppressMessages(
-    filter_to_biological(fx$mat, fx$meta, "treatment", "sample_id",
-                         label = "test"))
-  expect_setequal(colnames(legacy$mat), c("S1", "S2", "S3", "S4"))
+    filter_to_biological(fx$mat, fx$meta, "treatment", "sample_id", label = "test"))
+  expect_setequal(colnames(legacy$mat), c("S1", "S2", "S3", "S5", "S6", "S7", "S8"))
 })
 
 test_that("a mask that does not fit the metadata is refused", {
@@ -283,141 +215,77 @@ test_that("a mask that does not fit the metadata is refused", {
 })
 
 
-# ---- build_qc_subsets(): explicit mask vs the treatment-column rule ----------
+# ---- every consumer ends up with the same biological samples -----------------
 
-test_that("build_qc_subsets uses the explicit mask when given one", {
-  fx <- .qc_fixture(shuffle_meta = TRUE)
-  # Point the config at a column other than `treatment`, so the old hard-coded
-  # rule and the configured one disagree.
-  fx$meta$run_type <- ifelse(fx$meta$sample_id %in% c("S1", "Q1"),
-                             "reference", "study")
-  is_qc <- metab_qc_flag_mask(fx$meta, list(qc_flag_column = "run_type", qc_flag_value = "reference"))
+# Runs each metabolomics consumer on the fixture and reads, from what each one
+# returns or writes, the samples it was left with after QC exclusion.
+.consumer_samples <- function(fx, qc, env = parent.frame()) {
+  config  <- .qc_config(qc)
+  out_dir <- withr::local_tempdir(.local_envir = env)
+  quiet   <- function(expr) suppressWarnings(suppressMessages(expr))
 
-  subsets <- build_qc_subsets(fx$mat, fx$mat, fx$meta, "sample_id",
-                              is_qc = is_qc)
-  expect_length(subsets, 2L)
-  expect_identical(subsets[[2]]$tag, "_noQC")
-  expect_setequal(colnames(subsets[[2]]$expr_work),
-                  setdiff(colnames(fx$mat), c("S1", "Q1")))
-  expect_identical(colnames(subsets[[2]]$expr_work),
-                   subsets[[2]]$meta$sample_id)
-})
-
-test_that("an experiment without QC gets no 'without QC' subset", {
-  fx <- .qc_fixture()
-  # treatment still contains "QC", which the old rule would have picked up.
-  subsets <- build_qc_subsets(fx$mat, fx$mat, fx$meta, "sample_id",
-                              is_qc = metab_qc_flag_mask(fx$meta, QC_NONE))
-  expect_length(subsets, 1L)
-  expect_identical(subsets[[1]]$tag, "")
-})
-
-test_that("build_qc_subsets without a mask keeps the treatment-column rule", {
-  fx <- .qc_fixture()
-  subsets <- build_qc_subsets(fx$mat, fx$mat, fx$meta, "sample_id")
-  expect_length(subsets, 2L)
-  expect_setequal(colnames(subsets[[2]]$expr_work), fx$bio_ids)
-
-  # No treatment column and no mask: a single subset, as before.
-  meta <- fx$meta[, "sample_id", drop = FALSE]
-  expect_length(build_qc_subsets(fx$mat, fx$mat, meta, "sample_id"), 1L)
-})
-
-
-# ---- every consumer receives the same biological samples ---------------------
-
-# Runs each metabolomics consumer on the same fixture and returns the sample ids
-# each one is left with after QC exclusion.
-.consumer_samples <- function(fx, qc) {
-  config <- .qc_config(qc)
-  seen <- list()
-
-  real_filter  <- filter_to_biological
-  real_metrics <- .qc_write_metrics
-  .local_qc_stubs(list(
-    filter_to_biological = function(...) {
-      res <- real_filter(...)
-      seen[[list(...)$label]] <<- colnames(res$mat)
-      res
-    },
-    # Record what the suite would plot and report, without drawing anything.
-    .qc_write_metrics = function(out_dir, stage, subset_mode, mat, meta, ...,
-                                 status) {
-      seen[["suite"]]        <<- colnames(mat)
-      seen[["suite_status"]] <<- status
-      file.path(out_dir, "metrics_summary.tsv")
-    }
-  ))
-
-  contrasts <- data.frame(Numerator = "B", Denominator = "A",
-                          Contrast_name = "B_vs_A", stringsAsFactors = FALSE)
-  # Only the sample set DE starts from is under test, not the statistics, so a
-  # failure after the filter does not matter here.
-  try(suppressWarnings(suppressMessages(
-    run_metabolomics_de(fx$pre, config, contrasts))), silent = TRUE)
-
-  seen[["enrichment"]] <- colnames(suppressMessages(
-    .metab_de_matrix_condition(fx$pre, config))$mat)
-
-  de_res <- list(summary_df = data.frame(feature_id = character(0),
-                                         pass_any_contrast = integer(0)))
-  suppressMessages(
-    mod_metabolomics_clustering(fx$pre, de_res, config, out_dir = tempdir()))
+  de  <- quiet(run_metabolomics_de(fx$pre, config, fx$contrasts))
+  enr <- quiet(.metab_de_matrix_condition(fx$pre, config))
+  cl  <- quiet(mod_metabolomics_clustering(fx$pre, de, config, out_dir))
 
   subsets <- build_qc_subsets(
     fx$pre$expr_work, fx$pre$expr_filt, fx$pre$meta, "sample_id",
     is_qc = metab_qc_flag_mask(fx$pre$meta, qc))
-  seen[["qc_pre"]] <- colnames(subsets[[length(subsets)]]$expr_work)
 
-  plots_off <- list(pca = FALSE, density = FALSE, boxplot = FALSE,
-                    histogram = FALSE, rle = FALSE, heatmap_correlation = FALSE,
-                    heatmap_distance = FALSE, heatmap_expression = FALSE)
-  suite_files <- suppressMessages(qc_full_metabolomics_suite(
+  # The QC suite's "without QC" run, with the PCA only: its scores table names
+  # the samples it analysed.
+  suite_dir <- file.path(out_dir, "no_qc")
+  dir.create(suite_dir)
+  plots <- list(pca = TRUE, density = FALSE, boxplot = FALSE, histogram = FALSE,
+                rle = FALSE, heatmap_correlation = FALSE,
+                heatmap_distance = FALSE, heatmap_expression = FALSE)
+  suite_files <- quiet(qc_full_metabolomics_suite(
     mat = fx$pre$expr_work, meta = fx$pre$meta, stage = "log", pseudocount = 1,
-    cfg = c(qc, list(plots = plots_off)), cfg_mode = config$modes$metabolomics,
-    out_dir = tempdir(), subset_mode = "no_qc"))
-  seen[["suite_files"]] <- suite_files
-  seen
+    cfg = c(qc, list(plots = plots)), cfg_mode = config$modes$metabolomics,
+    out_dir = suite_dir, subset_mode = "no_qc"))
+  metrics <- utils::read.delim(file.path(suite_dir, "metrics_summary.tsv"),
+                               stringsAsFactors = FALSE)
+  scores  <- file.path(suite_dir, "pca_scores.tsv")
+
+  list(
+    de           = de$de_input$samples,
+    enrichment   = colnames(enr$mat),
+    clustering   = sub("\\.zscore$", "", colnames(cl$excel_order$zscore_mat)),
+    qc_pre       = colnames(subsets[[length(subsets)]]$expr_work),
+    suite        = if (file.exists(scores)) {
+      as.character(utils::read.delim(scores, stringsAsFactors = FALSE)$sample)
+    },
+    suite_status = metrics$status,
+    suite_files  = suite_files,
+    n_de_features = sum(de$summary_df$pass_any_contrast == 1, na.rm = TRUE)
+  )
 }
 
 test_that("DE, enrichment, clustering and the no-QC plots share one sample set", {
-  fx   <- .qc_fixture(shuffle_meta = TRUE)
+  fx   <- .qc_fixture()
   seen <- .consumer_samples(fx, QC_TREATMENT)
 
-  for (consumer in c("metabolomics DE", "enrichment",
-                     "metabolomics clustering", "qc_pre", "suite")) {
+  # Clustering only runs on DE features; without them it would show nothing.
+  expect_gte(seen$n_de_features, 2)
+  for (consumer in c("de", "enrichment", "clustering", "qc_pre", "suite")) {
     expect_setequal(seen[[consumer]], fx$bio_ids)
   }
-  # DE and enrichment both align the metadata to the matrix first, so they
-  # agree on column order as well as membership.
-  expect_identical(seen[["metabolomics DE"]], seen[["enrichment"]])
+  # DE and enrichment agree on column order as well as membership.
+  expect_identical(seen$de, seen$enrichment)
 })
 
 test_that("an experiment without QC runs every consumer on all samples", {
-  fx   <- .qc_fixture(shuffle_meta = TRUE)
+  fx      <- .qc_fixture()
   all_ids <- colnames(fx$mat)
-  expect_no_error(seen <- .consumer_samples(fx, QC_NONE))
+  seen    <- .consumer_samples(fx, QC_NONE)
 
-  for (consumer in c("metabolomics DE", "enrichment",
-                     "metabolomics clustering", "qc_pre")) {
+  for (consumer in c("de", "enrichment", "clustering", "qc_pre")) {
     expect_setequal(seen[[consumer]], all_ids)
   }
-  # The no-QC suite has nothing to remove: it reports that and draws nothing.
-  expect_identical(seen[["suite_status"]], "skipped_no_qc_samples")
-  expect_false(any(grepl("\\.png$", seen[["suite_files"]])))
-})
-
-test_that("the no-QC suite stops on a configured column the metadata lacks", {
-  fx <- .qc_fixture()
-  config <- .qc_config(list(qc_flag_column = "sample_kind",
-                            qc_flag_value = "QC"))
-  expect_error(
-    qc_full_metabolomics_suite(
-      mat = fx$mat, meta = fx$meta, stage = "log", pseudocount = 1,
-      cfg = config$modes$metabolomics$qc,
-      cfg_mode = config$modes$metabolomics,
-      out_dir = tempdir(), subset_mode = "no_qc"),
-    "no such column")
+  # The no-QC suite has nothing to remove: it records that and draws nothing.
+  expect_identical(seen$suite_status, "skipped_no_qc_samples")
+  expect_null(seen$suite)
+  expect_false(any(grepl("\\.png$", seen$suite_files)))
 })
 
 
@@ -425,8 +293,11 @@ test_that("the no-QC suite stops on a configured column the metadata lacks", {
 
 test_that("lipidomics callers pass no explicit mask", {
   # Lipidomics shares filter_to_biological() and build_qc_subsets(). It keeps
-  # the name-based behaviour only as long as it does not pass is_qc.
-  for (fn in list(mod_lipidomics_clustering, mod_lipidomics_qc_pre)) {
+  # the name-based behaviour only as long as it does not pass is_qc; what that
+  # behaviour is, is pinned in test-filter-to-biological.R,
+  # test-lipidomics-pipeline.R and test-metab-qc-sample-filter.R.
+  for (fn in list(mod_lipidomics_clustering, mod_lipidomics_qc_pre,
+                  lipid_is_biological)) {
     body_txt <- paste(deparse(body(fn)), collapse = " ")
     expect_false(grepl("is_qc", body_txt, fixed = TRUE))
     expect_false(grepl("metab_qc_flag_mask", body_txt, fixed = TRUE))

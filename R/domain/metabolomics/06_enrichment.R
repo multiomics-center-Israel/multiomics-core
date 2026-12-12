@@ -316,12 +316,9 @@ translate_gmt_hmdb_to_kegg <- function(gmt_list, mapping_file) {
 #' runs: this is then the matrix the pipeline's own DE would use, not
 #' necessarily the one behind the loaded tables.
 #'
-#' \code{group_col} is the column the caller groups samples by (QEA/ssGSEA pass
-#' their resolved condition column, which honours
-#' \code{enrichment.condition_column}). QC exclusion does not depend on it: the
-#' samples removed are exactly those named by \code{qc.qc_flag_column} /
+#' The samples removed are exactly those named by \code{qc.qc_flag_column} /
 #' \code{qc.qc_flag_value} (see \code{metab_qc_flag_mask()}), the same set
-#' \code{run_metabolomics_de()} removes.
+#' \code{run_metabolomics_de()} removes. No grouping column takes part in that.
 #'
 #' PARITY CONTRACT: the matrix choice is shared — both this helper and
 #' \code{run_metabolomics_de()} call \code{resolve_metab_de_matrix()}. The
@@ -331,13 +328,10 @@ translate_gmt_hmdb_to_kegg <- function(gmt_list, mapping_file) {
 #'
 #' @param pre    Preprocessing results (expr_unscaled/expr_work, meta, info).
 #' @param config Full pipeline config.
-#' @param group_col Metadata column the caller groups samples by. It no longer
-#'   affects which samples are removed (the QC config alone decides that) and
-#'   is kept so that callers pass their grouping in one place.
 #' @return list(mat, condition, meta): the features x biological-samples matrix,
 #'   the DE condition factor (aligned to matrix columns; empty when the metadata
 #'   lacks DE's column), and the aligned metadata.
-.metab_de_matrix_condition <- function(pre, config, group_col = NULL) {
+.metab_de_matrix_condition <- function(pre, config) {
     cfg    <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
 
@@ -348,14 +342,10 @@ translate_gmt_hmdb_to_kegg <- function(gmt_list, mapping_file) {
 
     meta <- pre$meta[match(colnames(mat), pre$meta[[sample_col]]), , drop = FALSE]
     # Same explicit QC mask as run_metabolomics_de(), computed from the metadata
-    # just aligned to the matrix. It does not depend on any grouping column, so
-    # one call covers DE's column and the enrichment grouping alike. `pre` can
-    # be one contrast's subset, where finding no QC sample is expected, so the
-    # "value not found" warning is left to DE, which sees every tested sample.
+    # just aligned to the matrix.
     bio <- filter_to_biological(mat, meta, condition_col, sample_col,
                                 label = "metabolomics enrichment",
-                                is_qc = metab_qc_flag_mask(meta, cfg[["qc"]],
-                                                           warn_unmatched = FALSE))
+                                is_qc = metab_qc_flag_mask(meta, cfg[["qc"]]))
     list(mat = bio$mat, condition = factor(bio$meta[[condition_col]]),
          meta = bio$meta)
 }
@@ -448,8 +438,8 @@ run_metabolomics_qea <- function(pre, config) {
     # sensitive). Note: map_compounds_for_enrichment() then applies enrichment-
     # specific compound mapping, KEGG restriction and dedup, so the FINAL feature
     # set is not identical to DE's. Behavior change vs the old expr_raw path:
-    # QC/blank samples excluded, values on the log-normalized scale.
-    de_in  <- .metab_de_matrix_condition(pre, config, group_col = condition_col)
+    # QC samples excluded, values on the log-normalized scale.
+    de_in  <- .metab_de_matrix_condition(pre, config)
     mapped <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file)
     if (nrow(mapped$expr_mapped) < 3) {
         message("metabolomics QEA: too few compounds — skipping")
@@ -713,11 +703,11 @@ run_metabolomics_ssgsea <- function(pre, config, contrast_groups = NULL,
     # DE analysis matrix via .metab_de_matrix_condition(), not pre$expr_raw.
     # Unlike QEA, ssGSEA is RANK-BASED within each sample, so a monotonic
     # transform (log) does not change the scores — the alignment here is for
-    # consistency with DE on sample inclusion (QC/blank excluded) and on the
+    # consistency with DE on sample inclusion (QC excluded) and on the
     # steps that do reorder features within a sample (e.g. EigenMS, per-feature
     # centering), not for scale per se. (GSVA's cross-sample score normalization
     # also makes the sample set matter.)
-    de_in    <- .metab_de_matrix_condition(pre, config, group_col = condition_col)
+    de_in    <- .metab_de_matrix_condition(pre, config)
     mapped   <- map_compounds_for_enrichment(pre$row_data, de_in$mat, mapping_file)
     expr_mat <- as.matrix(mapped$expr_mapped)
     if (nrow(expr_mat) < 2) {

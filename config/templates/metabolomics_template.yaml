@@ -255,38 +255,19 @@ modes:
     qc:
       enabled: true
 
-      # Which samples are pooled QC. REQUIRED: both keys must be written, and
-      # a config without them (or with only one) is rejected.
-      # THIS SETTING AFFECTS WHICH SAMPLES ARE ANALYSED, not only plots.
-      #
-      #   qc_flag_column: the metadata column that marks the QC samples.
-      #   qc_flag_value:  the value in that column that means "QC". The match
-      #                   is exact, ignoring case and surrounding spaces.
-      #
-      # These two keys alone decide which samples are left out of differential
-      # abundance, QEA/ssGSEA, clustering and the "without QC samples" plots.
-      # Nothing is inferred from sample names or group names, so a biological
-      # group called "pool_A" stays in the test.
-      #
-      # This template uses a TRUE/FALSE metadata column named is_QC, the same
-      # column sample_filter.exclude_qc and drift correction's default read.
-      # If your is_QC column holds 1/0 instead, write qc_flag_value: 1.
-      # A label column works the same way, for example:
-      #   qc_flag_column: "treatment"
-      #   qc_flag_value: "QC"
-      # An experiment with no QC samples says so explicitly:
-      #   qc_flag_column: null
-      #   qc_flag_value: null
-      #
-      #   * A column that is not in the metadata stops the run.
-      #   * A value that no sample carries gives a warning and removes nothing.
-      #   * With no QC samples, the "without QC samples" plots are skipped.
-      #   * Blanks are not covered: remove them before the table reaches the
-      #     pipeline, or with sample_filter (is_blank column).
-      # EXISTING PROJECTS: earlier versions also excluded samples from the test
-      # by name (ids starting qc/pool, group values such as "Blank" or
-      # "pool_1"). That no longer happens. Check which samples are excluded
-      # before and after; the run prints how many it excluded from the test.
+      # Which samples are pooled QC. REQUIRED: both keys, or the config is
+      # rejected. THIS AFFECTS WHICH SAMPLES ARE ANALYSED, not only plots: a
+      # sample whose value in qc_flag_column equals qc_flag_value (ignoring
+      # case and surrounding spaces) is left out of differential abundance,
+      # QEA/ssGSEA, clustering and the "without QC samples" plots. Sample and
+      # group names are not read, so a group called "pool_A" stays in the test.
+      #   * A label column works too: qc_flag_column: "treatment",
+      #     qc_flag_value: "QC". For a 1/0 column write qc_flag_value: 1.
+      #   * No QC samples: set BOTH keys to null.
+      #   * Blanks are not covered here (see sample_filter).
+      # EXISTING PROJECTS: samples are no longer excluded by name (ids starting
+      # qc/pool, groups such as "Blank"). Check who is excluded before and after.
+      # Details: R/domain/metabolomics/README.md and docs/adr/0008.
       qc_flag_column: "is_QC"       # <-- YOUR DATA: metadata column marking the QC samples
       qc_flag_value: true           # <-- YOUR DATA: the value in that column that means QC
 
