@@ -2,7 +2,7 @@
 #
 # PCA and PLS-DA plot enhancements for lipidomics QC.
 # Adds loading plots, scree plots, cross-validation diagnostics,
-# confusion matrices, lipid class correlation, and PERMANOVA.
+# confusion matrices, and PERMANOVA.
 #
 # Optional dependencies: mixOmics, vegan (loaded via tryCatch).
 
@@ -141,8 +141,9 @@ plot_pca_scree <- function(pca_result, max_pcs = 10,
 #' @param condition   Factor vector of group labels.
 #' @param ncomp_max   Maximum number of components to evaluate (default 5).
 #' @param n_folds     Number of CV folds; NULL = auto (LOO if n<10, else 5-fold).
+#' @param seed        RNG seed for the repeated M-fold partitions.
 #' @return list(accuracy, R2Y, Q2Y, optimal_ncomp, perf_result) or NULL.
-compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL) {
+compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL, seed = 1) {
     if (!requireNamespace("mixOmics", quietly = TRUE)) {
         message("compute_plsda_cv: mixOmics not available -- skipping")
         return(NULL)
@@ -165,8 +166,9 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL) {
         perf_res <- if (validation == "loo") {
             mixOmics::perf(model, validation = "loo", progressBar = FALSE)
         } else {
-            mixOmics::perf(model, validation = "Mfold", folds = folds,
-                           nrepeat = 10, progressBar = FALSE)
+            withr::with_seed(seed, mixOmics::perf(
+                model, validation = "Mfold", folds = folds,
+                nrepeat = 10, progressBar = FALSE))
         }
 
         # Extract overall error rates (BER)
@@ -190,7 +192,8 @@ compute_plsda_cv <- function(X, condition, ncomp_max = 5, n_folds = NULL) {
 
 #' Plot PLS-DA cross-validation results
 #'
-#' Line plot showing accuracy (1 - BER) across components.
+#' Line plot showing the cross-validated balanced accuracy (1 - balanced error
+#' rate) across components.
 #'
 #' @param cv_result  List from compute_plsda_cv().
 #' @param title      Plot title.
@@ -215,7 +218,7 @@ plot_plsda_cv <- function(cv_result, title = "PLS-DA Cross-Validation") {
         ggplot2::labs(
             title = title,
             x = "Number of Components",
-            y = "Accuracy (1 - BER)"
+            y = "Balanced accuracy (1 - BER)"
         ) +
         ggplot2::theme_minimal() +
         ggplot2::theme(
@@ -233,12 +236,16 @@ plot_plsda_cv <- function(cv_result, title = "PLS-DA Cross-Validation") {
 }
 
 
-#' Compute PLS-DA confusion matrix
+#' Compute the PLS-DA training-data (resubstitution) confusion matrix
 #'
-#' Derives a confusion matrix from PLS-DA predictions (max.dist).
+#' Predicts (max.dist) the same samples the model was fitted on. This shows
+#' how the model separates its own training data; it is NOT an estimate of
+#' predictive performance. With more features than samples it is close to
+#' perfect by construction.
 #'
 #' @param plsda_res  List from run_lipidomics_plsda() (must contain model, X, condition).
-#' @return list(confusion_matrix, accuracy, per_class_accuracy) or NULL.
+#' @return list(confusion_matrix, accuracy, per_class_accuracy) or NULL;
+#'   \code{accuracy} is the resubstitution accuracy.
 compute_plsda_confusion <- function(plsda_res) {
     if (is.null(plsda_res)) return(NULL)
 
@@ -284,7 +291,7 @@ compute_plsda_confusion <- function(plsda_res) {
 #' @param title             Plot title.
 #' @return ggplot object or NULL.
 plot_plsda_confusion <- function(confusion_result,
-                                  title = "PLS-DA Confusion Matrix") {
+                                  title = "PLS-DA Confusion Matrix (training data)") {
     if (is.null(confusion_result)) return(NULL)
 
     cm <- confusion_result$confusion_matrix
@@ -297,7 +304,10 @@ plot_plsda_confusion <- function(confusion_result,
         ggplot2::scale_fill_gradient(low = "white", high = "steelblue") +
         ggplot2::labs(
             title = title,
-            subtitle = sprintf("Overall Accuracy: %.1f%%", confusion_result$accuracy * 100),
+            subtitle = sprintf(paste0(
+                "Resubstitution accuracy: %.1f%% (model predicting its own ",
+                "training samples; not cross-validated)"),
+                confusion_result$accuracy * 100),
             x = "Predicted Class", y = "True Class"
         ) +
         ggplot2::theme_minimal() +
@@ -305,83 +315,6 @@ plot_plsda_confusion <- function(confusion_result,
             plot.title    = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
             plot.subtitle = ggplot2::element_text(size = 10, hjust = 0.5),
             panel.grid    = ggplot2::element_blank()
-        )
-
-    p
-}
-
-
-# ==== LIPID CLASS CORRELATION ================================================
-
-#' Lipid class correlation heatmap
-#'
-#' Aggregates intensities per lipid class and computes a correlation matrix,
-#' then renders a heatmap.
-#'
-#' @param pre     List from preprocess_lipidomics() (pre contract).
-#' @param config  Full pipeline config.
-#' @param method  Correlation method: "pearson", "spearman", or "kendall".
-#' @return ggplot object or NULL.
-plot_lipid_class_correlation <- function(pre, config, method = "pearson") {
-    row_data <- pre$row_data
-    mat <- pre$expr_filt
-
-    if (is.null(row_data) || !"lipid_class" %in% colnames(row_data)) {
-        warning("plot_lipid_class_correlation: lipid_class column not found")
-        return(NULL)
-    }
-
-    classes <- as.character(row_data$lipid_class)
-    unique_classes <- sort(unique(classes))
-
-    if (length(unique_classes) < 2) {
-        message("plot_lipid_class_correlation: fewer than 2 classes -- skipping")
-        return(NULL)
-    }
-
-    # Aggregate: sum per lipid class per sample
-    class_mat <- matrix(0, nrow = length(unique_classes), ncol = ncol(mat),
-                         dimnames = list(unique_classes, colnames(mat)))
-    for (cl in unique_classes) {
-        idx <- which(classes == cl)
-        if (length(idx) == 1) {
-            class_mat[cl, ] <- mat[idx, ]
-        } else {
-            class_mat[cl, ] <- colSums(mat[idx, , drop = FALSE], na.rm = TRUE)
-        }
-    }
-
-    cor_mat <- stats::cor(t(class_mat), method = method, use = "pairwise.complete.obs")
-
-    # Convert to long format for ggplot
-    df <- expand.grid(
-        Class1 = rownames(cor_mat),
-        Class2 = colnames(cor_mat),
-        stringsAsFactors = FALSE
-    )
-    df$correlation <- as.vector(cor_mat)
-
-    p <- ggplot2::ggplot(df, ggplot2::aes(x = Class1, y = Class2, fill = correlation)) +
-        ggplot2::geom_tile(color = "white", linewidth = 0.3) +
-        ggplot2::geom_text(
-            ggplot2::aes(label = sprintf("%.2f", correlation)),
-            size = 2.5
-        ) +
-        ggplot2::scale_fill_gradient2(
-            low = "#2166AC", mid = "white", high = "#B2182B",
-            midpoint = 0, limits = c(-1, 1),
-            name = method
-        ) +
-        ggplot2::labs(
-            title = paste0("Lipid Class Correlation (", method, ")"),
-            x = NULL, y = NULL
-        ) +
-        ggplot2::theme_minimal() +
-        ggplot2::theme(
-            plot.title    = ggplot2::element_text(face = "bold", size = 13, hjust = 0.5),
-            axis.text.x   = ggplot2::element_text(angle = 45, hjust = 1, size = 9),
-            axis.text.y   = ggplot2::element_text(size = 9),
-            panel.grid     = ggplot2::element_blank()
         )
 
     p
@@ -398,8 +331,11 @@ plot_lipid_class_correlation <- function(pre, config, method = "pearson") {
 #' @param pre     List from preprocess_lipidomics() (pre contract).
 #' @param config  Full pipeline config.
 #' @param n_perm  Number of permutations (default 999).
+#' @param seed    RNG seed for the permutations; defaults to
+#'   \code{config$params$seed}.
 #' @return list(F_statistic, R2, p_value, full_result) or NULL.
-run_permanova <- function(pre, config, n_perm = 999) {
+run_permanova <- function(pre, config, n_perm = 999,
+                          seed = config$params$seed %||% 1) {
     if (!requireNamespace("vegan", quietly = TRUE)) {
         message("run_permanova: vegan not available -- skipping")
         return(NULL)
@@ -426,12 +362,12 @@ run_permanova <- function(pre, config, n_perm = 999) {
         dist_mat <- stats::dist(X, method = "euclidean")
         perm_df <- data.frame(condition = condition)
 
-        result <- vegan::adonis2(
+        result <- withr::with_seed(seed, vegan::adonis2(
             dist_mat ~ condition,
             data      = perm_df,
             permutations = n_perm,
             method    = "euclidean"
-        )
+        ))
 
         list(
             F_statistic = result$F[1],

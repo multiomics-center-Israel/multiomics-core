@@ -329,7 +329,15 @@ run_kegg_enrichment_for_omics <- function(de_data, omics_type, harmonization_res
 #'
 #' For proteomics with multi-imputation summary_df (numeric IDs), runs limma
 #' on the actual expression matrix instead.
-extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL) {
+#'
+#' @param de_data DE result of one omics.
+#' @param omics_type "transcriptomics", "proteomics" or "metabolomics".
+#' @param harmonization_res Harmonization result (proteomics ID map and limma
+#'   fallback), or NULL.
+#' @param ... Passed to \code{extract_proteomics_de_tables()} for proteomics;
+#'   its defaults are the legacy behaviour.
+#' @return Named list of standardized tables (feature_id, log2fc, pvalue, padj).
+extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL, ...) {
     tables <- list()
 
     if (omics_type == "transcriptomics") {
@@ -357,7 +365,7 @@ extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL) {
 
     } else if (omics_type == "proteomics") {
         # Use precomputed DE from summary_df, mapping numeric IDs to UniProt
-        tables <- extract_proteomics_de_tables(de_data, harmonization_res)
+        tables <- extract_proteomics_de_tables(de_data, harmonization_res, ...)
 
     } else if (omics_type == "metabolomics") {
         # Which test produced `statistic` decides whether it can be carried at
@@ -417,16 +425,41 @@ extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL) {
 #' Parses the multi-imputation summary_df, resolves numeric FeatureIDs to
 #' UniProt protein IDs via row_data, and converts linearFC to log2FC.
 #' Falls back to re-running limma if summary_df is unavailable.
-extract_proteomics_de_tables <- function(de_data, harmonization_res) {
+#'
+#' @param de_data Proteomics DE result (\code{summary_df}).
+#' @param harmonization_res Harmonization result, or NULL.
+#' @param fold_change Column family the log2 fold change is read from:
+#'   \code{"linearFC"} (legacy: the signed linear ratio, stored rounded to 3
+#'   significant digits, converted back) or \code{"log2FC.imputs"} (the
+#'   unrounded value; the column must be present).
+#' @param allow_recompute When FALSE, a summary that cannot be read stops
+#'   instead of re-running limma, so nothing is recomputed.
+#' @param id_map Named character vector mapping numeric FeatureIDs to protein
+#'   IDs, already validated by the caller; NULL builds the legacy positional
+#'   map from \code{harmonization_res}.
+#' @param id_col Feature-ID column of \code{summary_df}: the run's
+#'   \code{de_table.id_col}, \code{"FeatureID"} by default.
+#' @return Named list of standardized tables.
+extract_proteomics_de_tables <- function(de_data, harmonization_res,
+                                         fold_change = c("linearFC", "log2FC.imputs"),
+                                         allow_recompute = TRUE, id_map = NULL,
+                                         id_col = "FeatureID") {
+    fold_change <- match.arg(fold_change)
+    cannot_read <- function(why) {
+        if (!allow_recompute) {
+            stop("Proteomics DE summary cannot be read (", why, ") and recomputing ",
+                 "it is not allowed here.", call. = FALSE)
+        }
+        run_limma_for_proteomics(harmonization_res)
+    }
     sdf <- de_data$summary_df
     if (is.null(sdf) || nrow(sdf) == 0) {
-        return(run_limma_for_proteomics(harmonization_res))
+        return(cannot_read("summary_df is missing or empty"))
     }
 
     # Build numeric-ID -> UniProt mapping from row_data
-    id_map <- NULL
     prot_pre <- harmonization_res$inputs$proteomics
-    if (!is.null(prot_pre) && !is.null(prot_pre$row_data)) {
+    if (is.null(id_map) && !is.null(prot_pre) && !is.null(prot_pre$row_data)) {
         rd <- prot_pre$row_data
         # row_data rows correspond 1:1 with expr_work rows (both 7251)
         id_map <- setNames(rownames(prot_pre$expr_work), seq_len(nrow(rd)))
@@ -435,7 +468,7 @@ extract_proteomics_de_tables <- function(de_data, harmonization_res) {
     # Find contrast columns by their padj pattern
     padj_cols <- grep("^padj\\.imputs\\.", colnames(sdf), value = TRUE)
     if (length(padj_cols) == 0) {
-        return(run_limma_for_proteomics(harmonization_res))
+        return(cannot_read("no padj.imputs.<contrast> columns"))
     }
 
     tables <- list()
@@ -446,21 +479,35 @@ extract_proteomics_de_tables <- function(de_data, harmonization_res) {
         contrast_name <- sub("vs\\.", " vs. ", contrast_key)
 
         pval_col <- sub("^padj\\.", "pvalue.", padj_col)
-        fc_col <- sub("^padj\\.", "linearFC.", padj_col)
+        # padj.imputs.<c> -> linearFC.imputs.<c> or log2FC.imputs.<c>
+        fc_col <- sub("^padj\\.", if (identical(fold_change, "log2FC.imputs")) "log2FC."
+                                  else "linearFC.", padj_col)
 
-        if (!pval_col %in% colnames(sdf) || !fc_col %in% colnames(sdf)) next
+        if (!pval_col %in% colnames(sdf) || !fc_col %in% colnames(sdf)) {
+            # The unrounded column is asked for explicitly; its absence is not
+            # covered over with the rounded linear ratio.
+            if (identical(fold_change, "log2FC.imputs")) {
+                stop("Proteomics DE summary has no '", fc_col, "' or '", pval_col,
+                     "' column for contrast column '", padj_col, "'.", call. = FALSE)
+            }
+            next
+        }
 
         # Map numeric FeatureIDs to UniProt IDs
-        feat_ids <- as.character(sdf$FeatureID)
+        feat_ids <- as.character(sdf[[id_col]])
         if (!is.null(id_map)) {
             resolved <- id_map[feat_ids]
             feat_ids <- ifelse(is.na(resolved), feat_ids, resolved)
         }
 
-        # linearFC is signed linear fold change; convert to log2
-        linear_fc <- sdf[[fc_col]]
-        log2fc <- ifelse(linear_fc >= 0, log2(abs(linear_fc)), -log2(abs(linear_fc)))
-        log2fc[is.na(linear_fc)] <- NA
+        if (identical(fold_change, "log2FC.imputs")) {
+            log2fc <- as.numeric(sdf[[fc_col]])
+        } else {
+            # linearFC is signed linear fold change; convert to log2
+            linear_fc <- sdf[[fc_col]]
+            log2fc <- ifelse(linear_fc >= 0, log2(abs(linear_fc)), -log2(abs(linear_fc)))
+            log2fc[is.na(linear_fc)] <- NA
+        }
 
         std <- data.frame(
             feature_id = feat_ids,
@@ -474,7 +521,7 @@ extract_proteomics_de_tables <- function(de_data, harmonization_res) {
     }
 
     if (length(tables) == 0) {
-        return(run_limma_for_proteomics(harmonization_res))
+        return(cannot_read("no contrast had both a p-value and a fold-change column"))
     }
 
     tables

@@ -61,7 +61,10 @@ apply_lipid_normalization <- function(mat, norm_cfg, row_data = NULL,
 #' @param config  Full pipeline config.
 #' @return list matching the pre-processing contract:
 #'   expr_raw, expr_filt, expr_work, meta, row_data, info,
-#'   normalization_eval (NULL if evaluate_methods not set)
+#'   normalization_eval (NULL if evaluate_methods not set), plus the
+#'   lipidomics matrices \code{expr_log} (normalized and transformed, not
+#'   scaled: what DE tests) and \code{expr_norm_lin} (normalized, linear scale:
+#'   what class totals sum and fold changes are ratios of).
 preprocess_lipidomics <- function(inputs, config) {
     cfg <- config$modes$lipidomics
     format <- inputs$format %||% cfg$input$format %||% "lipidsearch"
@@ -76,6 +79,15 @@ preprocess_lipidomics <- function(inputs, config) {
 
     expr_raw <- parsed$expr_raw
     row_data <- parsed$row_data
+
+    # Chemical annotation: shorthand name and lipid class. Resolved here, once
+    # and before any feature is filtered out, so that every later stage (class
+    # analysis, final Excel, report) reads the same lipid class and a repeated
+    # name is recognised even when its first copy does not survive filtering.
+    annotation <- resolve_lipid_annotation(row_data, cfg)
+    shorthand_source <- attr(annotation, "source")
+    row_data$shorthand_name <- annotation$shorthand_name
+    row_data$lipid_class    <- annotation$lipid_class
     sample_ids <- colnames(expr_raw)
 
     assert_numeric_matrix(expr_raw, "lipid_expr_raw")
@@ -102,6 +114,12 @@ preprocess_lipidomics <- function(inputs, config) {
     # them. Pull through unchanged here; downstream Pool CV QC uses it even
     # when pools are also excluded from the analysis matrix.
     pool_matrix <- parsed$pool_matrix
+    # Formats whose parser does not capture pools: take the "Pool..." columns
+    # (the naming rule exclude_pools uses) before any sample filter runs.
+    if (is.null(pool_matrix)) {
+        pool_ids <- grep("^Pool", sample_ids, ignore.case = TRUE, value = TRUE)
+        if (length(pool_ids) > 0) pool_matrix <- expr_raw[, pool_ids, drop = FALSE]
+    }
 
     # ---- 3. Optional sample filtering (QC/blank/pool removal) ----
     rules <- get_sample_filter_rules_lipid(cfg)
@@ -141,8 +159,11 @@ preprocess_lipidomics <- function(inputs, config) {
             message("lipidomics: group-missingness filter skipped (",
                     group_filter_skip_reason, ").")
         } else {
+            # Only biological groups vote: a lipid seen in the QC pools alone
+            # is not "robust in at least one group" of the experiment.
+            bio_meta <- meta[lipid_is_biological(meta, cfg), , drop = FALSE]
             keep_feat <- filter_features_by_group_missingness(
-                expr_filt, meta, sample_col, group_col, max_group_missing_frac
+                expr_filt, bio_meta, sample_col, group_col, max_group_missing_frac
             )
             n_dropped_group_filter <- sum(!keep_feat)
             expr_filt <- expr_filt[keep_feat, , drop = FALSE]
@@ -156,14 +177,11 @@ preprocess_lipidomics <- function(inputs, config) {
         }
     }
 
-    # ---- 4b. Ensure lipid class annotation ----
-    if (!"lipid_class" %in% colnames(row_data)) {
-        if ("Name" %in% colnames(row_data)) {
-            row_data$lipid_class <- parse_lipid_class(row_data$Name)
-        } else {
-            row_data$lipid_class <- parse_lipid_class(row_data$feature_id)
-        }
-    }
+    # ---- 4b. Report the chemical annotation resolved in step 1 ----
+    message(sprintf(
+        "lipidomics: shorthand names read from '%s'; %d of %d lipids are in 'CLASS chains' form, %d lipid classes",
+        shorthand_source, sum(has_shorthand_class_prefix(row_data$shorthand_name)),
+        nrow(row_data), length(unique(row_data$lipid_class))))
 
     # ---- 4c. Parse chain info if not present ----
     if (!"total_carbons" %in% colnames(row_data)) {
@@ -255,6 +273,14 @@ preprocess_lipidomics <- function(inputs, config) {
                                                   groups = norm_groups, meta = meta)
     expr_log <- pre_scale_result$expr_norm
 
+    # Sample-normalized, LINEAR matrix (no transform, no scaling): what is
+    # summed into class totals and what fold changes are ratios of. Raw
+    # expr_filt would carry sample-loading differences into both.
+    norm_cfg_linear <- norm_cfg_no_scale
+    norm_cfg_linear$transform <- "none"
+    expr_norm_lin <- apply_lipid_normalization(expr_for_norm, norm_cfg_linear, row_data,
+                                               groups = norm_groups, meta = meta)$expr_norm
+
     # Full pipeline (with scaling)
     norm_result <- apply_lipid_normalization(expr_for_norm, norm_cfg, row_data,
                                              groups = norm_groups, meta = meta)
@@ -297,6 +323,7 @@ preprocess_lipidomics <- function(inputs, config) {
         expr_raw   = expr_raw,
         expr_filt  = expr_filt,
         expr_log   = expr_log,
+        expr_norm_lin = expr_norm_lin,
         expr_work  = expr_work,
         meta       = meta,
         row_data   = row_data,
@@ -311,6 +338,7 @@ preprocess_lipidomics <- function(inputs, config) {
             n_features_filt = nrow(expr_filt),
             n_samples       = ncol(expr_work),
             n_pools         = if (is.null(pool_matrix)) 0L else ncol(pool_matrix),
+            shorthand_source = shorthand_source,
             n_lipid_classes = length(class_summary),
             lipid_class_counts = as.list(class_summary),
             missingness     = miss_summary,
@@ -385,9 +413,10 @@ filter_features_by_group_missingness <- function(expr, meta, sample_col,
 get_sample_filter_rules_lipid <- function(cfg) {
     sf <- cfg$sample_filter
     if (is.null(sf) || !isTRUE(sf$enabled)) return(NULL)
-    # The web wizard writes exclusions (e.g. exclude_samples) directly under
-    # sample_filter rather than nesting them under sample_filter$rules; fall
-    # back to sf itself so those direct rules are honoured.
+    # Configs written by the former web wizard put exclusions (e.g.
+    # exclude_samples) directly under sample_filter rather than nesting them
+    # under sample_filter$rules; fall back to sf itself so those direct rules
+    # are honoured.
     sf$rules %||% sf
 }
 

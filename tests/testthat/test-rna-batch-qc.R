@@ -290,6 +290,35 @@ test_that("both sides of the panel are fitted on the same genes", {
     expect_identical(length(fitted[[1]]), 199L)
 })
 
+test_that("rna_batch_pca_gene_label states the number of genes", {
+    expect_identical(rna_batch_pca_gene_label(199L), "PCA on 199 genes")
+    expect_identical(rna_batch_pca_gene_label(12345L), "PCA on 12,345 genes")
+    expect_identical(rna_batch_pca_gene_label(1L), "PCA on 1 gene")
+})
+
+test_that("every plot of the panel names the genes its PCA was fitted on", {
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    cfg$modes$rna$effects$color <- "Run"   # three colour rows: kept group, Run, batch
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    before <- bc_plain(pre$expr_work)
+    after <- corrected$qc_expr
+    # Constant after correction: dropped from both sides, so 199 of 200 genes.
+    after["G200", ] <- 0
+
+    fn_env <- environment(build_rna_batch_pca_panels)
+    original <- get("qc_pca_scatter", envir = fn_env)
+    withr::defer(assign("qc_pca_scatter", original, envir = fn_env))
+    assign("qc_pca_scatter", function(expr_mat, ...) ggplot2::ggplot(), envir = fn_env)
+
+    panels <- build_rna_batch_pca_panels(before, after, pre$meta, cfg$modes$rna,
+                                         "Condition", "Batch", "limma")
+    expect_length(panels, 6)
+    subtitles <- vapply(panels, function(p) p$labels$subtitle %||% NA_character_, character(1))
+    # The actual count of shared genes, not a fixed top-N such as 5,000.
+    expect_identical(subtitles, rep("PCA on 199 genes", 6))
+})
+
 # --- Same gene subsets before and after ---------------------------------------
 
 # 2,100 genes, so the expression heatmaps (2,000 most variable genes) and the
@@ -414,6 +443,33 @@ test_that("the report's before/after PCA is the shared-gene panel only", {
     expect_false(any(grepl("_batch_corr_|bc_suffix|bc_pair_tab", outside)))
 })
 
+test_that("the batch-correction section follows the PCA section in the pre-DE QC", {
+    rmd <- file.path(root_dir, "R", "domain", "rnaseq", "report_template.Rmd")
+    skip_if_not(file.exists(rmd), "report_template.Rmd not found")
+    src <- readLines(rmd, warn = FALSE)
+    heading <- function(text) {
+        at <- which(src == text)
+        expect_length(at, 1)
+        at
+    }
+    qc_start <- heading("# Quality Control — Pre-DE")
+    pca      <- heading("## Principal Component Analysis (PCA) {.tabset}")
+    setup    <- find_rmd_chunk_lines(rmd, "batch-correction-setup")
+    qc       <- find_rmd_chunk_lines(rmd, "batch-correction-qc")
+    # The first "## " heading after the PCA section is the next QC section.
+    next_section <- which(seq_along(src) > pca & grepl("^## ", src))[1]
+
+    expect_gt(pca, qc_start)
+    expect_gt(setup[1], pca)
+    expect_gt(qc[1], setup[2])
+    expect_lt(qc[2], next_section)
+    expect_identical(src[next_section], "## Sample Similarity")
+    expect_lt(qc[2], heading("# Differential Expression Analysis"))
+    # The panel legend names where the gene count is shown.
+    legend <- src[seq(qc[1], qc[2])]
+    expect_true(any(grepl("Their number is given under each panel title", legend, fixed = TRUE)))
+})
+
 test_that("a chosen gene that correction makes constant is reported once, not replaced", {
     skip_if_not_installed("pheatmap")
     fx <- make_bc_ranked()
@@ -467,4 +523,276 @@ test_that("a chosen gene that correction makes constant is reported once, not re
 test_that("rna_pca_usable_rows applies the PCA's own rule", {
     m <- rbind(ok = c(1, 2, 3), flat = c(5, 5, 5), one = c(1, NA, Inf), two = c(1, NA, 2))
     expect_identical(rna_pca_usable_rows(m), c(TRUE, FALSE, FALSE, TRUE))
+})
+
+# --- QC heatmap sample IDs: effects$samples is optional -----------------------
+# The QC plots (PCA, heatmaps) read effects$samples directly and aborted when
+# it was unset, although the loader and DE fall back to id_columns$sample_col
+# and "SampleID".
+
+qc_cfg_without_effects_samples <- function(sample_col = "SampleID") {
+    cfg <- bc_config(enabled = FALSE)$modes$rna
+    cfg$effects$samples <- NULL
+    cfg$id_columns$sample_col <- sample_col
+    cfg
+}
+
+# The metadata with its sample column renamed and plain row names, so the
+# heatmaps only line up if the configured column is the one used.
+qc_meta_renamed <- function(meta, to = "Sample") {
+    names(meta)[names(meta) == "SampleID"] <- to
+    rownames(meta) <- NULL
+    meta
+}
+
+test_that("with_rna_sample_col follows the sample-column contract", {
+    col <- function(cfg) with_rna_sample_col(cfg)$effects$samples
+    # Neither set: the loader's default.
+    expect_identical(col(list()), "SampleID")
+    expect_identical(col(list(id_columns = list(sample_col = "Lib"))), "Lib")
+    # effects$samples wins over id_columns$sample_col, as in get_sample_col().
+    expect_identical(col(list(effects = list(samples = "Lib"),
+                              id_columns = list(sample_col = "SampleID"))), "Lib")
+    # An empty effects$samples counts as unset, so id_columns$sample_col is used.
+    expect_identical(col(list(effects = list(samples = ""),
+                              id_columns = list(sample_col = "Lib"))), "Lib")
+    # The rest of effects is left alone.
+    expect_identical(with_rna_sample_col(list(effects = list(color = "Group")))$effects$color,
+                     "Group")
+    # A malformed value stops with a message rather than falling back silently.
+    expect_error(with_rna_sample_col(list(effects = list(samples = c("A", "B")))),
+                 "must be one column name")
+    expect_error(with_rna_sample_col(list(id_columns = list(sample_col = 1))),
+                 "must be one column name")
+})
+
+test_that("pre-DE QC heatmaps are drawn when effects$samples is unset", {
+    skip_if_not_installed("pheatmap")
+    pre <- make_bc_pre()
+    heatmaps <- c("samples_rna_heatmap.png", "samples_rna_heatmap_wo_col.png",
+                  "samples_rna_heatmap_unclustered.png")
+
+    for (case in list(list(meta = pre$meta, cfg = qc_cfg_without_effects_samples()),
+                      list(meta = qc_meta_renamed(pre$meta),
+                           cfg = qc_cfg_without_effects_samples("Sample")))) {
+        out <- withr::local_tempdir()
+        res <- NULL
+        expect_no_error(res <- suppressMessages(
+            draw_rna_sample_structure_plots(pre$expr_work, case$meta, case$cfg, out)))
+        expect_true(all(heatmaps %in% basename(res$files)))
+    }
+})
+
+test_that("the post-DE top-DE heatmap is drawn when effects$samples is unset", {
+    skip_if_not_installed("pheatmap")
+    pre <- make_bc_pre()
+    sumdf <- build_rnaseq_summary_df(bc_de(pre)$tables, bc_config()$modes$rna$de)
+
+    for (case in list(list(meta = pre$meta, cfg = qc_cfg_without_effects_samples()),
+                      list(meta = qc_meta_renamed(pre$meta),
+                           cfg = qc_cfg_without_effects_samples("Sample")))) {
+        out_file <- file.path(withr::local_tempdir(), "heatmap_top_DE.png")
+        # A sample-ID mismatch would skip the heatmap and return character(0).
+        res <- suppressMessages(
+            draw_rna_top_de_heatmap(pre$expr_work, case$meta, sumdf, case$cfg, out_file))
+        expect_identical(res, out_file)
+        expect_true(file.exists(out_file))
+    }
+})
+
+test_that("the QC modules run end to end when effects$samples is unset", {
+    skip_if_not_installed("pheatmap")
+    skip_if_not_installed("patchwork")
+    out_dir <- withr::local_tempdir()
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    cfg$modes$rna$effects$samples <- NULL
+    de_res <- bc_de(pre)
+
+    # Pre-DE QC: density and boxplots read effects$samples too, not just the
+    # sample-structure plots, so this goes through the module.
+    qc_pre <- suppressMessages(mod_rnaseq_qc_pre(pre, cfg, out_dir))
+    expect_setequal(basename(qc_pre$files),
+                    c(bc_structure_files(), "rna_histograms_summary.png",
+                      "raw_boxplot.png", "norm_boxplot.png"))
+
+    qc_post <- suppressMessages(mod_rnaseq_qc_post(pre, de_res, cfg, out_dir))
+    expect_true("heatmap_top_DE.png" %in% basename(qc_post$files))
+
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    files <- suppressMessages(mod_rnaseq_batch_qc(pre, corrected, de_res, cfg, out_dir))
+    expect_setequal(basename(files),
+                    c(bc_structure_files("_batch_corr_limma"),
+                      "heatmap_top_DE_batch_corr_limma.png",
+                      "PCA_batch_before_after.png"))
+
+    # The Shiny payload's batch-QC objects are built from the same config.
+    bq <- suppressMessages(
+        mod_rnaseq_batch_qc_payload(pre, corrected, de_res, cfg, qc_pre, qc_post))
+    expect_true(inherits(bq$figures$samples_hm$corrected, "pheatmap"))
+    expect_true(inherits(bq$figures$top_de_hm$corrected, "pheatmap"))
+})
+
+# --- Shiny payload: batch_qc --------------------------------------------------
+
+test_that("build_rna_top_de_heatmap builds nothing without DE genes", {
+    pre <- make_bc_pre()
+    no_de <- data.frame(FeatureID = bc_ids(), pass_any_contrast = 0)
+    expect_null(build_rna_top_de_heatmap(pre$expr_work, pre$meta, no_de,
+                                         bc_config()$modes$rna))
+})
+
+test_that("a prebuilt top-DE heatmap is written exactly as one built in place", {
+    skip_if_not_installed("pheatmap")
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    de_res <- bc_de(pre)
+    sumdf <- build_rnaseq_summary_df(de_res$tables, cfg$modes$rna$de)
+    dir <- withr::local_tempdir()
+
+    hm <- suppressMessages(build_rna_top_de_heatmap(pre$expr_work, pre$meta, sumdf,
+                                                    cfg$modes$rna))
+    expect_true(inherits(hm, "pheatmap"))
+
+    in_place <- file.path(dir, "in_place.png")
+    prebuilt <- file.path(dir, "prebuilt.png")
+    expect_identical(
+        suppressMessages(draw_rna_top_de_heatmap(pre$expr_work, pre$meta, sumdf,
+                                                 cfg$modes$rna, in_place)),
+        in_place)
+    expect_identical(
+        draw_rna_top_de_heatmap(pre$expr_work, pre$meta, sumdf, cfg$modes$rna,
+                                prebuilt, hm = hm),
+        prebuilt)
+    expect_identical(unname(tools::md5sum(in_place)), unname(tools::md5sum(prebuilt)))
+})
+
+test_that("mod_rnaseq_qc_post keeps the top-DE heatmap it wrote", {
+    skip_if_not_installed("pheatmap")
+    out_dir <- withr::local_tempdir()
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    qc_post <- suppressWarnings(suppressMessages(
+        mod_rnaseq_qc_post(pre, bc_de(pre), cfg, out_dir)))
+    expect_true(inherits(qc_post$plots$top_de_heatmap, "pheatmap"))
+    expect_true(file.path(out_dir, "Diagnostic_plots", "heatmap_top_DE.png") %in% qc_post$files)
+})
+
+test_that("build_rna_dist_heatmap writes only when given a file", {
+    skip_if_not_installed("pheatmap")
+    pre <- make_bc_pre()
+    cfg <- bc_config()$modes$rna
+    dir <- withr::local_tempdir()
+    hm <- suppressMessages(build_rna_dist_heatmap(pre$expr_work, pre$meta, cfg))
+    expect_true(inherits(hm, "pheatmap"))
+    expect_length(list.files(dir), 0)
+
+    out_file <- file.path(dir, "dist.png")
+    suppressMessages(build_rna_dist_heatmap(pre$expr_work, pre$meta, cfg,
+                                            title_tag = "batch-corrected (limma)",
+                                            out_file = out_file))
+    expect_true(file.exists(out_file))
+})
+
+test_that("rna_qc_heatmap_settings applies the established defaults", {
+    s <- rna_qc_heatmap_settings(list())
+    expect_null(s$annot_cols)
+    expect_true(s$show_labels)
+    expect_true(s$cluster_samples)
+    expect_true(s$adjust_scale)
+    s <- rna_qc_heatmap_settings(list(
+        effects = list(heatmap_annotations = c("Condition", "Batch")),
+        qc = list(heatmap_viz = list(cluster_samples = FALSE))))
+    expect_identical(s$annot_cols, c("Condition", "Batch"))
+    expect_false(s$cluster_samples)
+})
+
+test_that("rna_de_batch_treatment reads the fitted design, not the config", {
+    with_batch <- list(fitted = TRUE, input = "uncorrected", batch_covariate = TRUE)
+    expect_identical(rna_de_batch_treatment(list(design = data.frame(batch_cols = "Batch"))),
+                     with_batch)
+    expect_identical(rna_de_batch_treatment(list(design = data.frame(batch_cols = ""))),
+                     modifyList(with_batch, list(batch_covariate = FALSE)))
+    # Pre-computed DE tables: no model was fitted.
+    expect_identical(rna_de_batch_treatment(list(dds = NULL, tables = list())),
+                     list(fitted = FALSE, input = NA_character_, batch_covariate = NA))
+    # The fixture's DE runs without batch_in_model.
+    expect_false(rna_de_batch_treatment(bc_de(make_bc_pre()))$batch_covariate)
+})
+
+test_that("mod_rnaseq_batch_qc_payload is NULL when no correction ran", {
+    expect_null(mod_rnaseq_batch_qc_payload(make_bc_pre(), list(ran = FALSE), NULL,
+                                            bc_config(enabled = FALSE), NULL, NULL))
+})
+
+test_that("mod_rnaseq_batch_qc_payload returns the report's before/after figures as objects", {
+    skip_if_not_installed("pheatmap")
+    out_dir <- withr::local_tempdir()
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    de_res <- bc_de(pre)
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    qc_pre <- suppressMessages(mod_rnaseq_qc_pre(pre, cfg, out_dir))
+    qc_post <- suppressWarnings(suppressMessages(mod_rnaseq_qc_post(pre, de_res, cfg, out_dir)))
+
+    bq <- suppressMessages(
+        mod_rnaseq_batch_qc_payload(pre, corrected, de_res, cfg, qc_pre, qc_post))
+
+    expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
+                       "figures"))
+    expect_identical(bq$method, "limma")
+    expect_identical(bq$batch_cols, "Batch")
+    expect_identical(bq$group_col, "Condition")
+    expect_false(bq$qc_keys_corrected)
+    expect_identical(bq$de, list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE))
+
+    # One pair per row of the report panel, with the panel's labels.
+    cols <- rna_batch_pca_panel_columns(cfg$modes$rna, "Condition", "Batch")
+    expect_identical(vapply(bq$figures$pca, `[[`, character(1), "column"), cols$column)
+    expect_identical(vapply(bq$figures$pca, `[[`, character(1), "label"), cols$label)
+    for (e in bq$figures$pca) {
+        expect_true(inherits(e$uncorrected, "ggplot"))
+        expect_true(inherits(e$corrected, "ggplot"))
+        expect_null(attr(e$uncorrected, "pca_result"))
+        expect_null(attr(e$corrected, "pca_result"))
+    }
+
+    # Uncorrected sides are the objects the QC targets already built.
+    expect_identical(bq$figures$samples_hm$uncorrected, qc_pre$plots$dist_heatmap)
+    expect_true(inherits(bq$figures$samples_hm$corrected, "pheatmap"))
+    expect_identical(bq$figures$top_de_hm$uncorrected, qc_post$plots$top_de_heatmap)
+    expect_true(inherits(bq$figures$top_de_hm$corrected, "pheatmap"))
+})
+
+test_that("a heatmap pair is NULL when its uncorrected side was not drawn", {
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    # E.g. the distance heatmap skipped above the sample-count limit, and no
+    # top-DE heatmap for lack of DE genes.
+    bq <- suppressMessages(mod_rnaseq_batch_qc_payload(
+        pre, corrected, list(tables = list()), cfg,
+        qc_pre_obj = list(plots = list()), qc_post_obj = list(plots = list())))
+    expect_true(all(c("samples_hm", "top_de_hm") %in% names(bq$figures)))
+    expect_null(bq$figures$samples_hm)
+    expect_null(bq$figures$top_de_hm)
+    expect_length(bq$figures$pca, 2)
+})
+
+test_that("the Shiny payload waits for the batch-QC objects", {
+    skip_if_not_installed("targets")
+    withr::local_package("targets")
+    targets_list <- pipe_rnaseq()
+    names(targets_list) <- vapply(targets_list, function(t) t$settings$name, character(1))
+    # $command$deps is internal; fall back to the symbols of the command.
+    deps_of <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true("rna_batch_qc_obj" %in% deps_of(targets_list$rna_shiny_payload))
+    expect_true(all(c("rna_pre", "rna_batch_corrected", "rna_de_res", "rna_qc_pre_obj",
+                      "rna_qc_post_obj") %in% deps_of(targets_list$rna_batch_qc_obj)))
+    # An R object, not a file: the payload reads it, nothing tracks it on disk.
+    expect_false(identical(targets_list$rna_batch_qc_obj$settings$format, "file"))
 })

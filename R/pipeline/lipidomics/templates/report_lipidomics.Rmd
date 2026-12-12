@@ -28,7 +28,6 @@ params:
   qc_enhanced: NULL
   pool_cv: NULL
   config: NULL
-  commentary_file: NULL
 ---
 
 ```{r setup, include=FALSE}
@@ -56,7 +55,7 @@ make_contrast_label <- function(contrast_str) {
 
 extract_contrast_table <- function(summary_df, contrast) {
   linear_fc <- summary_df[[paste0("linearFC.", contrast)]]
-  logfc <- ifelse(linear_fc >= 0, log2(linear_fc), -log2(abs(linear_fc)))
+  logfc <- sign(linear_fc) * log2(abs(linear_fc))  # signed linearFC -> log2FC
   data.frame(
     feature_id = summary_df$feature_id,
     logFC      = logfc,
@@ -155,100 +154,27 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 }
 
 # ---------------------------------------------------------------------------
-# Load AI commentary if available
+# Explanation boxes and the Lipid Nomenclature Guide
 # ---------------------------------------------------------------------------
-commentary <- NULL
-has_commentary <- FALSE
-if (!is.null(params$commentary_file) && file.exists(params$commentary_file)) {
-    commentary <- tryCatch(
-        jsonlite::read_json(params$commentary_file),
-        error = function(e) NULL
-    )
-    has_commentary <- !is.null(commentary) && length(commentary) > 0
+# Their text and the panel markup are pipeline functions (R/core/
+# 21_report_info_panel.R, R/domain/lipidomics/11_ to 14_). The report is
+# rendered in a child of the environment that holds the pipeline, so they are
+# looked up there, and a report rendered without them stops here and says so.
+.lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
+                     "lipid_nomenclature_guide", "lipid_class_glossary_counts",
+                     "de_uses_adjusted_p")
+.lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
+if (length(.lip_missing_fns) > 0) {
+  stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
+       paste(.lip_missing_fns, collapse = ", "),
+       ". Render it through mod_lipidomics_report(), with the files under R/ sourced.",
+       call. = FALSE)
 }
 
-# Helper: render commentary block for a figure_id (collapsible)
-render_commentary <- function(figure_id) {
-    if (!has_commentary) return(invisible(NULL))
-    c <- commentary[[figure_id]]
-    if (is.null(c)) return(invisible(NULL))
-
-    cat("<details class='commentary-details' style='margin: 4px 0 18px 0;'>\n")
-    cat("<summary style='cursor: pointer; color: #4a90d9; font-weight: 500; font-size: 0.93em; padding: 3px 0;'>Show AI Interpretation</summary>\n")
-
-    html <- "<div class='commentary-block' style='background: #f8f9fa; border-left: 4px solid #4a90d9; padding: 12px 16px; margin: 6px 0 4px 0; border-radius: 0 4px 4px 0; font-size: 0.92em;'>\n"
-    html <- paste0(html, "<p style='margin: 0 0 8px 0;'><strong>What this shows:</strong> ",
-                   htmltools::htmlEscape(c$what_is_this %||% ""), "</p>\n")
-
-    bio_interp <- c$biological_interpretation %||% ""
-    if (nzchar(bio_interp)) {
-        html <- paste0(html, "<p style='margin: 4px 0 8px 0;'><strong>Interpretation:</strong> ",
-                       htmltools::htmlEscape(bio_interp), "</p>\n")
-    }
-
-    # Support both field names: key_observations (lipidomics) and observations (rnaseq)
-    obs <- c$key_observations %||% c$observations
-    if (!is.null(obs) && length(obs) > 0) {
-        html <- paste0(html, "<p style='margin: 4px 0 4px 0;'><strong>Key observations:</strong></p>\n<ul style='margin: 2px 0 8px 0; padding-left: 20px;'>\n")
-        for (ob in obs) {
-            html <- paste0(html, "<li>", htmltools::htmlEscape(ob), "</li>\n")
-        }
-        html <- paste0(html, "</ul>\n")
-    }
-
-    stat_note <- c$statistical_note %||% c$statistical_assessment %||% ""
-    if (nzchar(stat_note)) {
-        html <- paste0(html, "<p style='margin: 4px 0 8px 0;'><strong>Statistical note:</strong> ",
-                       htmltools::htmlEscape(stat_note), "</p>\n")
-    }
-
-    # Issues / checks
-    issues <- c$issues_checks
-    if (!is.null(issues) && length(issues) > 0) {
-        html <- paste0(html, "<p style='margin: 4px 0 4px 0;'><strong>Checks:</strong></p>\n<ul style='margin: 2px 0 8px 0; padding-left: 20px;'>\n")
-        for (issue in issues) html <- paste0(html, "<li>", htmltools::htmlEscape(issue), "</li>\n")
-        html <- paste0(html, "</ul>\n")
-    }
-
-    checks <- c$checks
-    if (!is.null(checks) && is.list(checks) && length(checks) > 0 && !is.null(names(checks))) {
-        html <- paste0(html, "<p style='margin: 4px 0 4px 0; color: #888; font-size: 0.88em;'>Checks: ")
-        check_parts <- vapply(names(checks), function(k) {
-            val <- checks[[k]]
-            icon <- if (isTRUE(val)) "&#9989;" else "&#10060;"
-            paste0(icon, " ", gsub("_", " ", k))
-        }, character(1))
-        html <- paste0(html, paste(check_parts, collapse = " &nbsp; "), "</p>\n")
-    }
-
-    # Next steps
-    steps <- c$next_steps
-    if (!is.null(steps) && length(steps) > 0) {
-        html <- paste0(html, "<p style='margin: 4px 0 4px 0;'><strong>Next steps:</strong></p>\n<ul style='margin: 2px 0 4px 0; padding-left: 20px;'>\n")
-        for (s in steps) html <- paste0(html, "<li>", htmltools::htmlEscape(s), "</li>\n")
-        html <- paste0(html, "</ul>\n")
-    }
-
-    # Attribution footer: Claude (Anthropic) + K-Dense AI scientific-skills
-    backend <- c$backend %||% "unknown"
-    confidence <- c$confidence %||% ""
-    backend_label <- if (grepl("claude", backend, ignore.case = TRUE)) {
-        "Claude (Anthropic) + K-Dense AI scientific-skills"
-    } else if (grepl("openai", backend, ignore.case = TRUE)) {
-        "OpenAI + K-Dense AI scientific-skills"
-    } else if (backend == "data_driven") {
-        "data-driven + K-Dense AI scientific-skills"
-    } else {
-        backend
-    }
-    if (nzchar(confidence) && confidence != "none") {
-        backend_label <- paste0(backend_label, " | confidence: ", confidence)
-    }
-    html <- paste0(html, "<p style='margin: 4px 0 0 0; color: #888; font-size: 0.85em;'><em>Generated by: ",
-                   htmltools::htmlEscape(backend_label), "</em></p>\n</div>\n")
-
-    cat(html)
-    cat("</details>\n")
+# One explanation box: collapsed until clicked. `ctx` carries the facts of the
+# run a text states (see lipid_report_explanation()).
+lip_info <- function(key, title = "What is this? How to read it", ctx = list()) {
+  report_info_panel(title, lipid_report_explanation(key, ctx), class = "rpt-info")
 }
 
 # ---------------------------------------------------------------------------
@@ -286,6 +212,18 @@ show_pathway_lip        <- .show_section_lip("pathway")
 show_output_files_lip   <- .show_section_lip("output_files")
 show_methods_lip        <- .show_section_lip("methods")
 show_session_lip        <- .show_section_lip("session_info")
+```
+
+```{r info-box-style, results='asis'}
+cat("<style>",
+    "details.rpt-info{margin:6px 0 14px;padding:6px 12px;background:#f4f8fb;border-left:4px solid #2E86AB;border-radius:4px;}",
+    "details.rpt-info>summary{cursor:pointer;font-weight:600;color:#2E86AB;}",
+    "details.rpt-info>summary:focus-visible{outline:2px solid #2E86AB;outline-offset:2px;}",
+    "details.rpt-info[open]>summary{margin-bottom:8px;}",
+    "details.rpt-info>*:not(summary){font-size:0.95em;line-height:1.5;}",
+    "details.rpt-info svg{max-width:100%;height:auto;}",
+    ".lipid-guide-banner{margin:6px 0 14px;padding:8px 12px;background:#fdf6e3;border-left:4px solid #E67E22;border-radius:4px;}",
+    "</style>\n", sep = "\n")
 ```
 
 ```{r force-dependencies, include=FALSE}
@@ -370,6 +308,9 @@ if (!is.null(class_res) && !is.null(class_res$class_summary)) {
 # Executive Summary
 
 ```{r executive-summary, results='asis'}
+cat(lipid_guide_banner())
+lip_info("exec_summary")
+
 # ---- Gradient panel (matching proteomics style) --------------------------
 cat("<div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border: 1px solid #dee2e6; border-radius: 8px; padding: 20px 24px; margin: 10px 0 20px 0;'>\n")
 cat("<div style='display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;'>\n")
@@ -527,6 +468,10 @@ if (!is.null(de_contrasts) && length(de_contrasts) > 0) {
 
 # Module Status
 
+```{r module-status-info, results='asis'}
+lip_info("module_status")
+```
+
 ```{r module-status}
 module_status <- data.frame(
   Module = c("Preprocessing", "QC Diagnostics", "Enhanced QC",
@@ -612,6 +557,10 @@ cat(sprintf("- **Pathway analysis:** %s\n",
 
 ## PCA {.tabset}
 
+```{r qc-pca-info, results='asis'}
+if (!is.null(qc_res$plots)) lip_info("qc_pca")
+```
+
 ```{r qc-pca-helpers-lip, include=FALSE}
 .pick_pca_key_lip <- function(plots, axes_prefix, subset = c("with_qc", "no_qc")) {
   subset <- match.arg(subset)
@@ -642,7 +591,6 @@ if (!is.null(qc_res$plots)) {
       figure_legend(sprintf(
         "PCA of normalized lipidomics data (PC1 vs PC2) — %s. Each point represents one sample, colored by experimental group.",
         tolower(sub$tab)))
-      render_commentary(paste0("pca_plot", if (sub$sub == "no_qc") "_noQC" else ""))
     }
     pca13_main <- .pick_pca_key_lip(qc_res$plots, "pca_1_3", sub$sub)
     if (!is.na(pca13_main)) {
@@ -650,7 +598,6 @@ if (!is.null(qc_res$plots)) {
       figure_legend(sprintf(
         "PCA projection onto PC1 vs PC3 — %s. Captures additional variance beyond the first two components.",
         tolower(sub$tab)))
-      render_commentary(paste0("pca_plot_13", if (sub$sub == "no_qc") "_noQC" else ""))
     }
   }
 }
@@ -715,17 +662,16 @@ if (!is.null(qc_res$plots) && requireNamespace("plotly", quietly = TRUE)) {
 
 ```{r qc-density, fig.width=9, fig.height=6, results='asis'}
 if (!is.null(qc_res$plots)) {
+  lip_info("qc_density")
   if (!is.null(qc_res$plots[["density_raw"]])) {
     safe_print_plot(qc_res$plots[["density_raw"]])
     figure_legend("Per-sample density of log2(raw intensities) before any normalization. Well-overlapping curves indicate consistent sample loading and acquisition.")
-    render_commentary("density_raw")
   }
   ni_dens <- pre$info$normalization
   has_scaling_dens <- !is.null(ni_dens$scaling) && tolower(ni_dens$scaling) != "none"
   if (has_scaling_dens && !is.null(qc_res$plots[["density_transformed"]])) {
     safe_print_plot(qc_res$plots[["density_transformed"]])
     figure_legend("Per-sample density after the transform step. This is the matrix used for differential expression testing. Well-overlapping curves confirm the transform brought samples onto a comparable scale.")
-    render_commentary("density_normalized")
   }
   if (!is.null(qc_res$plots[["density_norm"]])) {
     safe_print_plot(qc_res$plots[["density_norm"]])
@@ -746,10 +692,10 @@ if (!is.null(qc_res$plots)) {
 
 ```{r qc-boxplots, fig.width=10, fig.height=6, results='asis'}
 if (!is.null(qc_res$plots)) {
+  lip_info("qc_boxplots")
   if (!is.null(qc_res$plots[["boxplot_raw"]])) {
     safe_print_plot(qc_res$plots[["boxplot_raw"]])
     figure_legend("Per-sample boxplots of log2-transformed raw lipid intensities before normalization. Log2 transformation is applied for visualization to make intensity distributions comparable across the dynamic range.")
-    render_commentary("boxplot_raw")
   }
   # Show transform-only boxplot when scaling is applied; otherwise show
   # the fully normalized boxplot (they are identical when no scaling).
@@ -780,6 +726,7 @@ if (!is.null(qc_res$plots)) {
 if (is.null(pool_cv) || is.null(pool_cv$cv_result)) {
   cat("*No QC pool samples detected in the raw data (column names matching `^Pool` were absent or insufficient). Pool CV not computed.*\n")
 } else {
+  lip_info("qc_pool_cv")
   res <- pool_cv$cv_result
   cat(sprintf(
     "Pool CV across **%d feature(s)** measured in **%d pool sample(s)**. Median pool CV = **%.1f%%** (mean = %.1f%%). The 20%% and 30%% references mark typical 'good' and 'acceptable' QC limits.\n\n",
@@ -823,6 +770,7 @@ if (!is.null(qc_res$files)) {
     )
   }
 
+  if (length(hm_subsets) > 0) lip_info("qc_heatmap")
   if (length(hm_subsets) == 0) {
     cat("*No sample distance heatmap available.*\n\n")
   } else {
@@ -833,7 +781,6 @@ if (!is.null(qc_res$files)) {
       figure_legend(sprintf(
         "Sample distance heatmap based on Euclidean distances between normalized lipid profiles (%s). Darker colors indicate larger distances (less similar samples).",
         tolower(sub$tab)))
-      render_commentary(sub$cid)
     }
   }
 }
@@ -847,9 +794,9 @@ if (!is.null(qc_res$files)) {
 
 ```{r qc-enh-scree, fig.width=9, fig.height=6, results='asis'}
 if (!is.null(qc_enhanced$plots$pca_scree)) {
+  lip_info("qc_scree")
   safe_print_plot(qc_enhanced$plots$pca_scree)
   figure_legend("PCA scree plot showing the proportion of total variance explained by each principal component. The elbow point indicates the number of components that capture the majority of biological variation in the lipidome.")
-  render_commentary("pca_scree")
 }
 ```
 
@@ -857,15 +804,19 @@ if (!is.null(qc_enhanced$plots$pca_scree)) {
 
 ```{r qc-enh-loading, fig.width=9, fig.height=7, results='asis'}
 if (!is.null(qc_enhanced$plots$pca_loading)) {
+  lip_info("qc_loadings")
   safe_print_plot(qc_enhanced$plots$pca_loading)
   figure_legend("PCA loading plot showing the contribution of individual lipid features to the first two principal components. Lipids with large loadings drive sample separation along the corresponding PC axis.")
-  render_commentary("pca_loading")
 }
 ```
 
 ## Category Donut {.tabset}
 
 ```{r qc-enh-donut, fig.width=9, fig.height=9, results='asis'}
+if ((!is.null(qc_enhanced$plots$category_donuts) && length(qc_enhanced$plots$category_donuts) > 0) ||
+    !is.null(qc_enhanced$plots$category_donut)) {
+  lip_info("qc_donut")
+}
 if (!is.null(qc_enhanced$plots$category_donuts) && length(qc_enhanced$plots$category_donuts) > 0) {
   for (grp in names(qc_enhanced$plots$category_donuts)) {
     cat(paste0("\n### ", grp, "\n\n"))
@@ -873,21 +824,9 @@ if (!is.null(qc_enhanced$plots$category_donuts) && length(qc_enhanced$plots$cate
     cat("\n\n")
   }
   figure_legend("Donut charts showing the distribution of detected lipid features across major lipid categories (e.g., glycerophospholipids, sphingolipids, glycerolipids) per condition. This provides an overview of lipidome coverage and allows comparison of category composition between groups.")
-  render_commentary("category_donut")
 } else if (!is.null(qc_enhanced$plots$category_donut)) {
   safe_print_plot(qc_enhanced$plots$category_donut)
   figure_legend("Donut chart showing the distribution of detected lipid features across major lipid categories (e.g., glycerophospholipids, sphingolipids, glycerolipids). This provides an overview of lipidome coverage.")
-  render_commentary("category_donut")
-}
-```
-
-## Class Correlation
-
-```{r qc-enh-classcor, fig.width=10, fig.height=8, results='asis'}
-if (!is.null(qc_enhanced$plots$class_correlation)) {
-  safe_print_plot(qc_enhanced$plots$class_correlation)
-  figure_legend("Correlation matrix of lipid class-level mean intensities across samples. Strong positive correlations between classes may indicate co-regulation or shared metabolic pathways.")
-  render_commentary("class_correlation")
 }
 ```
 
@@ -896,6 +835,7 @@ if (!is.null(qc_enhanced$plots$class_correlation)) {
 ```{r qc-enh-permanova, results='asis'}
 if (!is.null(qc_enhanced)) {
   if (!is.null(qc_enhanced$permanova)) {
+    lip_info("qc_permanova")
     cat("<div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border: 1px solid #dee2e6; border-radius: 8px; padding: 20px 24px; margin: 10px 0 20px 0;'>\n")
     cat("<h4>PERMANOVA Results</h4>\n")
     cat("<p style='font-size: 0.9em; color: #555; margin-bottom: 12px;'><em>Permutational multivariate analysis of variance testing whether lipid profiles differ significantly between experimental groups.</em></p>\n")
@@ -1003,6 +943,18 @@ if (!is.null(ni_r)) {
 }
 ```
 
+```{r de-info, results='asis'}
+if (!is.null(de_res) && !is.null(de_res$summary_df)) {
+  # The rule as this run applied it: the p-value type from the resolver the DE
+  # step uses, the cutoffs as resolved above.
+  lip_info("de_overview", "What is this? Differential analysis, volcano plots and tables",
+           ctx = list(de_method     = de_res$method,
+                      p_type        = if (de_uses_adjusted_p(lipid_cfg$de, "lipidomics")) "adjusted" else "raw",
+                      p_cutoff      = padj_cut_de,
+                      log2fc_cutoff = log2_lfc_de))
+}
+```
+
 ```{r de-note, results='asis'}
 if (!is.null(de_res) && !is.null(de_res$summary_df)) {
   n_sig_any <- sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE)
@@ -1075,7 +1027,6 @@ if (!is.null(de_contrasts)) {
           ))
         }
       }
-      render_commentary(paste0("volcano_", ctr_label))
       cat("\n\n")
     } else {
       vol_png <- de_res$files[grepl(paste0("volcano_", ctr_label, "\\.png$"),
@@ -1085,7 +1036,6 @@ if (!is.null(de_contrasts)) {
         cat("### Static\n\n")
         cat(sprintf("\n![Volcano: %s](%s){width=100%%}\n\n", ctr, vol_png[1]))
         figure_legend(paste0("Volcano plot for contrast ", ctr, ". Each point is a lipid; x-axis shows log2(fold change) and y-axis shows -log10(p-value). Colored points exceed both fold-change and significance thresholds."))
-        render_commentary(paste0("volcano_", ctr_label))
         cat("\n\n")
       }
     }
@@ -1283,7 +1233,6 @@ if (!is.null(de_contrasts)) {
       cat("### Static\n\n")
       cat(sprintf("\n![MA Plot: %s](%s){width=100%%}\n\n", ctr, ma_png[1]))
       figure_legend(paste0("MA plot for contrast ", ctr, ". The x-axis shows average expression and the y-axis shows log2 fold change. Significant features are highlighted."))
-      render_commentary(paste0("ma_", ctr_label))
       cat("\n\n")
 
       # Interactive MA (matching proteomics pattern)
@@ -1477,7 +1426,6 @@ if (!is.null(de_contrasts)) {
       cat("\n## P-value Distribution: ", ctr, "\n\n", sep = "")
       cat(sprintf("\n![P-value Distribution: %s](%s){width=85%%}\n\n", ctr, phist_png[1]))
       figure_legend(paste0("Distribution of raw p-values for contrast ", ctr, ". A uniform distribution suggests no differential signal; enrichment near zero indicates true positives."))
-      render_commentary(paste0("pvalue_hist_", ctr_label))
       cat("\n\n")
     }
 
@@ -1599,6 +1547,7 @@ Search for lipids and visualize their transformed expression (glog10, before sca
 
 ```{r lipid-explorer, results='asis'}
 if (explorer_ready) {
+  lip_info("de_explorer")
   cat(sprintf('
 <div style="margin: 15px 0 20px 0;">
 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -1762,9 +1711,10 @@ function exportBoxplot(fmt) {
 
 # Top DE Heatmaps {.tabset}
 
-Heatmaps of differentially expressed lipids (adjusted p-value < `r padj_cut_de`, z-score scaled) with hierarchical clustering.
+Heatmaps of the lipids with a raw p-value at or below `r padj_cut_de` in at least one contrast (z-score per lipid), with hierarchical clustering.
 
 ```{r de-heatmaps, results='asis', fig.width=10, fig.height=8}
+if (!is.null(de_res$summary_df)) lip_info("de_heatmaps")
 if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE)) {
   # Find the Diagnostic_plots directory for heatmap images
   hm_out_dir <- NULL
@@ -1861,7 +1811,7 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
       if (hm_ok && file.exists(hm_file)) {
         cat(sprintf("\n![Top %d DE Heatmap](%s){width=100%%}\n\n", n_top, hm_file))
         figure_legend(sprintf(
-          "Heatmap of the top %d differentially expressed lipids (ranked by adjusted p-value). Values are z-score normalized per lipid. Rows and columns are hierarchically clustered.",
+          "Heatmap of the top %d lipids, ranked by their smallest raw p-value across contrasts. Values are z-score normalized per lipid. Rows and columns are hierarchically clustered.",
           n_top
         ))
         cat("\n\n")
@@ -1965,13 +1915,13 @@ cat("Clustering was performed on the differentially expressed lipids. Each metho
 cat("- **Hierarchical** — bottom-up tree built from feature-by-feature distances; reveals nested groupings.\n")
 cat("- **Partition** — splits features into a chosen number of clusters with similar trajectories across groups.\n")
 cat("- **Binary patterns** — assigns each feature to an on/off (1/0) pattern across groups based on correlation.\n\n")
+lip_info("clustering")
 ```
 
 ```{r clustering-hier-l, eval=clustering_show_l && has_hier_l, results='asis'}
 cat("## Hierarchical\n\n")
 cat(sprintf("![Hierarchical clustering heatmap](%s){width=100%%}\n\n", hier_hm_l))
 figure_legend("Hierarchical clustering heatmap of differentially expressed lipids (rows z-scored). Row dendrogram reflects feature similarity; samples are annotated by experimental group.")
-render_commentary("clustering_hierarchical")
 ```
 
 ```{r clustering-partition-l, eval=clustering_show_l && has_part_l, results='asis'}
@@ -1990,7 +1940,6 @@ if (length(part_profile_pngs_l) > 0) {
       "Mean (±SE) expression profile across experimental groups for lipids in cluster %s.", k))
   }
 }
-render_commentary("clustering_partition")
 ```
 
 ```{r clustering-binary-l, eval=clustering_show_l && has_binary_l, results='asis'}
@@ -2002,7 +1951,6 @@ for (bf in binary_pngs_l) {
   figure_legend(sprintf(
     "Heatmap of lipids assigned to binary on/off pattern '%s' across experimental groups.", pat))
 }
-render_commentary("clustering_binary")
 ```
 
 ```{r clustering-divider-l, eval=clustering_show_l, results='asis'}
@@ -2013,116 +1961,305 @@ cat("\n---\n\n")
 
 # Lipid Class Analysis {.tabset}
 
-## Class Composition {.tabset}
+```{r class-prep, include=FALSE}
+# Everything in this section is read from class_res
+# (mod_lipidomics_class_analysis()): the figures are the objects the module
+# saved as PNG, the tables are the ones it wrote as TSV. Nothing is recomputed.
+.cls_cov <- class_res$coverage
+.cls_ctr <- class_res$contrasts
+.cls_ctr_name <- function(label) {
+  hit <- .cls_ctr$expression[match(label, .cls_ctr$label)]
+  if (is.na(hit)) label else hit
+}
 
-### Normalized
+# Draw a module figure at the size the module chose for it. A chunk has one
+# figure size, and these figures grow with the number of classes or chains.
+.cls_print_fig <- function(fig) {
+  if (is.null(fig) || is.null(fig$plot)) {
+    cat("\n*Figure not available.*\n\n")
+    return(invisible(NULL))
+  }
+  tmp <- tempfile(fileext = ".png")
+  on.exit(unlink(tmp), add = TRUE)
+  ggplot2::ggsave(tmp, fig$plot, width = fig$width, height = fig$height,
+                  dpi = 150, bg = "white", limitsize = FALSE)
+  cat(sprintf("\n<img src=\"%s\" style=\"width:100%%;\"/>\n\n", knitr::image_uri(tmp)))
+}
 
-```{r class-composition-norm, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_normalized)) {
-  safe_print_plot(class_res$plots$class_normalized)
-  figure_legend("Normalized lipid class composition showing the relative proportion of each lipid class across samples or groups. Bars are scaled to 100% to facilitate comparison of class distributions.")
-  render_commentary("class_normalized")
+# "All Groups" plus one tab per contrast when the module made per-contrast
+# figures (more than two groups); a single figure otherwise.
+.cls_fig_tabs <- function(figs, heading, legend) {
+  if (length(figs) <= 1) {
+    .cls_print_fig(figs[["all"]]); figure_legend(legend)
+    return(invisible(NULL))
+  }
+  for (nm in names(figs)) {
+    cat(sprintf("\n%s %s\n\n", heading,
+                if (identical(nm, "all")) "All Groups" else .cls_ctr_name(nm)))
+    .cls_print_fig(figs[[nm]]); figure_legend(legend)
+  }
+}
+
+.cls_stats_dt <- function(stats, caption) {
+  if (is.null(stats) || nrow(stats) == 0) {
+    cat("\n*No statistics: no contrast is defined, no category varies between samples, or the groups have no replicates.*\n\n")
+    return(invisible(NULL))
+  }
+  keep <- intersect(c("lipid_class", "level", "panel", "category", "expression",
+                      "log2FC", "p_value", "fdr"), names(stats))
+  stats <- stats[order(stats$p_value), keep, drop = FALSE]
+  names(stats)[names(stats) == "expression"] <- "contrast"
+  print(htmltools::tagList(make_dt(stats, caption = caption)))
+}
+
+# ORA table of one contrast. Counts are whole numbers, so they are shown as
+# such (make_dt() gives every non-p numeric column two decimals). Short column
+# headers and no horizontal scrolling, so the p-value and FDR columns are not
+# pushed out of view.
+.cls_ora_dt <- function(ora, caption) {
+  shown <- data.frame(
+    Direction        = ora$direction,
+    `Lipid class`    = ora$lipid_class,
+    `Lipids in class` = ora$n_class,
+    `Changed in class` = ora$n_changed,
+    `Changed in total` = ora$n_changed_total,
+    `% of class changed` = ora$pct_class_changed,
+    Expected         = ora$expected,
+    # Infinite when every lipid of the class changed in that direction, or
+    # when every lipid that changed in that direction is in the class; written
+    # out, because a table cell cannot hold a non-finite number.
+    `Odds ratio`     = ifelse(is.infinite(ora$odds_ratio), "Inf",
+                              formatC(ora$odds_ratio, format = "f", digits = 2)),
+    `p-value`        = ora$p_value,
+    FDR              = ora$fdr,
+    check.names = FALSE, stringsAsFactors = FALSE)
+  safe_caption <- gsub("[^a-zA-Z0-9]", "_", caption)
+  tbl <- DT::datatable(
+    shown, caption = caption, extensions = "Buttons", rownames = FALSE,
+    class = "compact stripe hover",
+    options = list(pageLength = 15, dom = "Bfrtip", autoWidth = FALSE,
+                   buttons = list(list(extend = "csv", filename = safe_caption),
+                                  list(extend = "excel", filename = safe_caption))))
+  tbl <- DT::formatRound(tbl, c("Lipids in class", "Changed in class", "Changed in total"),
+                         digits = 0)
+  tbl <- DT::formatRound(tbl, "% of class changed", digits = 1)
+  tbl <- DT::formatRound(tbl, "Expected", digits = 2)
+  tbl <- DT::formatSignif(tbl, c("p-value", "FDR"), digits = 3)
+  print(htmltools::tagList(tbl))
+}
+
+.cls_legend <- function(family) paste0(
+  "Mean &plusmn; SE of the per-sample totals, summed from sample-normalized intensities of the ",
+  "biological samples. Statistics: for each contrast, limma (moderated t-test) on log2(total + 1); ",
+  "Benjamini-Hochberg FDR within the contrast, across ", family, ". Brackets mark contrasts with ",
+  "FDR &lt; 0.05 (* FDR &lt; 0.05, ** FDR &lt; 0.01, *** FDR &lt; 0.001). The Statistics table lists the raw ",
+  "p-value and the FDR of every test.")
+
+.cls_chain_note <- paste0(
+  "Each fatty chain occurrence contributes the normalized intensity of its parent lipid. Values ",
+  "represent relative, chain-weighted lipid intensities rather than absolute fatty acid concentrations.")
+
+# Which lipids the chain-level analyses rest on, as counted by the module.
+.cls_coverage <- function() {
+  if (is.null(.cls_cov)) return(invisible(NULL))
+  cat(sprintf(paste0(
+    "Shorthand names were read from the column `%s`. Of %d lipids, %d have a structurally resolved ",
+    "name (every part of the name is a chain) and %d contribute at least one fatty chain, %d ",
+    "fatty-chain occurrences in all. A lipid can be resolved without contributing: a free sphingoid ",
+    "base or a sterol is read from its name but is not a fatty chain. The number of resolved lipids ",
+    "therefore depends on how the annotation writes such lipids, while the contributing lipids and ",
+    "their chains do not. A zero-carbon placeholder (0:0) marks an empty position and is not counted ",
+    "as a chain. Lipids of class %s are left out of the chain-level analyses.\n\n"),
+    .cls_cov$shorthand_source, .cls_cov$n_lipids, .cls_cov$n_resolved, .cls_cov$n_contributing,
+    .cls_cov$n_chain_occurrences, paste(.cls_cov$excluded_classes, collapse = ", ")))
+  print(knitr::kable(.cls_cov$by_status, col.names = c("Name resolved to", "Lipids")))
+  cat("\n\n")
 }
 ```
 
-### Absolute
+## Class Abundance {.tabset}
 
-```{r class-composition-abs, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_absolute)) {
-  safe_print_plot(class_res$plots$class_absolute)
-  figure_legend("Absolute lipid class composition showing the total intensity or count of each lipid class across samples or groups.")
-  render_commentary("class_absolute")
+The summed normalized intensity of each lipid class per sample, compared across groups. Class totals are not molar abundances and are not directly comparable from one class to another.
+
+```{r class-abundance-info, results='asis'}
+if (!is.null(class_res$abundance)) lip_info("class_abundance")
+```
+
+### Plot {.tabset}
+
+```{r class-abundance-plot, results='asis'}
+.cls_fig_tabs(class_res$abundance$figs, "####", .cls_legend("the lipid classes"))
+```
+
+### Statistics
+
+```{r class-abundance-stats, results='asis'}
+.cls_stats_dt(class_res$abundance$stats, "Class abundance - statistics per contrast")
+```
+
+## Chain Saturation {.tabset}
+
+Fatty chains classified as saturated (SFA), monounsaturated (MUFA) or polyunsaturated (PUFA), by how the chain is attached. These are differences in the composition of the measured lipids: on their own they do not show a change in enzyme activity, metabolic flux or a particular pathway.
+
+```{r chain-sat-info, results='asis'}
+if (!is.null(class_res$saturation)) {
+  lip_info("chain_saturation", "What is this? Chain types and saturation, with illustration")
 }
 ```
 
-## Chain Saturation
+```{r chain-sat-intro, results='asis'}
+cat(.cls_chain_note, "\n\n")
+.cls_coverage()
+```
 
-Lipids are grouped by the number of carbon-carbon double bonds (DB) in their fatty acyl chains:
+### Plot {.tabset}
 
-- **SFA — Saturated Fatty Acids (0 DB):** no double bonds; chains pack tightly, increasing membrane rigidity and contributing to lipid storage.
-- **MUFA — Monounsaturated Fatty Acids (1 DB):** a single double bond introduces a kink that increases membrane fluidity; common in dietary oils (e.g. oleic acid).
-- **PUFA — Polyunsaturated Fatty Acids (2+ DB):** multiple double bonds further increase fluidity and serve as precursors for signaling lipids (eicosanoids, resolvins). Includes essential omega-3 and omega-6 fatty acids.
-
-**Biological interpretation of shifts between groups:**
-
-| Category | ↑ Increase typically reflects | ↓ Decrease typically reflects |
-|----------|-------------------------------|-------------------------------|
-| **SFA**  | Greater membrane rigidity; active de novo lipogenesis; pro-inflammatory signaling (e.g. palmitate → TLR4); commonly seen with high-fat diet, lipotoxicity, insulin resistance. | Increased membrane fluidity; reduced lipogenic flux; generally a metabolically healthier profile. |
-| **MUFA** | Elevated SCD1 (Δ9-desaturase) activity converting SFA → MUFA; adaptive / cytoprotective response to lipid stress; oleic-acid-rich (Mediterranean-style) diets; anti-inflammatory tendency. | Reduced desaturation capacity; possible accumulation of toxic SFA species. |
-| **PUFA** | Larger pool of essential fatty acids and signaling-lipid precursors (eicosanoids, resolvins); higher membrane fluidity; ω-3-driven shifts often anti-inflammatory; greater susceptibility to lipid peroxidation. | Reduced essential FA availability or dietary deficiency; smaller signaling-lipid pool; reduced membrane fluidity; possible oxidative losses. |
-
-```{r class-chain-saturation, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$chain_saturation)) {
-  safe_print_plot(class_res$plots$chain_saturation)
-  figure_legend("Distribution of fatty acyl chain saturation across lipid classes. This analysis reveals the degree of unsaturation (number of double bonds) in the detected lipidome, which is relevant to membrane fluidity and lipid signaling.")
-  render_commentary("chain_saturation")
+```{r chain-sat-plot, results='asis'}
+if (is.null(class_res$saturation)) {
+  cat("*No lipid name resolved into fatty chains; the table above shows why.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$saturation$figs, "####",
+                .cls_legend("all saturation categories and chain-type panels of this figure"))
 }
 ```
 
-## Chain Length
+### Statistics
 
-```{r class-chain-length, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$chain_length)) {
-  safe_print_plot(class_res$plots$chain_length)
-  figure_legend("Distribution of fatty acyl chain lengths across lipid classes. Chain length influences membrane structure and lipid function.")
-  render_commentary("chain_length")
+```{r chain-sat-stats, results='asis'}
+.cls_stats_dt(class_res$saturation$stats, "Chain saturation - statistics per contrast")
+```
+
+## Chain Length {.tabset}
+
+Length of the individual fatty chains, as standard fatty-acid categories and as exact carbon number. The same lipids and chains as in Chain Saturation.
+
+```{r chain-len-intro, results='asis'}
+if (!is.null(class_res$length)) lip_info("chain_length")
+cat(.cls_chain_note, "\n\n")
+```
+
+### Categories {.tabset}
+
+```{r chain-len-plot, results='asis'}
+if (is.null(class_res$length)) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$length$figs, "####", .cls_legend("the length categories"))
 }
+```
+
+### Carbon number {.tabset}
+
+```{r chain-len-carbons, results='asis'}
+if (is.null(class_res$length)) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  .cls_fig_tabs(class_res$length$figs_c, "####",
+                paste(.cls_legend("the carbon numbers"),
+                      "Logarithmic (log10) y axis: points instead of bars, since a bar has no baseline on a log axis."))
+}
+```
+
+### Statistics
+
+```{r chain-len-stats, results='asis'}
+.cls_stats_dt(rbind(
+  if (!is.null(class_res$length$stats))   cbind(level = "category", class_res$length$stats),
+  if (!is.null(class_res$length$stats_c)) cbind(level = "carbons", class_res$length$stats_c)),
+  "Chain length - statistics per contrast")
 ```
 
 ## Per-Class Chain Profiles {.tabset}
 
-```{r chain-profiles-static, fig.width=10, fig.height=6, results='asis'}
-if (!is.null(class_res$chain_profiles) && length(class_res$chain_profiles) > 0) {
-  for (cls in names(class_res$chain_profiles)) {
-    cat(paste0("\n### ", cls, "\n\n"))
-    p <- class_res$plots[[paste0("chain_profile_", cls)]]
-    if (!is.null(p)) {
-      safe_print_plot(p)
+```{r chain-profiles, results='asis'}
+.pc <- class_res$per_class
+if (is.null(.pc) || length(.pc) == 0) {
+  cat("*No lipid name resolved into fatty chains.*\n\n")
+} else {
+  cat("For each lipid class, the fatty chains found in its lipids: the summed intensity of the lipids of that class carrying each chain.", .cls_chain_note, "\n\n")
+  lip_info("chain_profiles")
+  .pc_legend <- paste(.cls_legend("the chains of that class"),
+                      "Logarithmic (log10) y axis: points instead of bars.")
+  .pc_ctrs <- setdiff(unique(unlist(lapply(.pc, function(x) names(x$figs)))), "all")
+  if (length(.pc_ctrs) == 0) {
+    for (cl in names(.pc)) {
+      cat(sprintf("\n### %s\n\n", cl))
+      .cls_print_fig(.pc[[cl]]$figs[["all"]]); figure_legend(.pc_legend)
     }
+  } else {
+    # All Groups plus one tab per contrast; inside each, pick the class.
+    for (nm in c("all", .pc_ctrs)) {
+      cat(sprintf("\n### %s {.tabset .tabset-dropdown}\n\n",
+                  if (identical(nm, "all")) "All Groups" else .cls_ctr_name(nm)))
+      for (cl in names(.pc)) {
+        cat(sprintf("\n#### %s\n\n", cl))
+        .cls_print_fig(.pc[[cl]]$figs[[nm]]); figure_legend(.pc_legend)
+      }
+    }
+  }
+  cat("\n### Statistics\n\n")
+  .cls_stats_dt(do.call(rbind, lapply(names(.pc), function(cl) {
+    if (is.null(.pc[[cl]]$stats)) return(NULL)
+    cbind(lipid_class = cl, .pc[[cl]]$stats, stringsAsFactors = FALSE)
+  })), "Per-class chain profiles - statistics per contrast")
+}
+```
+
+## Class Correlation
+
+How the totals of the lipid classes vary together across the biological samples. A correlation here does not establish co-regulation or a shared pathway.
+
+```{r class-correlation, results='asis'}
+if (is.null(class_res$correlation)) {
+  cat("*Fewer than two lipid classes: no correlation to show.*\n\n")
+} else {
+  lip_info("class_correlation")
+  .cls_print_fig(class_res$correlation$figs[["all"]])
+  figure_legend("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Samples of all experimental groups are correlated together, so two classes that both differ between the groups correlate for that reason alone. A correlation here describes how class totals vary together across these samples; it does not establish co-regulation or a shared pathway.")
+}
+```
+
+## Class Enrichment (ORA) {.tabset}
+
+For each contrast, are the lipids that changed over-represented in a lipid class? Increased and decreased lipids are tested separately.
+
+```{r class-ora-info, results='asis'}
+if (!is.null(class_res$ora) && nrow(class_res$ora) > 0) lip_info("class_ora")
+```
+
+```{r class-ora, results='asis'}
+.ora <- class_res$ora
+if (is.null(.ora) || nrow(.ora) == 0) {
+  cat("*No class over-representation result: differential analysis was not available, no contrast is defined, or no class has at least 3 tested lipids.*\n\n")
+} else {
+  for (label in unique(.ora$contrast)) {
+    cat(sprintf("\n### %s\n\n", .cls_ctr_name(label)))
+    .cls_print_fig(class_res$ora_figs[[label]])
+    figure_legend("Each point is one lipid class; x = -log10 of the raw one-sided Fisher p-value, size = number of changed lipids in the class. Colour marks FDR &lt; 0.05, raw p &lt; 0.05 with FDR &ge; 0.05, or not significant. The dashed line is raw p = 0.05.")
+    .cls_ora_dt(.ora[.ora$contrast == label, , drop = FALSE],
+                paste0("Lipid class ORA - ", .cls_ctr_name(label)))
     cat("\n\n")
   }
-  figure_legend("Per-class chain profiles showing individual fatty acid chain abundances within each lipid class. Select a lipid class tab to view its chain profile. Error bars show standard error.")
 }
 ```
 
-## Class Enrichment {.tabset}
+## Lipid Structure Map {.tabset}
 
-### ORA Plot
+For each contrast, where inside each lipid class the changed lipids sit: by total chain length and total number of double bonds.
 
-```{r class-ora-plot, fig.width=10, fig.height=7, results='asis'}
-if (!is.null(class_res$plots$class_ora)) {
-  safe_print_plot(class_res$plots$class_ora)
-  figure_legend("Over-representation analysis (ORA) of lipid classes among differentially expressed lipids. This test evaluates whether specific lipid classes are enriched among DE lipids compared to the full lipidome background.")
-  render_commentary("class_ora")
-}
+```{r class-structure-map-info, results='asis'}
+if (!is.null(class_res$structure_map) && length(class_res$structure_map) > 0) lip_info("structure_map")
 ```
 
-### ORA Table
-
-```{r class-ora-table, results='asis'}
-if (!is.null(class_res$class_ora)) {
-  print(htmltools::tagList(make_dt(class_res$class_ora, caption = "Lipid Class Over-Representation Analysis")))
-}
-```
-
-## Structural Bubble (Significant Lipids) {.tabset}
-
-```{r class-de-chain-bubble, fig.width=9, fig.height=6, results='asis'}
-bub_keys <- if (!is.null(class_res$plots)) {
-  grep("^de_chain_bubble_", names(class_res$plots), value = TRUE)
-} else character(0)
-
-if (length(bub_keys) == 0) {
-  cat("*No significant lipids with chain annotations to display.*\n")
+```{r class-structure-map, results='asis'}
+.maps <- class_res$structure_map
+if (is.null(.maps) || length(.maps) == 0) {
+  cat("*No structure map: no class has at least 3 lipids with chain information and at least one changed lipid.*\n\n")
 } else {
-  for (k in bub_keys) {
-    ctr_lbl <- sub("^de_chain_bubble_", "", k)
-    cat(sprintf("\n### %s\n\n", ctr_lbl))
-    safe_print_plot(class_res$plots[[k]])
-    figure_legend(sprintf(
-      "Significant lipids for contrast %s plotted by total carbon chain length (x) and total double bonds (y). Point size encodes -log10(adj.P.Val); colour encodes direction (red = up, blue = down). Use this to spot shifts in chain length or saturation among DE lipids.",
-      ctr_lbl
-    ))
+  for (label in names(.maps)) {
+    cat(sprintf("\n### %s\n\n", .cls_ctr_name(label)))
+    .cls_print_fig(.maps[[label]])
+    figure_legend("Lipids sharing a total C:DB are jittered apart. The colour scale is clipped at the 98th percentile of |log2FC|.")
   }
 }
 ```
@@ -2139,13 +2276,16 @@ if (length(bub_keys) == 0) {
 
 ## Random Forest {.tabset}
 
+```{r rf-info, results='asis'}
+if (!is.null(rf_res)) lip_info("rf", "What is this? Random Forest importance")
+```
+
 ### Importance Plot
 
 ```{r rf-plot, fig.width=9, fig.height=7, results='asis'}
 if (!is.null(rf_res$plots$rf_importance)) {
   safe_print_plot(rf_res$plots$rf_importance)
   figure_legend("Random Forest variable importance plot showing the top features ranked by their contribution to classification accuracy. Higher Mean Decrease Accuracy indicates greater importance.")
-  render_commentary("rf_importance")
 }
 ```
 
@@ -2166,13 +2306,16 @@ if (!is.null(rf_res$importance_df)) {
 
 ## PLS-DA {.tabset}
 
+```{r plsda-info, results='asis'}
+if (!is.null(plsda_res)) lip_info("plsda", "What is this? PLS-DA scores and VIP")
+```
+
 ### Scores Plot
 
 ```{r plsda-scores, fig.width=9, fig.height=7, results='asis'}
 if (!is.null(plsda_res$plots$plsda_scores)) {
   safe_print_plot(plsda_res$plots$plsda_scores)
-  figure_legend("PLS-DA scores plot showing sample separation along the first two latent variables. Clustering by group indicates good discriminatory power of the lipid profiles.")
-  render_commentary("plsda_scores")
+  figure_legend("PLS-DA scores plot showing sample separation along the first two latent variables. PLS-DA is supervised: with more lipids than samples it separates the groups of its own training data even when they do not differ, so separation here is not evidence of predictive power. This report does not include a cross-validated estimate of predictive performance.")
 }
 ```
 
@@ -2182,7 +2325,6 @@ if (!is.null(plsda_res$plots$plsda_scores)) {
 if (!is.null(plsda_res$plots$plsda_vip)) {
   safe_print_plot(plsda_res$plots$plsda_vip)
   figure_legend("PLS-DA Variable Importance in Projection (VIP) scores. Features with VIP > 1 are generally considered important for group discrimination.")
-  render_commentary("plsda_vip")
 }
 ```
 
@@ -2218,13 +2360,16 @@ if (!is.null(plsda_res$vip_df)) {
 
 # Biomarker Discovery {.tabset}
 
+```{r biomarker-info, results='asis'}
+if (!is.null(biomarker_res$biomarker_df)) lip_info("biomarker")
+```
+
 ## Biomarker Table
 
 ```{r biomarker-table-plot, fig.width=10, fig.height=8, results='asis'}
 if (!is.null(biomarker_res$plots$biomarker_table)) {
   safe_print_plot(biomarker_res$plots$biomarker_table)
   figure_legend("Biomarker candidate summary showing key performance metrics for each candidate lipid. AUC (Area Under the ROC Curve) measures classification accuracy, Cohen's d quantifies effect size, and statistical power estimates the probability of detecting the observed effect at the given sample size.")
-  render_commentary("biomarker_table")
 }
 ```
 
@@ -2234,7 +2379,6 @@ if (!is.null(biomarker_res$plots$biomarker_table)) {
 if (!is.null(biomarker_res$plots$roc_curves)) {
   safe_print_plot(biomarker_res$plots$roc_curves)
   figure_legend("Receiver Operating Characteristic (ROC) curves for top biomarker candidates. Each curve shows the trade-off between sensitivity (true positive rate) and 1-specificity (false positive rate). AUC values closer to 1.0 indicate better discriminatory performance; the diagonal dashed line represents random classification (AUC = 0.5).")
-  render_commentary("roc_curves")
 }
 ```
 
@@ -2244,7 +2388,6 @@ if (!is.null(biomarker_res$plots$roc_curves)) {
 if (!is.null(biomarker_res$plots$roc_multivariate)) {
   safe_print_plot(biomarker_res$plots$roc_multivariate)
   figure_legend("Multivariate ROC curve combining multiple biomarker candidates into a single classifier. This evaluates whether a panel of lipids collectively achieves higher classification accuracy than individual markers alone.")
-  render_commentary("roc_multivariate")
 }
 ```
 
@@ -2275,13 +2418,16 @@ if (!is.null(biomarker_res$biomarker_df)) {
 
 # Lipid Pathway Analysis {.tabset}
 
+```{r pathway-info, results='asis'}
+if (!is.null(pathway_res$pathway_scores)) lip_info("pathway", "What is this? How the pathway analysis works")
+```
+
 ## Pathway Network
 
 ```{r pathway-network, fig.width=11, fig.height=9, results='asis'}
 if (!is.null(pathway_res$plots$pathway_network)) {
   safe_print_plot(pathway_res$plots$pathway_network)
   figure_legend("Lipid pathway network showing metabolic relationships between lipid classes. Nodes represent lipid classes (sized by number of detected species), edges represent known enzymatic reactions. Node colors indicate the direction and magnitude of change: red shades denote upregulation, blue shades denote downregulation, and grey indicates no significant change.")
-  render_commentary("pathway_network")
 }
 ```
 
@@ -2293,7 +2439,6 @@ if (!is.null(pathway_res$plots$pathway_network)) {
 if (!is.null(pathway_res$plots$pathway_barplot)) {
   safe_print_plot(pathway_res$plots$pathway_barplot)
   figure_legend("Pathway activity scores for each lipid metabolic pathway. Bars represent the aggregate dysregulation score combining fold-change direction and significance of member lipids. Pathways are ranked by statistical significance.")
-  render_commentary("pathway_barplot")
 }
 ```
 
@@ -2327,7 +2472,6 @@ if (!is.null(pathway_res$enzyme_predictions)) {
 if (!is.null(pathway_res$plots$enzyme_network)) {
   safe_print_plot(pathway_res$plots$enzyme_network)
   figure_legend("Enzyme interaction network for predicted dysregulated enzymes. Nodes represent enzymes, and edges represent known protein-protein interactions from the STRING database. Clusters of interacting enzymes may indicate coordinated metabolic pathway perturbations.")
-  render_commentary("enzyme_network")
 } else if (!is.null(pathway_res)) {
   if (!requireNamespace("STRINGdb", quietly = TRUE)) {
     cat("<div style='background: #fff3cd; border: 1px solid #ffc107; border-radius: 8px; padding: 16px 20px; margin: 10px 0 20px 0;'>\n")
@@ -2345,64 +2489,154 @@ if (!is.null(pathway_res$plots$enzyme_network)) {
 
 ---
 
+# Lipid Nomenclature Guide {.tabset}
+
+```{r nomenclature-guide, results='asis'}
+# Text and sketches: lipid_nomenclature_guide(). The section title gives the
+# anchor the banner and the boxes link to.
+cat(lipid_nomenclature_guide("intro"), "\n\n")
+.guide_tabs <- c("Symbols"                = "symbols",
+                 "Backbone structures"    = "backbones",
+                 "Ether vs plasmalogen"   = "ether",
+                 "Sphingoid bases (m/d/t)" = "sphingoid",
+                 "Head groups"            = "head_groups",
+                 "Annotation syntax"      = "syntax")
+for (.tab in names(.guide_tabs)) {
+  cat(sprintf("\n## %s\n\n", .tab), lipid_nomenclature_guide(.guide_tabs[[.tab]]), "\n\n")
+}
+```
+
+## Lipid classes
+
+```{r nomenclature-glossary, results='asis'}
+# The glossary describes classes; it does not annotate. Counts are a tally of
+# the canonical lipid_class of the analysed features, the one the class
+# analysis and the Excel export read, matched by the exact class token.
+.gl_has_class <- !is.null(pre$row_data) &&
+  all(c("feature_id", "lipid_class") %in% colnames(pre$row_data))
+# The analysed features: the rows of the working matrix, the population the
+# Executive Summary counts.
+.gl <- if (.gl_has_class) {
+  lipid_class_glossary_counts(
+    pre$row_data[as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work), , drop = FALSE])
+} else NULL
+.gl_tbl <- if (.gl_has_class) .gl$glossary else lipid_class_glossary()
+
+cat("Lipid classes with their LIPID MAPS shorthand token, full name, category and the abbreviation LipidSearch uses. Names and categories are those of the pipeline's class dictionary, which also names the classes in the result tables. A class marked *no* under *In class dictionary* is described here only: the result tables give its full name as *Unknown*. Use the search box to find an abbreviation.\n\n")
+
+if (.gl_has_class) {
+  cat(sprintf(paste0(
+    "**In this dataset:** of %s analysed lipid features, %s carry one of %d classes of this glossary ",
+    "and %s carry a class it has no entry for.\n\n"),
+    format(.gl$n_features, big.mark = ","), format(.gl$n_matched, big.mark = ","),
+    sum(.gl_tbl$n_lipids > 0), format(.gl$n_unmatched, big.mark = ",")))
+  # Classes of this dataset first.
+  .gl_tbl <- .gl_tbl[order(-.gl_tbl$n_lipids), , drop = FALSE]
+} else {
+  cat("*Dataset counts are not shown: the feature annotations of this run have no lipid class column.*\n\n")
+}
+
+.gl_shown <- data.frame(
+  Category              = .gl_tbl$category,
+  Class                 = .gl_tbl$lipid_class,
+  `Full name`           = .gl_tbl$full_name,
+  LipidSearch           = .gl_tbl$lipidsearch,
+  `In class dictionary` = ifelse(.gl_tbl$in_dictionary, "yes", "no"),
+  check.names = FALSE, stringsAsFactors = FALSE)
+if (.gl_has_class) .gl_shown[["Lipids in this dataset"]] <- .gl_tbl$n_lipids
+.gl_shown$Note <- .gl_tbl$note
+# Not make_dt(): it gives every numeric column two decimals, and these are counts.
+.gl_dt <- DT::datatable(
+  .gl_shown, caption = "Lipid classes and abbreviations", extensions = "Buttons",
+  rownames = FALSE, class = "compact stripe hover",
+  options = list(pageLength = 25, dom = "Bfrtip", scrollX = TRUE,
+                 buttons = list(list(extend = "csv", filename = "lipid_class_glossary"),
+                                list(extend = "excel", filename = "lipid_class_glossary"))))
+if (.gl_has_class) .gl_dt <- DT::formatRound(.gl_dt, "Lipids in this dataset", digits = 0)
+print(htmltools::tagList(.gl_dt))
+cat("\n\n")
+
+if (.gl_has_class && nrow(.gl$unmatched) > 0) {
+  cat("**Classes of this dataset without a glossary entry.** They are listed exactly as annotated; the glossary does not assign them to another class. *Unknown* is the class of a feature whose name gave none.\n\n")
+  print(knitr::kable(.gl$unmatched, col.names = c("Class as annotated", "Lipids"), row.names = FALSE))
+  cat("\n\n")
+}
+```
+
+---
+
 `r if (!show_output_files_lip) "<!--"`
 
 # Output Files
 
 ```{r output-files}
-files_tbl <- data.frame(
-  File = c(
-    "lipidomics_report.html",
-    "de_summary_all.csv",
-    "expression_matrix_normalized.csv"
-  ),
-  Description = c(
-    "This HTML report with all QC, DE, and lipid class analysis results",
-    "Full differential expression summary table across all contrasts",
-    "Normalized lipid expression matrix used for downstream analysis"
-  ),
-  stringsAsFactors = FALSE
-)
+# Names as the modules write them. A row is listed only when the stage that
+# writes the file ran, and the class-analysis tables are taken from the files
+# that stage reported, so the list cannot name a file that was not produced.
+.out_rows <- function(file, description) {
+  data.frame(File = file, Description = description, stringsAsFactors = FALSE)
+}
+files_tbl <- .out_rows(
+  c("report_lipidomics.html",
+    "Datasets/expr_normalized.tsv",
+    "Datasets/feature_annotations.tsv",
+    "Datasets/metadata_aligned.tsv"),
+  c("This report",
+    "Working intensity matrix: normalized, transformed and scaled as configured",
+    "Feature annotations: shorthand name, lipid class, chain totals",
+    "Sample metadata aligned to the intensity matrices"))
 
-# Add lipid class analysis output rows if class analysis was run
+if (!is.null(de_res$summary_df)) {
+  files_tbl <- rbind(files_tbl, .out_rows(
+    c("Final_results_ALL_P_*.xlsx",
+      "Final_results_DE_P_*.xlsx",
+      "Datasets/Final_results_lipidomics.tsv",
+      "Datasets/de_summary.tsv"),
+    c("Final results workbook: every lipid with annotations, normalized intensities and the statistics of every contrast",
+      "Final results workbook: the lipids passing the differential-analysis cutoffs",
+      "The final results table as TSV",
+      "Differential-analysis summary across all contrasts")))
+}
+
 if (!is.null(class_res)) {
-  class_rows <- data.frame(
-    File = "lipid_class_analysis.csv",
-    Description = "Lipid class composition and enrichment results",
-    stringsAsFactors = FALSE
-  )
-  files_tbl <- rbind(files_tbl, class_rows)
+  .class_file_desc <- c(
+    "lipid_class_abundance_totals.tsv" = "Class Abundance: per-sample class totals",
+    "lipid_class_abundance_stats.tsv"  = "Class Abundance: statistics per contrast",
+    "chain_saturation_stats.tsv"       = "Chain Saturation: statistics per contrast",
+    "chain_length_stats.tsv"           = "Chain Length (categories and carbon number): statistics per contrast",
+    "chain_profile_stats.tsv"          = "Per-Class Chain Profiles: statistics per contrast",
+    "lipid_class_ora.tsv"              = "Class Enrichment (ORA): every class, contrast and direction",
+    "lipid_chain_table.tsv"            = "Chains read from each lipid's shorthand name",
+    "lipid_chain_coverage.tsv"         = "What each lipid's name resolved to")
+  .class_written <- basename(class_res$files %||% character(0))
+  .class_tsv <- intersect(names(.class_file_desc), .class_written)
+  if (length(.class_tsv) > 0) {
+    files_tbl <- rbind(files_tbl, .out_rows(paste0("Datasets/", .class_tsv),
+                                            unname(.class_file_desc[.class_tsv])))
+  }
+  if (any(grepl("[.]png$", .class_written))) {
+    files_tbl <- rbind(files_tbl, .out_rows(
+      "Diagnostic_plots/lipid_class_*.png, chain_*.png, lipid_structure_map__*.png",
+      "The figures of the Lipid Class Analysis section"))
+  }
 }
 
-# Add feature selection outputs
 if (!is.null(rf_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "rf_importance.csv",
-    Description = "Random Forest feature importance scores",
-    stringsAsFactors = FALSE))
+  files_tbl <- rbind(files_tbl, .out_rows("Datasets/rf_importance.tsv",
+                                          "Random Forest feature importance scores"))
 if (!is.null(plsda_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "plsda_vip_scores.csv",
-    Description = "PLS-DA VIP scores for all features",
-    stringsAsFactors = FALSE))
-
-# Add biomarker discovery outputs
+  files_tbl <- rbind(files_tbl, .out_rows("Datasets/plsda_vip_scores.tsv",
+                                          "PLS-DA VIP scores"))
 if (!is.null(biomarker_res))
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = "biomarker_candidates.csv",
-    Description = "Biomarker candidate lipids with AUC, Cohen's d, and power metrics",
-    stringsAsFactors = FALSE))
+  files_tbl <- rbind(files_tbl, .out_rows(
+    "Datasets/biomarker_discovery.tsv",
+    "Biomarker candidate lipids with AUC, Cohen's d and power metrics"))
+if (!is.null(pathway_res))
+  files_tbl <- rbind(files_tbl, .out_rows(
+    c("Datasets/lipid_pathway_scores.tsv", "Datasets/lipid_predicted_enzymes.tsv"),
+    c("Lipid pathway scores (exploratory)", "Predicted enzymes (exploratory)")))
 
-# Add pathway analysis outputs
-if (!is.null(pathway_res)) {
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = c("pathway_scores.csv", "enzyme_predictions.csv"),
-    Description = c("Lipid pathway activity scores and significance",
-                    "Predicted enzymes in dysregulated lipid pathways"),
-    stringsAsFactors = FALSE))
-}
-
-make_dt(files_tbl, "Key Output Files")
+make_dt(files_tbl, "Key Output Files", pageLength = 25)
 ```
 
 `r if (!show_output_files_lip) "-->"`
@@ -2431,9 +2665,24 @@ if (norm_method != "N/A") {
   cat(sprintf("Data were normalized using %s. ", norm_method))
 }
 
+# Samples set aside before any group comparison (lipid_biological_pre()).
+n_technical <- length(pre$info$technical_samples %||% character(0))
+if (n_technical > 0) {
+  cat(sprintf(paste0(
+    "%d QC, pool or blank sample(s) were used for quality control only and took ",
+    "no part in the group comparisons. "), n_technical))
+}
+
 cat(sprintf(
   "Differential expression analysis was performed using %s. ", de_method
 ))
+
+# What the reported fold changes are, as recorded by run_lipidomics_de().
+fc_sentence <- switch(de_res$fold_change_from %||% "",
+  limma_model   = "Fold changes are the model estimates: the difference in mean log2 normalized intensity between the groups. ",
+  expr_norm_lin = "Fold changes are the ratio of the group mean normalized intensities. ",
+  "")
+cat(fc_sentence)
 
 cat(sprintf(
   "Lipids were considered differentially expressed at adjusted p-value <= %.2f and |fold change| >= %.2f. ",
@@ -2447,7 +2696,7 @@ cat(sprintf(
 ))
 
 if (!is.null(class_res)) {
-  cat(" Lipid class analysis was performed to characterize class composition, chain saturation, chain length distributions, and class-level over-representation among DE lipids.")
+  cat(" Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with limma on log2(total + 1), Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
 }
 
 if (!is.null(rf_res) || !is.null(plsda_res)) {

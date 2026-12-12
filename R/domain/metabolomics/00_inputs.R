@@ -171,10 +171,6 @@ validate_metabolomics_config <- function(cfg) {
          "Leaving it in place would silently fall back to defaults and change your results.")
   }
 
-  # Which samples are QC must be stated, not inferred: fail here, before any
-  # computation, when the two QC keys are absent or only half set.
-  metab_is_qc_sample(cfg[["qc"]])
-
   norm <- cfg$preprocessing
   if (!is.null(norm)) {
     assert_one_of(norm$sample_norm, "preprocessing$sample_norm",
@@ -982,17 +978,38 @@ get_sample_filter_rules_metab <- function(cfg) {
 
 #' Apply simple sample filtering
 #'
-#' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE.
+#' Supports rules like exclude_blanks=TRUE and exclude_qc=TRUE, which read the
+#' TRUE/FALSE metadata columns \code{is_blank} and \code{is_QC} through
+#' \code{read_flag()}. A rule whose column has a missing or unreadable value
+#' stops the run.
+#' @param sample_ids Sample ids, in the row order of \code{meta}.
+#' @param meta       Sample metadata data.frame.
+#' @param rules      The \code{sample_filter$rules} list.
+#' @param sample_col Metadata column holding the sample ids.
 #' @return Character vector of sample IDs to keep.
 apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   keep <- rep(TRUE, length(sample_ids))
   
+  # An exclusion rule acts on a flag column. A value that is missing or is not
+  # a flag cannot say whether its sample should go, so the run stops rather
+  # than keep that sample without saying so.
+  flagged <- function(column) {
+    flag <- read_flag(meta[[column]])
+    if (anyNA(flag)) {
+      stop(sprintf(paste0(
+        "sample_filter: metadata column '%s' must hold TRUE or FALSE for every ",
+        "sample (\"TRUE\"/\"FALSE\" or 1/0 are read too), but %d of %d value(s) ",
+        "are missing or not a flag. Complete the column, or turn the rule that ",
+        "reads it off."), column, sum(is.na(flag)), length(flag)), call. = FALSE)
+    }
+    flag
+  }
   if (isTRUE(rules$exclude_blanks) && "is_blank" %in% colnames(meta)) {
-    keep <- keep & !meta$is_blank
+    keep <- keep & !flagged("is_blank")
   }
   
   if (isTRUE(rules$exclude_qc) && "is_QC" %in% colnames(meta)) {
-    keep <- keep & !meta$is_QC
+    keep <- keep & !flagged("is_QC")
   }
   
   # Explicit exclude list
@@ -1001,4 +1018,42 @@ apply_sample_filter_metab <- function(sample_ids, meta, rules, sample_col) {
   }
   
   sample_ids[keep]
+}
+
+
+#' Flag the QC (pooled) samples named by the QC config
+#'
+#' The single reader of \code{qc.qc_flag_column} and \code{qc.qc_flag_value}
+#' for the QC views: the QC suite's "without QC" subset and the "without QC"
+#' diagnostics of the analysis run both call it, so they cannot disagree about
+#' which samples are QC. A sample is QC when \code{read_flag()} reads the flag
+#' column as TRUE, or when it equals \code{qc_flag_value} ignoring case.
+#'
+#' It deliberately does not cover the other, separately configured readers:
+#' \code{filter_to_biological()} (which samples are tested),
+#' \code{sample_filter.rules.exclude_qc} (the literal \code{is_QC} column) and
+#' \code{preprocessing.drift_correction.qc_flag_col}.
+#'
+#' @param meta   Sample metadata data.frame.
+#' @param qc_cfg The \code{qc:} block of the metabolomics config (may be NULL).
+#'   \code{qc_flag_column} defaults to \code{"is_QC"}, \code{qc_flag_value} to
+#'   \code{"qc"}.
+#' @return Logical vector with one value per row of \code{meta} (TRUE = QC
+#'   sample; a missing flag is FALSE), or NULL when the flag column is not in
+#'   \code{meta}.
+#' @examples
+#' meta <- data.frame(sample_id = c("S1", "S2", "P1"), is_QC = c(FALSE, FALSE, TRUE))
+#' metab_qc_flag_mask(meta)
+metab_qc_flag_mask <- function(meta, qc_cfg = NULL) {
+  flag_col <- qc_cfg$qc_flag_column %||% "is_QC"
+  if (!flag_col %in% colnames(meta)) return(NULL)
+
+  flag_vals <- meta[[flag_col]]
+  if (is.logical(flag_vals)) return(isTRUE_vec(flag_vals))
+
+  # A flag (read_flag(): the same reading as every other flag column), or the
+  # configured value of a label column such as treatment == "qc".
+  char_vals  <- tolower(trimws(as.character(flag_vals)))
+  flag_value <- tolower(trimws(qc_cfg$qc_flag_value %||% "qc"))
+  isTRUE_vec(flag_vals) | (!is.na(flag_vals) & char_vals == flag_value)
 }

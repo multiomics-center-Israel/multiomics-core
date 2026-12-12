@@ -1,24 +1,22 @@
 # R/modules/metabolomics/05d_mod_mummichog_ma.R
 #
 # Target-ready stage for the MetaboAnalyst-compatible mummichog engine
-# (06j-06n), selected with modes.metabolomics.enrichment.mummichog.engine:
-# metaboanalyst. It fills the same target as the python stage (05b),
-# metab_mummichog_pinned_files, and writes beside it — per contrast under
-# mummichog_pinned/<contrast>/metaboanalyst/, with the same contrasts.tsv map —
-# so the report, exports and Shiny payload read it through the same targets.
+# (06j-06o), the pipeline's mummichog engine. It fills metab_mummichog_pinned_files
+# and writes per contrast under mummichog_pinned/<contrast>/metaboanalyst/, with
+# a contrasts.tsv map, so the report, exports and Shiny payload read it through
+# that one target.
 #
-# Differences from the python stage that a reader of the results must know:
+# What a reader of the results must know:
 #   * ionization_mode: mixed is ONE joint analysis of both polarities (one
-#     peak list, one background, one permutation null), as MetaboAnalyst does —
-#     not one run per polarity. positive / negative read every feature as that
-#     polarity, with MetaboAnalyst's ion lists (25 positive, 16 negative forms).
+#     peak list, one background, one permutation null), as MetaboAnalyst does.
+#     positive / negative read every feature as that polarity, with
+#     MetaboAnalyst's ion lists (25 positive, 16 negative forms).
 #   * the cutoff is inclusive (p <= p_cutoff), MetaboAnalyst's SetMummichogPval;
 #   * permutation i is seeded 123 + i (MetaboAnalyst's own seeds), not from
 #     params.seed;
-#   * the model must be a readable JSON (model_ref / model_json): the built-in
-#     human_mfn model lives inside the python package and has no masses here;
+#   * the model must be a readable JSON (model_ref / model_json);
 #   * GSEA runs here, in the stage, on the same ECs and pathway sets as the
-#     ORA (06o), not in the report layer from python EC tables.
+#     ORA (06o).
 
 
 #' Run the MetaboAnalyst-compatible mummichog engine for every contrast
@@ -48,28 +46,34 @@ mod_mummichog_metaboanalyst <- function(pre, de_res, config, out_dir) {
     message("mummichog (metaboanalyst): disabled in config — skipping")
     return(NULL)
   }
-  if (!identical(mmc_engine(config), "metaboanalyst")) {
-    .mmc_stop("mod_mummichog_metaboanalyst() called with mummichog.engine '",
-              mmc_engine(config), "'.")
+  mmc_check_engine(config)
+  # positive_mode chose the python engine's positive ion list. This engine has
+  # one list per polarity and never reads the key, so nothing changes; but a
+  # config that sets it was written for the removed engine, and its reader
+  # should know the results come from a different one.
+  if (!is.null(mummi_cfg$positive_mode)) {
+    warning("mummichog: positive_mode is set, but it belonged to the removed ",
+            "python engine and is ignored: the MetaboAnalyst-compatible engine ",
+            "matches positive-ion features against its own positive ion list ",
+            "whatever this key says. If this config was written for the python ",
+            "engine, its results came from a different engine and are not ",
+            "comparable pathway for pathway. Remove positive_mode to silence ",
+            "this warning. See docs/mummichog.md, 'The python engine was ",
+            "removed'.", call. = FALSE)
   }
-  # Said once per stage run, ahead of the prerequisite checks below: a config
-  # written for the python engine that names no engine lands here, and should
-  # read why before it reads "needs a model".
-  if (identical(mmc_engine_record(config)$engine_source, "default")) {
-    message("mummichog: the config names no engine, so the default applies: ",
-            "engine: metaboanalyst (MetaboAnalyst-compatible). To run the ",
-            "pinned python mummichog instead, or to reproduce an earlier ",
-            "analysis that used it, set engine: python. See docs/mummichog.md.")
-  }
+  # Before any work: results of the removed python engine in this output
+  # directory stop the stage rather than sit beside the new ones.
+  .mmc_refuse_python_results(file.path(out_dir, "mummichog_pinned"))
 
   # -- parameters ---------------------------------------------------------------
   mode <- tolower(as.character(mummi_cfg$ionization_mode %||% ""))
   if (length(mode) != 1L || !mode %in% c("mixed", "positive", "negative")) {
-    .mmc_stop("engine 'metaboanalyst' needs ionization_mode \"mixed\" (one joint ",
+    .mmc_stop("mummichog needs ionization_mode \"mixed\" (one joint ",
               "analysis of both polarities), \"positive\" or \"negative\"; got '",
               paste(mummi_cfg$ionization_mode, collapse = ", "), "'. ",
-              "(\"pos_default\" is a python mummichog ion list with no ",
-              "MetaboAnalyst equivalent.)")
+              if (identical(mode, "pos_default")) paste0(
+                "\"pos_default\" was an ion list of the removed python engine, ",
+                "with no MetaboAnalyst equivalent. ", .mmc_python_removed_note()))
   }
   num1 <- function(x, key, default) {
     v <- x %||% default
@@ -86,28 +90,31 @@ mod_mummichog_metaboanalyst <- function(pre, de_res, config, out_dir) {
   min_lib  <- num1(mummi_cfg$min_pathway_size, "min_pathway_size", 3)
   force_primary_ion <- .mmc_as_flag(mummi_cfg$force_primary_ion,
                                     "force_primary_ion") %||% TRUE
-  # GSEA: same switch and overrides as the python engine's; defaults are
-  # MetaboAnalyst's. It needs fgsea.
+  # GSEA: on unless gsea_enabled is false. It needs fgsea. The method is resolved here, ahead of the per-contrast loop, so an
+  # invalid gsea_method stops the stage instead of failing each contrast's GSEA.
   gsea_on <- isTRUE(mummi_cfg$gsea_enabled %||% TRUE)
   if (gsea_on && !requireNamespace("fgsea", quietly = TRUE)) {
     message("mummichog (metaboanalyst): fgsea not available — GSEA skipped")
     gsea_on <- FALSE
   }
   gsea_settings <- list(
-    n_perm   = mummi_cfg$gsea_permutations %||% .MMC_GSEA_DEFAULTS$n_perm,
     min_size = mummi_cfg$gsea_min_size     %||% .MMC_GSEA_DEFAULTS$min_size,
     max_size = mummi_cfg$gsea_max_size     %||% .MMC_GSEA_DEFAULTS$max_size,
-    seed     = mummi_cfg$gsea_seed         %||% .MMC_GSEA_DEFAULTS$seed)
+    seed     = mummi_cfg$gsea_seed         %||% .MMC_GSEA_DEFAULTS$seed,
+    method   = mmc_gsea_method(mummi_cfg))
+  # The permutation count is the legacy method's setting only; the default
+  # method has none (mmc_gsea_method() refuses the key).
+  if (identical(gsea_settings$method, "metaboanalyst_legacy")) {
+    gsea_settings$n_perm <-
+      mummi_cfg$gsea_permutations %||% .MMC_GSEA_DEFAULTS$n_perm
+  }
 
   # -- model -> library, once ---------------------------------------------------
-  network <- mmc_select_model(mummi_cfg,
-                              organism  = config$modes$metabolomics$organism,
-                              cache_dir = "envs/mummichog-models")
-  if (identical(network, "human_mfn") || !file.exists(network)) {
-    .mmc_stop("engine 'metaboanalyst' needs a readable metabolic model JSON ",
-              "(model_ref or model_json); the built-in human_mfn model lives ",
-              "inside the python mummichog package and carries no compound ",
-              "masses here.")
+  network <- mmc_select_model(mummi_cfg, cache_dir = "envs/mummichog-models")
+  if (!file.exists(network)) {
+    .mmc_stop("the metabolic model '", network, "' (model_json) is not a ",
+              "readable file. Give the path of a model JSON on this machine, ",
+              "or a published model with model_ref.")
   }
   lib <- mmc_ma_library_from_model(network)
   pathway_ids <- stats::setNames(lib$pathways$id, lib$pathways$name)
@@ -176,8 +183,8 @@ mod_mummichog_metaboanalyst <- function(pre, de_res, config, out_dir) {
       merged <- merge(de, row_data[, c("feature_id", mz_col, rt_col, ".polarity")],
                       by = "feature_id")
       # The peak list's score is MetaboAnalyst's t.score: the signed DE
-      # statistic the GSEA ranks on, chosen from the DE method exactly as for
-      # the python engine's GSEA (mmc_gsea_rank_metric). The ORA does not use
+      # statistic the GSEA ranks on, chosen from the DE method by
+      # mmc_gsea_rank_metric(). The ORA does not use
       # it; it becomes each EC's GSEA score (the max over its members).
       rank <- mmc_gsea_rank_metric(
         merged, de_method = if (is.data.frame(de_res)) NULL else de_res$method)
@@ -193,7 +200,7 @@ mod_mummichog_metaboanalyst <- function(pre, de_res, config, out_dir) {
                           polarity = merged$.polarity,
                           stringsAsFactors = FALSE)
       # MetaboAnalyst drops rows with a missing value before anything else
-      # (SanityCheckMummichogData); the python stage does too. Done here,
+      # (SanityCheckMummichogData). Done here,
       # visibly, because mmc_ma_prepare_peaks() itself refuses gaps.
       complete <- stats::complete.cases(peaks)
       if (!all(complete)) {

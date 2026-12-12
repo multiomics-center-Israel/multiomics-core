@@ -147,8 +147,8 @@ compute_tmm_cpm <- function(counts) {
 #' Resolve the RNA-seq normalization to report
 #'
 #' The one reading of which normalization produced \code{expr_work}, shared by
-#' the HTML report, the pipeline summary, the PowerPoint and the commentary so
-#' that all of them describe the same run. Priority: preprocessed input (the
+#' the HTML report and the pipeline summary so that both describe the same
+#' run. Priority: preprocessed input (the
 #' pipeline normalized nothing), then the method recorded at runtime (a VST
 #' that fails falls back to TMMlogCPM, so the recorded method wins over the
 #' configured one), then the configured method when nothing was recorded.
@@ -268,4 +268,36 @@ compute_tpm <- function(counts, gene_lengths_bp) {
     tpm <- sweep(rpk, 2, sf, "/") * 1e6
     rownames(tpm) <- common
     tpm
+}
+
+#' Fill in the sample column for the RNA QC plots
+#'
+#' The QC plots read the sample column from \code{effects$samples}, which the
+#' config template sets but nothing requires; without it the QC PCA and
+#' heatmaps stopped. When it is unset (NULL or ""), this falls back to the
+#' column the RNA loader aligns the counts on, \code{id_columns$sample_col}, and
+#' then the loader's default \code{"SampleID"}, and writes the answer back so
+#' every QC plot reads the same column. The RNA QC modules (pre-DE, post-DE and
+#' batch-correction QC) apply it on entry; the two QC drawers apply it again so
+#' they also work when called directly. A set value is kept as it is, so
+#' configs that already work plot exactly as before.
+#'
+#' @param cfg The \code{modes$rna} config block.
+#' @return \code{cfg} with \code{effects$samples} set.
+with_rna_sample_col <- function(cfg) {
+    is_set <- function(x) !is.null(x) && !identical(x, "")
+    col <- if (is_set(cfg$effects$samples)) {
+        cfg$effects$samples
+    } else if (is_set(cfg$id_columns$sample_col)) {
+        cfg$id_columns$sample_col
+    } else {
+        "SampleID"
+    }
+    if (!is.character(col) || length(col) != 1L || is.na(col)) {
+        stop("[rnaseq QC] The sample column must be one column name ",
+             "(effects$samples or id_columns$sample_col in modes$rna); got: ",
+             paste(format(col), collapse = ", "), call. = FALSE)
+    }
+    cfg$effects$samples <- col
+    cfg
 }

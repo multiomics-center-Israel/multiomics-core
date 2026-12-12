@@ -28,9 +28,8 @@ The rules below protect our architecture and our data. The last three sections (
 
 ```
 _targets.R         pipeline definition only — NO helper functions go here
-R/                 source of truth for every function, in a strict 5-layer load order:
+R/                 source of truth for every function, in a strict 4-layer load order:
   core/              generic utilities (io, validation, plotting, Excel export, clustering)
-  services/          external integrations (AI commentary)
   domain/<omics>/    omics-specific logic (rnaseq, proteomics, metabolomics, multiomics)
   modules/<omics>/   target-ready wrappers (mod_*) around domain logic
   pipeline/<omics>/  {targets} orchestration (sourced LAST)
@@ -40,7 +39,7 @@ renv.lock          dependency lockfile — gitted, do NOT casually change
 _targets/          pipeline cache — gitignored, NEVER touch
 ```
 
-**Layers depend downward only.** `core` must not depend on `services`, `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
+**Layers depend downward only.** `core` must not depend on `domain` or `modules`; `domain` must not depend on `modules`. A helper shared across layers belongs in the lowest appropriate shared layer consistent with its ownership; do not move domain-specific logic into `core` merely to make it reachable.
 
 > **Repo map:** see `PROJECT_STRUCTURE.md` for the full scanned map (layers, per-file roles, config layout, Shiny contract) — read it after this file. If the layout here drifts from reality, fix it — *but only after asking the user.*
 
@@ -167,13 +166,14 @@ We work with biological data. Some of it may be unpublished, patient-associated,
 
 ---
 
-## Running R — you don't, we do
+## Running R
 
-- **Never run R.** Not `R`, not `Rscript`, not the test suite, not `tar_validate()`, not a one-liner to check what a function returns.
-- **Never install R or an R package.** Not `install.packages()`, not a system package manager, not into a scratch library. A missing package is a reason to hand the check over, not to go and fetch it.
-- **When you need a result from R, write the commands and ask us to run them.** Give a block we can paste, say what you expect to see, and wait for the answer before continuing.
+- **You may run R when it is already installed in the developer's own project environment** (their machine, their `renv` library): `Rscript`, the test suite, `tar_validate()`, a one-liner to check what a function returns. A developer can opt out in their personal `CLAUDE.md` (`~/.claude/CLAUDE.md` or `CLAUDE.local.md`); if they do, follow it.
+- **Never install R or an R package.** Not `install.packages()`, not a system package manager, not into a scratch library. If R or a package is missing (as in cloud sessions), that is a reason to hand the check over, not to go and fetch it.
+- **When you can't run it, write the commands and ask us to run them.** Give a block we can paste, say what you expect to see, and wait for the answer before continuing.
+- Running R does not lift the other rules: still no `tar_make()` or `tar_destroy()` unless asked, no `renv::snapshot()`, and no printing data values.
 
-**Why:** your environment is not the one this pipeline runs in. Different R version, no Bioconductor packages, and options like `keep.source` differ from an interactive session. A green result there can hide a failure we would hit, and a red one can be an artefact of your sandbox — we have had both. Running it yourself does not save a round trip, it adds one.
+**Why not install it yourself:** a sandbox is not the environment this pipeline runs in. Different R version, no Bioconductor packages, and options like `keep.source` differ from an interactive session. A green result there can hide a failure we would hit, and a red one can be an artefact of your sandbox — we have had both.
 
 This applies to verification claims too. If you could not run something, **say so plainly** in the PR body and leave the checklist box unticked, rather than wording it so it reads as checked. Checks that need no R are still yours to do and worth doing: re-reading the diff, brace balance, grepping for a symbol, confirming a function is defined once.
 
@@ -196,6 +196,18 @@ This project uses `{renv}` for reproducible dependencies. The rules:
 - Before declaring a change done, suggest the user run:
   - `targets::tar_validate()` — does the pipeline parse?
   - `targets::tar_outdated()` — what would re-run? Surprises mean you touched something deeper than intended.
+
+---
+
+## Architecture decision records
+
+Significant architectural decisions are recorded in `docs/adr/` (index and format in `docs/adr/README.md`).
+
+- **When:** consider an ADR for a significant new architectural decision, or a change to an existing one, such as a contract between pipeline stages, a data flow, or a scientific rule that several components follow.
+- **Not for:** routine code changes, bug fixes, minor refactors, or every PR.
+- **Content:** an ADR explains why a decision was made, not how the code works. Keep it short, and don't repeat the READMEs.
+- **Before changing an established decision**, read the relevant ADR first.
+- **To replace a decision**, write a new ADR. Mark the old one `Superseded by NNNN` instead of rewriting it.
 
 ---
 
@@ -258,7 +270,7 @@ This protects the user from autopilot mistakes while not blocking them when they
 
 Your own reading of a diff is not the bar. A PR is ready to merge when **CI is green and Codex returns with no findings, both on the head you last pushed** — not before.
 
-This is the same reasoning as *Running R — you don't, we do*: it is a check you cannot perform on yourself, so hand it over and wait for the answer.
+This is the same reasoning as handing over an R check you cannot run: it is a check you cannot perform on yourself, so hand it over and wait for the answer.
 
 **Read the review threads, not the summary.** Codex posts a summary comment *and* inline threads. The summary has said "Didn't find any major issues" on a commit that carried three inline P2 findings. When they disagree, the threads are the review.
 

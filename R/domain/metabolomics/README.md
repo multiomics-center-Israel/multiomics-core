@@ -81,40 +81,6 @@ There is no separate `normalization:` block.
     with `scaling` other than `"none"` the run stops, because the correction is
     not valid on centered or scaled features (see #362).
 
-## QC samples: `qc.qc_flag_column` and `qc.qc_flag_value`
-
-Which samples are pooled QC is stated in the config and nowhere else. Both keys
-are required; `validate_metabolomics_config()` rejects a config that lacks
-either one, or sets only one of them.
-
-```yaml
-qc:
-  qc_flag_column: "treatment"   # metadata column that marks the QC samples
-  qc_flag_value: "QC"           # value in that column meaning "QC"
-```
-
-An experiment without QC samples says so explicitly:
-
-```yaml
-qc:
-  qc_flag_column: null
-  qc_flag_value: null
-```
-
-- The match is exact, ignoring case and surrounding spaces, on that column
-  only. Sample names and group names are not inspected, so a biological group
-  called `pool_A` is kept.
-- `metab_is_qc_sample()` (`03_differential.R`) is the one function that reads
-  these keys. The differential-abundance test, QEA/ssGSEA, clustering and the
-  "without QC" plots all take their QC samples from it.
-- A column that is not in the sample metadata stops the run. A value that no
-  sample carries gives a warning and removes nothing.
-- A missing key is not read as "no QC": a config written before these keys
-  were required must be updated before it runs.
-- Blanks are not handled here; they are expected to be removed before the
-  table reaches the pipeline. Drift correction and the PQN `pooled_qc`
-  reference keep their own column, `preprocessing.drift_correction.qc_flag_col`.
-
 ## Main targets after `metab_pre`
 
 | Target | Built by | Domain code |
@@ -122,9 +88,9 @@ qc:
 | `metab_de_res` | `mod_metabolomics_de()` | `03_differential.R`: `run_metabolomics_de()` (`de.method`: `limma`, `t_test` (Welch), `t_test_equal`, `wilcoxon`), `load_precomputed_metabolomics_de()`, `build_de_summary()` |
 | `metab_feature_sel_res` | `mod_metabolomics_feature_selection()` | `04_feature_selection.R` (random forest, PLS-DA) |
 | `metab_enrichment_res` | `mod_metabolomics_enrichment()` | `06_enrichment.R`: QEA, ssGSEA, ORA, GSEA |
-| `metab_mummichog_pinned_files` | `mod_mummichog_pinned()` (only when mummichog is enabled), or `mod_mummichog_metaboanalyst()` with `mummichog.engine: metaboanalyst` | `06c`–`06e_mummichog_*.R`; MetaboAnalyst-compatible engine `06j`–`06n_mummichog_ma_*.R` |
-| `metab_mummichog_sections` | `mod_mummichog_sections()` | `06e_mummichog_plots.R`: `build_mummichog_report_sections()` (ORA plot + table, GSEA, evidence, Summary) |
-| `metab_mummichog_exports` | `mod_mummichog_exports()` | `06e_mummichog_plots.R`: `save_mummichog_exports()`, `clear_orphan_mummichog_gsea_exports()` |
+| `metab_mummichog_pinned_files` | `mod_mummichog_metaboanalyst()` (only when mummichog is enabled) | the MetaboAnalyst-compatible engine `06j`–`06o_mummichog_ma_*.R`; shared helpers `06c_mummichog_common.R`, model selection `06d`, GSEA methods `06g`, feature polarity `06i` |
+| `metab_mummichog_sections` | `mod_mummichog_sections()` | `06e_mummichog_plots.R`: `build_mummichog_report_sections()` (ORA plot + table, GSEA, evidence, Summary); ORA evidence from `06s_mummichog_ma_evidence.R` and GSEA Evidence from `06w_mummichog_ma_gsea_evidence.R`, with the shared parts in `06f_mummichog_evidence.R`; report-facing overview, detailed ORA table and input counts from `06t_mummichog_presentation.R` (beside the Shiny-facing Summary, never instead of it) |
+| `metab_mummichog_exports` | `mod_mummichog_exports()` | `06e_mummichog_plots.R`: `save_mummichog_exports()`, `clear_orphan_mummichog_gsea_exports()`; the all-contrast workbook from `06v_mummichog_workbook.R`, with the across-contrast view from `06u_mummichog_across.R` |
 | `metab_final_results` | `write_metabolomics_final_results()` | `05_outputs_legacy.R`: `build_final_results_metabolomics()`, `build_group_cv_metabolomics()` |
 | `metab_shiny_payload` | `save_shiny_payload_metabolomics()` → `build_shiny_payload_metabolomics()` | `07_shiny_export.R` |
 | `metab_report` | `mod_metabolomics_report()` | `R/pipeline/metabolomics/templates/report_metabolomics.Rmd` |
@@ -364,7 +330,7 @@ Enrichment/
 -   The mummichog stage is separate and keeps its own `mummichog_pinned/` tree.
 
 Other domain files: `08_metabolite_network.R`, `10_drift_correction.R`,
-`10_pipeline_summary.R`, `11_powerpoint.R`. The preprocessing modules
+`10_pipeline_summary.R`. The preprocessing modules
 (`mod_met_*`) are in `R/modules/metabolomics/00_mod_preprocessing.R`.
 
 User-facing text says "features", "metabolites" and "differential abundance".

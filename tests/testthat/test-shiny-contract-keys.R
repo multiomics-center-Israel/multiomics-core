@@ -108,3 +108,195 @@ test_that("contrasts, clust_patterns_list and clust_heatmap_partition_fig are ca
         expect_identical(p$clust_heatmap_partition_fig, "G", info = omics)
     }
 })
+
+# --- batch_qc -------------------------------------------------------------------
+
+test_that("batch_qc is a registered optional key, present as NULL in every builder by default", {
+    expect_true("batch_qc" %in% get_canonical_keys())
+    expect_false("batch_qc" %in% get_required_keys())
+    for (omics in omics_types) {
+        p <- build_min_payload(omics)
+        expect_true("batch_qc" %in% names(p), info = omics)
+        expect_null(p$batch_qc, info = omics)
+    }
+})
+
+test_that("a payload written before batch_qc existed gets no missing-key warning for it", {
+    p <- build_min_payload("rnaseq")
+    p$batch_qc <- NULL  # removes the key, as in an older payload
+    warnings <- character(0)
+    withCallingHandlers(
+        assert_shiny_payload_contract(p, context = "older payload"),
+        warning = function(w) {
+            warnings <<- c(warnings, conditionMessage(w))
+            invokeRestart("muffleWarning")
+        }
+    )
+    expect_false(any(grepl("batch_qc", warnings)))
+})
+
+# A ggplot carrying the attributes qc_pca_scatter() attaches.
+bq_plot <- function(title) {
+    p <- ggplot2::ggplot(data.frame(x = 1:3, y = c(2, 1, 3)), ggplot2::aes(x, y)) +
+        ggplot2::geom_point() + ggplot2::ggtitle(title)
+    attr(p, "pca_result") <- stats::prcomp(matrix(c(1, 2, 3, 4, 6, 5, 7, 9, 8), nrow = 3))
+    attr(p, "scores") <- data.frame(PC1 = c(-1, 0, 1))
+    p
+}
+bq_columns <- function() {
+    data.frame(column = c("Condition", "Batch"),
+               label = c("Condition (group kept by the correction)", "Batch (batch)"),
+               stringsAsFactors = FALSE)
+}
+bq_de <- function() list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE)
+
+test_that("new_batch_qc_payload pairs the PCA plots with their labels and drops the prcomp", {
+    skip_if_not_installed("ggplot2")
+    panels <- list(bq_plot("u1"), bq_plot("c1"), bq_plot("u2"), bq_plot("c2"))
+    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                               panels, bq_columns())
+
+    expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
+                       "figures"))
+    expect_named(bq$figures, c("pca", "samples_hm", "top_de_hm"))
+    expect_length(bq$figures$pca, 2)
+    expect_identical(bq$figures$pca[[2]]$column, "Batch")
+    expect_identical(bq$figures$pca[[2]]$label, "Batch (batch)")
+
+    without <- function(p) {
+        attr(p, "pca_result") <- NULL
+        p
+    }
+    expect_identical(bq$figures$pca[[1]]$uncorrected, without(panels[[1]]))
+    expect_identical(bq$figures$pca[[1]]$corrected, without(panels[[2]]))
+    expect_identical(bq$figures$pca[[2]]$uncorrected, without(panels[[3]]))
+    expect_identical(bq$figures$pca[[2]]$corrected, without(panels[[4]]))
+    expect_false(is.null(attr(bq$figures$pca[[1]]$corrected, "scores")))
+})
+
+test_that("new_batch_qc_payload keeps a heatmap pair only when both sides exist", {
+    skip_if_not_installed("ggplot2")
+    panels <- list(bq_plot("u1"), bq_plot("c1"), bq_plot("u2"), bq_plot("c2"))
+    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                               panels, bq_columns(),
+                               samples_hm = list(uncorrected = "U", corrected = "C"),
+                               top_de_hm = list(uncorrected = "U", corrected = NULL))
+    expect_identical(bq$figures$samples_hm, list(uncorrected = "U", corrected = "C"))
+    expect_true("top_de_hm" %in% names(bq$figures))
+    expect_null(bq$figures$top_de_hm)
+})
+
+test_that("new_batch_qc_payload refuses panels that do not match their labels", {
+    skip_if_not_installed("ggplot2")
+    panels <- list(bq_plot("u1"), bq_plot("c1"), bq_plot("u2"))
+    expect_error(new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                                      panels, bq_columns()),
+                 "two PCA plots")
+})
+
+test_that("the RNA builder stores the batch_qc block it is given", {
+    skip_if_not_installed("ggplot2")
+    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ])
+    samples <- paste0("s", 1:4)
+    mat <- matrix(as.numeric(1:24), nrow = 6, dimnames = list(paste0("f", 1:6), samples))
+    meta <- data.frame(sample_id = samples, grp = c("A", "A", "B", "B"),
+                       row.names = samples, stringsAsFactors = FALSE)
+    p <- quiet(build_shiny_payload_rnaseq(
+        pre = list(expr_filt = mat, expr_work = mat, meta = meta,
+                   row_data = data.frame(gene_id = rownames(mat), stringsAsFactors = FALSE)),
+        inputs = list(contrasts = NULL),
+        config = list(modes = list(rna = list(
+            de = list(padj_cutoff = 0.05, linear_fc_cutoff = 1.5),
+            normalization = list(method = "TMMlogCPM"),
+            effects = list(color = list("grp")),
+            id_columns = list(gene_id = "gene_id")))),
+        batch_qc = bq))
+    expect_identical(p$batch_qc, bq)
+})
+
+# --- batch_qc validation ---------------------------------------------------------
+
+# Warning messages from assert_shiny_payload_contract() that mention batch_qc.
+batch_qc_warnings <- function(p) {
+    warnings <- character(0)
+    withCallingHandlers(
+        assert_shiny_payload_contract(p, strict = FALSE, context = "rnaseq"),
+        warning = function(w) {
+            warnings <<- c(warnings, conditionMessage(w))
+            invokeRestart("muffleWarning")
+        }
+    )
+    grep("batch_qc", warnings, value = TRUE)
+}
+
+valid_bq <- function() {
+    new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                         list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
+                         samples_hm = list(uncorrected = "U", corrected = "C"))
+}
+
+test_that("validate_batch_qc_payload accepts NULL and a block from new_batch_qc_payload", {
+    skip_if_not_installed("ggplot2")
+    expect_true(validate_batch_qc_payload(NULL))
+    expect_true(validate_batch_qc_payload(valid_bq()))
+    # No group recorded, DE not fitted (pre-computed tables): still valid.
+    bq <- new_batch_qc_payload("combat", c("Batch", "Lane"), NA, FALSE,
+                               list(fitted = FALSE, input = NA_character_,
+                                    batch_covariate = NA),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ])
+    expect_true(validate_batch_qc_payload(bq))
+})
+
+test_that("the payload contract flags a batch_qc that is not a list", {
+    p <- build_min_payload("rnaseq")
+    p["batch_qc"] <- list("limma")
+    expect_true(any(grepl("batch_qc must be a list or NULL", batch_qc_warnings(p))))
+})
+
+test_that("the payload contract passes a valid batch_qc without a warning about it", {
+    skip_if_not_installed("ggplot2")
+    p <- build_min_payload("rnaseq")
+    p["batch_qc"] <- list(valid_bq())
+    expect_length(batch_qc_warnings(p), 0)
+})
+
+test_that("validate_batch_qc_payload names the field that is wrong", {
+    skip_if_not_installed("ggplot2")
+    no_figures <- valid_bq()
+    no_figures$figures <- NULL
+    expect_error(validate_batch_qc_payload(no_figures), "missing: figures")
+
+    bad_method <- valid_bq()
+    bad_method$method <- c("limma", "combat")
+    expect_error(validate_batch_qc_payload(bad_method), "\\$method")
+
+    bad_de <- valid_bq()
+    bad_de$de <- list(fitted = TRUE)
+    expect_error(validate_batch_qc_payload(bad_de), "\\$de")
+
+    half_pca <- valid_bq()
+    half_pca$figures$pca[[1]]$corrected <- NULL
+    expect_error(validate_batch_qc_payload(half_pca), "pca\\[\\[1\\]\\] is missing: corrected")
+
+    half_pair <- valid_bq()
+    half_pair$figures$samples_hm <- list(uncorrected = "U")
+    expect_error(validate_batch_qc_payload(half_pair), "samples_hm")
+})
+
+test_that("validate_batch_qc_payload warns about every problem when not strict", {
+    skip_if_not_installed("ggplot2")
+    bq <- valid_bq()
+    bq$method <- NA_character_
+    bq$qc_keys_corrected <- NA
+    expect_false(suppressWarnings(validate_batch_qc_payload(bq, strict = FALSE)))
+    warnings <- character(0)
+    withCallingHandlers(
+        validate_batch_qc_payload(bq, strict = FALSE),
+        warning = function(w) {
+            warnings <<- c(warnings, conditionMessage(w))
+            invokeRestart("muffleWarning")
+        }
+    )
+    expect_length(warnings, 2)
+})

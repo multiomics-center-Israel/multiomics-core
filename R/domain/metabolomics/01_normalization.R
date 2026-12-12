@@ -21,6 +21,9 @@
 #' @param row_data data.frame with at least a column matching ref_col (for IS).
 #' @param groups  Character/factor vector of group labels per sample
 #'                (required for eigenms; ignored by other methods).
+#' @param ref_samples Column indices (or names) of the samples whose median
+#'                spectrum is the PQN reference (for method = "pqn"); NULL uses
+#'                every sample.
 #' @param meta    data.frame of per-sample metadata (for method = "bio_factor").
 #' @param bio_factor_col Name of the meta column with the per-sample covariate
 #'                (for method = "bio_factor").
@@ -39,7 +42,7 @@ normalize_samples <- function(mat, method = "none", ref_col = NULL, row_data = N
         none           = mat,
         sum            = norm_total_sum(mat),
         median         = norm_median(mat),
-        pqn            = norm_pqn(mat, ref_samples = ref_samples),
+        pqn            = norm_pqn(mat, qc_idx = ref_samples),
         eigenms        = norm_eigenms(mat, groups),
         eigenms_forced = norm_eigenms_forced(mat, groups),
         is             = norm_internal_standard(mat, ref_col, row_data),
@@ -237,7 +240,7 @@ norm_eigenms <- function(mat, groups = NULL, seed = 12345L) {
 #' determine the number of significant eigentrends, this implementation forces
 #' removal of a fixed number of eigentrends (default: 20% of samples, minimum 1).
 #' This is the approach used in NOREVA (Liang et al., 2020) and by the Technion
-#' metabolomics unit (Ifat Abramovich).
+#' metabolomics unit.
 #'
 #' WARNING: This method does not test whether the eigentrends are statistically
 #' significant. It may remove real biological variation in addition to technical

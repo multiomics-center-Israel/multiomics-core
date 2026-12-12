@@ -1,8 +1,7 @@
 #' Metabolomics Pipeline Summary HTML Generation
 #'
 #' Generates a dark-themed HTML summary of the metabolomics pipeline workflow.
-#' Data is extracted from pipeline objects and config. Descriptions polished
-#' by Claude Code CLI with R fallback.
+#' Data is extracted from pipeline objects and config.
 #'
 #' Follows the pattern of R/domain/rnaseq/10_pipeline_summary.R.
 
@@ -200,91 +199,7 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
 
 
 # ==============================================================================
-# CLAUDE CODE CLI — generate the complete HTML via `claude --print`
-# ==============================================================================
-
-#' Generate metabolomics pipeline summary HTML using Claude Code CLI
-#'
-#' @param stats       Pipeline stats from collect_metab_pipeline_stats()
-#' @param comment_cfg Commentary config section (for model selection)
-#' @return Complete HTML document string, or NULL on failure
-generate_metab_summary_with_claude <- function(stats, comment_cfg) {
-
-    if (Sys.which("claude") == "") {
-        message("  'claude' CLI not found in PATH.")
-        return(NULL)
-    }
-
-    model <- comment_cfg$claude_code_model %||% "sonnet"
-    stats_json <- jsonlite::toJSON(stats, auto_unbox = TRUE, pretty = TRUE)
-
-    tmp_stats <- tempfile(fileext = ".json")
-    on.exit(unlink(tmp_stats), add = TRUE)
-    writeLines(stats_json, tmp_stats)
-
-    prompt <- paste0(
-        "Read the pipeline statistics JSON file at '", tmp_stats, "' and generate a COMPLETE, self-contained HTML document ",
-        "for a metabolomics pipeline workflow summary page.\n\n",
-        "DESIGN REQUIREMENTS:\n",
-        "- Dark theme: background #0a0e17, cards #111827, border #1e2d45\n",
-        "- Google Fonts: JetBrains Mono (monospace elements) + DM Sans (body text)\n",
-        "- Gradient h1 text (white to emerald-green #34d399), subtle background grid, two blurred glow circles\n",
-        "- Vertical timeline with gradient connector line on the left\n",
-        "- Each step: node circle (emoji + step number) + card (title, phase badge, description, tags)\n",
-        "- Cards have hover effects (translateX + border glow + shadow)\n",
-        "- Steps animate in with fadeUp (staggered delays)\n",
-        "- Responsive: mobile breakpoint at 640px\n\n",
-        "STRUCTURE:\n",
-        "Header: badge 'multiomics-core pipeline', h1 'Metabolomics Analysis Workflow', subtitle from stats, ",
-        "analyst + date, meta row (Samples, Groups, Features, DE Features) with actual numbers from stats.\n\n",
-        "Pipeline sections:\n",
-        "1. 'Data Processing' section:\n",
-        "   - Step 01 Data Import (phase-input, cyan, emoji inbox) - input format from stats.methods.input_format\n",
-        "   - Step 02 Feature Filtering (phase-filter, orange, emoji magnifier) - before/after feature counts\n",
-        "   - Step 03 Normalization (phase-norm, rose, emoji scales) - sample_norm, transform, scaling methods\n",
-        "2. 'Statistical Analysis' section:\n",
-        "   - Step 04 Quality Control (phase-qc, green, emoji checkmark) - PCA, heatmaps, sample QC\n",
-        "   - Step 05 Differential Expression (phase-de, violet, emoji chart) - DE method, sig feature counts\n",
-        "   - Step 06 Feature Selection (phase-fs, amber, emoji star) - RF importance, PLS-DA VIP (if enabled)\n",
-        "   - Step 07 Pathway Enrichment (phase-enrich, blue, emoji compass) - enrichment results (if enabled)\n",
-        "   - Step 08 Report & Outputs (phase-out, green, emoji folder) - HTML report, Excel, CSV\n\n",
-        "Footer: analyst + date.\n\n",
-        "Write SCIENTIFICALLY PRECISE descriptions. Use HTML entities for special chars.\n",
-        "Output ONLY the complete HTML document - no markdown fences, no explanations."
-    )
-
-    cmd <- sprintf(
-        "unset CLAUDECODE; claude --print --model %s --no-session-persistence %s",
-        model, shQuote(prompt)
-    )
-
-    result <- tryCatch({
-        raw <- system(cmd, intern = TRUE, timeout = 180)
-        html <- paste(raw, collapse = "\n")
-
-        html <- gsub("^```html\\s*\n?", "", html)
-        html <- gsub("\n?```\\s*$", "", html)
-
-        if (grepl("<!DOCTYPE html>", html, ignore.case = TRUE) &&
-            grepl("phase-de", html) &&
-            grepl("pipeline", html)) {
-            message("  Claude Code generated metabolomics pipeline summary HTML")
-            html
-        } else {
-            message("  Claude output did not match expected HTML structure. Using R fallback.")
-            NULL
-        }
-    }, error = function(e) {
-        message("  Claude Code call failed: ", e$message, ". Using R fallback.")
-        NULL
-    })
-
-    result
-}
-
-
-# ==============================================================================
-# R FALLBACK — template-based HTML generation
+# HTML GENERATION (template-based)
 # ==============================================================================
 
 #' Build HTML for a single pipeline step card
@@ -508,7 +423,7 @@ generate_metab_flowchart_html <- function(stats) {
 }
 
 
-#' Generate metabolomics pipeline body HTML from stats (R fallback)
+#' Generate metabolomics pipeline body HTML from stats
 #' @noRd
 generate_metab_summary_body_r <- function(stats) {
 
@@ -952,22 +867,9 @@ generate_metab_pipeline_summary <- function(config, pre, de_res,
     stats <- collect_metab_pipeline_stats(config, pre, de_res,
                                           feature_sel_res, enrichment_res)
 
-    # 2. Try Claude Code CLI, fall back to R template
-    metab_cfg   <- config$modes$metabolomics
-    comment_cfg <- metab_cfg$commentary %||% list()
-    body_html   <- NULL
-
-    if (isTRUE(comment_cfg$enabled) && (comment_cfg$backend %||% "none") == "claude-code") {
-        body_html <- generate_metab_summary_with_claude(stats, comment_cfg)
-    }
-
-    if (is.null(body_html)) {
-        message("  Using R-generated metabolomics pipeline summary")
-        body_html <- generate_metab_summary_body_r(stats)
-        full_html <- wrap_metab_html_document(body_html, stats)
-    } else {
-        full_html <- body_html
-    }
+    # 2. Build the HTML from the R template
+    body_html <- generate_metab_summary_body_r(stats)
+    full_html <- wrap_metab_html_document(body_html, stats)
 
 
     # 3. Save directly to Results root (avoids duplicate inside metabolomics/)

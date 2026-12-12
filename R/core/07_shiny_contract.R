@@ -247,6 +247,20 @@ get_payload_key_definitions <- function() {
                 "gsea_rankings, pathway_membership. NULL when enrichment was not",
                 "run or is incompatible. See validate_enrichment_payload()."
             )
+        ),
+
+        # --- Batch-correction QC (1 key; RNA-seq only for now) ---
+        batch_qc = list(
+            type = "list",
+            required = FALSE,
+            description = paste(
+                "Before/after batch-correction QC figures as R objects: method,",
+                "batch_cols, group_col, qc_keys_corrected, de, figures (pca,",
+                "samples_hm, top_de_hm). Filled for RNA-seq when a correction",
+                "ran; NULL otherwise, and NULL in proteomics and metabolomics",
+                "for now. See new_batch_qc_payload() and",
+                "validate_batch_qc_payload()."
+            )
         )
     )
 }
@@ -356,6 +370,8 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   # ABSENT in older/pre-3C RNA payloads and in non-RNA omics. Never flag its
   # absence (present-but-NULL and present-block are both handled below).
   missing_keys <- setdiff(missing_keys, "enrichment")
+  # Same for `batch_qc`: payloads written before it existed do not carry it.
+  missing_keys <- setdiff(missing_keys, "batch_qc")
   if (length(missing_keys) > 0) {
     signal(paste0(
       prefix, " missing canonical keys: ",
@@ -422,6 +438,12 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
       validate_enrichment_payload(payload$enrichment, strict = FALSE)
     }
   }
+
+  # batch_qc (optional; RNA-seq). Absent/NULL is valid: older payloads and runs
+  # without a correction. A present block must have the shape that
+  # new_batch_qc_payload() builds, so a malformed one is caught here rather
+  # than when the app dereferences it.
+  validate_batch_qc_payload(payload$batch_qc, strict = strict, context = context)
 
   # 5. Dimensional consistency
   expr_samples <- colnames(payload$expr_norm)
@@ -526,6 +548,202 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
     }
 
     invisible(de_stats)
+}
+
+
+# ------------------------------------------------------------
+# Batch-correction QC block
+# ------------------------------------------------------------
+
+#' Assemble the `batch_qc` payload block
+#'
+#' Puts figures that were already built (by the same functions that draw the
+#' report's before/after figures) into the shape of the canonical `batch_qc`
+#' key. Nothing is computed here. Call it only when a correction ran; the
+#' builder stores `NULL` otherwise.
+#'
+#' A heatmap pair is kept only when both sides exist, as the report shows a
+#' before/after pair only when both figures were drawn. The `pca_result`
+#' attribute that [qc_pca_scatter()] attaches (the full `prcomp`, with one
+#' loading per feature) is dropped: the plots do not need it, and it would
+#' make the payload grow with the number of features.
+#'
+#' @param method Correction method that ran (from its runtime record).
+#' @param batch_cols Character vector of the batch column(s) corrected for.
+#' @param group_col The group column the correction kept, or `NA` when none
+#'   was recorded.
+#' @param qc_keys_corrected Logical: do this payload's `expr_norm`, `pca_*` and
+#'   `samples_hm` hold corrected values?
+#' @param de List describing how the differential analysis treated batch
+#'   (`fitted`, `input`, `batch_covariate`).
+#' @param pca_panels List of ggplots, uncorrected and corrected alternating,
+#'   one pair per row of `pca_columns`.
+#' @param pca_columns Data.frame with `column` and `label`, one row per pair,
+#'   in the order of `pca_panels`.
+#' @param samples_hm,top_de_hm Lists with `uncorrected` and `corrected`
+#'   heatmap objects (either may be `NULL`), or `NULL`.
+#' @return A list: `method`, `batch_cols`, `group_col`, `qc_keys_corrected`,
+#'   `de`, `figures` (`pca`: a list of `list(column, label, uncorrected,
+#'   corrected)`; `samples_hm`, `top_de_hm`: a pair or `NULL`).
+#' @examples
+#' p <- ggplot2::ggplot(data.frame(x = 1:2, y = 1:2), ggplot2::aes(x, y))
+#' bq <- new_batch_qc_payload(
+#'     method = "limma", batch_cols = "Batch", group_col = "Condition",
+#'     qc_keys_corrected = FALSE,
+#'     de = list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE),
+#'     pca_panels = list(p, p),
+#'     pca_columns = data.frame(column = "Batch", label = "Batch (batch)"),
+#'     samples_hm = list(uncorrected = NULL, corrected = NULL))
+#' is.null(bq$figures$samples_hm)  # TRUE: one side is missing
+new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_corrected, de,
+                                 pca_panels, pca_columns,
+                                 samples_hm = NULL, top_de_hm = NULL) {
+    if (length(pca_panels) != 2 * nrow(pca_columns)) {
+        stop("[batch_qc] Expected two PCA plots (uncorrected, corrected) per colour column: ",
+             nrow(pca_columns), " column(s) but ", length(pca_panels), " plot(s). ",
+             "The panels and their labels must come from the same panel builder.",
+             call. = FALSE)
+    }
+    without_pca_result <- function(p) {
+        attr(p, "pca_result") <- NULL
+        p
+    }
+    pca <- lapply(seq_len(nrow(pca_columns)), function(i) {
+        list(
+            column      = as.character(pca_columns$column[i]),
+            label       = as.character(pca_columns$label[i]),
+            uncorrected = without_pca_result(pca_panels[[2 * i - 1]]),
+            corrected   = without_pca_result(pca_panels[[2 * i]])
+        )
+    })
+    pair_or_null <- function(pair) {
+        if (is.null(pair$uncorrected) || is.null(pair$corrected)) return(NULL)
+        list(uncorrected = pair$uncorrected, corrected = pair$corrected)
+    }
+
+    list(
+        method            = as.character(method),
+        batch_cols        = as.character(batch_cols),
+        group_col         = as.character(group_col),
+        qc_keys_corrected = isTRUE(qc_keys_corrected),
+        de                = de,
+        figures           = list(
+            pca        = pca,
+            samples_hm = pair_or_null(samples_hm),
+            top_de_hm  = pair_or_null(top_de_hm)
+        )
+    )
+}
+
+#' Check the structure of a `batch_qc` payload block
+#'
+#' Checks the fields the app reads, in the shape [new_batch_qc_payload()]
+#' builds. The figures' classes are not checked, only that each one is there:
+#' they are whatever the report's plotting functions return.
+#'
+#' @param batch_qc The block, or `NULL` (valid: no correction ran, or a
+#'   payload written before the key existed).
+#' @param strict If `TRUE` (default), stop at the first problem; otherwise
+#'   warn about each one.
+#' @param context Label that starts each message, e.g. the omics.
+#' @return `TRUE` invisibly when the block is valid; `FALSE` invisibly when it
+#'   is not and `strict = FALSE`.
+#' @examples
+#' validate_batch_qc_payload(NULL)                     # TRUE: nothing to check
+#' validate_batch_qc_payload("limma", strict = FALSE)  # warns: not a list
+validate_batch_qc_payload <- function(batch_qc, strict = TRUE, context = "payload") {
+    if (is.null(batch_qc)) return(invisible(TRUE))
+
+    ok <- TRUE
+    signal <- function(...) {
+        ok <<- FALSE
+        msg <- paste0("[", context, "] batch_qc", ...)
+        if (strict) stop(msg, call. = FALSE) else warning(msg, call. = FALSE)
+    }
+    is_string <- function(x, na_ok = FALSE) {
+        is.character(x) && length(x) == 1 && (na_ok || !is.na(x))
+    }
+    is_flag <- function(x, na_ok = FALSE) {
+        is.logical(x) && length(x) == 1 && (na_ok || !is.na(x))
+    }
+
+    if (!is.list(batch_qc)) {
+        signal(" must be a list or NULL, got ", class(batch_qc)[1],
+               ". Build it with new_batch_qc_payload().")
+        return(invisible(FALSE))
+    }
+
+    fields <- c("method", "batch_cols", "group_col", "qc_keys_corrected", "de", "figures")
+    present <- fields[!vapply(fields, function(k) is.null(batch_qc[[k]]), logical(1))]
+    if (length(present) < length(fields)) {
+        signal(" is missing: ", paste(setdiff(fields, present), collapse = ", "),
+               ". Build it with new_batch_qc_payload().")
+    }
+
+    if ("method" %in% present && !is_string(batch_qc$method)) {
+        signal("$method must be a single string (the correction method that ran)")
+    }
+    if ("batch_cols" %in% present &&
+        (!is.character(batch_qc$batch_cols) || length(batch_qc$batch_cols) == 0 ||
+         anyNA(batch_qc$batch_cols))) {
+        signal("$batch_cols must be a non-empty character vector without NA")
+    }
+    if ("group_col" %in% present && !is_string(batch_qc$group_col, na_ok = TRUE)) {
+        signal("$group_col must be a single string (NA when none was recorded)")
+    }
+    if ("qc_keys_corrected" %in% present && !is_flag(batch_qc$qc_keys_corrected)) {
+        signal("$qc_keys_corrected must be TRUE or FALSE")
+    }
+
+    if ("de" %in% present) {
+        de <- batch_qc$de
+        if (!is.list(de) || !all(c("fitted", "input", "batch_covariate") %in% names(de))) {
+            signal("$de must be a list with fitted, input and batch_covariate")
+        } else if (!is_flag(de$fitted) || !is_string(de$input, na_ok = TRUE) ||
+                   !is_flag(de$batch_covariate, na_ok = TRUE)) {
+            signal("$de must hold fitted (TRUE/FALSE), input (a string or NA) and ",
+                   "batch_covariate (TRUE/FALSE/NA); see rna_de_batch_treatment()")
+        }
+    }
+
+    if ("figures" %in% present) {
+        fig <- batch_qc$figures
+        if (!is.list(fig)) {
+            signal("$figures must be a list with pca, samples_hm and top_de_hm")
+        } else {
+            if (!is.list(fig$pca)) {
+                signal("$figures$pca must be a list with one entry per colour column")
+            } else {
+                entry_fields <- c("column", "label", "uncorrected", "corrected")
+                for (i in seq_along(fig$pca)) {
+                    e <- fig$pca[[i]]
+                    where <- sprintf("$figures$pca[[%d]]", i)
+                    if (!is.list(e)) {
+                        signal(where, " must be a list with ", paste(entry_fields, collapse = ", "))
+                        next
+                    }
+                    lacking <- entry_fields[vapply(entry_fields, function(k) is.null(e[[k]]),
+                                                   logical(1))]
+                    if (length(lacking) > 0) {
+                        signal(where, " is missing: ", paste(lacking, collapse = ", "))
+                    } else if (!is_string(e$column) || !is_string(e$label)) {
+                        signal(where, " column and label must be single strings")
+                    }
+                }
+            }
+            # A pair is NULL when either side was not drawn; never half a pair.
+            for (k in c("samples_hm", "top_de_hm")) {
+                pair <- fig[[k]]
+                if (!is.null(pair) &&
+                    (!is.list(pair) || is.null(pair$uncorrected) || is.null(pair$corrected))) {
+                    signal("$figures$", k, " must be NULL or a list with both ",
+                           "uncorrected and corrected")
+                }
+            }
+        }
+    }
+
+    invisible(ok)
 }
 
 

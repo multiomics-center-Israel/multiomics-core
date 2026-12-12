@@ -14,8 +14,16 @@
 #' @param pre     List from preprocess_metabolomics().
 #' @param config  Full config.
 #' @param out_dir Output directory for this mode.
-#' @return list(files, plots, objects, missingness, normalization_eval)
-mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
+#' @param qc_view Optional \code{list(expr_work, expr_filt, meta)} that still
+#'   holds the QC samples \code{sample_filter.exclude_after_norm} removed from
+#'   \code{pre}. When given, the "with QC" diagnostics are drawn from it and
+#'   the "without QC" ones from \code{pre}, i.e. from exactly the samples that
+#'   are analysed. NULL (the default) when \code{pre} holds every sample.
+#' @return list(files, plots, objects, missingness, normalization_eval). The
+#'   PCA in \code{objects} and the 3D PCA (\code{plots$pca_3d}) are always
+#'   those of the samples in \code{pre}, which is what the Shiny export pairs
+#'   them with.
+mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
 
   stage <- "metabolomics"
   stopifnot(is.character(out_dir), length(out_dir) == 1)
@@ -29,8 +37,8 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   plots <- list()
   files <- character(0)
   
-  # Determine which matrix to use for QC (expr_work = normalized)
-  expr_qc <- pre$expr_work
+  # Matrix for the all-samples QC views (expr_work = normalized)
+  expr_qc <- if (is.null(qc_view)) pre$expr_work else qc_view$expr_work
   
   # ---- Missingness summary ----
   miss_info <- pre$info$missingness
@@ -76,8 +84,21 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   
   # ---- Build sample subsets: "all" and "noQC" ----
   sample_col <- cfg$effects$samples %||% "sample_id"
-  subsets <- build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col,
-                              is_qc = metab_is_qc_sample(cfg[["qc"]], pre$meta))
+  subsets <- if (is.null(qc_view)) {
+    build_qc_subsets(expr_qc, pre$expr_filt, pre$meta, sample_col, qc_cfg = cfg$qc)
+  } else {
+    # The QC samples were removed from pre after normalization: "all" is the
+    # view that still has them, "noQC" is pre itself.
+    ids_all <- colnames(expr_qc)
+    list(
+      list(tag = "", label = "", expr_work = expr_qc,
+           expr_filt = qc_view$expr_filt[, ids_all, drop = FALSE],
+           expr_log = NULL, meta = qc_view$meta),
+      list(tag = "_noQC", label = " [excl. QC]", expr_work = pre$expr_work,
+           expr_filt = pre$expr_filt[, colnames(pre$expr_work), drop = FALSE],
+           expr_log = NULL, meta = pre$meta)
+    )
+  }
   
   # ---- PCA plots ----
   color_config <- cfg$effects$color
@@ -116,26 +137,30 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
       files <- c(files, f_pca13_wqc)
       plots[[paste0("pca_1_3_w_qc", color_suffix, tag)]] <- p13
       
-      # PCA without QC samples
+      # PCA without QC samples. The plot key carries the _noQC tag the report's
+      # "Without QC samples" tab selects on; the file names are unchanged.
       if (length(subsets) >= 2) {
         s_noqc_pca <- subsets[[2]]
         f_pca12 <- file.path(out_qc, paste0("PCA_PC1.vs.PC2", color_suffix, ".png"))
         p12_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 2),
                                    out_file = f_pca12)
         files <- c(files, f_pca12)
-        plots[[paste0("pca_1_2", color_suffix)]] <- p12_noqc
+        plots[[paste0("pca_1_2", color_suffix, "_noQC")]] <- p12_noqc
         
         f_pca13 <- file.path(out_qc, paste0("PCA_PC1.vs.PC3", color_suffix, ".png"))
         p13_noqc <- qc_pca_scatter(s_noqc_pca$expr_work, s_noqc_pca$meta, cfg_temp, pcs = c(1, 3),
                                    out_file = f_pca13)
         files <- c(files, f_pca13)
-        plots[[paste0("pca_1_3", color_suffix)]] <- p13_noqc
+        plots[[paste0("pca_1_3", color_suffix, "_noQC")]] <- p13_noqc
       }
       
-      # 3D PCA only for the first color variable, all-samples subset
-      if (ci == 1 && tag == "" && ncol(s$expr_work) >= 10) {
+      # 3D PCA only for the first color variable. Like the PCA objects below it
+      # goes to the Shiny app next to pre$meta, so it shows the samples of pre:
+      # the all-samples subset, or the _noQC one when qc_view added samples.
+      s3d <- if (is.null(qc_view)) s else subsets[[2]]
+      if (ci == 1 && tag == "" && ncol(s3d$expr_work) >= 10) {
         f_pca3d <- file.path(out_qc, "PCA_3D.html")
-        p_3d <- qc_pca_3d(s$expr_work, s$meta, cfg_temp, out_file = f_pca3d)
+        p_3d <- qc_pca_3d(s3d$expr_work, s3d$meta, cfg_temp, out_file = f_pca3d)
         files <- c(files, f_pca3d)
         if (!is.null(p_3d)) plots$pca_3d <- p_3d
       }
@@ -262,9 +287,11 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir) {
   scores <- NULL
   var_expl <- NULL
   
-  # Prefer the all-samples PCA (no _noQC tag) for downstream objects
+  # Downstream objects (Shiny) describe the samples in pre: the all-samples
+  # PCA (no _noQC tag), or the _noQC one when qc_view added samples pre lacks.
   pca_keys <- grep("^pca_1_2", names(plots), value = TRUE)
-  first_pca_key <- pca_keys[!grepl("_noQC$", pca_keys)][1]
+  is_noqc_key   <- grepl("_noQC$", pca_keys)
+  first_pca_key <- pca_keys[if (is.null(qc_view)) !is_noqc_key else is_noqc_key][1]
   if (is.na(first_pca_key)) first_pca_key <- pca_keys[1]
   if (!is.na(first_pca_key)) {
     p_main <- plots[[first_pca_key]]
@@ -310,7 +337,8 @@ build_heatmap_annotation <- function(meta, cfg) {
 
 #' Build a human-readable normalization label from the applied info
 #'
-#' @param norm_applied List with sample_norm, transform, scaling.
+#' @param norm_applied List with sample_norm, transform, scaling and, when
+#'   LOESS drift correction ran, drift_applied = TRUE.
 #' @return Character string, e.g. "PQN + log2 + pareto".
 build_norm_label <- function(norm_applied) {
   if (is.null(norm_applied)) return("normalized intensities")
@@ -321,6 +349,9 @@ build_norm_label <- function(norm_applied) {
   if (!is.null(tr) && tolower(tr) != "none") parts <- c(parts, tr)
   sc <- norm_applied$scaling
   if (!is.null(sc) && tolower(sc) != "none") parts <- c(parts, sc)
+  # The working matrix is drift-corrected when LOESS ran; a title that stops
+  # at the normalization would describe an earlier stage than the plot shows.
+  if (isTRUE(norm_applied$drift_applied)) parts <- c(parts, "LOESS drift correction")
   if (length(parts) == 0) return("intensities (no normalization)")
   paste(parts, collapse = " + ")
 }
@@ -328,9 +359,10 @@ build_norm_label <- function(norm_applied) {
 
 #' Build sample subsets for QC: all samples and (if QCs exist) without QC
 #'
-#' Metabolomics passes \code{is_qc}, the explicit mask from
-#' \code{metab_is_qc_sample()}. Lipidomics does not, and keeps the older rule:
-#' treatment == "QC" (case-insensitive) in metadata.
+#' QC samples are the ones \code{metab_qc_flag_mask()} flags
+#' (\code{qc.qc_flag_column}, default \code{is_QC}). When that flags none, a
+#' \code{treatment} value of "qc" (any case) still counts, as it did before the
+#' flag column was read here.
 #' Returns a list of subset descriptors, each with: tag, label, expr_work,
 #' expr_filt, expr_log, meta.
 #'
@@ -339,14 +371,12 @@ build_norm_label <- function(norm_applied) {
 #' @param meta       Metadata data.frame.
 #' @param sample_col Column name for sample IDs.
 #' @param expr_log   Transform-only matrix (no scaling), used for DE. NULL if no scaling applied.
-#' @param is_qc      Logical vector, one element per row of \code{meta} and
-#'   computed from that same \code{meta} (TRUE = QC). NULL, the default,
-#'   selects the treatment-column rule; a vector that is all FALSE means "no QC
-#'   samples" and yields the single all-samples subset.
+#' @param qc_cfg     The \code{qc:} config block, passed to
+#'   \code{metab_qc_flag_mask()}. NULL reads the default \code{is_QC} column.
 #' @return list of subset descriptors.
 
-build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col,
-                             expr_log = NULL, is_qc = NULL) {
+build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col, expr_log = NULL,
+                             qc_cfg = NULL) {
   all_subset <- list(
     tag       = "",
     label     = "",
@@ -358,19 +388,11 @@ build_qc_subsets <- function(expr_work, expr_filt, meta, sample_col,
 
   subsets <- list(all_subset)
 
-  if (!is.null(is_qc)) {
-    if (!is.logical(is_qc) || length(is_qc) != nrow(meta) || anyNA(is_qc)) {
-      stop("build_qc_subsets: is_qc must be a logical vector with one ",
-           "non-missing element per metadata row (", nrow(meta), ").",
-           call. = FALSE)
-    }
-  } else if ("treatment" %in% colnames(meta)) {
-    is_qc <- tolower(trimws(as.character(meta$treatment))) == "qc"
+  is_qc <- metab_qc_flag_mask(meta, qc_cfg) %||% rep(FALSE, nrow(meta))
+  if (!any(is_qc) && "treatment" %in% colnames(meta)) {
+    is_qc <- tolower(trimws(as.character(meta$treatment))) %in% "qc"
   }
-
-  if (!is.null(is_qc) && any(is_qc) && !all(is_qc)) {
-    # Subset by sample ID, not by position: the matrices are not guaranteed to
-    # share the metadata's row order.
+  if (any(is_qc) && !all(is_qc)) {
     keep_ids <- as.character(meta[[sample_col]][!is_qc])
     subsets[[2]] <- list(
       tag       = "_noQC",

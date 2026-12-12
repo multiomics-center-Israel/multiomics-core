@@ -1,14 +1,14 @@
 # R/modules/lipidomics/09_mod_qc_enhanced.R
 #
 # Enhanced QC module: PCA loading/scree, PLS-DA CV/confusion, PERMANOVA,
-# lipid class correlation, category donut chart.
+# category donut chart.
 
 
 #' Lipidomics enhanced QC module
 #'
 #' Generates additional QC plots beyond the basic QC module:
 #' PCA loading and scree plots, PLS-DA cross-validation and confusion matrix,
-#' lipid class correlation heatmap, category donut chart, and PERMANOVA.
+#' category donut chart, and PERMANOVA.
 #'
 #' @param pre             List from preprocess_lipidomics().
 #' @param qc_res          List from mod_lipidomics_qc_pre() (for PCA objects).
@@ -65,7 +65,8 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     plsda_res <- if (!is.null(feature_sel_res)) feature_sel_res$plsda else NULL
     if (!is.null(plsda_res) && !is.null(plsda_res$X)) {
         cv_result <- tryCatch(
-            compute_plsda_cv(plsda_res$X, plsda_res$condition),
+            compute_plsda_cv(plsda_res$X, plsda_res$condition,
+                             seed = config$params$seed %||% 1),
             error = function(e) {
                 warning("PLS-DA cross-validation failed: ", e$message)
                 NULL
@@ -110,26 +111,6 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
                 plots$plsda_confusion <- p_cm
             }
         }
-    }
-
-    # ---- Lipid Class Correlation Heatmap ----
-    f_class_cor <- file.path(out_qc, "lipid_class_correlation.png")
-    p_class_cor <- tryCatch({
-        pc <- plot_lipid_class_correlation(pre, config)
-        # pheatmap saves directly; check if file was made
-        if (!is.null(pc)) {
-            grDevices::png(f_class_cor, width = 800, height = 700, res = 150)
-            print(pc)
-            grDevices::dev.off()
-        }
-        pc
-    }, error = function(e) {
-        warning("Lipid class correlation failed: ", e$message)
-        NULL
-    })
-    if (!is.null(p_class_cor) && file.exists(f_class_cor)) {
-        files <- c(files, f_class_cor)
-        plots$class_correlation <- p_class_cor
     }
 
     # ---- Category Donut Charts (one per condition) ----

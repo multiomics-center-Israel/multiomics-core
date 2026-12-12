@@ -408,7 +408,7 @@ input.invalid, select.invalid, textarea.invalid {
 
 <div class="header">
   <h1>Researcher Intake Form</h1>
-  <p>Provide biological context for your multiomics analysis. This information helps the bioinformatician and AI commentary system deliver more meaningful results.</p>
+  <p>Provide biological context for your multiomics analysis. This information helps the bioinformatician deliver more meaningful results.</p>
 </div>
 
 <div class="container">
@@ -465,7 +465,7 @@ input.invalid, select.invalid, textarea.invalid {
     <div class="section-body">
       <div class="field">
         <label>Primary Research Question / Hypothesis <span class="req">*</span>
-          <span class="tooltip-trigger" data-tip="State your hypothesis clearly. The AI commentary will use this to frame its interpretation of significant results.">?</span>
+          <span class="tooltip-trigger" data-tip="State your hypothesis clearly. It frames how significant results are interpreted.">?</span>
         </label>
         <textarea id="hypothesis" rows="3" required placeholder="e.g., We hypothesize that heat shock in Giardia upregulates encystation-related pathways..."></textarea>
       </div>
@@ -771,15 +771,6 @@ input.invalid, select.invalid, textarea.invalid {
             <label><input type="radio" name="emphasis" value="both" checked> Both</label>
           </div>
         </div>
-        <div class="field">
-          <label>AI Commentary
-            <span class="tooltip-trigger" data-tip="Enable AI-generated biological interpretation of your results. Uses your hypothesis and context for richer commentary.">?</span>
-          </label>
-          <div class="radio-group">
-            <label><input type="radio" name="ai_commentary" value="true" checked> Yes</label>
-            <label><input type="radio" name="ai_commentary" value="false"> No</label>
-          </div>
-        </div>
       </div>
       <div class="field">
         <label>Validation Plans <span class="optional">(optional)</span></label>
@@ -1059,7 +1050,6 @@ function collectData() {
     },
     reporting: {
       emphasis: getRadioValue('emphasis'),
-      ai_commentary: getRadioValue('ai_commentary') === 'true',
       validation_plans: val('validation_plans'),
       additional_notes: val('additional_notes')
     }
@@ -1205,7 +1195,6 @@ function printSummary() {
   // Reporting
   html += '<h3>8. Reporting Preferences</h3>';
   html += field('Emphasis', data.reporting.emphasis);
-  html += field('AI Commentary', data.reporting.ai_commentary ? 'Yes' : 'No');
   if (data.reporting.validation_plans) html += field('Validation Plans', data.reporting.validation_plans);
   if (data.reporting.additional_notes) html += field('Additional Notes', data.reporting.additional_notes);
 
@@ -1241,7 +1230,6 @@ function clearForm() {
   const defaults = {
     'stringency': 'discovery',
     'emphasis': 'both',
-    'ai_commentary': 'true',
     'custom_gmt': 'false'
   };
   for (const [name, value] of Object.entries(defaults)) {

@@ -191,6 +191,42 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           clustering_res = rna_clustering_obj
         )
       ),
+      # Omics bundle: this run's finished scientific objects (preprocessing,
+      # DE, pathway analysis, annotation), packaged for later integration
+      # (R/core/20_omics_bundle.R). Written next to the Results_<name>_<round>
+      # folder, as <paths.out>/bundles/rnaseq/<id>/, where a rerun of the round
+      # does not overwrite it. A leaf: nothing reads it, so it cannot change any
+      # analysis, report or output.
+      #
+      # Contract: a bundle is complete when its scientific inputs are available
+      # and its own integrity checks pass. It deliberately does not wait for the
+      # reporting targets (outputs, Shiny payload, fact sheet, report, summary)
+      # and does not certify that they succeeded: a failed HTML render does not
+      # make the DE or pathway results any less valid to integrate.
+      #
+      # The reverse holds too: error = "continue", so a failed bundle write is
+      # recorded as an errored target without stopping the reporting targets.
+      # Nothing is published on failure (staged write, checksums last), the
+      # target is retried on the next tar_make(), and run.R reports it, since
+      # tar_make() itself returns normally in that case.
+      tar_target(
+        rna_bundle,
+        write_omics_bundle(
+          parts      = build_rnaseq_bundle_parts(
+            pre         = rna_pre,
+            de_res      = rna_de_res,
+            pathway_res = rna_pathway_res,
+            annot       = rna_annot,
+            trinotate   = rna_trinotate_main,
+            config      = config
+          ),
+          info       = omics_bundle_info(config, "rnaseq"),
+          root       = dirname(get_run_out_dir(config)),
+          provenance = bundle_provenance()
+        ),
+        format = "file",
+        error  = "continue"
+      ),
       # Legacy outputs (TSV files) - now receives clustering_res
       tar_target(
         rna_outputs_legacy,
@@ -234,6 +270,21 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           out_dir = rna_out_dir
         )
       ),
+      # Before/after batch-correction figures as R objects for the Shiny payload
+      # (NULL when no correction ran). Built by the functions that draw the
+      # report's figures; rna_batch_qc_files writes files only, so its objects
+      # cannot be read from it.
+      tar_target(
+        rna_batch_qc_obj,
+        mod_rnaseq_batch_qc_payload(
+          pre             = rna_pre,
+          batch_corrected = rna_batch_corrected,
+          de_res          = rna_de_res,
+          config          = config,
+          qc_pre_obj      = rna_qc_pre_obj,
+          qc_post_obj     = rna_qc_post_obj
+        )
+      ),
       # Shiny payload export (canonical v2.0 with legacy aliases)
       tar_target(
         rna_shiny_payload,
@@ -248,6 +299,7 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           trinotate_main = rna_trinotate_main,  # Optional: Trinotate annotation
           xlsx_files = rna_outputs_legacy,      # paths of Final_results_{ALL,DE}_P_*.xlsx
           pathway_res = rna_pathway_res,        # Stage 3C: enrichment -> payload$enrichment
+          batch_qc = rna_batch_qc_obj,          # before/after batch-correction figures
           out_file = file.path(rna_out_dir,
                                sprintf("shiny_payload_rnaseq_%s.rds", get_run_name(config)))
         ),
@@ -266,22 +318,6 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         ),
         format = "file"
       ),
-      # AI commentary (runs after all plots are generated)
-      tar_target(
-        rna_commentary_file,
-        {
-          force(rna_qc_post_obj)
-          force(rna_pathway_res)
-          force(rna_exec_summary)
-          mod_rnaseq_commentary(
-            de_res     = rna_de_res,
-            qc_pre_obj = rna_qc_pre_obj,
-            config     = config,
-            out_dir    = rna_out_dir
-          )
-        },
-        format = "file"
-      ),
       # Auto-report (final target — must wait for all analysis)
       tar_target(
         rna_report,
@@ -290,7 +326,6 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           force(rna_pathway_res)
           force(rna_qc_post_obj)
           force(rna_outputs_legacy)
-          force(rna_commentary_file)
           force(rna_exec_summary)
           force(rna_batch_corr_files)
           force(rna_batch_qc_files)

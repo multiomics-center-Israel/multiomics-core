@@ -6,9 +6,7 @@ It assumes you will mostly **run analyses**; if you will also change code, carry
 on to [PROJECT_STRUCTURE.md](../PROJECT_STRUCTURE.md) and
 [CONTRIBUTING.md](../CONTRIBUTING.md) afterwards.
 
-Read the [README](../README.md) first: its *Requirements* and *Package
-repositories* sections cover R, Rtools (Windows) and Bioconductor, and this
-guide does not repeat them.
+Start with the [README](../README.md). Contributors can follow the [developer quickstart](developer_quickstart.md) after running an example.
 
 ------------------------------------------------------------------------
 
@@ -30,57 +28,47 @@ a real project into commit messages, issues or pull requests.
 
 ## 1. Get the code and the R environment
 
-``` bash
-git clone <REPO_URL>
+Choose one installation route:
+
+- **Windows native installer:** download/open [INSTALL_GUIDE.html](../INSTALL_GUIDE.html) locally in a browser. After `install.bat`, go to section 3.
+- **Docker:** see [DOCKER.md](../DOCKER.md).
+- **Manual setup (Windows/macOS/Linux):** install Git, R **4.5.1** (the lockfile version; [Windows archive](https://cran.r-project.org/bin/windows/base/old/4.5.1/)), and optionally RStudio. Bioconductor 3.22 is locked. On Windows install matching [Rtools 4.5](https://cran.r-project.org/bin/windows/Rtools/rtools45/rtools.html) and restart R/RStudio. On macOS/Linux, a compiler and system libraries (libxml2, curl, openssl) may be needed. Ensure pandoc is available for HTML reports (RStudio normally provides it).
+
+In a terminal (Command Prompt, PowerShell, macOS Terminal or Linux shell), from the folder where you want to install the code:
+
+```bash
+git clone --branch main https://github.com/multiomics-center-Israel/multiomics-core.git
+cd multiomics-core
 ```
 
-Open the project in RStudio with *File → Open Project…* and pick
-`omics-core.Rproj` in the clone. Always work inside the project, so that paths
-resolve relative to the repo root.
+Open `omics-core.Rproj` in RStudio (File → Open Project). Work from the repository root, where `_targets.R` lives. In the **R Console**:
 
-Then, in the RStudio **Console**:
-
-``` r
-install.packages("renv")   # once per machine
-renv::restore()            # installs the exact versions in renv.lock
-renv::status()             # should report no problems
+```r
+if (!requireNamespace("renv", quietly = TRUE)) install.packages("renv")
+renv::restore()
+renv::status()
+getRversion()
+BiocManager::version()
+rmarkdown::pandoc_available()
 ```
 
-`renv::restore()` takes a while the first time. If it fails on Windows, check
-Rtools (README → *Windows users*).
+Check the restore completed successfully and pandoc is available. The first restore can take substantial time. If Windows compilation fails, check `Sys.which("gcc")` and `Sys.which("make")` in R. Do not update dependencies or the lockfile merely to bypass a restore failure.
 
 ------------------------------------------------------------------------
 
 ## 2. First run: the bundled example data
 
-The quickest way to see the whole pipeline work is the browser wizard, which can
-load a synthetic example dataset for you.
+> **The configuration wizards are discontinued.** This section used to start
+> the browser wizard and its "Load Example" buttons. `Rscript run.R --wizard`,
+> `Rscript run.R --new` and `wizard.html` now stop with a notice instead.
 
-From a terminal in the repo root:
+There is currently no one-command example run. The synthetic example tables
+still ship under `data/example_proteomics/`, `data/example_metabolomics/` and
+`data/example_lipidomics/`, but no ready-made config for them does. To try the
+pipeline, copy a template from `config/templates/` and point it at your own
+tables or at one of those folders, as described in section 3.
 
-``` bash
-Rscript run.R --wizard
-```
-
-Your browser opens on the wizard (at `http://localhost:8080`, or the next free
-port up to 8099). Then:
-
-1.  Click **Load Example (Proteomics)**.
-2.  Scroll down and click **Run Pipeline**.
-3.  When the run finishes, click **Open Report** to see the HTML report.
-
-The wizard saves the config it built under `config/` and writes results under
-`outputs/` in the repo; both are git-ignored. That is fine for the example. Real
-projects keep their data and results outside the repo (section 3).
-
-> **Use only the proteomics example for now.**
-> - **"Load Example (Metabolomics)" is not recommended:** a known wizard issue
->   makes the config it generates fail validation, so the run stops early.
-> - **"Load Example (Lipidomics)"** won't build the lipidomics analysis either:
->   lipidomics is in development, and its code is not currently wired into the
->   main `_targets.R` plan.
-
-Other entry points of `run.R`: `Rscript run.R --help`.
+Entry points of `run.R`: `Rscript run.R --help`.
 
 ------------------------------------------------------------------------
 
@@ -92,21 +80,66 @@ never require changing R code.
 
 ### 3.1 Start from a template
 
+First prepare the [input tables](input_data.md).
+
 | Mode | Template |
 |---|---|
 | RNA-seq | `config/templates/rna_config.yaml` |
 | Proteomics | `config/templates/proteins_config.yaml` |
 | Metabolomics | `config/templates/metabolomics_template.yaml` |
 | Multi-omics integration | `config/templates/multiomics_config.yaml` (RNA-seq + proteomics) is a **reference, not runnable as shipped**: config validation fails on its proteomics block, which has no `multi_imputation` key, so the validator then requires `no_repetitions` and `min_no_passed`, which are also absent. Copy the `imputation` keys from `proteins_config.yaml` (or set `multi_imputation: false`) before running; this is the known gap, not necessarily the only one. If you add a metabolomics block, give it a concrete `chosen_norm` |
+| Multi-omics from finished bundles (bundle mode) | No template yet. Start from the minimal example in [the multi-omics README](../R/domain/multiomics/README.md#two-input-routes): `modes.multiomics.bundles` names one bundle directory per omics, and the config must not contain single-omics modes. MOFA2 also needs [the MOFA2 setup](mofa2_setup.md) |
 | Integration of finished DE tables | `config/templates/de_integration_config.yaml` |
-| Lipidomics (in development, see above) | `config/templates/lipidomics_config.yaml` |
+| Lipidomics | `config/templates/lipidomics_config.yaml` |
 
-``` bash
-cp config/templates/proteins_config.yaml config/<PROJECT>_<ROUND>.yaml
+Copy the full template to an existing project directory outside the repo. From the R Console at the repository root:
+
+```r
+file.copy("config/templates/proteins_config.yaml",
+          "C:/Projects/My_Project/config_A01.yaml")
 ```
 
-The RNA-seq, proteomics and metabolomics templates mark the fields you must
-fill in with `REQUIRED`. The ones every project needs:
+Example project layout:
+
+```text
+My_Project/
+  config_A01.yaml
+  data/
+    proteomics/
+      protein_matrix.csv
+      sample_map.csv
+      metadata.csv
+      contrasts.csv
+  outputs/                           # generated
+    Results_My_Project_A01/
+      proteomics/
+      execution_info/
+    bundles/
+      proteomics/
+```
+
+Set the corresponding keys in the copied template (excerpt, **not a complete config**):
+
+```yaml
+project:
+  dir: "C:/Projects/My_Project"
+  name: "My_Project"
+  analysis_round: "A01"
+paths:
+  raw: "data"
+  out: "outputs"
+modes:
+  proteomics:
+    files:
+      protein: "proteomics/protein_matrix.csv"
+      sample_map: "proteomics/sample_map.csv"
+      metadata: "proteomics/metadata.csv"
+      contrasts: "proteomics/contrasts.csv"
+```
+
+Use your actual absolute project path (e.g. `/Users/analyst/My_Project` on macOS). Forward slashes work in quoted Windows YAML paths. Keep other template settings and review them for your design.
+
+Templates mark project-specific fields with `REQUIRED` or `YOUR DATA`. Review metadata-dependent columns and scientific parameters too. The main project fields are:
 
 -   `project.dir` — absolute path to the project folder, **outside the repo**
 -   `project.name` and `project.analysis_round` (e.g. `A01`)
@@ -116,13 +149,18 @@ fill in with `REQUIRED`. The ones every project needs:
     but a few still use fixed seeds of their own
 -   `modes.<mode>.files.*` — the input files, relative to `paths.raw`
 
-### 3.2 Point the pipeline at your config
+### 3.2 Point the pipeline at your config (interactive RStudio only)
+
+Skip this step if you use the recommended CLI in section 4: it sets the config path itself.
 
 The pipeline reads the config path from the `MULTIOMICS_CONFIG` environment
 variable. If it is not set, it uses `config.yaml` in the repo root.
 
-``` bash
-cp .Renviron.example .Renviron
+In the R Console (do not overwrite an existing local environment file):
+
+```r
+if (!file.exists(".Renviron")) file.copy(".Renviron.example", ".Renviron")
+file.edit(".Renviron")
 ```
 
 Edit `.Renviron` so `MULTIOMICS_CONFIG` holds the **absolute** path of your
@@ -137,22 +175,34 @@ git-ignored, so everyone can point at their own config.
 
 ## 4. Running the pipeline
 
-From R, in the repo root:
+**Recommended for a new project:** from a terminal in the repo root:
+
+```bash
+Rscript run.R --config "C:/Projects/My_Project/config_A01.yaml"
+```
+
+Use your actual config path. The CLI selects a dedicated store; details below.
+
+**Interactive alternative:** after setting `MULTIOMICS_CONFIG` and restarting R (section 3.2), check the config path from the R Console in the repo root:
 
 ``` r
+cfg_path <- Sys.getenv("MULTIOMICS_CONFIG")
+stopifnot(nzchar(cfg_path), file.exists(cfg_path))
 library(targets)
+tar_validate()  # plan validation, not a full input-data check
 tar_make()
 ```
 
 `tar_make()` builds the modes configured under `modes:` and, on later runs,
 rebuilds only what your changes affect. Some exceptions:
 - **Lipidomics** is not built (see section 2).
-- **Multi-omics integration** runs only when at least two single-omics modes are
+- **Multi-omics integration (legacy route)** runs only when at least two single-omics modes are
   configured as well. Metabolomics counts as an available layer only with a
   concrete `preprocessing.chosen_norm`: with `chosen_norm: null` (QC-review mode,
   the template default) it builds no preprocessed data or DE for integration.
-- **When a `multiomics:` block is present,** the single-omics modes skip their QC,
+- **When a `multiomics:` block is present (legacy route),** the single-omics modes skip their QC,
   reports and exports. They still build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog.
+- **Bundle mode** (`modes.multiomics.bundles`) is the other route: it reads finished bundles from earlier single-omics runs, so the config holds no single-omics modes (the plan stops if it does). It runs MOFA2, DIABLO and SNF as separate targets, each recording `ok`, `skipped` or `failed` with a reason in `integration/<engine>/engine_status.csv`. It has no HTML report yet. See [the two routes](../R/domain/multiomics/README.md#two-input-routes) and, for MOFA2, [MOFA2 setup](mofa2_setup.md).
 
 To build one mode, filter by target prefix:
 
@@ -172,8 +222,7 @@ tar_read(prot_de_res)   # load one target's value into your session
 
 These read the **default store** (`_targets/`).
 
-The alternative is `Rscript run.R --config config/<PROJECT>_<ROUND>.yaml`. It
-runs the same pipeline, with three differences:
+The recommended CLI (`Rscript run.R --config path/to/config.yaml`) runs the same pipeline with three differences from a plain interactive `tar_make()`:
 - **Pre-flight check:** it checks first that the RNA-seq and proteomics input
   files exist.
 - **Separate store per project:** it keeps a separate `{targets}` store per
@@ -186,7 +235,7 @@ runs the same pipeline, with three differences:
   (`Targets store: _targets_…`). To inspect that run afterwards, pass it
   explicitly, e.g. `tar_read(prot_de_res, store = "_targets_…")`.
 - **Config copy:** it copies your config to `<project.dir>/config.yaml`. When
-  `project.dir` is the repo (as in the wizard example), that copy becomes the
+  `project.dir` is the repo, that copy becomes the
   `config.yaml` fallback used whenever `MULTIOMICS_CONFIG` is unset.
 
 > **Careful:** `tar_destroy()` and `Rscript run.R --fresh` delete the cache, and
@@ -213,11 +262,24 @@ results, but treat it as a helpful record rather than proof of what ran:
 - **It may be missing.** It is not built by every partial run, e.g.
   `tar_make(names = starts_with("prot_"))`.
 - **A fresh run is reliable.** It is current after the first run in a new store,
-  or after `Rscript run.R --fresh`; the wizard always runs fresh.
+  or after `Rscript run.R --fresh`.
 
 To share results, zip the relevant `Results_*` folder.
 
 ------------------------------------------------------------------------
+
+### Check that the run finished
+
+- Check the log for errors, then the expected report and result tables. Existing files alone do not prove the current run succeeded.
+- Inspect target errors in R using the actual store path printed by the CLI: `targets::tar_meta(fields = error, complete_only = TRUE, store = "_targets_…")`. For an ordinary interactive run, use its actual store (usually `_targets`).
+- Review QC, sample counts, contrasts and normalization before interpreting results. With metabolomics `chosen_norm: null`, downstream DE is not expected.
+- On failure, keep the log, identify the first error, check the config, paths and column names, and retry in the same store after fixing the cause. Do not start by deleting the cache. Share only sanitized error messages with the team.
+
+### Omics bundles
+
+Full single-omics runs define `rna_bundle`, `prot_bundle` and `metab_bundle` targets that package scientific objects (preprocessing, DE and enrichment as available) for later integration. Bundles live at `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`, next to the results directories. Preserve the entire folder, including its manifest, checksums and RDS parts. Bundles are immutable, with provenance captured at write time.
+
+Bundle and report completion are independent. A bundle export failure can leave a valid report but no new bundle; an existing bundle may predate the current run. Check the CLI warning and target errors, fix the cause, then rerun with the same config/store to retry the failed target. To integrate bundles, select them by path in a separate bundle-mode config ([the two routes](../R/domain/multiomics/README.md#two-input-routes)); a bundle is never picked up automatically. See [bundle implementation](../R/core/20_omics_bundle.R).
 
 ## 6. Running steps by hand (debugging)
 
@@ -225,7 +287,7 @@ To step through part of the pipeline in your session, load the functions in the
 same order `_targets.R` does:
 
 ``` r
-for (layer in c("core", "services", "domain", "modules")) {
+for (layer in c("core", "domain", "modules")) {
   files <- sort(list.files(file.path("R", layer), pattern = "\\.R$",
                            full.names = TRUE, recursive = TRUE))
   invisible(lapply(files, source))
@@ -249,13 +311,18 @@ For anything that is a chain of targets rather than a single function, run
     but check its date against `timestamp.txt` and your git history: it can be
     stale (section 5).
 2.  Check out that commit and run `renv::restore()` with its `renv.lock`.
+    If git cannot find the commit, the repository history was rewritten after
+    the run (a rewrite gives every commit a new ID). The
+    maintainers keep an old-to-new commit map outside the repository: look up
+    the recorded ID there and check out the commit it maps to. The same applies
+    to `provenance$git_commit` in an omics bundle manifest. Named tags, such as
+    `mummichog-python-engine-last`, survive a rewrite and need no lookup.
 3.  Use the config from `execution_info/config_used.yaml`, including its
     `params.seed`.
 
-Even then, some output can differ in small ways. For example, mummichog is
-seeded from `params.seed`, so its p-values reproduce, but the order of tied rows
-and of the IDs within an overlap cell can vary (see
-[docs/mummichog.md](mummichog.md)).
+Mummichog results made with the removed python engine need the commit that
+still has it; see "The python engine was removed" in
+[docs/mummichog.md](mummichog.md).
 
 ------------------------------------------------------------------------
 
@@ -266,3 +333,5 @@ and of the IDs within an overlap cell can vary (see
 -   **[CONTRIBUTING.md](../CONTRIBUTING.md)** — before you change any code.
 -   **[docs index](README.md)** — contracts, the Shiny payload, mummichog,
     Docker.
+-   **[MOFA2 setup](mofa2_setup.md)** — the one-time Python setup MOFA2 needs
+    in multi-omics bundle mode.

@@ -46,8 +46,8 @@ if (!file.exists("_targets.R") || !dir.exists("R")) {
   stop("run this from the multiomics-core root")
 }
 
-# Source R/ in the pipeline's load order (core -> services -> domain -> modules).
-for (layer in c("core", "services", "domain", "modules")) {
+# Source R/ in the pipeline's load order (core -> domain -> modules).
+for (layer in c("core", "domain", "modules")) {
   for (f in sort(list.files(file.path("R", layer), pattern = "\\.R$",
                             full.names = TRUE, recursive = TRUE))) {
     source(f)
@@ -112,11 +112,10 @@ check("DE results have per-contrast tables", length(de_tables) > 0,
 check("every DE table has feature_id, P.Value and logFC",
       length(de_tables) > 0 && all(vapply(de_tables, function(t)
         all(c("feature_id", "P.Value", "logFC") %in% names(t)), logical(1))))
-model <- tryCatch(mmc_select_model(mm, organism = cfg_ma$modes$metabolomics$organism,
-                                   cache_dir = "envs/mummichog-models"),
+model <- tryCatch(mmc_select_model(mm, cache_dir = "envs/mummichog-models"),
                   error = function(e) e)
 check("the configured model resolves to a readable JSON",
-      !inherits(model, "error") && !identical(model, "human_mfn") && file.exists(model),
+      !inherits(model, "error") && file.exists(model),
       if (inherits(model, "error")) conditionMessage(model) else basename(model))
 check("fitdistrplus 1.2.6 installed (the parity fixtures' version)",
       requireNamespace("fitdistrplus", quietly = TRUE) &&
@@ -147,6 +146,9 @@ save_shiny_payload_metabolomics(
   plsda_res = if (!is.null(fs)) fs$plsda else NULL,
   enrichment_res = enrichment_res, include_legacy = TRUE,
   xlsx_files = opt_t("metab_final_results"), mummichog_pathways = pathways,
+  # The sections built above, as the pipeline passes them: without them the
+  # payload rebuilds sections with no result files, so no evidence reaches it.
+  mummichog_sections = sections,
   out_file = shiny_file)
 
 report_file <- NULL
@@ -156,8 +158,7 @@ if (do_report) {
     clustering_res = opt_t("metab_clustering_obj"), feature_sel_res = fs,
     enrichment_res = enrichment_res, network_res = opt_t("metab_network"),
     config = cfg_ma, out_dir = out_dir, qc_comparison_file = NULL,
-    qc_suite_files = NULL, commentary_file = opt_t("metab_commentary"),
-    mummichog_sections = sections),
+    qc_suite_files = NULL, mummichog_sections = sections),
     error = function(e) { message("report: ", conditionMessage(e)); NULL })
 }
 
@@ -169,7 +170,7 @@ check("every DE contrast produced a pathway table",
 for (ct in names(pathways)) {
   tb <- sections[[ct]]$table
   check(sprintf("[%s] section built with the metaboanalyst engine", ct),
-        identical(sections[[ct]]$engine, "metaboanalyst"))
+        identical(sections[[ct]]$ma_info$engine, "metaboanalyst"))
   check(sprintf("[%s] table has FET p.value and the Holm columns", ct),
         !is.null(tb) && all(c("p.value", "p.value EASE", "p.value Gamma",
                               "p.value empirical", "adj.p Holm FET",
@@ -186,9 +187,27 @@ for (ct in names(pathways)) {
 payload <- readRDS(shiny_file)
 check("Shiny payload has a mummichog entry per contrast",
       setequal(names(payload$mummichog), names(pathways)))
+# The earlier fields in their order, then the GSEA Evidence fields (#458).
 check("Shiny mummichog keys unchanged",
       all(vapply(payload$mummichog, function(s)
-        identical(names(s), .METAB_SHINY_MUMMICHOG_KEYS), logical(1))))
+        identical(names(s), c(.METAB_SHINY_MUMMICHOG_KEYS,
+                              .METAB_SHINY_MUMMICHOG_ADDED_KEYS,
+                              .METAB_SHINY_MUMMICHOG_REPORT_KEYS,
+                              .METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS)), logical(1))))
+# The GSEA Evidence reaches the payload as the sections hold it, with the reason
+# where it was not built.
+check("Shiny GSEA Evidence is the sections' own",
+      all(vapply(names(sections), function(ct) {
+        e <- payload$mummichog[[ct]]; g <- sections[[ct]]$gsea_evidence
+        identical(e$gsea_evidence_pathway_table, g$pathway_summary) &&
+          identical(e$gsea_evidence_ec_table, g$ec_table) &&
+          identical(is.null(e$gsea_evidence_feature_table), is.null(g)) &&
+          identical(e$gsea_evidence_note, sections[[ct]]$gsea_evidence_note)
+      }, logical(1))))
+check("Shiny GSEA Evidence populated for every contrast with GSEA",
+      all(vapply(names(sections), function(ct) is.null(sections[[ct]]$gsea) ||
+        !is.null(payload$mummichog[[ct]]$gsea_evidence_pathway_table) ||
+        !is.null(payload$mummichog[[ct]]$gsea_evidence_note), logical(1))))
 if (do_report) check("HTML report rendered", !is.null(report_file) &&
                        all(file.exists(report_file)))
 check("DE results unchanged by the run", identical(digest::digest(de_res), de_digest))

@@ -6,6 +6,8 @@
 > against what the app actually reads. Section 8 lists the questions that only
 > the app owner can answer.
 
+For contributors extending the payload, see the [developer quickstart](developer_quickstart.md#example-adding-a-batch-correction-plot). App-side behavior still needs validation by the app owner.
+
 ## Quick start
 
 1. Load the file for your omics and check `payload$payload_source` and
@@ -30,7 +32,7 @@ Each omics run writes one RDS file next to its other outputs, named
 without its `Results_` prefix (project name and analysis round):
 
 ```r
-payload <- readRDS("shiny_payload_metabolomics_Noam_Ziv_A07.rds")
+payload <- readRDS("shiny_payload_metabolomics_My_Project_A07.rds")
 payload$payload_source   # "rnaseq" | "proteomics" | "metabolomics"
 payload$payload_version  # "2.0"
 ```
@@ -137,6 +139,47 @@ is worth testing that they print in the app's environment (see section 8).
 `gene_index`; expression, `de_stats` and `feature_annot` are not duplicated in it.
 The block is validated by `validate_enrichment_payload()`.
 
+### Batch-correction QC (RNA-seq only for now)
+
+`batch_qc` holds the before/after batch-correction figures of the HTML report's
+"Batch Correction (exploratory)" section, as R objects. **For now it is filled
+for RNA-seq only**, when a correction actually ran (`modes.rna.batch_correction`);
+it is `NULL` in RNA-seq runs without a correction, and `NULL` in proteomics and
+metabolomics whatever ran there. `method`, `batch_cols` (character vector) and
+`group_col` describe the correction that ran, from its runtime record.
+`qc_keys_corrected` says whether this payload's `expr_norm`, `pca_*` and
+`samples_hm` hold corrected values; it is `FALSE` in RNA-seq, where every other
+key is uncorrected and the corrected values appear only in `batch_qc`. `de`
+says how the differential analysis treated batch: `fitted` (`FALSE` for
+pre-computed DE tables), `input` (`"uncorrected"`: the corrected values never
+enter the RNA-seq DE) and `batch_covariate` (batch in the DE model, via
+`batch_in_model`). `figures$pca` is a list with one entry per colour column of
+the report panel (`column`, `label`, `uncorrected` and `corrected` ggplots).
+Both sides of an entry are fitted on the same genes but separately, so their
+axes are not comparable, and they are a different PCA from `pca_object` (other
+genes, other variance percentages). `figures$samples_hm` (sample distances)
+and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
+(`uncorrected`, `corrected`); a pair is `NULL` unless both sides were drawn, as
+in the report. The uncorrected `samples_hm` is the same figure as the canonical
+`samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
+objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
+`grid`/`gtable` for the heatmaps. The block is validated by
+`validate_batch_qc_payload()`.
+
+```r
+bq <- payload$batch_qc
+if (!is.null(bq)) {
+  for (e in bq$figures$pca) {                     # one row per colour column
+    print(e$uncorrected + ggplot2::theme_bw())    # restyle freely
+    print(e$corrected   + ggplot2::theme_bw())
+  }
+  hm <- bq$figures$samples_hm
+  if (!is.null(hm)) {
+    grid::grid.newpage(); grid::grid.draw(hm$corrected$gtable)
+  }
+}
+```
+
 ## 4. Where the omics differ
 
 ### 4.1 What `expr_norm` is
@@ -233,7 +276,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 
 | Key | Content | Notes |
 |---|---|---|
-| `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug)` | see 5.1 |
+| `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug, summary_table, ora_plot, ora_table, gsea_plot, gsea_table, overview_table, ora_detail_table, input_counts, evidence_pathway_table, evidence_ec_table, evidence_feature_table, evidence_note, evidence_log2fc_note, p_cutoff, gsea_evidence_pathway_table, gsea_evidence_ec_table, gsea_evidence_feature_table, gsea_evidence_note)` | see 5.1 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
@@ -250,23 +293,97 @@ available.
 
 ### 5.1 `mummichog`
 
-- One entry per DE contrast **that has a mummichog result**; contrasts without a
-  result are absent. The entry name is the original DE contrast label (the
-  sanitised directory name is used only if the pipeline's mapping file is missing).
+- One entry per mummichog run **that has a result**; contrasts without a result
+  are absent, so iterate over `names(payload$mummichog)` rather than over
+  `contrasts$Contrast_name`. The entry name is the original DE contrast label
+  (the sanitised directory name is used only if the pipeline's mapping file is
+  missing). Mixed ionization mode is one joint analysis per contrast, so it has
+  one entry per contrast too.
 - The whole key is `NULL` when mummichog was not run or no contrast has a result.
-- Fields of each entry:
-  - `title`, `subtitle`: character, as used in the report.
-  - `plot`: a `ggplot` (enrichment ratio vs. -log10 p, bubble size = pathway
-    size, dashed line at the p cutoff, top pathways labelled when `ggrepel` is
-    available where the plot is built).
-  - `table`: data.frame with columns `Pathway`, `Overlap`, `Pathway size`,
-    `Enrichment ratio`, `p.value`, sorted by `p.value`.
-  - `slug`: filesystem-safe, de-duplicated token for the contrast (used for
-    export file names).
-- The plot and table are produced by the same presentation function as the
-  metabolomics HTML report (`build_mummichog_report_sections()`), so they follow
-  the same presentation logic and output. They are separately built objects, not
-  the report's own object.
+- Every entry has the same twenty-three fields, in this order: the ten below,
+  then the nine report objects in the second table, then the four GSEA
+  Evidence fields in the third. Read the explicitly named ones; `plot` and
+  `table` are kept for existing readers and are the same objects as `ora_plot`
+  and `ora_table`.
+
+  | Field | Type | Content |
+  |---|---|---|
+  | `title`, `subtitle` | character | headings, as used in the report |
+  | `plot` | `ggplot` | same object as `ora_plot` |
+  | `table` | data.frame | same object as `ora_table` |
+  | `slug` | character | filesystem-safe, de-duplicated token for the entry (for file names) |
+  | `summary_table` | data.frame | the report's Summary: the top-ranked pathways across ORA and GSEA (at most 20 rows). The first seven columns are the ones the report displays; the remaining eight are the values behind them (`Pathway ID`, `Nominal Mummichog signal`, `ORA p.value`, `GSEA P.Value`, `GSEA padj`, `Supporting ECs`, `Supporting features`, `Identified methods tested`). |
+  | `ora_plot` | `ggplot` | ORA bubble plot (enrichment ratio vs. -log10 p, bubble size = pathway size, dashed line at the p cutoff) |
+  | `ora_table` | data.frame | **every** ORA pathway. Columns `Pathway`, `Overlap`, `Pathway size`, `Enrichment ratio`, `p.value` (Fisher's exact test, FET), then `p.value EASE`, `p.value Gamma`, `p.value empirical` and their Holm adjustments `adj.p Holm FET`, `adj.p Holm EASE`, `adj.p Holm Gamma`, in the engine's row order. |
+  | `gsea_plot` | `ggplot` or `NULL` | GSEA scatter plot |
+  | `gsea_table` | data.frame or `NULL` | **every** GSEA pathway tested, with `Pathway`, `ES`, `NES`, `P.Value`, `padj`, the leading-edge EmpiricalCompounds and the engine's size columns |
+
+- The report objects (added after the ten fields above; same objects as the
+  HTML report and the all-contrast workbook `mummichog_results_all_contrasts.xlsx`):
+
+  | Field | Type | Content |
+  |---|---|---|
+  | `overview_table` | data.frame | the report's updated pathway summary, **every** pathway of the contrast, in the Summary's ranking (smaller raw p of ORA and GSEA first); its first 20 rows are the report's Summary. ORA status, raw p and Holm-adjusted p; GSEA status, raw p and BH FDR; `ORA overlap ECs (Sig.EC)`, `Features in overlap ECs` and `Annotation agreement (ECs)` (filled only for pathways nominal in ORA); `ORA evidence` and `GSEA evidence` (where the pathway's evidence is shown, or why there is none; text); identified-metabolite enrichment; `Interpretation` |
+  | `ora_detail_table` | data.frame or `NULL` | the complete ORA results, every engine column named for what it holds (incl. `Hits.*` = putative compound matches) |
+  | `input_counts` | data.frame (one row) | what entered the engine for this contrast, from its run record (a count the record does not hold is `NA`) |
+  | `evidence_pathway_table` | data.frame or `NULL` | one row per pathway with evidence: `Supporting ECs`, `Supporting features` (distinct), and agreement counts at EC and feature-EC-link grain |
+  | `evidence_ec_table` | data.frame or `NULL` | one row per pathway × empirical compound (EC): its pathway-matching candidate(s), candidate names and KEGG IDs (listed separately, **not** paired one-to-one), original annotation, agreement |
+  | `evidence_feature_table` | data.frame or `NULL` | one row per pathway × EC × measured feature: m/z, RT, adduct, raw DE p-value, the signed statistic the engine was given (`Feature statistic (MetaboAnalyst input)`) and the DE log2FC (`Feature log2FC (DE)`), original annotation, agreement; also `Pathway candidate(s) matched by feature` and, right after it, `Candidate metabolite name(s) (putative)` (the k-th name belongs to the k-th ID; same mapping as the workbook) |
+  | `evidence_note`, `evidence_log2fc_note` | character or `NULL` | why evidence, or its log2FC column, is missing for this contrast |
+  | `p_cutoff` | numeric | the nominal threshold (`mummichog.p_cutoff`) behind the statuses in `overview_table`; the feature cutoff the engine ran with is `input_counts$"Significance rule"` |
+
+- The GSEA Evidence fields (added after the nineteen above; the same objects as
+  the report's GSEA Evidence tab, the `mummichog_gsea_evidence_*` exports and
+  the workbook's GSEA Evidence sheets). They are separate from the ORA evidence
+  fields, which they do not change:
+
+  | Field | Type | Content |
+  |---|---|---|
+  | `gsea_evidence_pathway_table` | data.frame or `NULL` | one row per pathway the default GSEA method tested, **including** pathways without a p-value (ordered by raw p, those last): `Pathway`, `ES`, `NES`, `GSEA raw p`, `GSEA BH FDR` (numeric, `NA` when unavailable), `GSEA p-value available` (logical), `Tested size`, `Leading edge tie-sensitive` (logical; `NA` when the run recorded no tie summary), counts at separate grains (`Ranked ECs`, `Ranked features` (distinct), `Ranked feature-EC links`, `Leading-edge ECs`, `Leading-edge features`, `Leading-edge feature-EC links`, `Score-determining leading-edge features`), and the annotation agreement of the ranked ECs (`Ranked ECs Match` … and `Ranked feature-EC links Match` …). No ORA column (overlap, enrichment ratio, `Supporting …`). |
+  | `gsea_evidence_ec_table` | data.frame or `NULL` | one row per pathway × **ranked** EC: `In leading edge` (logical), `EC score` (numeric, the EC's GSEA ranking score), `# Features`, `Score-determining features`, and the same candidate and agreement columns as `evidence_ec_table` |
+  | `gsea_evidence_feature_table` | data.frame or `NULL` | one row per pathway × ranked EC × feature: the columns of `evidence_feature_table` (including `Candidate metabolite name(s) (putative)`, same mapping), plus `In leading edge` (the EC's, logical), `EC score` (numeric) and `Determines EC score` (logical: the feature's statistic equals the EC score exactly; every tied feature is `TRUE`) |
+  | `gsea_evidence_note` | character or `NULL` | why the GSEA Evidence was not built: the legacy GSEA method, results written before the EC score provenance existed (the mummichog stage must be re-run), or a refusal (inconsistent provenance, a model other than the one analysed). `NULL` when it was built, and when GSEA did not run |
+
+  Semantics: three facts are kept apart and none is inferred from another —
+  ranked membership (every EC row), leading-edge membership (`In leading edge`,
+  per pathway) and score determination (`Determines EC score`, per EC and
+  feature). A feature can determine the score of an EC outside the leading
+  edge. The `EC score` and the flag are the values the engine recorded, checked
+  exactly against its input statistics; nothing is recomputed for the payload.
+  NULL behaviour: all four are `NULL`, with the names present, when GSEA did not
+  run; the three tables are `NULL` and `gsea_evidence_note` says why when GSEA
+  ran but the evidence was not built. Test with `is.null()`.
+- **Scope of the (ORA) evidence tables.** They hold every row the evidence layer
+  built, for every pathway that has evidence, **whatever its ORA or GSEA
+  p-value**; they are not filtered by significance. For each pathway they list
+  the ECs of its **ORA overlap** — the significant ECs the engine counted
+  (`Sig.EC`), each holding at least one feature that passed the ORA feature
+  cutoff — and every measured feature grouped into those ECs. So:
+  - evidence rows for a pathway are **putative biochemical matches, not a
+    statistical result**; for a pathway that is not nominal in ORA or GSEA
+    they do not establish enrichment;
+  - they are **not the GSEA leading edge**, and do not explain a GSEA signal
+    (the `gsea_evidence_*` fields do);
+  - a pathway not in the ORA table (no significant EC) has **no** evidence rows,
+    and a pathway's non-significant ECs are never listed;
+  - candidate metabolites are **putative** m/z matches, never identifications;
+  - a feature with `Matched via pathway candidate = FALSE` sits in a supporting
+    EC without matching a compound of that pathway itself (agreement
+    `Not assessed`).
+- **Joining.** The evidence tables carry the pathway name only (`Pathway`), the
+  key the engine itself uses; join on the exact string. The engine refuses a
+  model with duplicate pathway names;
+  `Pathway ID` is in `overview_table`.
+- When evidence could not be built for a contrast, the three evidence tables are
+  `NULL` and `evidence_note` says why. The ORA and GSEA results are unaffected.
+- `gsea_plot` and `gsea_table` are `NULL`, with the names still present, when
+  GSEA did not run for that entry; test them with `is.null()`.
+- The tables hold plain columns only (no list columns), so they can be
+  written with `write.csv()` or to Excel as they are. Numeric statistics are
+  numeric; a multi-valued cell is one `"; "`-separated string.
+- The pipeline passes the payload the report's own sections
+  (`metab_mummichog_sections`), so every field is the object the metabolomics
+  HTML report renders. Nothing is recomputed for the payload.
 - Each ggplot carries its plotting environment, which increases the size of the
   payload file. If size becomes a concern, a more compact representation
   (data only) is possible; this has not been needed so far.
@@ -303,8 +420,32 @@ If the app was written against an earlier payload, these are the differences.
    no longer in it.
 4. **Metabolomics `clust_patterns_list`** is now populated (it was missing).
 5. **New metabolomics extension key `mummichog`.**
-6. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
-   (the content of `de_final_table`).
+6. **Nine fields appended to each `mummichog` entry** (`overview_table` …
+   `p_cutoff`, see 5.1). The first ten fields, and their contents, are
+   unchanged; `summary_table` keeps its earlier wording, and `overview_table`
+   carries the report's updated one.
+7. **Mummichog has one engine.** The pinned python mummichog engine was removed
+   from the pipeline. Every entry now comes from the MetaboAnalyst-compatible
+   engine: its `ora_table` always has the FET, EASE, Gamma, empirical and Holm
+   columns, and there are no more per-polarity entries named
+   `"<contrast>, positive ions"` / `"<contrast>, negative ions"` (the python
+   engine's mixed mode). Keys, field names and field order are unchanged.
+   Payloads written earlier from python-engine runs keep their own shape.
+8. **Four GSEA Evidence fields appended to each `mummichog` entry**
+   (`gsea_evidence_pathway_table`, `gsea_evidence_ec_table`,
+   `gsea_evidence_feature_table`, `gsea_evidence_note`, see 5.1), after the
+   nineteen earlier fields, whose names, order, types and structure are
+   unchanged. In `overview_table`, one column is added (`GSEA evidence`), and
+   the `ORA evidence` text that pointed to the report's tab now reads
+   "See ORA Evidence" / "(see ORA Evidence)" instead of "Pathway Evidence", as
+   the tab was renamed. Payloads written earlier lack the four fields; read
+   them defensively.
+9. **New optional canonical key `batch_qc`** (section 3): before/after
+   batch-correction figures as R objects, filled for RNA-seq only for now;
+   `NULL` in proteomics and metabolomics, and absent from older payloads (read
+   it defensively).
+10. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+    (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
 
 ## 8. Open items and questions for the app owner
 

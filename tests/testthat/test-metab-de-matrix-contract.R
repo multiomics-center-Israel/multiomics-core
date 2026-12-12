@@ -82,7 +82,6 @@ QC_INJECTIONS <- c(1, 4, 6, 9, 12, 15, 17, 20)
                          transform = "log2", pseudocount = 1,
                          drift_correction = list(enabled = drift_enabled)),
     effects = list(samples = "sample_id", color = "sample_type"),
-    qc      = list(qc_flag_column = "sample_type", qc_flag_value = "QC"),
     de      = list(method = method, condition_column = "sample_type",
                    p_cutoff = 0.05, linear_fc_cutoff = 1.5)
   )))
@@ -205,6 +204,66 @@ test_that("exclude_after_norm subsets expr_unscaled with the metadata", {
   tab <- .run_de(env, "limma")$de_tables$B_vs_A
   expect_equal(tab$AveExpr,
                unname(rowMeans(pqn[tab$feature_id, kept], na.rm = TRUE)))
+})
+
+test_that("exclude_after_norm keeps the QC samples for drift correction, then drops them", {
+  fx  <- .contract_fixture(with_drift = TRUE)
+  cfg <- .contract_config("none", drift_enabled = TRUE)
+  ref <- .run_preprocessing(fx, cfg)          # no sample filter: QC samples stay
+
+  cfg$modes$metabolomics$sample_filter <- list(
+    enabled = TRUE, exclude_after_norm = TRUE, rules = list(exclude_qc = TRUE)
+  )
+  env <- .run_preprocessing(fx, cfg)
+  pre <- env$metab_pre
+  bio <- .bio_ids(fx)
+
+  # LOESS is fitted on the QC samples, so it must have run before they left.
+  expect_true(ref$met_corrected$info$drift_applied)
+  expect_true(env$met_corrected$info$drift_applied)
+
+  # The biological samples carry exactly the values of the run that kept the
+  # QC samples: same normalization, same drift correction.
+  expect_identical(pre$expr_work, ref$metab_pre$expr_work[, bio, drop = FALSE])
+  expect_identical(pre$expr_unscaled, pre$expr_work)
+
+  # Every matrix in pre holds the analysed samples only, in metadata order.
+  expect_identical(as.character(pre$meta$sample_id), bio)
+  for (m in c("expr_raw", "expr_filt", "expr_log", "expr_work", "expr_unscaled")) {
+    expect_identical(colnames(pre[[m]]), bio, info = m)
+  }
+
+  # The QC diagnostics still get the QC samples, at the same stage as the
+  # analysed matrix: after drift correction, not the normalized matrix before it.
+  expect_identical(env$met_corrected$with_qc$mat, ref$met_corrected$mat)
+  expect_false(isTRUE(all.equal(env$met_corrected$with_qc$mat, env$met_norm_pqn$mat)))
+  expect_true(pre$info$normalization$drift_applied)
+  expect_identical(as.character(env$met_corrected$with_qc$meta$sample_id),
+                   fx$meta$sample_id)
+})
+
+test_that("drift correction without QC samples is skipped and recorded as not applied", {
+  # What exclude_qc without exclude_after_norm leaves: no QC sample reaches
+  # drift correction, so LOESS cannot be fitted.
+  fx  <- .contract_fixture(with_drift = TRUE)
+  bio <- !fx$meta$is_QC
+  fx  <- list(raw = fx$raw[, bio], meta = fx$meta[bio, ])
+  env <- .run_preprocessing(fx, .contract_config("none", drift_enabled = TRUE))
+
+  expect_false(env$met_corrected$info$drift_applied)
+  expect_false(env$metab_pre$info$normalization$drift_applied)
+  expect_null(env$met_corrected$with_qc)
+  expect_identical(env$metab_pre$expr_work, env$met_norm_pqn$mat)
+})
+
+test_that("without exclude_after_norm nothing is held back for the QC view", {
+  fx  <- .contract_fixture()
+  env <- .run_preprocessing(fx, .contract_config("none"))
+  expect_null(env$met_corrected$with_qc)
+  # expr_raw / expr_filt / expr_log are passed through untouched.
+  expect_identical(env$metab_pre$expr_raw,  env$met_raw$expr_raw)
+  expect_identical(env$metab_pre$expr_filt, env$met_filtered$mat)
+  expect_identical(env$metab_pre$expr_log,  env$met_log$mat)
 })
 
 

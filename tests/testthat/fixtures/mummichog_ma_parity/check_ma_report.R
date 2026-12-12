@@ -13,12 +13,16 @@
 # stripped (number_sections renumbers everything after a section that changed
 # size) and without the title block (its date is the render date):
 #   * outside the Mummichog section: every original heading must be present,
-#     and no section may hold fewer figures, interactive widgets / tables or
-#     AI-commentary blocks than before;
+#     and no section may hold fewer figures or interactive widgets / tables
+#     than before;
 #   * the Mummichog section: the original per-polarity tabs
 #     ("<contrast>, positive ions" / ", negative ions") must map onto exactly
 #     the new per-contrast tabs, and each new tab must carry Summary, ORA plot,
-#     GSEA plot and Advanced / Downloads.
+#     GSEA plot, ORA Evidence, GSEA Evidence and Advanced / Downloads;
+#   * the evidence exports: Supporting ECs equal the engine's Sig.EC, the
+#     feature counts match the feature table, every feature id is an input
+#     feature, and a feature without its own pathway-candidate match is
+#     "Not assessed".
 # Shiny payload: same keys as the original; every key the original filled is
 # filled; the embedded final Excel files are byte-identical to the original's.
 
@@ -43,8 +47,7 @@
   cnt <- function(seg, pat) lengths(regmatches(seg, gregexpr(pat, seg, perl = TRUE)))
   segs <- substring(html, h1$start, ends)
   data.frame(section = h1$text, img = cnt(segs, "<img\\b"),
-             widget = cnt(segs, "html-widget"),
-             commentary = cnt(segs, "commentary-block"), stringsAsFactors = FALSE)
+             widget = cnt(segs, "html-widget"), stringsAsFactors = FALSE)
 }
 
 .mummichog_tabs <- function(h) {
@@ -57,8 +60,10 @@
   for (i in seq_len(nrow(blk))) {
     if (blk$level[i] == 2) {
       cur <- blk$text[i]
-      if (!identical(cur, "Methodology")) tabs[[cur]] <- character()
-    } else if (blk$level[i] == 3 && !is.null(cur) && !identical(cur, "Methodology")) {
+      # Methodology and Across contrasts are report-wide tabs, not contrasts.
+      if (!cur %in% c("Methodology", "Across contrasts")) tabs[[cur]] <- character()
+    } else if (blk$level[i] == 3 && !is.null(cur) &&
+               !cur %in% c("Methodology", "Across contrasts")) {
       tabs[[cur]] <- c(tabs[[cur]], blk$text[i])
     }
   }
@@ -104,13 +109,12 @@ check_ma_report <- function(orig, dest, check) {
   c_old <- .section_counts(old, h_old); c_new <- .section_counts(new, h_new)
   cmp <- merge(c_old, c_new, by = "section", suffixes = c(".old", ".new"), all.x = TRUE)
   cmp <- cmp[!grepl("^Mummichog Pathway Analysis", cmp$section), ]
-  for (col in c("img.new", "widget.new", "commentary.new")) {
+  for (col in c("img.new", "widget.new")) {
     cmp[[col]][is.na(cmp[[col]])] <- -1L                       # section gone
   }
   short <- cmp$section[cmp$img.new < cmp$img.old |
-                         cmp$widget.new < cmp$widget.old |
-                         cmp$commentary.new < cmp$commentary.old]
-  check("no non-Mummichog section lost figures, tables/widgets or AI commentary",
+                         cmp$widget.new < cmp$widget.old]
+  check("no non-Mummichog section lost figures or tables/widgets",
         length(short) == 0, paste(short, collapse = " | "))
   lines <- c(lines, "# per-section counts (old vs new)",
              utils::capture.output(print(cmp, row.names = FALSE)))
@@ -123,10 +127,15 @@ check_ma_report <- function(orig, dest, check) {
         sprintf("original %s | new %s", paste(base_old, collapse = ", "),
                 paste(names(t_new), collapse = ", ")))
   check("Mummichog: no per-polarity tab left", !any(grepl("(positive|negative) ions$", names(t_new))))
-  want <- c("Summary", "ORA plot", "GSEA plot", "Advanced / Downloads")
+  # GSEA Evidence is a tab whenever GSEA ran (the evidence, or the reason it was
+  # not built); the next check requires GSEA results in every contrast tab.
+  want <- c("Summary", "ORA plot", "GSEA plot", "ORA Evidence", "GSEA Evidence",
+            "Advanced / Downloads")
   lacking <- names(t_new)[!vapply(t_new, function(s) all(want %in% s), logical(1))]
-  check("Mummichog: every contrast tab has Summary, ORA plot, GSEA plot, Advanced / Downloads",
+  check("Mummichog: every contrast tab has Summary, ORA plot, GSEA plot, ORA Evidence, GSEA Evidence, Advanced / Downloads",
         length(lacking) == 0, paste(lacking, collapse = ", "))
+  check("Mummichog: no contrast reports that its ORA Evidence could not be built",
+        !grepl("ORA evidence could not be built", new, fixed = TRUE))
   n_gsea <- lengths(regmatches(new, gregexpr("GSEA over the complete ranked list of",
                                              new, fixed = TRUE)))
   check("Mummichog: every contrast tab shows GSEA results (no placeholder)",
@@ -174,6 +183,58 @@ check_ma_report <- function(orig, dest, check) {
     }, logical(1))
     check("exported ORA tables carry FET + Holm columns, no BH/FDR column",
           length(hdr_ok) > 0 && all(hdr_ok))
+
+    # -- ORA Evidence exports, against the engine's own tables ----------------
+    rd <- function(f) utils::read.delim(f, colClasses = "character",
+                                        check.names = FALSE, na.strings = c("", "NA"))
+    mm_dir <- file.path(dest, "metabolomics", "mummichog_pinned")
+    ev_fail <- character()
+    for (k in seq_along(slugs)) {
+      fp <- file.path(mm_dir, sprintf("mummichog_evidence_%s_%s.tsv",
+                                      c("pathways", "empirical_compounds", "features"),
+                                      slugs[[k]]))
+      res_f <- file.path(per[[k]], "ma_pathway_results.tsv")
+      in_f  <- file.path(per[[k]], "ma_input.tsv")
+      if (!all(file.exists(c(fp, res_f, in_f)))) {
+        ev_fail <- c(ev_fail, sprintf("%s: evidence export(s) missing", slugs[[k]]))
+        next
+      }
+      ps <- rd(fp[1]); ft <- rd(fp[3]); res <- rd(res_f); inp <- rd(in_f)
+      # Supporting ECs is the engine's Sig.EC, pathway by pathway.
+      sig <- stats::setNames(as.numeric(res[["Sig.EC"]]), res$pathway)
+      if (!setequal(ps$Pathway, res$pathway) ||
+          any(as.numeric(ps[["Supporting ECs"]]) != sig[ps$Pathway])) {
+        ev_fail <- c(ev_fail, sprintf("%s: Supporting ECs differ from Sig.EC", slugs[[k]]))
+      }
+      # Distinct features and feature-EC links agree with the feature table.
+      n_feat <- tapply(ft$Feature, ft$Pathway, function(x) length(unique(x)))
+      n_link <- table(ft$Pathway)
+      if (any(as.numeric(ps[["Supporting features"]]) != n_feat[ps$Pathway]) ||
+          any(as.numeric(ps[["Feature-EC links"]]) != as.numeric(n_link[ps$Pathway]))) {
+        ev_fail <- c(ev_fail, sprintf("%s: feature counts disagree with the feature table", slugs[[k]]))
+      }
+      if (!all(ft$Feature %in% inp$feature_id)) {
+        ev_fail <- c(ev_fail, sprintf("%s: evidence names a feature id not in ma_input.tsv", slugs[[k]]))
+      }
+      if (!all(c("Feature statistic (MetaboAnalyst input)", "Feature log2FC (DE)",
+                 "Polarity", "Matched via pathway candidate") %in% names(ft)) ||
+          "Feature log2FC (mummichog input)" %in% names(ft)) {
+        ev_fail <- c(ev_fail, sprintf("%s: feature-table columns are not the MetaboAnalyst-compatible set", slugs[[k]]))
+      }
+      # A feature that matched no pathway candidate itself is never assessed.
+      if (any(ft[["Matched via pathway candidate"]] == "FALSE" &
+              ft$Agreement != "Not assessed")) {
+        ev_fail <- c(ev_fail, sprintf("%s: a feature without its own pathway-candidate match was assessed", slugs[[k]]))
+      }
+    }
+    check("evidence exports: present, Supporting ECs == Sig.EC, counts and feature ids consistent",
+          length(ev_fail) == 0, paste(utils::head(ev_fail, 4), collapse = "; "))
+    sm <- file.path(mm_dir, sprintf("mummichog_summary_%s.tsv", slugs))
+    sm <- sm[file.exists(sm)]
+    unfilled <- vapply(sm, function(f) any(rd(f)[["Supporting evidence"]] %in% "Not available"),
+                       logical(1))
+    check("Summary: every ORA-nominal pathway has its Supporting evidence filled",
+          length(sm) > 0 && !any(unfilled), paste(basename(sm[unfilled]), collapse = ", "))
     check("exported GSEA tables carry P.Value / padj (BH) / NES, no Holm column",
           length(ghdr_ok) > 0 && all(ghdr_ok))
   } else {

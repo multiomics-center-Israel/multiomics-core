@@ -206,8 +206,7 @@ format_lipid_display_name <- function(feature_id) {
 
 #' Compute lipid category composition per sample group
 #'
-#' Like compute_lipid_class_composition() in 05_lipid_class_analysis.R but
-#' aggregates at the LIPID MAPS category level (GP, SP, GL, ST, FA, etc.).
+#' Aggregates at the LIPID MAPS category level (GP, SP, GL, ST, FA, etc.).
 #'
 #' @param pre    List from preprocess_lipidomics() (pre contract).
 #' @param config Full pipeline config.
@@ -219,7 +218,7 @@ compute_lipid_category_composition <- function(pre, config) {
     condition_col <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col    <- cfg$effects$samples %||% "sample_id"
 
-    mat      <- pre$expr_filt
+    mat      <- lipid_abundance_matrix(pre)
     meta     <- pre$meta
     row_data <- pre$row_data
 
@@ -290,7 +289,7 @@ compute_lipid_category_composition <- function(pre, config) {
 #'   **extended** with class-level detail.  In practice the caller should also
 #'   pass the class composition data.  This function accepts a single list
 #'   containing both \code{cat_norm} (category-level) and a supplementary
-#'   \code{class_norm} matrix (from compute_lipid_class_composition()).
+#'   \code{class_norm} matrix (classes x groups, percent).
 #'   When \code{class_norm} is absent, only the single-ring category donut is
 #'   drawn.
 #' @param group Character scalar. If NULL, averages across all groups.

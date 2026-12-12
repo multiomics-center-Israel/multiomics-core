@@ -1,6 +1,37 @@
 # Multi-Omics Integration Domain
 
+> **Reference, not a new-user quickstart.** Integration is under active development. Most of this page describes the **legacy route**; some of its method descriptions, configuration examples and output filenames are historical and not revalidated. The **bundle route** is summarised in [Two input routes](#two-input-routes). Read [onboarding](../../../docs/onboarding.md#4-running-the-pipeline) for current limitations.
+
 This directory contains the multi-omics integration functionality for the `multiomics-core` pipeline. It enables joint analysis of 2+ omics layers (RNA-seq, proteomics, metabolomics) to identify coordinated molecular changes across biological scales.
+
+## Two input routes
+
+Which route runs depends on the config. The two are never mixed: a bundle-mode config that also defines `rna`, `proteomics` or `metabolomics` modes stops at planning time.
+
+| | Legacy route | Bundle route |
+|---|---|---|
+| Config | `modes.multiomics` **plus** at least two single-omics modes in the same file | `modes.multiomics.bundles` (one bundle directory per omics, given by path), **no** single-omics modes |
+| Input | This run's single-omics targets (`rna_pre`, `prot_de_res`, …) | Finished, checksummed bundles from earlier single-omics runs |
+| Samples | Harmonised MAE, samples common to all omics | Union-sample MAE linked by canonical IDs; each engine applies its own sample rule |
+| Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; no report yet |
+| Feature selection | `variance`, `de` or `combined` | `variance` only, so labels are never used |
+| MOFA2 | Missing values set to 0 (issue #477); may fall back to basilisk | Missing values kept as NA; needs `RETICULATE_PYTHON` ([MOFA2 setup](../../../docs/mofa2_setup.md)); never basilisk |
+| Defined in | `pipe_multiomics()`, `mod_multiomics_integration()` | `pipe_multiomics_bundle_inputs()`, `00b_bundle_inputs.R`, `04c_engine_inputs.R`, `mod_multiomics_engine()` |
+
+A minimal bundle-mode config (the paths are placeholders):
+
+```yaml
+project: { dir: "/abs/path/to/integration_project", name: "Integ", analysis_round: "R1" }
+paths:   { raw: "data", out: "outputs" }
+modes:
+  multiomics:
+    bundles:
+      proteomics:   "/abs/path/outputs/bundles/proteomics/<bundle_id>"
+      metabolomics: "/abs/path/outputs/bundles/metabolomics/<bundle_id>"
+    # optional: samples (file, biological), contrasts, organism, integration (methods, mofa2, diablo, snf)
+```
+
+Why the bundle route is designed this way: [ADR 0002](../../../docs/adr/0002-bundle-mode-explicit-input-route.md), [ADR 0003](../../../docs/adr/0003-canonical-samples-and-contrast-correspondence.md) and [ADR 0004](../../../docs/adr/0004-per-engine-integration-targets.md).
 
 ## Architecture
 
@@ -16,11 +47,14 @@ R/pipeline/multiomics/ → {targets} orchestration
 
 | File | Purpose |
 |------|---------|
-| `00_inputs.R` | Load preprocessed data from single-omics pipelines |
+| `00_inputs.R` | Load preprocessed data from single-omics pipelines (legacy route) |
+| `00b_bundle_inputs.R` | Bundle route: load and validate bundles, link samples, pair contrasts, build the union MAE |
 | `01_id_mapping.R` | Gene-protein ID mapping via symbols or custom file |
 | `02_mae.R` | MultiAssayExperiment construction & feature harmonization |
 | `03_feature_selection.R` | Select informative features for integration (DE/variance-based) |
 | `04_integration_diablo.R` | DIABLO (mixOmics) supervised integration |
+| `04b_integration_mofa.R` | MOFA2 (factor analysis; Python backend) |
+| `04c_engine_inputs.R` | Bundle route: per-engine sample alignment, input checks, MOFA2 backend check |
 | `05_integration_snf.R` | SNF (Similarity Network Fusion) unsupervised clustering |
 | `06_concordance.R` | RNA-protein concordance analysis |
 | `07_enrichment.R` | Cross-omics pathway enrichment (Fisher's method) |
@@ -52,7 +86,7 @@ harmonization → de_results → enrichment_results
            report
 ```
 
-The pipeline automatically detects which single-omics pipelines have run and integrates only available data.
+This is the legacy route: the plan adds it when a multiomics block and at least two eligible single-omics modes are configured, building dependencies in the same plan. Metabolomics in normalization-review mode supplies no integration layer. The bundle route uses `pipe_multiomics_bundle_inputs()` instead (see [Two input routes](#two-input-routes)).
 
 ## Data Flow
 
@@ -98,7 +132,8 @@ The pipeline automatically detects which single-omics pipelines have run and int
 
 ## Configuration
 
-Add a `multiomics` mode to your config YAML:
+Legacy route: add a `multiomics` mode to your config YAML, alongside the single-omics modes. For the bundle route, see [Two input routes](#two-input-routes).
+
 
 ```yaml
 modes:
@@ -136,18 +171,22 @@ modes:
       run_enrichment: true
 ```
 
-See `config/templates/multiomics_config.yaml` for a full example.
+See `config/templates/multiomics_config.yaml` as a reference only; it is not runnable as shipped (see onboarding for the known missing proteomics imputation settings).
 
 ## Requirements
 
 ### R Packages
 - **Core**: `MultiAssayExperiment`, `SummarizedExperiment`
-- **Integration**: `mixOmics` (DIABLO), `SNFtool` (SNF)
+- **Integration**: `mixOmics` (DIABLO), `SNFtool` (SNF), `MOFA2` (MOFA2; also needs Python, see below)
 - **Utilities**: `dplyr`, `ggplot2`, `pheatmap`, `cluster`
 
-### Prerequisites
+### MOFA2 (bundle route)
+- R package `MOFA2` (from `renv.lock`) and a Python 3.12 virtual environment with `mofapy2==0.7.5`, named in `RETICULATE_PYTHON`. Step-by-step for Windows and macOS: [MOFA2 setup](../../../docs/mofa2_setup.md).
+- The pipeline never installs Python and never falls back to basilisk in the bundle route. Without the setup, MOFA2 is skipped with the reason in its `engine_status.csv`, and DIABLO and SNF still run.
+
+### Prerequisites (legacy route)
 - At least 2 single-omics modes configured (`rna`, `proteomics`, `metabolomics`)
-- Individual omics pipelines must run first to generate preprocessed data
+- Configure the individual omics in the same plan; targets builds their required dependencies.
 - ≥3 common samples across omics layers
 
 ## Running the Pipeline
@@ -171,7 +210,7 @@ snf_res <- tar_read(multiomics_integration)$snf_results
 
 ## Outputs
 
-All results are saved to `outputs/{project_name}/multiomics/`:
+The current results root is `<project.dir>/<paths.out>/Results_<project.name>_<analysis_round>/multiomics/`. The historical layout below is illustrative, not a current output contract:
 
 ```
 multiomics/
@@ -197,7 +236,7 @@ multiomics/
 
 ## Future Enhancements
 
-- **MOFA2 integration**: Deferred due to complex Python/reticulate setup
+- **MOFA2 on the legacy route**: still zero-fills missing values (issue #477) and may fall back to basilisk; bundle mode does neither (see [Two input routes](#two-input-routes))
 - **Advanced report template**: R Markdown with detailed method descriptions
 - **Stability analysis**: Bootstrap validation of integration results
 - **Network analysis**: Cross-omics regulatory networks

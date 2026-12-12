@@ -14,13 +14,11 @@ Based on my thorough read-only investigation of the repository, here is the comp
 1. CONFIG KEY de: AND NESTED KEYS
 Location and reading:
 •	Config files (multiple instances):
-o	/home/user/multiomics-core/config/config_GT4.yaml:65-73
-o	/home/user/multiomics-core/config/config_GT15.yaml:65-73
+o	per-project configs (config/config_<project>.yaml, gitignored)
 o	/home/user/multiomics-core/config/templates/metabolomics_template.yaml:186-194
 o	/home/user/multiomics-core/config/templates/rna_config.yaml:79-105 (RNA, not metabolomics)
 o	/home/user/multiomics-core/config/templates/proteins_config.yaml:104-131 (Proteomics, not metabolomics)
 o	/home/user/multiomics-core/config/templates/multiomics_config.yaml:44-51 (RNA section) and 94-101 (Proteomics section)
-o	/home/user/multiomics-core/run.R:626, 1066, 1677 (config generation in wizard)
 Nested keys under de: (metabolomics context):
 •	method (e.g., "limma", "t_test", "wilcoxon")
 •	condition_column (e.g., "condition")
@@ -34,7 +32,6 @@ Where config de: is READ in code:
 •	/home/user/multiomics-core/R/domain/metabolomics/03_differential.R:190 → de_cfg <- cfg$de %||% list()
 •	/home/user/multiomics-core/R/modules/metabolomics/04_mod_clustering.R:24 → (cfg$de %||% list())$condition_column
 •	/home/user/multiomics-core/R/modules/metabolomics/04b_mod_network.R:47 → p_cutoff <- metab_cfg$de$p_cutoff
-•	/home/user/multiomics-core/R/modules/metabolomics/07_mod_commentary.R:220, 224, 251-254 (multiple references to metab_cfg$de)
 •	/home/user/multiomics-core/R/domain/metabolomics/07_shiny_export.R:60 → de_cfg <- metab_cfg$de %||% list()
 Risk: The config key name de: is hard-coded in all these locations. A rename to da: would require changes in every file that accesses cfg$de or config$modes$metabolomics$de.
  

@@ -48,3 +48,77 @@ write_lipidomics_outputs <- function(pre, config, out_dir) {
     message("lipidomics outputs: wrote ", length(written), " files to ", out_ds)
     written
 }
+
+
+#' Write lipidomics final results (TSV + Excel)
+#'
+#' The same deliverable as the other omics, built by the shared writers: one
+#' row per lipid with its annotations, the normalized intensities and the DE
+#' statistics of every contrast.
+#' \itemize{
+#'   \item \code{Datasets/Final_results_lipidomics.tsv}
+#'   \item \code{Final_results_ALL_P_*.xlsx}: every lipid
+#'   \item \code{Final_results_DE_P_*.xlsx}: the lipids passing the cutoffs
+#' }
+#' Whether the cutoffs use the raw or the adjusted p-value is read by the
+#' workbook writer through \code{de_uses_adjusted_p()}, the resolver
+#' \code{run_lipidomics_de()} uses for the pass flags.
+#'
+#' Adapted from write_lipidomics_final_results() of the reference
+#' implementation (PR #496).
+#'
+#' @param pre Preprocessing results for the analysed samples (expr_work, meta,
+#'   row_data); the pipeline passes \code{lipid_biological_pre()}.
+#' @param de_res DE results from \code{mod_lipidomics_de()}.
+#' @param config Full pipeline config.
+#' @param out_dir Output directory of the lipidomics mode.
+#' @param clustering_res Optional clustering results (row order of the DE sheet).
+#' @return Character vector of written file paths; empty when DE did not run.
+write_lipidomics_final_results <- function(pre, de_res, config, out_dir,
+                                           clustering_res = NULL) {
+    if (is.null(de_res) || is.null(de_res$summary_df)) {
+        message("lipidomics final_results: skipped (no DE results)")
+        return(character(0))
+    }
+    contrast_labels <- names(de_res$de_tables)
+    if (is.null(contrast_labels) || length(contrast_labels) == 0) {
+        stop("lipidomics final_results: no contrast labels found in de_res$de_tables")
+    }
+
+    dirs <- create_legacy_output_dirs(out_dir)
+
+    # build_final_results_generic() matches annotations by row name.
+    row_data <- pre$row_data
+    if (!is.null(row_data)) rownames(row_data) <- as.character(row_data$feature_id)
+
+    final_results <- build_final_results_metabolomics(
+        pre             = pre,
+        summary_df      = de_res$summary_df,
+        contrast_labels = contrast_labels,
+        row_data        = row_data,
+        feature_id_col  = "feature_id",
+        mode            = "lipidomics"
+    )
+    files <- save_tsv(final_results, dirs$datasets, "Final_results_lipidomics.tsv")
+
+    cfg_mode  <- config$modes$lipidomics
+    excel_cfg <- cfg_mode$excel %||% list()
+    files <- c(files, write_final_results_excels_legacy_generic(
+        final_results     = final_results,
+        config            = config,
+        out_dir           = out_dir,
+        mode              = "lipidomics",
+        id_col            = "feature_id",
+        expr_for_de       = pre$expr_work,
+        with_cutoffs      = TRUE,
+        clustering_res    = clustering_res,
+        sample_meta       = pre$meta,
+        sample_id_col     = cfg_mode$effects$samples %||% "sample_id",
+        annotation_rows   = excel_cfg$annotation_rows,
+        sample_label_cols = excel_cfg$sample_label_cols
+    ))
+
+    message("lipidomics final_results: wrote ", length(files), " files (",
+            nrow(final_results), " lipids)")
+    unique(files)
+}

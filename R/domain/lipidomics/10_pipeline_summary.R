@@ -1,8 +1,7 @@
 #' Lipidomics Pipeline Summary HTML Generation
 #'
 #' Generates a dark-themed HTML summary of the lipidomics pipeline workflow.
-#' Data is extracted from pipeline objects and config. Descriptions polished
-#' by Claude Code CLI with R fallback.
+#' Data is extracted from pipeline objects and config.
 #'
 #' Follows the pattern of R/domain/metabolomics/10_pipeline_summary.R.
 
@@ -130,12 +129,9 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
         if (!is.null(class_res$class_summary) && is.data.frame(class_res$class_summary)) {
             n_lipid_classes <- nrow(class_res$class_summary)
         }
+        # Directional ORA: one row per contrast, direction and class.
         if (!is.null(class_res$ora) && is.data.frame(class_res$ora)) {
-            padj_col <- intersect(c("padj", "adj.P.Val", "p.adjusted", "p.adjust"), names(class_res$ora))[1]
-            if (!is.na(padj_col)) {
-                n_class_ora_sig <- sum(!is.na(class_res$ora[[padj_col]]) &
-                                        class_res$ora[[padj_col]] < 0.05, na.rm = TRUE)
-            }
+            n_class_ora_sig <- sum(!is.na(class_res$ora$fdr) & class_res$ora$fdr < 0.05)
         }
     }
 
@@ -196,91 +192,7 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
 
 
 # ==============================================================================
-# CLAUDE CODE CLI -- generate the complete HTML via `claude --print`
-# ==============================================================================
-
-#' Generate lipidomics pipeline summary HTML using Claude Code CLI
-#'
-#' @param stats       Pipeline stats from collect_lipid_pipeline_stats()
-#' @param comment_cfg Commentary config section (for model selection)
-#' @return Complete HTML document string, or NULL on failure
-generate_lipid_summary_with_claude <- function(stats, comment_cfg) {
-
-    if (Sys.which("claude") == "") {
-        message("  'claude' CLI not found in PATH.")
-        return(NULL)
-    }
-
-    model <- comment_cfg$claude_code_model %||% "sonnet"
-    stats_json <- jsonlite::toJSON(stats, auto_unbox = TRUE, pretty = TRUE)
-
-    tmp_stats <- tempfile(fileext = ".json")
-    on.exit(unlink(tmp_stats), add = TRUE)
-    writeLines(stats_json, tmp_stats)
-
-    prompt <- paste0(
-        "Read the pipeline statistics JSON file at '", tmp_stats, "' and generate a COMPLETE, self-contained HTML document ",
-        "for a lipidomics pipeline workflow summary page.\n\n",
-        "DESIGN REQUIREMENTS:\n",
-        "- Dark theme: background #0a0e17, cards #111827, border #1e2d45\n",
-        "- Google Fonts: JetBrains Mono (monospace elements) + DM Sans (body text)\n",
-        "- Gradient h1 text (white to emerald-green #34d399), subtle background grid, two blurred glow circles\n",
-        "- Vertical timeline with gradient connector line on the left\n",
-        "- Each step: node circle (emoji + step number) + card (title, phase badge, description, tags)\n",
-        "- Cards have hover effects (translateX + border glow + shadow)\n",
-        "- Steps animate in with fadeUp (staggered delays)\n",
-        "- Responsive: mobile breakpoint at 640px\n\n",
-        "STRUCTURE:\n",
-        "Header: badge 'multiomics-core pipeline', h1 'Lipidomics Analysis Workflow', subtitle from stats, ",
-        "analyst + date, meta row (Samples, Groups, Lipids, DE Lipids) with actual numbers from stats.\n\n",
-        "Pipeline sections:\n",
-        "1. 'Data Processing' section:\n",
-        "   - Step 01 Data Import (phase-input, cyan, emoji inbox) - input format from stats.methods.input_format\n",
-        "   - Step 02 Feature Filtering (phase-filter, orange, emoji magnifier) - before/after feature counts\n",
-        "   - Step 03 Normalization (phase-norm, rose, emoji scales) - sample_norm, transform, scaling methods\n",
-        "2. 'Statistical Analysis' section:\n",
-        "   - Step 04 Quality Control (phase-qc, green, emoji checkmark) - PCA, heatmaps, sample QC\n",
-        "   - Step 05 Differential Expression (phase-de, violet, emoji chart) - DE method, sig feature counts\n",
-        "   - Step 06 Feature Selection (phase-fs, amber, emoji star) - RF importance, PLS-DA VIP (if enabled)\n",
-        "   - Step 07 Lipid Class Analysis (phase-class, blue, emoji pie chart) - lipid class composition, ORA results\n",
-        "   - Step 08 Report & Outputs (phase-out, green, emoji folder) - HTML report, Excel, CSV\n\n",
-        "Footer: analyst + date.\n\n",
-        "Write SCIENTIFICALLY PRECISE descriptions. Use HTML entities for special chars.\n",
-        "Output ONLY the complete HTML document - no markdown fences, no explanations."
-    )
-
-    cmd <- sprintf(
-        "unset CLAUDECODE; claude --print --model %s --no-session-persistence %s",
-        model, shQuote(prompt)
-    )
-
-    result <- tryCatch({
-        raw <- system(cmd, intern = TRUE, timeout = 180)
-        html <- paste(raw, collapse = "\n")
-
-        html <- gsub("^```html\\s*\n?", "", html)
-        html <- gsub("\n?```\\s*$", "", html)
-
-        if (grepl("<!DOCTYPE html>", html, ignore.case = TRUE) &&
-            grepl("phase-de", html) &&
-            grepl("pipeline", html)) {
-            message("  Claude Code generated lipidomics pipeline summary HTML")
-            html
-        } else {
-            message("  Claude output did not match expected HTML structure. Using R fallback.")
-            NULL
-        }
-    }, error = function(e) {
-        message("  Claude Code call failed: ", e$message, ". Using R fallback.")
-        NULL
-    })
-
-    result
-}
-
-
-# ==============================================================================
-# R FALLBACK -- template-based HTML generation
+# HTML GENERATION (template-based)
 # ==============================================================================
 
 #' Build HTML for a single pipeline step card
@@ -506,7 +418,7 @@ generate_lipid_flowchart_html <- function(stats) {
 }
 
 
-#' Generate lipidomics pipeline body HTML from stats (R fallback)
+#' Generate lipidomics pipeline body HTML from stats
 #' @noRd
 generate_lipid_summary_body_r <- function(stats) {
 
@@ -589,7 +501,7 @@ generate_lipid_summary_body_r <- function(stats) {
 
     # Step 7: Lipid Class Analysis
     class_desc <- if (isTRUE(stats$feature_flags$class_analysis_enabled))
-        sprintf("Lipid class composition and enrichment analysis. %d classes detected, %d significant in ORA (adj. p &lt; 0.05).",
+        sprintf("Lipid class abundance, chain profiles and directional class over-representation. %d classes detected, %d class / direction / contrast combinations over-represented (FDR &lt; 0.05).",
                 stats$lipid_class$n_classes, stats$lipid_class$n_ora_sig)
     else "Lipid class analysis not enabled for this run."
     class_tags <- if (isTRUE(stats$feature_flags$class_analysis_enabled))
@@ -920,22 +832,9 @@ generate_lipid_pipeline_summary <- function(config, pre, de_res,
     stats <- collect_lipid_pipeline_stats(config, pre, de_res,
                                           feature_sel_res, class_res)
 
-    # 2. Try Claude Code CLI, fall back to R template
-    lipid_cfg   <- config$modes$lipidomics
-    comment_cfg <- lipid_cfg$commentary %||% list()
-    body_html   <- NULL
-
-    if (isTRUE(comment_cfg$enabled) && (comment_cfg$backend %||% "none") == "claude-code") {
-        body_html <- generate_lipid_summary_with_claude(stats, comment_cfg)
-    }
-
-    if (is.null(body_html)) {
-        message("  Using R-generated lipidomics pipeline summary")
-        body_html <- generate_lipid_summary_body_r(stats)
-        full_html <- wrap_lipid_html_document(body_html, stats)
-    } else {
-        full_html <- body_html
-    }
+    # 2. Build the HTML from the R template
+    body_html <- generate_lipid_summary_body_r(stats)
+    full_html <- wrap_lipid_html_document(body_html, stats)
 
     # 3. Save to mode dir and Results root (matching RNA/proteomics placement)
     out_file <- file.path(run_dir, "lipidomics_pipeline_summary.html")

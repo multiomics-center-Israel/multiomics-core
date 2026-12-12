@@ -50,6 +50,18 @@ test_that("validate_proteomics_config passes with valid config", {
     expect_true(validate_proteomics_config(cfg))
 })
 
+test_that("validate_proteomics_config rejects the removed fdrtool option", {
+    cfg <- create_mock_proteomics_config()
+    cfg$de$fdrtool_correction <- TRUE
+    expect_error(validate_proteomics_config(cfg), "fdrtool_correction was removed")
+})
+
+test_that("validate_proteomics_config accepts a leftover fdrtool_correction: false", {
+    cfg <- create_mock_proteomics_config()
+    cfg$de$fdrtool_correction <- FALSE
+    expect_true(validate_proteomics_config(cfg))
+})
+
 test_that("validate_proteomics_config errors on missing protein_id", {
     cfg <- create_mock_proteomics_config()
     cfg$id_columns$protein_id <- NULL
@@ -293,6 +305,37 @@ test_that("validate_proteomics_config refuses the other modes' spellings, naming
                  "de$use_adj_for_pass1", fixed = TRUE)
 })
 
+test_that("validate_proteomics_config refuses de keys the pipeline does not read", {
+    expect_error(validate_proteomics_config(with_pass1(covariatez = "x")),
+                 "modes$proteomics$de has unknown key(s): covariatez", fixed = TRUE)
+    # Every unknown key is named, not just the first.
+    expect_error(validate_proteomics_config(with_pass1(foo = 1, bar = 2)),
+                 "unknown key(s): foo, bar", fixed = TRUE)
+    # The message says what the key would have done to the run, and what to do.
+    expect_error(validate_proteomics_config(with_pass1(covariatez = "x")),
+                 "would not be fitted as configured", fixed = TRUE)
+    # The other modes' pass-1 spellings keep their own, more specific message.
+    expect_error(validate_proteomics_config(with_pass1(use_adj = TRUE)),
+                 "is not a proteomics setting", fixed = TRUE)
+})
+
+test_that("validate_proteomics_config refuses a de block that is not a map", {
+    # A YAML list where a map was meant: no key can be read from it, so every
+    # setting would silently fall back to its default.
+    cfg <- create_mock_proteomics_config()
+    cfg$de <- list("limma", 0.05)
+    expect_error(validate_proteomics_config(cfg),
+                 "modes$proteomics$de must be a map of settings", fixed = TRUE)
+})
+
+test_that("every de key in the proteomics template is a known key", {
+    tpl <- yaml::read_yaml(testthat::test_path(
+        "..", "..", "config", "templates", "proteins_config.yaml"))
+    keys <- names(tpl$modes$proteomics$de)
+    expect_true(length(keys) > 0)
+    expect_identical(setdiff(keys, PROTEOMICS_DE_KEYS), character(0))
+})
+
 test_that("validate_proteomics_config refuses a non-boolean pass-1 value", {
     expect_error(validate_proteomics_config(with_pass1(use_adj_for_pass1 = "yes")),
                  "'de$use_adj_for_pass1' must be TRUE/FALSE", fixed = TRUE)
@@ -432,4 +475,103 @@ test_that("validate_config keeps config$modes$multiomics a list", {
     expect_equal(
         validated$modes$multiomics$feature_selection$top_n, 500
     )
+})
+
+# --- Project name / analysis round (#463) ---
+
+config_with_project <- function(project) {
+    list(
+        paths   = list(raw = "data", out = "outputs"),
+        params  = list(seed = 1),
+        modes   = list(),
+        project = project
+    )
+}
+
+test_that("validate_config accepts valid project names and rounds", {
+    valid <- list(
+        list(name = "My_Project", analysis_round = "A07"),
+        list(name = "My Project-X.v2", analysis_round = "R 1"),
+        list(name = "Proj", analysis_round = 2L),   # YAML `analysis_round: 2`
+        list(name = "Proj", analysis_round = 1.5),
+        list(name = "Proj"),                         # round falls back to "Analysis"
+        list(dir = "/proj")                          # both fall back to the defaults
+    )
+    for (p in valid) {
+        expect_error(validate_config(config_with_project(p)), NA,
+                     info = paste(names(p), unlist(p), collapse = "; "))
+    }
+    expect_error(validate_config(config_with_project(NULL)), NA)
+})
+
+test_that("the default project name and round still pass", {
+    expect_error(validate_config(config_with_project(
+        list(name = "Project", analysis_round = "Analysis"))), NA)
+})
+
+test_that("validate_config rejects path separators in project.name and analysis_round", {
+    for (field in c("name", "analysis_round")) {
+        for (ch in c("/", "\\")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- paste0("a", ch, "b")
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " contains '", ch, "'"),
+                         fixed = TRUE)
+        }
+    }
+})
+
+test_that("validate_config rejects characters invalid in Windows folder names", {
+    for (field in c("name", "analysis_round")) {
+        for (ch in c(":", "*", "?", "\"", "<", ">", "|")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- paste0("a", ch, "b")
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " contains '", ch, "'"),
+                         fixed = TRUE, info = ch)
+        }
+    }
+    expect_error(validate_config(config_with_project(list(name = "a\tb"))),
+                 "config$project$name contains a control character (\\t)", fixed = TRUE)
+})
+
+test_that("validate_config rejects blank project.name and analysis_round", {
+    for (field in c("name", "analysis_round")) {
+        for (v in c("", "   ")) {
+            p <- list(name = "Proj", analysis_round = "A01")
+            p[[field]] <- v
+            expect_error(validate_config(config_with_project(p)),
+                         paste0("config$project$", field, " is empty"),
+                         fixed = TRUE, info = paste0("'", v, "'"))
+        }
+    }
+})
+
+test_that("validate_config rejects an analysis_round ending in '.' or a space", {
+    for (round in c("A01.", "A01 ")) {
+        expect_error(validate_config(config_with_project(
+            list(name = "Proj", analysis_round = round))),
+            "Windows does not allow a folder name to end with", fixed = TRUE,
+            info = round)
+    }
+    # Inside the folder name a trailing '.' or space is harmless.
+    expect_error(validate_config(config_with_project(
+        list(name = "Proj.", analysis_round = "A01"))), NA)
+    expect_error(validate_config(config_with_project(
+        list(name = "Proj", analysis_round = "v1.2"))), NA)
+})
+
+test_that("an unedited <PROJECT_NAME> template placeholder is rejected", {
+    expect_error(validate_config(config_with_project(list(name = "<PROJECT_NAME>"))),
+                 "config$project$name contains '<', '>'", fixed = TRUE)
+})
+
+test_that("validate_config rejects a project.name or analysis_round that is not one value", {
+    expect_error(validate_config(config_with_project(list(name = c("a", "b")))),
+                 "config$project$name must be a single string or number", fixed = TRUE)
+    expect_error(validate_config(config_with_project(list(analysis_round = TRUE))),
+                 "config$project$analysis_round must be a single string or number",
+                 fixed = TRUE)
+    expect_error(validate_config(config_with_project(list(name = NA_character_))),
+                 "config$project$name must be a single string or number", fixed = TRUE)
 })
