@@ -176,9 +176,10 @@ annotate_lipid_row_data <- function(row_data) {
 #' back to its feature ID.
 #'
 #' Display names stay unique, because plots and the report's Lipid Explorer
-#' look features up by them: the second and later features that share a name
-#' get " [2]", " [3]", ... in the order of \code{row_data}; the first keeps the
-#' plain name. A number already used by another feature's label is skipped.
+#' look features up by them. \code{make.unique()} does it: the first feature
+#' with a name keeps the plain name, later ones get " copy 1", " copy 2", ...
+#' in the order of \code{row_data}, and a label another feature already
+#' carries is never produced.
 #'
 #' @param row_data Feature annotations with \code{feature_id} and, when the
 #'   annotation was resolved, \code{shorthand_name}.
@@ -194,17 +195,42 @@ lipid_display_names <- function(row_data) {
         has_name <- !is.na(shorthand) & nzchar(shorthand)
         source[has_name] <- shorthand[has_name]
     }
-    display <- format_lipid_display_name(source)
-    # A suffix is taken only if no feature already carries that label, whether
-    # it came with the data ("unknown [2]") or was given to an earlier copy.
-    taken <- unique(display)
-    for (i in which(duplicated(display))) {
-        k <- 2L
-        while (paste0(display[i], " [", k, "]") %in% taken) k <- k + 1L
-        display[i] <- paste0(display[i], " [", k, "]")
-        taken <- c(taken, display[i])
+    make.unique(format_lipid_display_name(source), sep = " copy ")
+}
+
+
+#' Keep the Name column of the input before it becomes the display column
+#'
+#' \code{annotate_lipid_row_data()} replaces \code{Name} with the readable
+#' display name, which the DE tables and the plots read. What the input held
+#' in \code{Name} is copied to \code{original_name} first, so it is not lost.
+#'
+#' When the input already has an \code{original_name} column, that column is
+#' never overwritten. If it holds exactly the values of \code{Name}, nothing
+#' needs keeping. If it differs, the input \code{Name} is stored under the next
+#' free column name that \code{make.unique()} gives ("original_name.1"), with
+#' a message naming it: both input annotations stay, each under its own name.
+#'
+#' @param row_data Feature annotations as parsed from the input.
+#' @return \code{row_data}; with one more column when the input had a
+#'   \code{Name} that was not already held in \code{original_name}.
+#' @examples
+#' keep_input_lipid_name(data.frame(feature_id = "F1", Name = "PC 34:1"))
+keep_input_lipid_name <- function(row_data) {
+    if (!"Name" %in% colnames(row_data)) return(row_data)
+    input_name <- as.character(row_data$Name)
+    if ("original_name" %in% colnames(row_data) &&
+        identical(as.character(row_data$original_name), input_name)) {
+        return(row_data)
     }
-    display
+    column <- utils::tail(make.unique(c(colnames(row_data), "original_name")), 1)
+    if (!identical(column, "original_name")) {
+        message("lipidomics: the input has both a Name and an original_name column with ",
+                "different values. original_name is kept as it is; the input Name is kept in '",
+                column, "'.")
+    }
+    row_data[[column]] <- input_name
+    row_data
 }
 
 

@@ -421,10 +421,14 @@ build_lipid_feature_ids <- function(data_df, id_cfg) {
 #' "PE-P") are recognised as before.
 #'
 #' A name that cannot be parsed, and carries none of these ether markers, gets
-#' NA: an ester bond is not assumed for a name that was not read. "Acyl" means
-#' the parsed name has no ether prefix; it is given to every such lipid,
-#' including classes that have no ester-linked chain (a sterol, a free
-#' sphingoid base).
+#' NA: an ester bond is not assumed for a name that was not read.
+#'
+#' Known limitation: "Acyl" means "a parsed name without an ether prefix". It
+#' is not a chemically verified acyl linkage. Every such lipid gets it,
+#' including classes that have no ester-linked chain at all: a free sterol, a
+#' free sphingoid base, or a ceramide, whose fatty acid is amide-bound. A
+#' class-specific value needs the class decisions of issue #519 and is
+#' deferred to it.
 #'
 #' @param lipid_names Character vector of lipid names.
 #' @return Character vector: "Acyl", "Alkyl", "Alkenyl" or NA.

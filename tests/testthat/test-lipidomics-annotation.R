@@ -134,7 +134,7 @@ test_that("display names come from the annotation, not the feature ID", {
 
   display <- lipid_display_names(row_data)
   expect_identical(display[6:7],
-                   c("Phosphatidylcholine (34:1)", "Phosphatidylcholine (34:1) [2]"))
+                   c("Phosphatidylcholine (34:1)", "Phosphatidylcholine (34:1) copy 1"))
   expect_identical(display[2], "Phosphatidylcholine (O-16:0/18:1)")
   expect_identical(display[4], "Phosphatidylcholine (O-34:1)")
   # A class the dictionary does not define, and a name that is not shorthand,
@@ -144,22 +144,60 @@ test_that("display names come from the annotation, not the feature ID", {
   expect_false(anyDuplicated(display) > 0)
 })
 
-test_that("a suffix never collides with a label a feature already has", {
-  # Distinct features, two of which share a name while a third already
-  # carries the label the second copy would otherwise be given.
-  display <- lipid_display_names(data.frame(
-    feature_id     = c("F1", "F2", "F3", "F4"),
-    shorthand_name = c("unknown", "unknown", "unknown [2]", "unknown"),
-    stringsAsFactors = FALSE))
-  expect_identical(display, c("unknown", "unknown [3]", "unknown [2]", "unknown [4]"))
-  expect_false(anyDuplicated(display) > 0)
-
-  # Three copies of a lipid name are numbered in row order.
+test_that("display names stay unique for repeated names and existing suffixes", {
+  # Several names repeated, some more than once: the first of each keeps the
+  # plain name, later ones are numbered in row order.
   copies <- lipid_display_names(data.frame(
-    feature_id     = c("PC 34:1", "PC 34:1_1", "PC 34:1_2"),
-    shorthand_name = "PC 34:1", stringsAsFactors = FALSE))
-  expect_identical(copies, c("Phosphatidylcholine (34:1)", "Phosphatidylcholine (34:1) [2]",
-                             "Phosphatidylcholine (34:1) [3]"))
+    feature_id     = paste0("F", 1:6),
+    shorthand_name = c("PC 34:1", "TG 52:2", "PC 34:1", "PC 34:1", "TG 52:2", "PE 36:2"),
+    stringsAsFactors = FALSE))
+  expect_identical(copies, c("Phosphatidylcholine (34:1)", "Triacylglycerol (52:2)",
+                             "Phosphatidylcholine (34:1) copy 1",
+                             "Phosphatidylcholine (34:1) copy 2",
+                             "Triacylglycerol (52:2) copy 1",
+                             "Phosphatidylethanolamine (36:2)"))
+
+  # A feature whose own name already reads like a generated label: distinct
+  # features never end up with one display name, and names that were unique
+  # are left as they are.
+  names_in <- c("unknown", "unknown", "unknown copy 1", "unknown", "unknown copy 2")
+  display <- lipid_display_names(data.frame(
+    feature_id = paste0("F", 1:5), shorthand_name = names_in, stringsAsFactors = FALSE))
+  expect_false(anyDuplicated(display) > 0)
+  expect_identical(display[c(1, 3, 5)], names_in[c(1, 3, 5)])
+  expect_true(all(startsWith(display[c(2, 4)], "unknown copy ")))
+})
+
+test_that("the input Name is kept, and an input original_name is never overwritten", {
+  # The usual case: Name is the only original annotation column.
+  only_name <- keep_input_lipid_name(data.frame(
+    feature_id = c("F1", "F2"), Name = c("PC 34:1", "TG 52:2"), stringsAsFactors = FALSE))
+  expect_identical(only_name$original_name, c("PC 34:1", "TG 52:2"))
+  expect_identical(only_name$Name, c("PC 34:1", "TG 52:2"))
+
+  # original_name already holds exactly what Name holds: nothing is added.
+  same <- data.frame(feature_id = "F1", Name = "PC 34:1", original_name = "PC 34:1",
+                     stringsAsFactors = FALSE)
+  expect_identical(keep_input_lipid_name(same), same)
+
+  # Both columns in the input, with different values: both survive, each
+  # under its own name, and the run says where the input Name went.
+  both <- data.frame(feature_id = c("F1", "F2"), Name = c("PC(16:0_18:1)", "TG(52:2)"),
+                     original_name = c("vendor id 1", "vendor id 2"), stringsAsFactors = FALSE)
+  expect_message(kept <- keep_input_lipid_name(both), "original_name.1", fixed = TRUE)
+  expect_identical(kept$original_name, c("vendor id 1", "vendor id 2"))
+  expect_identical(kept[["original_name.1"]], c("PC(16:0_18:1)", "TG(52:2)"))
+
+  # After annotation Name is the display column, and neither input column moved.
+  kept$lipid_class <- c("PC", "TG")
+  annotated <- annotate_lipid_row_data(kept)
+  expect_identical(annotated$Name, annotated$display_name)
+  expect_identical(annotated$original_name, c("vendor id 1", "vendor id 2"))
+  expect_identical(annotated[["original_name.1"]], c("PC(16:0_18:1)", "TG(52:2)"))
+
+  # No Name column: nothing to keep.
+  no_name <- data.frame(feature_id = "F1", stringsAsFactors = FALSE)
+  expect_identical(keep_input_lipid_name(no_name), no_name)
 })
 
 test_that("a feature without a shorthand name is displayed by its feature ID", {
@@ -214,6 +252,6 @@ test_that("an untranslated LipidSearch table keeps its classes and reads its nam
   row_data$shorthand_name <- ann$shorthand_name
   display <- lipid_display_names(row_data)
   expect_identical(display[1:2], c("Phosphatidylcholine (16:0_18:1)",
-                                   "Phosphatidylcholine (16:0_18:1) [2]"))
+                                   "Phosphatidylcholine (16:0_18:1) copy 1"))
   expect_identical(display[4], "ChE(18:1)")
 })

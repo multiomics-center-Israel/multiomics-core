@@ -199,12 +199,10 @@ preprocess_lipidomics <- function(inputs, config) {
     }
 
     # `Name` is the display column: annotate_lipid_row_data() replaces it with
-    # the readable display name. A Name that came with the input is kept as it
-    # was in `original_name`, so the input annotation is never overwritten.
+    # the readable display name. A Name that came with the input is kept first
+    # (keep_input_lipid_name()), so no input annotation is overwritten.
     if ("Name" %in% colnames(row_data)) {
-        if (!"original_name" %in% colnames(row_data)) {
-            row_data$original_name <- as.character(row_data$Name)
-        }
+        row_data <- keep_input_lipid_name(row_data)
     } else {
         row_data$Name <- row_data$feature_id
     }
