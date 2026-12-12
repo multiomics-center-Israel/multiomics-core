@@ -288,22 +288,16 @@ advanced_block <- function(title, body) {
   invisible(NULL)
 }
 
-#' Write an expandable information panel (blue "ⓘ", native <details>)
+#' Write an expandable information panel in the mummichog section's style
 #'
-#' Secondary methodology, one click away, with no JavaScript: <details> works
-#' offline, with the keyboard and with screen readers. The summary carries a
-#' text label, not only the icon. Essential caveats are written as visible
-#' text beside a panel, never only inside one.
+#' The markup is report_info_panel() (R/core/21_report_info_panel.R), shared
+#' with the other reports; only the stylesheet class is this section's own.
 #'
 #' @param title Short label shown after the icon.
 #' @param body  Markdown text of the panel (character, pasted together).
 #' @return Invisibly NULL; called for the HTML it writes.
 info_panel <- function(title, body) {
-  cat(sprintf("<details class=\"mmc-info\"><summary><span class=\"mmc-info-icon\" aria-hidden=\"true\">&#9432;</span> %s</summary>\n\n",
-              htmltools::htmlEscape(title)))
-  cat(paste(body, collapse = ""))
-  cat("\n\n</details>\n\n")
-  invisible(NULL)
+  report_info_panel(title, body, class = "mmc-info")
 }
 
 #' make_dt() for the mummichog presentation tables
