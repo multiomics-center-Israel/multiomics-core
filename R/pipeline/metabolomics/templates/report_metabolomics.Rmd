@@ -1536,8 +1536,8 @@ if (!is.null(de_contrasts)) {
 
     # The expression columns are the DE input, resolved by the helper QEA/ssGSEA
     # already use: the unscaled matrix, biological samples only. expr_log would
-    # show values without sample normalization, plus QC/blank/pool columns that
-    # DE never saw, next to statistics computed from something else.
+    # show values without sample normalization, plus the QC columns that DE
+    # never saw, next to statistics computed from something else.
     de_tbl_expr <- tryCatch(
       .metab_de_matrix_condition(pre, cfg)$mat,
       error = function(e) {
@@ -1574,7 +1574,7 @@ if (!is.null(de_contrasts)) {
       )
     }
     .de_expr_desc <- paste0(.de_expr_steps, ", not feature-scaled, biological ",
-                            "samples only (QC, blank and pooled samples excluded)")
+                            "samples only (the configured QC samples excluded)")
     # Pre-computed DE tables were not computed here, so this matrix is not
     # known to be the one behind them.
     .de_precomputed <- identical(tolower(de_method), "precomputed")

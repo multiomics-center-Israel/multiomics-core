@@ -189,8 +189,10 @@ bundle_sample_col <- function(b, om) {
 #'
 #' RNA and proteomics: every column of \code{pre$expr_work}. Metabolomics: the
 #' biological samples DE tested (\code{de$de_input$samples}); for pre-computed
-#' DE, which records none, the same \code{filter_to_biological()} rule DE uses,
-#' so QC, blank and pool samples never enter.
+#' DE, which records none, every sample except the QC samples the bundle
+#' records (\code{pre$info$qc_samples}). A bundle written before that record
+#' existed keeps the name-based \code{filter_to_biological()} rule of its time,
+#' which also drops blank and pool samples.
 #'
 #' @param b One loaded bundle.
 #' @param om Its omics name.
@@ -221,13 +223,13 @@ bundle_analysis_samples <- function(b, om) {
              "samples by the DE rule.", call. = FALSE)
     }
     meta <- meta[match(cols, meta[[sample_col]]), , drop = FALSE]
-    # A bundle records the config of the run that wrote it and cannot be
-    # edited. One written with both QC keys gets the explicit mask its own DE
-    # would use; an older one, written before the keys were required, keeps
-    # the name-based rule that run's DE applied.
-    is_qc <- if (all(c("qc_flag_column", "qc_flag_value") %in% names(mcfg$qc))) {
-        metab_qc_flag_mask(meta, mcfg$qc)
-    }
+    # A bundle written since QC samples are named explicitly (ADR 0008)
+    # records them in pre$info$qc_samples, and exactly those are excluded. A
+    # bundle without that record predates the rule, whatever QC keys its config
+    # carries (both keys existed before, with another meaning), and keeps the
+    # name-based rule its own run applied.
+    qc_ids <- b$pre$info[["qc_samples"]]
+    is_qc  <- if (!is.null(qc_ids)) as.character(meta[[sample_col]]) %in% qc_ids
     bio <- filter_to_biological(b$pre$expr_work, meta, cond_col, sample_col,
                                 label = "metabolomics bundle",
                                 qc_flag_column = mcfg$qc$qc_flag_column,

@@ -264,7 +264,9 @@ modes:
       #   * A label column works too: qc_flag_column: "treatment",
       #     qc_flag_value: "QC". For a 1/0 column write qc_flag_value: 1.
       #   * No QC samples: set BOTH keys to null.
-      #   * Blanks are not covered here (see sample_filter).
+      #   * Blanks are NOT covered here: an is_blank column no longer keeps a
+      #     sample out of the test. Remove blanks before loading, or enable
+      #     sample_filter with exclude_blanks.
       # EXISTING PROJECTS: samples are no longer excluded by name (ids starting
       # qc/pool, groups such as "Blank"). Check who is excluded before and after.
       # Details: R/domain/metabolomics/README.md and docs/adr/0008.

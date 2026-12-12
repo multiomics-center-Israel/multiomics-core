@@ -300,6 +300,35 @@ test_that("metabolomics QC samples are not analysis samples", {
 })
 
 
+test_that("pre-computed DE: recorded QC samples decide, not the bundle's QC config keys", {
+    analysed <- function(mp) {
+        res <- suppressMessages(bundle_analysis_samples(mp, "metabolomics"))
+        expect_identical(res$rule, "filter_to_biological")
+        res$samples
+    }
+    # Both QC keys were accepted before QC samples were named explicitly, so a
+    # bundle of that time can carry them. Here they point at one biological
+    # sample; read as the explicit rule, S1 would go and the QC samples stay.
+    old_keys <- list(qc_flag_column = "sample_id", qc_flag_value = "S1")
+
+    # Written before the record existed: the name-based rule of its time.
+    mp_old <- metab_parts(de_input = FALSE)
+    mp_old$config$modes$metabolomics$qc <- old_keys
+    expect_identical(analysed(mp_old), sprintf("S%d", 1:6))
+
+    # Written with the record: exactly the recorded samples are excluded, even
+    # where the name-based rule would disagree (S2 is recorded, QC2 is not).
+    mp_new <- mp_old
+    mp_new$pre$info <- list(qc_samples = c("QC1", "S2"))
+    expect_identical(analysed(mp_new), c("S1", "S3", "S4", "S5", "S6", "QC2"))
+
+    # A recorded "no QC samples" keeps every sample.
+    mp_none <- mp_old
+    mp_none$pre$info <- list(qc_samples = character(0))
+    expect_identical(analysed(mp_none), c(sprintf("S%d", 1:6), "QC1", "QC2"))
+})
+
+
 test_that("each bundle's sample column is resolved as its own pipeline resolved it", {
     # Metabolomics without effects.samples: its pipeline default is sample_id.
     mp <- metab_parts()

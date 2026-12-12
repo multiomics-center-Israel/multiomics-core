@@ -52,8 +52,22 @@ not.
   rule ADR 0007 adopted; that rule is no longer the one metabolomics applies.
   `filter_to_biological()` and `build_qc_subsets()` serve both: with an
   explicit mask they apply it, without one they apply the lipidomics rule.
-- An omics bundle written before the keys were required cannot be edited, so
-  the bundle input falls back to the name-based rule for such a bundle.
+- **Blank and other flag columns no longer exclude a sample from the test.**
+  The name-based rule also dropped samples flagged in an `is_blank` column, and
+  in `is_QC` whatever the config named. Now a flagged blank is analysed unless
+  `sample_filter` removes it (`exclude_blanks`, off in the template) or it is
+  removed before the table reaches the pipeline.
+- A metabolomics bundle records the IDs of its QC samples
+  (`pre$info$qc_samples`). The bundle input, when a bundle has no DE-tested
+  samples to go by (pre-computed DE), excludes exactly those. A bundle without
+  the record predates this decision and keeps the name-based rule, whatever QC
+  keys its config carries: both keys existed before, with another meaning.
+- **Runs without a metadata file are a known exception.** `build_minimal_meta()`
+  still writes an `is_QC` column from sample names starting with "QC". That
+  column counts as QC only if the config names it (`qc_flag_column: "is_QC"`),
+  so the choice is explicit, but the values behind it are inferred from names.
+  Such a run has no experimental groups and serves QC review. This predates
+  the decision and was left as it is.
 - Drift correction, the PQN pooled-QC reference and `sample_filter` keep their
   own keys.
 
@@ -62,5 +76,7 @@ not.
 - `R/domain/metabolomics/00_inputs.R`: `metab_qc_flag_mask()`,
   `validate_metabolomics_config()`.
 - `R/domain/metabolomics/03_differential.R`: `filter_to_biological()`.
+- `R/domain/metabolomics/12_bundle.R`, `R/domain/multiomics/00b_bundle_inputs.R`:
+  the recorded QC samples and their reader.
 - `tests/testthat/test-metab-qc-samples.R`.
 - ADR 0007 for the lipidomics rule.

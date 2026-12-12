@@ -161,6 +161,8 @@ test_that("the bundle keeps the scientific objects and drops plots, paths and mo
         expect_identical(parts$pre[[m]], fx$pre[[m]], info = m)
     }
     expect_false("norm_comparison_file" %in% names(parts$pre$info))
+    # The QC samples the config names, as IDs, for readers of the bundle.
+    expect_identical(parts$pre$info$qc_samples, c("QC1", "QC2"))
     expect_identical(parts$pre$info$normalization, fx$pre$info$normalization)
     expect_false(any(c("de_model", "plots", "files") %in% names(parts$de)))
     expect_identical(parts$de[c("de_tables", "summary_df", "method", "padj_provenance",
