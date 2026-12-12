@@ -162,7 +162,7 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 # looked up there, and a report rendered without them stops here and says so.
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
                      "lipid_nomenclature_guide", "lipid_class_glossary_counts",
-                     "de_uses_adjusted_p")
+                     "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts")
 .lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
 if (length(.lip_missing_fns) > 0) {
   stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
@@ -298,10 +298,26 @@ if (!is.null(de_res) && !is.null(de_res$summary_df)) {
   }
 }
 
-# Lipid classes count
+# The significance rule of the run and the features it flagged, each from the
+# one function that owns it: the thresholds as the DE step resolved them
+# (lipid_de_thresholds()) and the pipeline's pass flags as counted by
+# lipid_de_counts(). The report compares no p-value and no fold change itself.
+# de_counts is NULL when differential analysis did not run.
+de_thr    <- lipid_de_thresholds(lipid_cfg$de)
+de_rule   <- lipid_de_rule_label(de_thr, html = TRUE)
+de_counts <- lipid_de_counts(de_res)
+
+# QC, pool and blank samples set aside by lipid_biological_pre(): `pre` is the
+# biological view, so n_samples and n_groups above count biological samples.
+n_technical <- length(pre$info$technical_samples %||% character(0))
+
+# Lipid classes of the analysed features (the canonical lipid_class the class
+# analysis and the Excel export read); "Unknown" is not a class.
 n_classes <- NA
-if (!is.null(class_res) && !is.null(class_res$class_summary)) {
-  n_classes <- nrow(class_res$class_summary)
+if (!is.null(pre$row_data) && all(c("feature_id", "lipid_class") %in% colnames(pre$row_data))) {
+  .cls <- as.character(pre$row_data$lipid_class[
+    as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work)])
+  n_classes <- length(setdiff(unique(.cls[!is.na(.cls) & nzchar(.cls)]), "Unknown"))
 }
 ```
 
@@ -311,11 +327,11 @@ if (!is.null(class_res) && !is.null(class_res$class_summary)) {
 cat(lipid_guide_banner())
 lip_info("exec_summary")
 
-# ---- Gradient panel (matching proteomics style) --------------------------
+# Static: these are the results of the run as configured. Nothing in this
+# panel is registered with the interactive cutoff panel.
 cat("<div style='background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border: 1px solid #dee2e6; border-radius: 8px; padding: 20px 24px; margin: 10px 0 20px 0;'>\n")
 cat("<div style='display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px;'>\n")
 
-# Metric card helper
 metric_card <- function(value, label, color = "#2c3e50") {
   cat(sprintf(
     "<div style='flex: 1; min-width: 120px; background: white; border-radius: 6px; padding: 12px 16px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.08);'><div style='font-size: 1.8em; font-weight: bold; color: %s;'>%s</div><div style='font-size: 0.85em; color: #666;'>%s</div></div>\n",
@@ -323,67 +339,40 @@ metric_card <- function(value, label, color = "#2c3e50") {
   ))
 }
 
-# Samples
-if (!is.na(n_samples)) metric_card(n_samples, "Samples")
+if (!is.na(n_samples)) metric_card(n_samples, "Biological samples")
+if (!is.na(n_groups))  metric_card(n_groups, "Groups")
+if (n_technical > 0)   metric_card(n_technical, "QC / pool / blank samples<br>(quality control only)", color = "#7f8c8d")
+if (!is.na(n_features)) metric_card(format(n_features, big.mark = ","), "Lipid features analysed")
+if (!is.na(n_classes)) metric_card(n_classes, "Lipid classes", color = "#8e44ad")
 
-# Groups
-if (!is.na(n_groups)) metric_card(n_groups, "Groups")
-
-# Lipid Features
-if (!is.na(n_features)) metric_card(format(n_features, big.mark = ","), "Lipid Features")
-
-# Lipid Classes
-if (!is.na(n_classes)) metric_card(n_classes, "Lipid Classes", color = "#8e44ad")
-
-# Contrasts
-n_contrasts <- length(de_contrasts)
+n_contrasts <- if (is.null(de_counts)) length(de_contrasts) else nrow(de_counts$per_contrast)
 if (n_contrasts > 0) metric_card(n_contrasts, "Contrasts")
 
-# Total DE lipids
-n_de_total <- NA
-if (!is.null(de_res$summary_df) && "pass_any_contrast" %in% colnames(de_res$summary_df)) {
-  n_de_total <- sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE)
-  metric_card(format(n_de_total, big.mark = ","), "DE Lipids", color = "#c0392b")
+if (!is.null(de_counts)) {
+  metric_card(format(de_counts$n_unique, big.mark = ","),
+              if (n_contrasts > 1) "Significant features<br>(unique, in any contrast)" else "Significant features",
+              color = "#c0392b")
 }
-
-# Significant Pathways
-n_sig_pathways <- if (!is.null(pathway_res$pathway_scores)) sum(pathway_res$pathway_scores$p_value < 0.05, na.rm = TRUE) else 0
-if (n_sig_pathways > 0) metric_card(n_sig_pathways, "Pathways", color = "#16a085")
-
 cat("</div>\n")
 
-# ---- DE breakdown per contrast -------------------------------------------
-if (!is.null(de_contrasts) && length(de_contrasts) > 0 && !is.null(de_res$summary_df)) {
-  padj_cut <- lipid_cfg$de$p_cutoff %||% 0.05
-  if (!is.null(lipid_cfg$de$logfc_cutoff)) {
-    log2_lfc <- lipid_cfg$de$logfc_cutoff
-  } else {
-    lfc_cut  <- lipid_cfg$de$linear_fc_cutoff %||% 1.5
-    log2_lfc <- log2(lfc_cut)
+if (is.null(de_counts)) {
+  cat("<p style='margin: 8px 0;'><strong>Differential analysis was not run,</strong> so there are no significance counts.</p>\n")
+} else {
+  cat(sprintf("<p style='margin: 8px 0;'><strong>Significance rule of this run:</strong> %s.</p>\n", de_rule))
+  cat("<div style='margin: 12px 0;'>\n<strong>Significant features per contrast:</strong>\n<ul style='margin: 6px 0; padding-left: 20px;'>\n")
+  for (.i in seq_len(nrow(de_counts$per_contrast))) {
+    .row <- de_counts$per_contrast[.i, ]
+    cat(sprintf(paste0(
+      "<li><strong>%s</strong>: %s (<span style='color:#c0392b;font-weight:600;'>%s</span> up, ",
+      "<span style='color:#2980b9;font-weight:600;'>%s</span> down)</li>\n"),
+      htmltools::htmlEscape(.row$contrast), format(.row$total, big.mark = ","),
+      format(.row$up, big.mark = ","), format(.row$down, big.mark = ",")))
   }
-
-  cat("<div style='margin: 12px 0;'>\n")
-  cat("<strong>Differential Expression per Contrast:</strong>\n<ul style='margin: 6px 0; padding-left: 20px;'>\n")
-
-  for (ctr in de_contrasts) {
-    ctr_label <- ctr  # de_contrasts already holds canonical de_tables labels
-    ctr_tbl   <- tryCatch(extract_contrast_table(de_res$summary_df, ctr_label),
-                           error = function(e) NULL)
-    if (!is.null(ctr_tbl)) {
-      sig   <- !is.na(ctr_tbl$adj.P.Val) & ctr_tbl$adj.P.Val <= padj_cut &
-               !is.na(ctr_tbl$logFC) & abs(ctr_tbl$logFC) >= log2_lfc
-      n_up   <- sum(sig & ctr_tbl$logFC > 0, na.rm = TRUE)
-      n_down <- sum(sig & ctr_tbl$logFC < 0, na.rm = TRUE)
-      if (exists("cutoff_summary_span")) {
-        cat(sprintf("<li><strong>%s</strong>: %s</li>\n",
-                    ctr, cutoff_summary_span(ctr, n_up, n_down, "lipids")))
-      } else {
-        cat(sprintf("<li><strong>%s</strong>: %d DE lipids (%d up, %d down)</li>\n",
-                    ctr, n_up + n_down, n_up, n_down))
-      }
-    }
+  cat("</ul>\n")
+  if (n_contrasts > 1) {
+    cat("<p style='font-size: 0.9em; color: #555; margin: 4px 0;'>A feature significant in several contrasts is counted in each of those lines and once in the card above.</p>\n")
   }
-  cat("</ul>\n</div>\n")
+  cat("</div>\n")
 }
 
 cat("</div>\n")
@@ -427,18 +416,23 @@ if (!is.null(pre$meta) && cond_col %in% colnames(pre$meta)) {
 settings <- data.frame(
   Parameter = c(
     "Normalization",
-    "DE Method",
-    "Adjusted p-value Cutoff",
-    "Linear FC Cutoff",
+    "Differential analysis",
+    "DE method",
+    "Significance: p-value used",
+    "Significance: p-value cutoff",
+    "Significance: fold-change cutoff",
     "Random Forest",
     "PLS-DA",
     "Lipid Class Analysis"
   ),
   Value = c(
     norm_method,
+    if (is.null(de_counts)) "Not run" else "Completed",
     de_method,
-    as.character(lipid_cfg$de$p_cutoff %||% 0.05),
-    as.character(lipid_cfg$de$linear_fc_cutoff %||% 1.5),
+    if (de_thr$use_adjusted_p) "Benjamini-Hochberg adjusted p-value" else "Raw p-value",
+    paste("<", format(de_thr$p_cutoff)),
+    sprintf("|log2 fold change| >= %s (fold change >= %s)",
+            format(signif(de_thr$log2fc_cutoff, 3)), format(signif(de_thr$linear_fc_cutoff, 3))),
     if (!is.null(rf_res)) "Enabled" else "Disabled",
     if (!is.null(plsda_res)) "Enabled" else "Disabled",
     if (!is.null(class_res)) "Enabled" else "Disabled"
@@ -541,10 +535,11 @@ cat(sprintf("- **Normalization:** %s + %s + %s\n",
 if (identical(norm_cfg$sample_norm, "bio_factor") && nzchar(norm_cfg$biological_factor_col %||% "")) {
     cat(sprintf("  - Biological factor column: `%s`\n", norm_cfg$biological_factor_col))
 }
-cat(sprintf("- **DE method:** %s (p <= %s, |FC| >= %s)\n",
-            lipid_cfg$de$method %||% "limma",
-            lipid_cfg$de$p_cutoff %||% 0.05,
-            lipid_cfg$de$linear_fc_cutoff %||% 1.5))
+if (is.null(de_counts)) {
+    cat("- **Differential analysis:** not run\n")
+} else {
+    cat(sprintf("- **DE method:** %s; significance: %s\n", de_method, de_rule))
+}
 cat(sprintf("- **Pathway analysis:** %s\n",
             if (isTRUE(lipid_cfg$pathway$enabled)) "enabled" else "disabled"))
 ```
@@ -888,27 +883,16 @@ if (!is.null(qc_enhanced)) {
 
 ```{r cutoff-panel, results='asis'}
 if (exists("cutoff_panel_html")) {
-    .lfc_default <- if (!is.null(lipid_cfg$de$logfc_cutoff)) {
-        lipid_cfg$de$logfc_cutoff
-    } else {
-        log2(lipid_cfg$de$linear_fc_cutoff %||% 1.5)
-    }
-    .p_default <- lipid_cfg$de$p_cutoff %||% 0.05
-    cat(cutoff_panel_html(.lfc_default, .p_default, default_ptype = "pval"))
+    # The panel opens on the rule the run was configured with.
+    cat(cutoff_panel_html(de_thr$log2fc_cutoff, de_thr$p_cutoff,
+                          default_ptype = if (de_thr$use_adjusted_p) "padj" else "pval"))
 }
 ```
 
 ```{r de-prep, include=FALSE}
 # Prepare shared data used across DE sub-sections
-padj_cut_de <- lipid_cfg$de$p_cutoff %||% 0.05
-# logfc_cutoff is applied directly to |logFC| (in the transform's scale).
-# linear_fc_cutoff is a backwards-compat alias converted via log2().
-if (!is.null(lipid_cfg$de$logfc_cutoff)) {
-  log2_lfc_de <- lipid_cfg$de$logfc_cutoff
-} else {
-  lfc_cut_de  <- lipid_cfg$de$linear_fc_cutoff %||% 1.5
-  log2_lfc_de <- log2(lfc_cut_de)
-}
+padj_cut_de <- de_thr$p_cutoff
+log2_lfc_de <- de_thr$log2fc_cutoff
 
 # Build feature_id -> display_name lookup (full lipid names)
 name_map_v <- NULL
@@ -945,13 +929,8 @@ if (!is.null(ni_r)) {
 
 ```{r de-info, results='asis'}
 if (!is.null(de_res) && !is.null(de_res$summary_df)) {
-  # The rule as this run applied it: the p-value type from the resolver the DE
-  # step uses, the cutoffs as resolved above.
   lip_info("de_overview", "What is this? Differential analysis, volcano plots and tables",
-           ctx = list(de_method     = de_res$method,
-                      p_type        = if (de_uses_adjusted_p(lipid_cfg$de, "lipidomics")) "adjusted" else "raw",
-                      p_cutoff      = padj_cut_de,
-                      log2fc_cutoff = log2_lfc_de))
+           ctx = list(de_method = de_res$method, thresholds = de_thr))
 }
 ```
 
@@ -960,11 +939,8 @@ if (!is.null(de_res) && !is.null(de_res$summary_df)) {
   n_sig_any <- sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE)
   if (n_sig_any == 0) {
     n_samp <- ncol(pre$expr_work)
-    cat("\n> **Note:** No features reached significance (p-value < ",
-        padj_cut_de, " and |logFC| >= ", round(log2_lfc_de, 2),
-        "). With only **", n_samp, " samples**, the test has limited power. ",
-        "Consider increasing sample size, relaxing thresholds, or using a ",
-        "rank-based method (e.g. GSEA).\n\n", sep = "")
+    cat("\n> **Note:** No feature reached significance (", de_rule, "). With **", n_samp,
+        " biological samples**, the test may have limited power.\n\n", sep = "")
   }
 }
 ```
@@ -983,10 +959,12 @@ if (!is.null(de_contrasts)) {
     # Add Name column
     ctr_tbl$Name <- vapply(ctr_tbl$feature_id, resolve_name, character(1), USE.NAMES = FALSE)
 
-    # Direction column for coloring (uses adj.P.Val for consistency with cutoff panel)
+    # Direction from the pipeline's pass flag of this contrast: the report does
+    # not compare p-values or fold changes itself. ctr_tbl has the rows of
+    # summary_df, in its order.
+    .pass <- de_res$summary_df[[paste0("pass.", ctr_label)]]
     ctr_tbl$Direction <- ifelse(
-      !is.na(ctr_tbl$adj.P.Val) & ctr_tbl$adj.P.Val <= padj_cut_de &
-        !is.na(ctr_tbl$logFC) & abs(ctr_tbl$logFC) >= log2_lfc_de,
+      !is.na(.pass) & .pass == 1 & !is.na(ctr_tbl$logFC),
       ifelse(ctr_tbl$logFC > 0, "Up", "Down"), "NS"
     )
     ctr_tbl$Direction <- factor(ctr_tbl$Direction, levels = c("NS", "Down", "Up"))
@@ -1000,8 +978,8 @@ if (!is.null(de_contrasts)) {
     cat("\n## Volcano: ", ctr, " {.tabset}\n\n", sep = "")
 
     # -- Static Volcano (sub-tabbed by p-value type) --
-    # Default sub-tab matches the cutoff-panel default (`default_ptype = "pval"`)
-    default_ptype_lip <- "pval"
+    # Default sub-tab: the p-value the run was configured to call significance on.
+    default_ptype_lip <- if (de_thr$use_adjusted_p) "padj" else "pval"
     vol_padj_png <- de_res$files[grepl(paste0("volcano_", ctr_label, "_padj\\.png$"),
                                        basename(de_res$files))]
     vol_pval_png <- de_res$files[grepl(paste0("volcano_", ctr_label, "_pval\\.png$"),
@@ -1543,7 +1521,7 @@ if (!is.null(explorer_expr) && !is.null(pre$meta)) {
 
 ## Lipid Explorer
 
-Search for lipids and visualize their transformed expression (glog10, before scaling) across groups.
+Search for lipids and visualize their transformed values (the configured transform, before any per-lipid scaling) across groups.
 
 ```{r lipid-explorer, results='asis'}
 if (explorer_ready) {
@@ -2648,14 +2626,15 @@ make_dt(files_tbl, "Key Output Files", pageLength = 25)
 # Methods
 
 ```{r methods-text, results='asis'}
-padj_cut_m <- lipid_cfg$de$p_cutoff %||% 0.05
-lfc_cut_m  <- lipid_cfg$de$linear_fc_cutoff %||% 1.5
-
-n_lipids <- if (!is.null(pre)) nrow(pre$expr_work) else "N"
-n_de_m  <- "N"
-if (!is.null(de_res$summary_df) && "pass_any_contrast" %in% colnames(de_res$summary_df)) {
-  n_de_m <- sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE)
-}
+# The rule and the counts are the ones the Executive Summary shows: de_rule
+# from lipid_de_thresholds(), the counts from the pipeline's pass flags.
+n_lipids <- if (!is.null(pre)) format(nrow(pre$expr_work), big.mark = ",") else "N"
+de_test_m <- switch(tolower(de_method),
+  t_test       = "Welch's t-test",
+  t_test_equal = "Student's t-test (equal variances)",
+  wilcoxon     = "the Wilcoxon rank-sum test",
+  limma        = "limma moderated t-tests",
+  de_method)
 
 cat("**Lipidomics Analysis Methods**\n\n")
 
@@ -2673,27 +2652,27 @@ if (n_technical > 0) {
     "no part in the group comparisons. "), n_technical))
 }
 
-cat(sprintf(
-  "Differential expression analysis was performed using %s. ", de_method
-))
+if (is.null(de_counts)) {
+  cat(sprintf(
+    "A total of %s lipid features were analysed. Differential analysis was not run. ", n_lipids))
+} else {
+  cat(sprintf("Each lipid feature was tested per contrast with %s. ", de_test_m))
 
-# What the reported fold changes are, as recorded by run_lipidomics_de().
-fc_sentence <- switch(de_res$fold_change_from %||% "",
-  limma_model   = "Fold changes are the model estimates: the difference in mean log2 normalized intensity between the groups. ",
-  expr_norm_lin = "Fold changes are the ratio of the group mean normalized intensities. ",
-  "")
-cat(fc_sentence)
+  # What the reported fold changes are, as recorded by run_lipidomics_de().
+  fc_sentence <- switch(de_res$fold_change_from %||% "",
+    limma_model   = "Fold changes are the model estimates: the difference in mean log2 normalized intensity between the groups. ",
+    expr_norm_lin = "Fold changes are the ratio of the group mean normalized intensities. ",
+    "")
+  cat(fc_sentence)
 
-cat(sprintf(
-  "Lipids were considered differentially expressed at adjusted p-value <= %.2f and |fold change| >= %.2f. ",
-  padj_cut_m, lfc_cut_m
-))
-
-cat(sprintf(
-  "A total of %s lipid features were quantified, with %s identified as differentially expressed in at least one contrast.",
-  format(as.numeric(n_lipids), big.mark = ","),
-  format(as.numeric(n_de_m), big.mark = ",")
-))
+  cat(sprintf("A feature was called significant in a contrast at %s. ", de_rule))
+  if (!de_thr$use_adjusted_p) {
+    cat("Benjamini-Hochberg adjusted p-values are reported alongside; in this run they were not used to call significance. ")
+  }
+  cat(sprintf(
+    "A total of %s lipid features were analysed, of which %s were significant in at least one contrast.",
+    n_lipids, format(de_counts$n_unique, big.mark = ",")))
+}
 
 if (!is.null(class_res)) {
   cat(" Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with limma on log2(total + 1), Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
@@ -2708,11 +2687,11 @@ if (!is.null(rf_res) || !is.null(plsda_res)) {
 }
 
 if (!is.null(biomarker_res)) {
-  cat(" Biomarker discovery was performed by evaluating each lipid's classification performance using ROC analysis (AUC), effect size (Cohen's d), and statistical power.")
+  cat(" Biomarker discovery (exploratory) evaluated each lipid between the two groups by ROC analysis (AUC), effect size (Cohen's d) and a Welch t-test whose p-values are not adjusted for multiple testing.")
 }
 
 if (!is.null(pathway_res)) {
-  cat(" Lipid pathway analysis was conducted to identify dysregulated metabolic pathways and predict involved enzymes based on substrate-product relationships in the LIPID MAPS and Reactome databases.")
+  cat(" Lipid pathway analysis (exploratory) compared, between the two groups, the ratio of product to reactant lipid class for each conversion in the pipeline's built-in reaction table, and listed the enzymes that table assigns to the conversions that differed.")
 }
 
 cat("\n\n")
@@ -2720,13 +2699,15 @@ cat("\n\n")
 cat("**Copy-ready version:**\n\n")
 cat("<div style='background-color: #f5f5f5; padding: 15px; border-radius: 5px; font-size: 0.9em;'>\n")
 
-cat(sprintf(
-  "Lipidomics analysis was performed using the multiomics-core pipeline (v1.0). %sDifferential expression was assessed with %s (adjusted p <= %.2f, |FC| >= %.2f). A total of %s lipid features were quantified, with %s differentially expressed.",
-  if (norm_method != "N/A") sprintf("Data were normalized using %s. ", norm_method) else "",
-  de_method, padj_cut_m, lfc_cut_m,
-  format(as.numeric(n_lipids), big.mark = ","),
-  format(as.numeric(n_de_m), big.mark = ",")
-))
+cat("Lipidomics analysis was performed using the multiomics-core pipeline. ")
+if (norm_method != "N/A") cat(sprintf("Data were normalized using %s. ", norm_method))
+if (is.null(de_counts)) {
+  cat(sprintf("A total of %s lipid features were analysed. Differential analysis was not run.", n_lipids))
+} else {
+  cat(sprintf(
+    "Differential analysis used %s (significance: %s). A total of %s lipid features were analysed, of which %s were significant in at least one contrast.",
+    de_test_m, de_rule, n_lipids, format(de_counts$n_unique, big.mark = ",")))
+}
 
 cat("\n</div>\n")
 ```
@@ -2734,22 +2715,22 @@ cat("\n</div>\n")
 ## Statistical Analysis
 
 ```{r methods-stats, results='asis'}
-de_method_s <- de_method
+if (is.null(de_counts)) {
+  cat("Differential analysis was not run, so no statistical test was applied to individual lipids.\n\n")
+} else {
+  test_desc <- switch(tolower(de_method),
+    "t_test"       = "Welch's t-tests (unequal variance) were performed for each lipid feature.",
+    "t_test_equal" = "Student's t-tests (equal variance assumed, MetaboAnalyst convention) were performed for each lipid feature.",
+    "wilcoxon"     = "Wilcoxon rank-sum tests were performed for each lipid feature.",
+    "limma"        = "Moderated t-tests were performed using the *limma* R/Bioconductor package, which applies empirical Bayes shrinkage of variance estimates.",
+    sprintf("Differential analysis used the *%s* method.", de_method)
+  )
+  cat(test_desc, "\n\n")
 
-test_desc <- switch(tolower(de_method_s),
-  "t_test"       = "Welch's t-tests (unequal variance) were performed for each lipid.",
-  "t_test_equal" = "Student's t-tests (equal variance assumed, MetaboAnalyst convention) were performed for each lipid.",
-  "wilcoxon"     = "Wilcoxon rank-sum tests were used as a non-parametric alternative for differential expression testing.",
-  "limma"        = "Moderated t-tests were performed using the *limma* R/Bioconductor package, which applies empirical Bayes shrinkage of variance estimates to improve statistical power.",
-  sprintf("Differential expression was assessed using the *%s* method.", de_method_s)
-)
-
-cat(test_desc, "\n\n")
-
-cat(sprintf(
-  "Multiple testing correction was applied using the Benjamini-Hochberg procedure to control the false discovery rate (FDR). Lipids were considered differentially expressed at adjusted p-value $\\leq$ %s and |linear fold change| $\\geq$ %s.\n\n",
-  padj_cut_m, lfc_cut_m
-))
+  cat("P-values were adjusted for multiple testing with the Benjamini-Hochberg procedure, across the lipid features of each contrast. ")
+  cat(sprintf("A feature was called significant at %s%s.\n\n", de_rule,
+              if (de_thr$use_adjusted_p) "" else "; the adjusted p-values are reported and were not used to call significance in this run"))
+}
 
 cat(sprintf(
   "All analyses were performed in R (version %s) using the multiomics-core pipeline.\n\n",

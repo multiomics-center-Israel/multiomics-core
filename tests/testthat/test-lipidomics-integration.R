@@ -190,6 +190,25 @@ test_that("lipidomics: HTML report renders", {
   expect_no_match(html, "marked as candidates", fixed = TRUE)
   expect_no_match(html, "built-in reaction table", fixed = TRUE)
 
+  # Executive Summary: the configured rule and the pipeline's own counts,
+  # static (no span for the interactive cutoff panel to rewrite).
+  de_counts <- lipid_de_counts(de_res)
+  expect_match(html, "Significance rule of this run", fixed = TRUE)
+  expect_match(html, "Biological samples", fixed = TRUE)
+  expect_match(html, "Lipid features analysed", fixed = TRUE)
+  expect_no_match(html, "class=\"cutoff-de-count\"", fixed = TRUE)
+  for (i in seq_len(nrow(de_counts$per_contrast))) {
+    row <- de_counts$per_contrast[i, ]
+    expect_match(html, sprintf("<strong>%s</strong>: %s (", row$contrast,
+                               format(row$total, big.mark = ",")), fixed = TRUE)
+  }
+  # The pipeline summary counts the same flags, each feature once.
+  stats <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, de_res, feature_sel_res = NULL, class_res = class_res))
+  expect_identical(stats$de$total, de_counts$n_unique)
+  expect_identical(stats$de$total,
+                   sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE))
+
   # The banner links to the guide, and the guide has its seven tabs.
   expect_match(html, "id=\"lipid-nomenclature-guide\"", fixed = TRUE)
   expect_match(html, "href=['\"]#lipid-nomenclature-guide['\"]")

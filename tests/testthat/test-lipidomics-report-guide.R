@@ -67,17 +67,19 @@ test_that("no box describes a method the pipeline does not run", {
 })
 
 test_that("the differential-analysis box states the rule it is given", {
-  ctx <- list(de_method = "limma", p_type = "adjusted", p_cutoff = 0.05, log2fc_cutoff = 1)
+  ctx <- list(de_method = "limma",
+              thresholds = lipid_de_thresholds(list(p_cutoff = 0.05, logfc_cutoff = 1)))
   adjusted <- lipid_report_explanation("de_overview", ctx)
   expect_match(adjusted, "moderated t-test (limma)", fixed = TRUE)
   expect_match(adjusted, "Benjamini-Hochberg adjusted p-value is below 0.05", fixed = TRUE)
-  expect_match(adjusted, "absolute log2 fold change is at least 1.", fixed = TRUE)
+  expect_match(adjusted, "is at least 1 (a fold change of at least 2).", fixed = TRUE)
 
-  ctx$p_type <- "raw"; ctx$de_method <- "wilcoxon"; ctx$log2fc_cutoff <- log2(1.5)
+  ctx <- list(de_method = "wilcoxon",
+              thresholds = lipid_de_thresholds(list(use_adjusted_pval = FALSE)))
   raw <- lipid_report_explanation("de_overview", ctx)
   expect_match(raw, "Wilcoxon rank-sum", fixed = TRUE)
   expect_match(raw, "its raw p-value is below 0.05", fixed = TRUE)
-  expect_match(raw, "at least 0.585.", fixed = TRUE)
+  expect_match(raw, "is at least 0.585 (a fold change of at least 1.5).", fixed = TRUE)
 
   # Without the facts of the run it points to Methods; it does not invent a rule.
   bare <- lipid_report_explanation("de_overview")
