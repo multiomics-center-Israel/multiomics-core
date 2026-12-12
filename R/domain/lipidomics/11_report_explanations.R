@@ -14,17 +14,17 @@
 # run is wrapped in an HTML comment by the template.
 
 
-# The significance rule of the run, as one sentence. The values are the ones the
-# caller resolved for the run; nothing is looked up or defaulted here.
+# The significance rule of the run, as one sentence. The thresholds are the ones
+# lipid_de_thresholds() resolved for the run; nothing is defaulted here.
 .explain_de_rule <- function(ctx) {
-    if (is.null(ctx$p_type) || is.null(ctx$p_cutoff) || is.null(ctx$log2fc_cutoff)) {
-        return("The thresholds of this run are stated in Methods.")
-    }
+    thr <- ctx$thresholds
+    if (is.null(thr)) return("The thresholds of this run are stated in Methods.")
     sprintf(paste0(
         "In this run a lipid is flagged when its %s p-value is below %s and its absolute log2 ",
-        "fold change is at least %s."),
-        if (identical(ctx$p_type, "adjusted")) "Benjamini-Hochberg adjusted" else "raw",
-        format(ctx$p_cutoff), format(round(ctx$log2fc_cutoff, 3)))
+        "fold change is at least %s (a fold change of at least %s)."),
+        if (isTRUE(thr$use_adjusted_p)) "Benjamini-Hochberg adjusted" else "raw",
+        format(thr$p_cutoff), format(signif(thr$log2fc_cutoff, 3)),
+        format(signif(thr$linear_fc_cutoff, 3)))
 }
 
 .explain_de_test <- function(method) {
@@ -48,29 +48,35 @@
 #'   "de_heatmaps", "clustering", "class_abundance", "chain_saturation",
 #'   "chain_length", "chain_profiles", "class_correlation", "class_ora",
 #'   "structure_map", "rf", "plsda", "biomarker" or "pathway".
-#' @param ctx Facts of the run the text states, as resolved by the caller:
-#'   \code{de_method}, \code{p_type} ("adjusted" or "raw"), \code{p_cutoff},
-#'   \code{log2fc_cutoff}. Only the differential-analysis boxes use them; a
-#'   missing value is replaced by a pointer to Methods, never by a default.
+#' @param ctx Facts of the run the text states: \code{de_method} and
+#'   \code{thresholds}, the result of \code{lipid_de_thresholds()}. Only the
+#'   differential-analysis box uses them; when they are missing it points to
+#'   Methods and states no rule.
 #' @return HTML string, the body of the box.
 #' @examples
 #' lipid_report_explanation("qc_scree")
 #' lipid_report_explanation("de_overview",
-#'     list(de_method = "limma", p_type = "adjusted", p_cutoff = 0.05, log2fc_cutoff = 1))
+#'     list(de_method = "limma", thresholds = lipid_de_thresholds(list())))
 lipid_report_explanation <- function(key, ctx = list()) {
     switch(key,
     exec_summary = paste0(
-        "<p>The key numbers of the run. <b>Samples</b> and <b>Groups</b> are the biological samples ",
-        "that were analysed and their experimental groups; QC, pool and blank samples are used for ",
-        "quality control only and are not counted here. <b>Lipid Features</b> are the features left ",
-        "after filtering. A feature is one row of the input table: its name is an annotation, and two ",
-        "features can carry the same lipid name.</p>",
-        "<p><b>DE Lipids</b> is the number of features that differential analysis flagged in at least ",
-        "one contrast, so a feature flagged in two contrasts is counted once. The lines per contrast ",
-        "are computed in the report from the adjusted p-value and the fold-change cutoff, and they ",
-        "follow the interactive cutoff panel of the Differential Expression section when its controls ",
-        "are moved. Where the two differ, the result tables and the Excel files follow the pipeline's ",
-        "own flags.</p>"),
+        "<p>The key numbers of the run, as it was configured. Nothing here changes with the ",
+        "interactive controls further down.</p><ul>",
+        "<li><b>Biological samples</b> and <b>Groups</b>: the samples that were compared and their ",
+        "experimental groups. <b>QC / pool / blank samples</b> were used for quality control only: ",
+        "they are in no group and in no statistical test.</li>",
+        "<li><b>Lipid features analysed</b>: the features left after filtering. A feature is one row ",
+        "of the input table. Its name is an annotation, and two features can carry the same lipid ",
+        "name, so this is not a count of distinct lipid molecules.</li>",
+        "<li><b>Lipid classes</b>: the distinct classes among those features, not counting features ",
+        "whose class is <i>Unknown</i>.</li>",
+        "<li><b>Significant features</b>: the features differential analysis flagged, under the rule ",
+        "stated beside the count. With several contrasts the card counts each feature once, however ",
+        "many contrasts flagged it; the lines below it count per contrast, so they can add up to more ",
+        "than the card.</li></ul>",
+        "<p>The counts are the pipeline's own flags, the ones the result tables and the Excel files ",
+        "carry. A count of 0 means the analysis ran and flagged nothing; when differential analysis ",
+        "did not run, the summary says so and shows no count.</p>"),
     module_status = paste0(
         "<p><i>Completed</i>: the module returned a result to this report. <i>Skipped</i>: it returned ",
         "none, because it is switched off in the configuration or because it could not run on this ",
@@ -159,7 +165,9 @@ lipid_report_explanation <- function(key, ctx = list()) {
         "p-value. The dashed lines are the cutoffs, and coloured points lie beyond both. The static ",
         "plots are drawn once with the raw and once with the adjusted p-value; the interactive plot ",
         "lets you hover and search.</p>",
-        "<p><b>Tables:</b> the top lipids and the full results can be filtered and downloaded.</p></div></div>",
+        "<p><b>Tables:</b> the top lipids and the full results can be filtered and downloaded. ",
+        "<i>Direction</i> is Up or Down for the lipids the pipeline flagged (higher or lower in the ",
+        "first group of the contrast) and NS for every other lipid.</p></div></div>",
         lipid_sketch_caption_volcano(),
         "<p><b>Cutoff panel</b> (top of this section): it recolours the interactive plots and updates ",
         "the counts in your browser. It changes nothing else: the tables, the Excel files and every ",

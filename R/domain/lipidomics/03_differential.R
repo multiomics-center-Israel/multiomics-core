@@ -6,6 +6,152 @@
 # extract_contrast_table) but reads from config$modes$lipidomics.
 
 
+# ---- the significance rule of a run -----------------------------------------
+
+#' The significance thresholds of lipidomics differential analysis
+#'
+#' The one place the lipidomics \code{de} block is turned into thresholds.
+#' \code{run_lipidomics_de()} flags features with these values, and the report,
+#' the pipeline summary and the clustering annotations describe the run with
+#' the same ones, so a description cannot drift from what was applied.
+#'
+#' \code{logfc_cutoff} is applied to |log2 fold change| as given;
+#' \code{linear_fc_cutoff} is the older spelling, converted with
+#' \code{log2()}. When both are set, \code{logfc_cutoff} is used. Whether the
+#' p-value cutoff applies to the raw or the Benjamini-Hochberg adjusted p-value
+#' is read by \code{de_uses_adjusted_p()}, the resolver the Excel export uses,
+#' so the pass flags and the workbook's cutoff sheet cannot disagree about it.
+#'
+#' @param de_cfg The \code{modes$lipidomics$de} config block (may be NULL).
+#' @return list(p_cutoff, log2fc_cutoff, linear_fc_cutoff, use_adjusted_p):
+#'   \code{linear_fc_cutoff} is \code{2^log2fc_cutoff}, for display. A feature
+#'   passes when its p-value is below \code{p_cutoff} and its absolute log2
+#'   fold change is at least \code{log2fc_cutoff} (see \code{build_de_summary()}).
+#' @examples
+#' lipid_de_thresholds(list(p_cutoff = 0.01, linear_fc_cutoff = 2))
+lipid_de_thresholds <- function(de_cfg) {
+    de_cfg <- de_cfg %||% list()
+    log2fc_cutoff <- if (!is.null(de_cfg$logfc_cutoff)) {
+        de_cfg$logfc_cutoff
+    } else {
+        log2(de_cfg$linear_fc_cutoff %||% 1.5)
+    }
+    list(p_cutoff         = de_cfg$p_cutoff %||% 0.05,
+         log2fc_cutoff    = log2fc_cutoff,
+         linear_fc_cutoff = 2^log2fc_cutoff,
+         use_adjusted_p   = de_uses_adjusted_p(de_cfg, "lipidomics"))
+}
+
+
+#' The significance rule of a run, as a phrase
+#'
+#' @param thresholds Result of \code{lipid_de_thresholds()}.
+#' @param html Logical; TRUE writes the comparison signs as HTML entities.
+#' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
+#'   and |log2 fold change| >= 0.585 (fold change >= 1.5)".
+#' @examples
+#' lipid_de_rule_label(lipid_de_thresholds(list()))
+lipid_de_rule_label <- function(thresholds, html = FALSE) {
+    lt <- if (html) "&lt;" else "<"
+    ge <- if (html) "&ge;" else ">="
+    sprintf("%s p-value %s %s and |log2 fold change| %s %s (fold change %s %s)",
+            if (isTRUE(thresholds$use_adjusted_p)) "Benjamini-Hochberg adjusted" else "raw",
+            lt, format(thresholds$p_cutoff),
+            ge, format(signif(thresholds$log2fc_cutoff, 3)),
+            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+}
+
+
+#' Direction of each feature in one contrast: "Up", "Down" or "NS"
+#'
+#' The one definition of direction for the lipidomics report and its counts.
+#' A feature has a direction only when the pipeline flagged it
+#' (\code{pass.<contrast> == 1}); every other feature is "NS".
+#'
+#' The direction of a flagged feature is the sign of the signed
+#' \code{linearFC.<contrast>} that \code{build_de_summary()} stored: positive
+#' is "Up" (higher in the first group of the contrast), negative is "Down".
+#' That column is +2^logFC for logFC >= 0 and -2^|logFC| otherwise, so its
+#' magnitude is never below 1 and rounding it cannot change its sign. A log
+#' fold change of exactly zero is stored as +1 and is therefore "Up"; it can
+#' only be flagged when the configured fold-change cutoff is zero.
+#'
+#' Direction is deliberately not read from a logFC rebuilt out of the rounded
+#' \code{linearFC} (\code{extract_contrast_table()}): a small fold change
+#' rounds to +1 or -1, both of which rebuild to a log fold change of zero, and
+#' the sign is lost.
+#'
+#' @param summary_df DE summary from \code{run_lipidomics_de()}.
+#' @param contrast   Contrast label, as in \code{names(de_res$de_tables)}.
+#' @return Character vector, one per row of \code{summary_df}.
+#' @examples
+#' sdf <- data.frame(feature_id = c("F1", "F2", "F3"),
+#'                   linearFC.A_vs_B = c(2, -1, 3), pass.A_vs_B = c(1L, 1L, 0L))
+#' lipid_de_direction(sdf, "A_vs_B")
+lipid_de_direction <- function(summary_df, contrast) {
+    pass_col <- paste0("pass.", contrast)
+    fc_col   <- paste0("linearFC.", contrast)
+    missing_cols <- setdiff(c(pass_col, fc_col), colnames(summary_df))
+    if (length(missing_cols) > 0) {
+        stop("lipidomics DE: the DE summary has no column ", paste(missing_cols, collapse = ", "),
+             " for contrast '", contrast, "'.", call. = FALSE)
+    }
+    pass <- summary_df[[pass_col]]
+    fc   <- summary_df[[fc_col]]
+    flagged <- !is.na(pass) & pass == 1 & !is.na(fc)
+    ifelse(flagged & fc > 0, "Up", ifelse(flagged & fc < 0, "Down", "NS"))
+}
+
+
+#' Count the features differential analysis flagged
+#'
+#' Reads the pass flags \code{run_lipidomics_de()} wrote
+#' (\code{pass.<contrast>}, \code{pass_any_contrast}); no p-value or fold
+#' change is compared here. Up and down follow the direction convention of
+#' \code{lipid_de_direction()}: the sign of the signed
+#' \code{linearFC.<contrast>}, so these counts and the Direction column of the
+#' report's tables always agree.
+#'
+#' @param de_res DE results from \code{mod_lipidomics_de()}.
+#' @return NULL when differential analysis did not run (no \code{summary_df}).
+#'   Otherwise list(per_contrast, n_unique, n_tested): \code{per_contrast} a
+#'   data.frame(contrast, up, down, total), one row per contrast in the order
+#'   of \code{de_res$de_tables}; \code{n_unique} the number of features flagged
+#'   in at least one contrast, each counted once; \code{n_tested} the number of
+#'   features tested. Zero flagged features give zeros, not NULL.
+#' @examples
+#' de_res <- list(
+#'     de_tables  = list(A_vs_B = NULL),
+#'     summary_df = data.frame(feature_id = c("F1", "F2"),
+#'                             linearFC.A_vs_B = c(2, -3), pass.A_vs_B = c(1L, 0L),
+#'                             pass_any_contrast = c(1L, 0L)))
+#' lipid_de_counts(de_res)
+lipid_de_counts <- function(de_res) {
+    summary_df <- de_res$summary_df
+    if (is.null(summary_df)) return(NULL)
+    contrasts <- names(de_res$de_tables)
+    if (is.null(contrasts)) {
+        contrasts <- sub("^pass\\.", "", grep("^pass\\.", colnames(summary_df), value = TRUE))
+    }
+    # Without pass_any_contrast the counter returns the contrasts only, with no
+    # appended "any" row to tell apart from a contrast of that name.
+    per_contrast <- build_de_summary_counts_generic(
+        summary_df[setdiff(colnames(summary_df), "pass_any_contrast")], contrasts,
+        pass_col_for = function(cn) paste0("pass.", cn),
+        fc_col_for   = function(cn, cols) paste0("linearFC.", cn))
+    if (is.null(per_contrast)) {
+        per_contrast <- data.frame(contrast = character(0), up = integer(0),
+                                   down = integer(0), total = integer(0),
+                                   stringsAsFactors = FALSE)
+    }
+    rownames(per_contrast) <- NULL
+    any_flag <- summary_df$pass_any_contrast
+    list(per_contrast = per_contrast,
+         n_unique     = sum(!is.na(any_flag) & any_flag == 1),
+         n_tested     = nrow(summary_df))
+}
+
+
 # ---- public entry point -----------------------------------------------------
 
 #' Run lipidomics differential analysis
@@ -54,14 +200,7 @@ run_lipidomics_de <- function(pre, config) {
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
     condition <- factor(meta[[condition_col]])
 
-    # Thresholds
-    padj_cutoff <- de_cfg$p_cutoff %||% 0.05
-    if (!is.null(de_cfg$logfc_cutoff)) {
-        log2fc_cut <- de_cfg$logfc_cutoff
-    } else {
-        linear_fc  <- de_cfg$linear_fc_cutoff %||% 1.5
-        log2fc_cut <- log2(linear_fc)
-    }
+    thresholds <- lipid_de_thresholds(de_cfg)
 
     transform <- tolower(pre$info$normalization$transform %||% "none")
     fc_from_model <- method == "limma" && identical(transform, "log2")
@@ -96,10 +235,8 @@ run_lipidomics_de <- function(pre, config) {
         de_tables[[ctr_label]] <- tbl
     }
 
-    # The same resolver the Excel export uses, so the pass flags and the
-    # workbook's cutoff sheet cannot disagree about raw vs adjusted p.
-    summary_df <- build_de_summary(de_tables, padj_cutoff, log2fc_cut,
-                                   use_adjusted_pval = de_uses_adjusted_p(de_cfg, "lipidomics"))
+    summary_df <- build_de_summary(de_tables, thresholds$p_cutoff, thresholds$log2fc_cutoff,
+                                   use_adjusted_pval = thresholds$use_adjusted_p)
 
     message("lipidomics DE complete: ", nrow(summary_df), " features, ",
             sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant")

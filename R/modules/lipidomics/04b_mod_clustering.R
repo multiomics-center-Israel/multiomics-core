@@ -122,15 +122,15 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
         )
 
         # DE row annotations
-        de_cfg <- cfg$de %||% list()
-        lip_p_cutoff  <- de_cfg$p_cutoff %||% 0.05
-        lip_lin_fc    <- de_cfg$linear_fc_cutoff %||% 1.5
-        lip_log2fc    <- log2(lip_lin_fc)
+        # The annotations are drawn from the pass columns of summary_df; the
+        # cutoffs are passed for the builder's signature and come from the
+        # resolver the DE step used.
+        de_thresholds <- lipid_de_thresholds(cfg$de)
 
         annot_context <- list(
             summary_df    = de_res$summary_df,
-            p_cutoff      = lip_p_cutoff,
-            log2fc_cutoff = lip_log2fc,
+            p_cutoff      = de_thresholds$p_cutoff,
+            log2fc_cutoff = de_thresholds$log2fc_cutoff,
             id_col        = "feature_id"
         )
 
