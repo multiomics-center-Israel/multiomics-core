@@ -409,16 +409,42 @@ build_lipid_feature_ids <- function(data_df, id_cfg) {
 
 #' Detect lipid bond type from lipid name
 #'
-#' Classifies the bond linkage type based on class-name suffixes
-#' (e.g. "PC-O", "PE-P") and chain-level prefixes (e.g. "(O-", "(P-").
+#' How the fatty chains of a lipid are linked, as its name writes it: "Acyl"
+#' (no ether prefix), "Alkyl" (O-, plasmanyl) or "Alkenyl" (P-, plasmenyl).
+#'
+#' The name is read by \code{parse_shorthand_chains()}, the one parser of
+#' shorthand names, and the answer is its \code{linkage}: the O- / P- prefixes
+#' of the name. It is therefore the same at both levels of annotation,
+#' "PC O-16:0/18:1" and the sum composition "PC O-34:1". A vendor name written
+#' "CLASS(chains)", with or without a trailing adduct, is read as
+#' "CLASS chains". Class names that carry the linkage themselves ("PC-O",
+#' "PE-P") are recognised as before.
+#'
+#' A name that cannot be parsed, and carries none of these ether markers, gets
+#' NA: an ester bond is not assumed for a name that was not read.
+#'
+#' Known limitation: "Acyl" means "a parsed name without an ether prefix". It
+#' is not a chemically verified acyl linkage. Every such lipid gets it,
+#' including classes that have no ester-linked chain at all: a free sterol, a
+#' free sphingoid base, or a ceramide, whose fatty acid is amide-bound. A
+#' class-specific value needs the class decisions of issue #519 and is
+#' deferred to it.
 #'
 #' @param lipid_names Character vector of lipid names.
-#' @return Character vector: "Acyl", "Alkyl", or "Alkenyl".
+#' @return Character vector: "Acyl", "Alkyl", "Alkenyl" or NA.
+#' @examples
+#' detect_lipid_bond_type(c("PC 16:0/18:1", "PC O-34:1", "PE P-18:0/22:6", "Co(Q8)"))
 detect_lipid_bond_type <- function(lipid_names) {
-    bond_type <- rep("Acyl", length(lipid_names))
-    # Alkyl: class names ending in -O or chains with O- prefix
+    lipid_names <- as.character(lipid_names)
+    as_shorthand <- sub("^([^()[:space:]]+)\\(([^()]*)\\)([+-][A-Za-z0-9+-]*)?$", "\\1 \\2",
+                        trimws(lipid_names))
+    linkage <- vapply(as_shorthand, function(name) {
+        attr(parse_shorthand_chains(name), "linkage")
+    }, character(1), USE.NAMES = FALSE)
+    bond_type <- unname(c("acyl" = "Acyl", "ether (O-)" = "Alkyl",
+                          "plasmalogen (P-)" = "Alkenyl")[linkage])
+    # Class names ending in -O / -P, and a prefix written inside parentheses.
     bond_type[grepl("-O\\b|\\(O-", lipid_names)] <- "Alkyl"
-    # Alkenyl: class names ending in -P or chains with P- prefix
     bond_type[grepl("-P\\b|\\(P-", lipid_names)] <- "Alkenyl"
     bond_type
 }

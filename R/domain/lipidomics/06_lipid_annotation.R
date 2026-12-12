@@ -156,7 +156,7 @@ annotate_lipid_row_data <- function(row_data) {
     row_data$lipid_maps_category[is.na(row_data$lipid_maps_category)] <- "Unknown"
 
     # Add human-readable display name: "Phosphatidylcholine (16:0/18:1)" etc.
-    row_data$display_name <- format_lipid_display_name(as.character(row_data$feature_id))
+    row_data$display_name <- lipid_display_names(row_data)
 
     # Also update the Name column so existing plotting/report code uses full names
     row_data$Name <- row_data$display_name
@@ -166,6 +166,73 @@ annotate_lipid_row_data <- function(row_data) {
 
 
 # ==== DISPLAY NAME FORMATTER =================================================
+
+#' Display name of each lipid feature
+#'
+#' Built from the chemical annotation (\code{shorthand_name}), not from
+#' \code{feature_id}: a feature ID is an identity, and the suffix
+#' \code{make.unique()} gives a repeated name ("PC 34:1_1") would otherwise be
+#' displayed as if it were a chain. A feature without a shorthand name falls
+#' back to its feature ID.
+#'
+#' Display names stay unique, because plots and the report's Lipid Explorer
+#' look features up by them. \code{make.unique()} does it: the first feature
+#' with a name keeps the plain name, later ones get " copy 1", " copy 2", ...
+#' in the order of \code{row_data}, and a label another feature already
+#' carries is never produced.
+#'
+#' @param row_data Feature annotations with \code{feature_id} and, when the
+#'   annotation was resolved, \code{shorthand_name}.
+#' @return Character vector, one display name per row.
+#' @examples
+#' lipid_display_names(data.frame(
+#'     feature_id     = c("PC 34:1", "PC 34:1_1", "F3"),
+#'     shorthand_name = c("PC 34:1", "PC 34:1", NA)))
+lipid_display_names <- function(row_data) {
+    source <- as.character(row_data$feature_id)
+    if ("shorthand_name" %in% colnames(row_data)) {
+        shorthand <- as.character(row_data$shorthand_name)
+        has_name <- !is.na(shorthand) & nzchar(shorthand)
+        source[has_name] <- shorthand[has_name]
+    }
+    make.unique(format_lipid_display_name(source), sep = " copy ")
+}
+
+
+#' Keep the Name column of the input before it becomes the display column
+#'
+#' \code{annotate_lipid_row_data()} replaces \code{Name} with the readable
+#' display name, which the DE tables and the plots read. What the input held
+#' in \code{Name} is copied to \code{original_name} first, so it is not lost.
+#'
+#' When the input already has an \code{original_name} column, that column is
+#' never overwritten. If it holds exactly the values of \code{Name}, nothing
+#' needs keeping. If it differs, the input \code{Name} is stored under the next
+#' free column name that \code{make.unique()} gives ("original_name.1"), with
+#' a message naming it: both input annotations stay, each under its own name.
+#'
+#' @param row_data Feature annotations as parsed from the input.
+#' @return \code{row_data}; with one more column when the input had a
+#'   \code{Name} that was not already held in \code{original_name}.
+#' @examples
+#' keep_input_lipid_name(data.frame(feature_id = "F1", Name = "PC 34:1"))
+keep_input_lipid_name <- function(row_data) {
+    if (!"Name" %in% colnames(row_data)) return(row_data)
+    input_name <- as.character(row_data$Name)
+    if ("original_name" %in% colnames(row_data) &&
+        identical(as.character(row_data$original_name), input_name)) {
+        return(row_data)
+    }
+    column <- utils::tail(make.unique(c(colnames(row_data), "original_name")), 1)
+    if (!identical(column, "original_name")) {
+        message("lipidomics: the input has both a Name and an original_name column with ",
+                "different values. original_name is kept as it is; the input Name is kept in '",
+                column, "'.")
+    }
+    row_data[[column]] <- input_name
+    row_data
+}
+
 
 #' Format lipid shorthand into a readable display name
 #'

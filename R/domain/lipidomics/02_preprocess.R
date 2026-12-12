@@ -192,13 +192,18 @@ preprocess_lipidomics <- function(inputs, config) {
     }
 
     # ---- 4d. Parse bond type if not present ----
+    # From the chemical annotation resolved in step 1, the name the class and
+    # the chains are read from, so the three cannot describe different names.
     if (!"bond_type" %in% colnames(row_data)) {
-        bt_src <- row_data$Name %||% row_data$feature_id
-        row_data$bond_type <- detect_lipid_bond_type(bt_src)
+        row_data$bond_type <- detect_lipid_bond_type(row_data$shorthand_name)
     }
 
-    # Also ensure a Name column exists for downstream display
-    if (!"Name" %in% colnames(row_data)) {
+    # `Name` is the display column: annotate_lipid_row_data() replaces it with
+    # the readable display name. A Name that came with the input is kept first
+    # (keep_input_lipid_name()), so no input annotation is overwritten.
+    if ("Name" %in% colnames(row_data)) {
+        row_data <- keep_input_lipid_name(row_data)
+    } else {
         row_data$Name <- row_data$feature_id
     }
 
