@@ -2507,7 +2507,7 @@ for (.tab in names(.guide_tabs)) {
 } else NULL
 .gl_tbl <- if (.gl_has_class) .gl$glossary else lipid_class_glossary()
 
-cat("Lipid classes with their LIPID MAPS shorthand token, full name, category and the abbreviation LipidSearch uses. Names and categories are those of the pipeline's class dictionary, which also names the classes in the result tables. A class marked *no* under *In class dictionary* is described here only: the result tables give its full name as *Unknown*. Use the search box to find an abbreviation.\n\n")
+cat("Lipid classes with their LIPID MAPS shorthand token, full name, category and the abbreviation LipidSearch uses. Names and categories are those of the pipeline's class dictionary, which also names the classes in the result tables. A class marked *no* under *In class dictionary* is described here only: the result tables give its full name as *Unknown*. *Standing* says what is known about a token: *verified* (the note names the source), *alias of* another token, a *specific or legacy name*, or *unresolved*; empty means the token was not reviewed. No feature is moved to another class on the strength of it. Use the search box to find an abbreviation.\n\n")
 
 if (.gl_has_class) {
   cat(sprintf(paste0(
@@ -2526,6 +2526,7 @@ if (.gl_has_class) {
   Class                 = .gl_tbl$lipid_class,
   `Full name`           = .gl_tbl$full_name,
   LipidSearch           = .gl_tbl$lipidsearch,
+  Standing              = .gl_tbl$standing,
   `In class dictionary` = ifelse(.gl_tbl$in_dictionary, "yes", "no"),
   check.names = FALSE, stringsAsFactors = FALSE)
 if (.gl_has_class) .gl_shown[["Lipids in this dataset"]] <- .gl_tbl$n_lipids

@@ -23,18 +23,44 @@
 .glossary_lipidsearch_same <- c(
     "PC", "PE", "PS", "PI", "PG", "PA", "CL", "LPC", "LPE", "LPG", "LPI", "LPS", "LPA",
     "PIP2", "PIP3", "SM", "Cer", "CerP", "Hex2Cer", "Hex3Cer", "phSM",
-    "GM1", "GM2", "GM3", "GD1a", "GD1b", "GD2", "GD3", "GT1b", "GQ1b",
-    "TG", "DG", "MG", "MGDG", "DGDG", "SQDG", "FA", "WE", "OAHFA")
+    "GM1", "GM2", "GM3", "GD1a", "GD1b", "GD2", "GD3", "GT1a", "GT1b", "GT1c", "GT2", "GT3",
+    "GQ1b", "TG", "DG", "MG", "MGDG", "DGDG", "SQDG", "MGMG", "DGMG", "SQMG",
+    "FA", "WE", "OAHFA", "MLCL", "DLCL", "LSM")
 
 # Classes LipidSearch abbreviates differently: dictionary token = LipidSearch.
 .glossary_lipidsearch_other <- c(
-    PIP = "PIP1", PEth = "PEt", HexCer = "Hex1Cer", "PE-Cer" = "CerPE",
-    CE = "ChE", SE = "SiE, StE, CmE, ZyE", CAR = "AcCa", NAE = "AEA", CoQ = "Co")
+    PIP = "PIP1", PEth = "PEt", HexCer = "Hex1Cer", EPC = "CerPE", "PE-Cer" = "CerPE",
+    SPB = "SPH", SPBP = "SPHP", SHexCer = "ST",
+    CE = "ChE", SE = "SiE, StE, CmE, ZyE", CAR = "AcCa", NAE = "AEA", CoQ = "Co",
+    ASG = "AcHexChE, AcHexSiE, AcHexStE, AcHexCmE, AcHexZyE")
 
 .glossary_ether_note <- paste(
     "Counted only when the annotation names this class itself. A shorthand name",
     "such as PC O-16:0/18:1 is annotated as its head-group class (the class is the",
     "first token of the name), so ether lipids written that way are counted there.")
+
+# Where the name of a checked token comes from. A token is "verified" only for
+# the source named here: not every one is a class of the 2020 shorthand.
+.glossary_shorthand_2020 <- "Liebisch et al., J Lipid Res 2020;61:1539-1555"
+.glossary_evidence <- c(
+    SPB = "Table 5A", SPBP = "Table 5A", SHexCer = "Table 5A", EPC = "Table 5A",
+    LSM = "Table 5B", MGMG = "Table 3A", DGMG = "Table 3A", SQMG = "Table 3A",
+    SG = "Table 6A", ASG = "Table 6A", LCL = "Table 4B")
+.glossary_other_evidence <- c(
+    DLCL = "MS-DIAL lipid nomenclature and Goslin",
+    GT1a = "LIPID MAPS LMSD record", GT1c = "LIPID MAPS LMSD record",
+    GT2  = "LIPID MAPS LMSD record", GT3  = "LIPID MAPS LMSD record")
+
+# Tokens that name one specific member of a broader shorthand class, or a
+# feature the shorthand writes in the chain and not in the class token. They
+# keep their specific name; a feature annotated with one is not reassigned.
+.glossary_legacy <- c(
+    Sph   = "Names sphingosine, one member of the sphingoid base class SPB.",
+    SphP  = "Names sphingosine 1-phosphate, one member of the class SPBP.",
+    S1P   = "Names sphingosine 1-phosphate, one member of the class SPBP.",
+    dhSph = "Names sphinganine, one member of the sphingoid base class SPB.",
+    dhCer = "A ceramide with a dihydro base; the shorthand writes that in the base (18:0;O2), class Cer.",
+    phSM  = "A sphingomyelin with a phyto base; the shorthand writes that in the base (;O3), class SM.")
 
 # Notes on classes of the dictionary.
 .glossary_notes <- c(
@@ -42,39 +68,64 @@
         "LIPID MAPS shorthand: a sterol (ST 27:1;O is free cholesterol). LipidSearch",
         "uses ST for sulfatide and Ch for free cholesterol. The report shows the class",
         "as it was annotated and does not reinterpret it."),
-    SulfoHexCer = "LIPID MAPS shorthand writes sulfatide as SHexCer.",
+    SHexCer = "LipidSearch abbreviates sulfatide as ST, which is a sterol in LIPID MAPS shorthand.",
+    SPB = "Free sphingoid bases, e.g. SPB 18:1;O2 (sphingosine).",
+    SPBP = "The class name does not assume the position of the phosphate.",
+    CerP = "The class name does not assume the position of the phosphate.",
+    Hex2Cer = "A dihexosylceramide is not necessarily lactosylceramide (LacCer).",
     CE = "CE 18:1 is also written SE 27:1/18:1.",
     OAHFA = "Left out of the chain-level analyses.",
-    Sph = "LIPID MAPS shorthand writes free sphingoid bases as SPB.",
-    SphP = "LIPID MAPS shorthand writes sphingoid base phosphates as SPBP.",
     "PC-O" = .glossary_ether_note, "PC-P" = .glossary_ether_note,
     "PE-O" = .glossary_ether_note, "PE-P" = .glossary_ether_note,
     ePC = .glossary_ether_note, ePE = .glossary_ether_note)
 
-# Classes described here that lipid_class_dictionary() does not define:
-# class token, full name, category (the dictionary's vocabulary), LipidSearch
-# abbreviation, note.
+# Tokens described here that lipid_class_dictionary() does not define, because
+# their mapping is not settled: class token, descriptive name, category (the
+# dictionary's vocabulary), LipidSearch abbreviation, note. A feature carrying
+# one keeps the token and gets "Unknown" as its name in the result tables;
+# none is mapped to another token.
 .glossary_extra_classes <- list(
-    c("MLCL",    "Monolysocardiolipin",             "Glycerophospholipid", "MLCL", ""),
-    c("DLCL",    "Dilysocardiolipin",               "Glycerophospholipid", "DLCL", ""),
-    c("cPA",     "Cyclic phosphatidic acid",        "Glycerophospholipid", "cPA",  ""),
-    c("SPB",     "Sphingoid base",                  "Sphingolipid", "SPH",
-      "Free sphingoid base, e.g. SPB 18:1;O2 (sphingosine)."),
-    c("SPBP",    "Sphingoid base phosphate",        "Sphingolipid", "SPHP",
-      "e.g. SPBP 18:1;O2 (sphingosine 1-phosphate)."),
-    c("HexSPB",  "Hexosyl sphingoid base",          "Sphingolipid", "Hex1SPH", ""),
-    c("LSM",     "Lysosphingomyelin",               "Sphingolipid", "LSM", ""),
-    c("SHexCer", "Sulfatide (sulfohexosylceramide)", "Sphingolipid", "ST",
-      "LipidSearch abbreviates sulfatide as ST, which is a sterol in LIPID MAPS shorthand."),
-    c("GT1a",    "Ganglioside GT1a",                "Sphingolipid", "GT1a", ""),
-    c("GT1c",    "Ganglioside GT1c",                "Sphingolipid", "GT1c", ""),
-    c("GT2",     "Ganglioside GT2",                 "Sphingolipid", "GT2",  ""),
-    c("GT3",     "Ganglioside GT3",                 "Sphingolipid", "GT3",  ""),
-    c("MGMG",    "Monogalactosylmonoacylglycerol",  "Glycerolipid", "MGMG", ""),
-    c("DGMG",    "Digalactosylmonoacylglycerol",    "Glycerolipid", "DGMG", ""),
-    c("SQMG",    "Sulfoquinovosylmonoacylglycerol", "Glycerolipid", "SQMG", ""),
-    c("ASG",     "Acylated steryl glycoside",       "Sterol lipid",
-      "AcHexChE, AcHexSiE, AcHexStE, AcHexCmE, AcHexZyE", ""))
+    c("cPA",    "Cyclic phosphatidic acid", "Glycerophospholipid", "cPA",
+      paste("Not a class of the 2020 shorthand. LIPID MAPS added cyclic glycerophosphatidic",
+            "acids (GP25) in 2023 with the abbreviation CPA; cPA is shown as annotated and is",
+            "not mapped to it.")),
+    c("HexSPB", "Hexosyl sphingoid base",   "Sphingolipid", "Hex1SPH",
+      paste("Not verified as an abbreviation of the 2020 shorthand. Goslin writes",
+            "hexosylsphingosine as LHexCer (synonym HexSph); neither is mapped here.")))
+
+
+#' Standing of each token of the class dictionary
+#'
+#' @param dict Result of \code{lipid_class_dictionary()}.
+#' @return list(standing, note): per row of \code{dict}, the standing shown in
+#'   the glossary ("verified", "alias of <token>", "specific or legacy name",
+#'   or "" for a token that was not reviewed) and the sentence that says why.
+.glossary_standing <- function(dict) {
+    token <- dict$abbreviation
+    standing <- rep("", length(token))
+    note <- rep("", length(token))
+
+    in_2020 <- token %in% names(.glossary_evidence)
+    standing[in_2020] <- "verified"
+    note[in_2020] <- paste0("Class of the LIPID MAPS shorthand (", .glossary_shorthand_2020, ", ",
+                            .glossary_evidence[token[in_2020]], ").")
+
+    other <- token %in% names(.glossary_other_evidence)
+    standing[other] <- "verified"
+    note[other] <- paste0("Name supported by: ", .glossary_other_evidence[token[other]],
+                          ". Not taken from the tables of the 2020 shorthand.")
+
+    legacy <- token %in% names(.glossary_legacy)
+    standing[legacy] <- "specific or legacy name"
+    note[legacy] <- paste(.glossary_legacy[token[legacy]],
+                          "Kept with its specific name; features are not reassigned.")
+
+    alias <- !is.na(dict$alias_of)
+    standing[alias] <- paste("alias of", dict$alias_of[alias])
+    note[alias] <- paste0("Another spelling of ", dict$alias_of[alias],
+                          ". Features keep the token they were annotated with.")
+    list(standing = standing, note = note)
+}
 
 
 #' The lipid class glossary
@@ -83,11 +134,15 @@
 #' its order and with its name and category; then the classes only the glossary
 #' describes.
 #'
-#' @return data.frame(lipid_class, full_name, category, lipidsearch, note,
-#'   in_dictionary). \code{lipidsearch} is the abbreviation LipidSearch uses for
-#'   the class, "" when the glossary does not record one. \code{in_dictionary}
-#'   is FALSE for a class the pipeline's dictionary does not define: the result
-#'   tables then give "Unknown" as its full name.
+#' @return data.frame(lipid_class, full_name, category, lipidsearch, standing,
+#'   note, in_dictionary). \code{lipidsearch} is the abbreviation LipidSearch
+#'   uses for the class, "" when the glossary does not record one.
+#'   \code{standing} says what is known about the token: "verified" (the note
+#'   names the source), "alias of <token>", "specific or legacy name",
+#'   "unresolved" for a token the dictionary does not define, or "" for a token
+#'   that was not reviewed. \code{in_dictionary} is FALSE for a token the
+#'   pipeline's dictionary does not define: the result tables then give
+#'   "Unknown" as its full name.
 #' @examples
 #' head(lipid_class_glossary())
 lipid_class_glossary <- function() {
@@ -98,11 +153,14 @@ lipid_class_glossary <- function() {
     lipidsearch[!is.na(other)] <- unname(.glossary_lipidsearch_other[other[!is.na(other)]])
     note <- unname(.glossary_notes[dict$abbreviation])
     note[is.na(note)] <- ""
+    reviewed <- .glossary_standing(dict)
+    note <- trimws(paste(reviewed$note, note))
 
     known <- data.frame(lipid_class   = dict$abbreviation,
                         full_name     = dict$full_name,
                         category      = dict$category,
                         lipidsearch   = lipidsearch,
+                        standing      = reviewed$standing,
                         note          = note,
                         in_dictionary = TRUE,
                         stringsAsFactors = FALSE)
@@ -110,6 +168,7 @@ lipid_class_glossary <- function() {
                         full_name     = vapply(.glossary_extra_classes, `[`, character(1), 2),
                         category      = vapply(.glossary_extra_classes, `[`, character(1), 3),
                         lipidsearch   = vapply(.glossary_extra_classes, `[`, character(1), 4),
+                        standing      = "unresolved",
                         note          = vapply(.glossary_extra_classes, `[`, character(1), 5),
                         in_dictionary = FALSE,
                         stringsAsFactors = FALSE)
