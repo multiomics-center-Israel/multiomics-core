@@ -880,7 +880,7 @@ clean_kegg_chemspider <- function(row_data) {
 #' Resolve the accepted KEGG column spellings into one \code{KEGG} column
 #'
 #' Input tables name the KEGG compound column in several ways, but the HMDB
-#' fill, enrichment, the metabolite network and the report's KEGG mapping all
+#' fill, enrichment and the report's KEGG mapping all
 #' read \code{KEGG}. This makes that column the single source:
 #' \itemize{
 #'   \item With no \code{KEGG} column, the first alias present (in

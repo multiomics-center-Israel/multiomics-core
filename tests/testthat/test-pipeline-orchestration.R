@@ -366,7 +366,7 @@ test_that("the metabolomics bundle is an analysis-mode leaf written from finishe
         expect_false(any(grepl("mummichog", target_deps(by_name$metab_bundle))), info = mcg)
 
         # Scientific results only: no reporting, Shiny, feature selection.
-        reporting <- c("metab_qc_pre_obj", "metab_clustering_obj", "metab_network",
+        reporting <- c("metab_qc_pre_obj", "metab_clustering_obj",
                        "metab_standard_outputs", "metab_final_results",
                        "metab_shiny_payload", "metab_report",
                        "metab_pipeline_summary", "metab_feature_sel_res",

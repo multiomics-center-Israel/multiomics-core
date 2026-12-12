@@ -165,14 +165,12 @@ fs <- opt_t("metab_feature_sel_res")
 qc_obj <- opt_t("metab_qc_pre_obj")
 clustering_obj <- opt_t("metab_clustering_obj")
 final_results <- opt_t("metab_final_results")
-network_obj <- opt_t("metab_network")
 check("final-results Excel files found in the store",
       !is.null(final_results) && any(grepl("\\.xlsx$", final_results)) &&
         all(file.exists(final_results)))
 stored <- list(pre = pre, de_res = de_res, inputs = inputs,
                enrichment = enrichment_res, feature_sel = fs, qc = qc_obj,
-               clustering = clustering_obj, final_results = final_results,
-               network = network_obj)
+               clustering = clustering_obj, final_results = final_results)
 left <- vapply(stored, left_in_orig, integer(1))
 check("no stored path still points into the original run", all(left == 0L),
       if (any(left > 0L)) paste(names(left)[left > 0L], collapse = ", ") else "")
@@ -226,7 +224,7 @@ shiny_file <- file.path(out_dir, sprintf("shiny_payload_metabolomics_%s.rds",
 report <- mod_metabolomics_report(
   pre = pre, qc_res = qc_obj, de_res = de_res,
   clustering_res = clustering_obj, feature_sel_res = fs,
-  enrichment_res = enrichment_res, network_res = network_obj,
+  enrichment_res = enrichment_res,
   config = cfg_ma, out_dir = out_dir, qc_comparison_file = NULL,
   qc_suite_files = NULL, mummichog_sections = sections)
 shiny_ok <- tryCatch({
