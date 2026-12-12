@@ -156,7 +156,7 @@ annotate_lipid_row_data <- function(row_data) {
     row_data$lipid_maps_category[is.na(row_data$lipid_maps_category)] <- "Unknown"
 
     # Add human-readable display name: "Phosphatidylcholine (16:0/18:1)" etc.
-    row_data$display_name <- format_lipid_display_name(as.character(row_data$feature_id))
+    row_data$display_name <- lipid_display_names(row_data)
 
     # Also update the Name column so existing plotting/report code uses full names
     row_data$Name <- row_data$display_name
@@ -166,6 +166,43 @@ annotate_lipid_row_data <- function(row_data) {
 
 
 # ==== DISPLAY NAME FORMATTER =================================================
+
+#' Display name of each lipid feature
+#'
+#' Built from the chemical annotation (\code{shorthand_name}), not from
+#' \code{feature_id}: a feature ID is an identity, and the suffix
+#' \code{make.unique()} gives a repeated name ("PC 34:1_1") would otherwise be
+#' displayed as if it were a chain. A feature without a shorthand name falls
+#' back to its feature ID.
+#'
+#' Display names stay unique, because plots and the report's Lipid Explorer
+#' look features up by them: the second and later features that share a name
+#' get " [2]", " [3]", ... in the order of \code{row_data}; the first keeps the
+#' plain name.
+#'
+#' @param row_data Feature annotations with \code{feature_id} and, when the
+#'   annotation was resolved, \code{shorthand_name}.
+#' @return Character vector, one display name per row.
+#' @examples
+#' lipid_display_names(data.frame(
+#'     feature_id     = c("PC 34:1", "PC 34:1_1", "F3"),
+#'     shorthand_name = c("PC 34:1", "PC 34:1", NA)))
+lipid_display_names <- function(row_data) {
+    source <- as.character(row_data$feature_id)
+    if ("shorthand_name" %in% colnames(row_data)) {
+        shorthand <- as.character(row_data$shorthand_name)
+        has_name <- !is.na(shorthand) & nzchar(shorthand)
+        source[has_name] <- shorthand[has_name]
+    }
+    display <- format_lipid_display_name(source)
+    is_copy <- duplicated(display)
+    if (any(is_copy)) {
+        copy <- stats::ave(seq_along(display), display, FUN = seq_along)
+        display[is_copy] <- paste0(display[is_copy], " [", copy[is_copy], "]")
+    }
+    display
+}
+
 
 #' Format lipid shorthand into a readable display name
 #'

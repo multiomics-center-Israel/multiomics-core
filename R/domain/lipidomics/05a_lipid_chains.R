@@ -23,8 +23,7 @@
 # Classes whose shorthand carries a single fatty chain: a lone "C:DB" is the
 # resolved chain, not a sum composition.
 .single_chain_classes <- c("FA", "CAR", "LPC", "LPE", "LPG", "LPI", "LPS", "LPA",
-                           "MG", "SPB", "CE", "SE", "NAE", "WE", "LPC O", "LPE O",
-                           "LPC P", "LPE P", "FAHFA", "ST", "HexSPB",
+                           "MG", "SPB", "CE", "SE", "NAE", "WE", "FAHFA", "ST", "HexSPB",
                            "SPBP", "S1P", "Sph", "SphP", "dhSph", "dhSPB", "dhSPBP",
                            "LSM", "LysoSM", "SPBPC", "HexSph")
 
@@ -205,15 +204,23 @@ lipid_annotation <- function(row_data) {
 #'   e.g. "PC 34:1"), "unparsed_part" or "not_shorthand". \code{type} is one of
 #'   "acyl", "ether (O-)", "plasmalogen (P-)", "sphingoid base", "sterol";
 #'   \code{mod} keeps the modification suffix (e.g. ";O2").
+#'
+#'   Attribute \code{"linkage"} says how the name writes its chains, at either
+#'   level: "plasmalogen (P-)" when a part carries the P- prefix, "ether (O-)"
+#'   when one carries O-, "acyl" when none does. It is read from the prefixes,
+#'   so a sum composition has it too ("PC O-34:1" is "ether (O-)" although no
+#'   chain is resolved). It is NA when the name was not parsed
+#'   ("unparsed_part", "not_shorthand"): nothing is assumed about such a name.
 #' @examples
 #' parse_shorthand_chains("Cer 18:1;O2/16:0")
 #' attr(parse_shorthand_chains("PC 34:1"), "status")
 parse_shorthand_chains <- function(name, lipid_class = NULL) {
-    none <- function(status) {
+    none <- function(status, linkage = NA_character_) {
         out <- data.frame(chain = character(0), carbons = integer(0),
                           db = integer(0), type = character(0), mod = character(0),
                           stringsAsFactors = FALSE)
-        attr(out, "status") <- status
+        attr(out, "status")  <- status
+        attr(out, "linkage") <- linkage
         out
     }
     name <- trimws(as.character(name))
@@ -227,12 +234,17 @@ parse_shorthand_chains <- function(name, lipid_class = NULL) {
     rx <- "^([OP]-)?([0-9]+):([0-9]+)(;.*)?$"
     if (length(parts) == 0 || !all(grepl(rx, parts))) return(none("unparsed_part"))
 
+    # Every part is a chain from here on, so the prefixes say how the chains
+    # are linked whether or not the name resolves into individual chains.
+    prefix  <- sub(rx, "\\1", parts)
+    linkage <- if (any(prefix == "P-")) "plasmalogen (P-)" else
+               if (any(prefix == "O-")) "ether (O-)" else "acyl"
+
     cls <- lipid_class %||% sub("\\s.*", "", name)
     if (!(cls %in% .single_chain_classes) && length(parts) == 1) {
-        return(none("sum_composition"))
+        return(none("sum_composition", linkage))
     }
 
-    prefix  <- sub(rx, "\\1", parts)
     carbons <- as.integer(sub(rx, "\\2", parts))
     db      <- as.integer(sub(rx, "\\3", parts))
     mod     <- sub(rx, "\\4", parts)
@@ -253,7 +265,8 @@ parse_shorthand_chains <- function(name, lipid_class = NULL) {
     out <- data.frame(chain = paste0(carbons, ":", db), carbons = carbons, db = db,
                       type = type, mod = mod, stringsAsFactors = FALSE)[real, , drop = FALSE]
     rownames(out) <- NULL
-    attr(out, "status") <- "resolved"
+    attr(out, "status")  <- "resolved"
+    attr(out, "linkage") <- linkage
     out
 }
 

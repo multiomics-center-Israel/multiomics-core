@@ -55,6 +55,16 @@ test_that("lipidomics: preprocessing produces the `pre` contract", {
   expect_gt(nrow(pre$expr_filt), 0)
   expect_equal(ncol(pre$expr_work), nrow(pre$meta))
   expect_true("lipid_class" %in% names(pre$row_data))
+
+  # The input name is kept beside the display column, and survives annotation.
+  expect_true(all(c("shorthand_name", "original_name", "bond_type") %in% names(pre$row_data)))
+  expect_identical(pre$row_data$original_name, pre$row_data$shorthand_name)
+  annotated <- annotate_lipid_row_data(pre$row_data)
+  expect_identical(annotated$original_name, pre$row_data$original_name)
+  expect_identical(annotated$Name, annotated$display_name)
+  expect_false(anyDuplicated(annotated$display_name) > 0)
+  # This fixture holds no ether lipid, and every name parses.
+  expect_true(all(pre$row_data$bond_type == "Acyl"))
 })
 
 test_that("lipidomics: QC and DE modules run and the DE result is well-formed", {
