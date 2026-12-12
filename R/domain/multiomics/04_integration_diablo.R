@@ -32,9 +32,7 @@ run_diablo_integration <- function(mae, config, out_dir = NULL) {
     names(data_list) <- omics
 
     # Extract outcome variable (Y)
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     coldata <- SummarizedExperiment::colData(mae)
     if (!condition_col %in% colnames(coldata)) {
@@ -383,9 +381,7 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     }
 
     # Extract condition column name
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     # Collect top features per omics and build expression matrix
     all_expr <- list()

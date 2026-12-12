@@ -292,7 +292,7 @@ bootstrap_diablo_features <- function(feature_data, diablo_results, n_bootstrap,
     feature_counts <- setNames(rep(0, length(all_features)), all_features)
 
     # Get condition labels
-    condition_col <- config$design$condition_column %||% "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
     Y <- feature_data$metadata[[condition_col]]
 
     # Bootstrap iterations

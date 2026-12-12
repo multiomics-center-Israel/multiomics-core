@@ -652,7 +652,7 @@ compute_sample_concordance <- function(harmonized, metadata, fc, config, out_dir
 
     # 3. Within-condition vs between-condition similarity
     if (!is.null(metadata)) {
-        condition_col <- config$design$condition_column %||% "condition"
+        condition_col <- resolve_multiomics_condition_column(config)
         if (condition_col %in% colnames(metadata)) {
             results$condition_similarity <- tryCatch(
                 compute_condition_similarity(harmonized, common_samples, metadata, condition_col, fc),
@@ -791,7 +791,7 @@ compute_clustering_consistency <- function(harmonized, common_samples, metadata,
         # K-means clustering
         k <- 3
         if (!is.null(metadata)) {
-            condition_col <- config$design$condition_column %||% "condition"
+            condition_col <- resolve_multiomics_condition_column(config)
             if (condition_col %in% colnames(metadata)) {
                 k <- length(unique(metadata[[condition_col]]))
             }

@@ -348,8 +348,7 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
             v$view, v$n_selected, v$n_features_usable, v$n_features, v$n_samples_observed,
             v$n_samples_missing, ifelse(v$used, "", ",dropped")), collapse = "; ")
     } else {
-        cond <- config$modes$multiomics$condition_column %||%
-            config$design$condition_column %||% "condition"
+        cond <- resolve_multiomics_condition_column(config)
         # Same default as run_snf_integration().
         k <- config$modes$multiomics$integration$snf$n_clusters %||% 2
         n_rows <- function(m) vapply(MultiAssayExperiment::experiments(m), nrow, integer(1))
