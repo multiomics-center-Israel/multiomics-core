@@ -162,7 +162,8 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 # looked up there, and a report rendered without them stops here and says so.
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
                      "lipid_nomenclature_guide", "lipid_class_glossary_counts",
-                     "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts")
+                     "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts",
+                     "lipid_de_direction")
 .lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
 if (length(.lip_missing_fns) > 0) {
   stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
@@ -884,8 +885,16 @@ if (!is.null(qc_enhanced)) {
 ```{r cutoff-panel, results='asis'}
 if (exists("cutoff_panel_html")) {
     # The panel opens on the rule the run was configured with.
-    cat(cutoff_panel_html(de_thr$log2fc_cutoff, de_thr$p_cutoff,
-                          default_ptype = if (de_thr$use_adjusted_p) "padj" else "pval"))
+    # The note names what the controls reach in this report: the Executive
+    # Summary is static and registers no count with the panel.
+    cat(cutoff_panel_html(
+      de_thr$log2fc_cutoff, de_thr$p_cutoff,
+      default_ptype = if (de_thr$use_adjusted_p) "padj" else "pval",
+      note = paste(
+        "Note: the Executive Summary, the result tables, the Excel files and every other section",
+        "use the significance rule configured for the run. Adjusting the controls here only",
+        "affects the interactive Volcano / MA plots of this section and the count shown beside",
+        "the Reset button. A lipid the pipeline did not flag stays unflagged here.")))
 }
 ```
 
@@ -959,14 +968,12 @@ if (!is.null(de_contrasts)) {
     # Add Name column
     ctr_tbl$Name <- vapply(ctr_tbl$feature_id, resolve_name, character(1), USE.NAMES = FALSE)
 
-    # Direction from the pipeline's pass flag of this contrast: the report does
-    # not compare p-values or fold changes itself. ctr_tbl has the rows of
-    # summary_df, in its order.
-    .pass <- de_res$summary_df[[paste0("pass.", ctr_label)]]
-    ctr_tbl$Direction <- ifelse(
-      !is.na(.pass) & .pass == 1 & !is.na(ctr_tbl$logFC),
-      ifelse(ctr_tbl$logFC > 0, "Up", "Down"), "NS"
-    )
+    # Direction as the pipeline has it: flagged features only, by the sign of
+    # the signed linearFC (lipid_de_direction()), the convention the counts of
+    # the Executive Summary use. Not from ctr_tbl$logFC, which is rebuilt from
+    # the rounded linearFC and is zero for any fold change that rounds to 1.
+    # ctr_tbl has the rows of summary_df, in its order.
+    ctr_tbl$Direction <- lipid_de_direction(de_res$summary_df, ctr_label)
     ctr_tbl$Direction <- factor(ctr_tbl$Direction, levels = c("NS", "Down", "Up"))
     ctr_tbl$neglog10_pval <- pmin(-log10(pmax(
       ifelse(is.na(ctr_tbl$P.Value), 1, ctr_tbl$P.Value), 1e-300

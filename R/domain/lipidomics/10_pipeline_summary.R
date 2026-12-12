@@ -53,12 +53,18 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
     # thresholds as lipid_de_thresholds() resolved them for the DE step. The
     # total counts a feature once, however many contrasts flagged it; up and
     # down are summed over the contrasts.
+    #
+    # de_counts is NULL when differential analysis did not run. That is not
+    # "nothing was significant": the counts stay NA and de_ran says why, so no
+    # reader of these statistics can show a 0 for an analysis that never ran.
     de_thresholds <- lipid_de_thresholds(lipid_cfg$de)
     de_counts     <- lipid_de_counts(de_res)
-    n_de_total <- 0; n_de_up <- 0; n_de_down <- 0
+    de_ran        <- !is.null(de_counts)
+    n_de_total <- NA_integer_; n_de_up <- NA_integer_; n_de_down <- NA_integer_
     de_contrasts <- list()
-    if (!is.null(de_counts)) {
+    if (de_ran) {
         n_de_total <- de_counts$n_unique
+        n_de_up <- 0L; n_de_down <- 0L
         for (i in seq_len(nrow(de_counts$per_contrast))) {
             row <- de_counts$per_contrast[i, ]
             de_contrasts[[row$contrast]] <- list(
@@ -113,9 +119,9 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
             n_samples = n_samples %||% 0, n_groups = n_groups %||% 0,
             groups = groups, n_features = n_features %||% 0,
             n_features_fmt = format(n_features %||% 0, big.mark = ","),
-            n_de_features_fmt = format(n_de_total, big.mark = ",")
+            n_de_features_fmt = if (de_ran) format(n_de_total, big.mark = ",") else "not run"
         ),
-        de = list(total = n_de_total, up = n_de_up, down = n_de_down,
+        de = list(ran = de_ran, total = n_de_total, up = n_de_up, down = n_de_down,
                   contrasts = de_contrasts),
         feature_selection = list(
             rf_enabled = isTRUE(lipid_cfg$rf$run_rf),
@@ -318,10 +324,13 @@ generate_lipid_flowchart_html <- function(stats) {
     # --- Downstream branches: DE (always), Feature Selection (conditional), Lipid Class (conditional) ---
     downstream_nodes <- list()
 
-    # DE is always present
-    de_method <- toupper(stats$methods$de_method)
-    de_detail <- sprintf("%s &middot; %s DE features", de_method,
-                         format(stats$de$total, big.mark = ","))
+    # The DE node is always drawn; it says so when the analysis did not run.
+    de_detail <- if (isTRUE(stats$de$ran)) {
+        sprintf("%s &middot; %s DE features", toupper(stats$methods$de_method),
+                format(stats$de$total, big.mark = ","))
+    } else {
+        "not run"
+    }
     downstream_nodes <- c(downstream_nodes, list(
         lipid_fc_node("\U0001F4CA", "Differential Expression", de_detail, "fc-node-de")
     ))
@@ -437,23 +446,30 @@ generate_lipid_summary_body_r <- function(stats) {
         c("PCA", "Heatmaps", "Correlation"))
 
     # Step 5: DE
-    de_label <- toupper(stats$methods$de_method)
-    de_desc <- sprintf("%s differential expression test. Significance: %s.",
-        de_label, stats$methods$de_rule)
-    # With several contrasts the total counts a feature once, and up / down
-    # are summed over the contrasts: the labels say which is which.
-    n_ctr <- length(stats$de$contrasts)
-    over  <- if (n_ctr > 1) sprintf(" (summed over %d contrasts)", n_ctr) else ""
-    de_stats <- build_lipid_stats_row(
-        list(value = format(stats$de$total, big.mark = ","),
-             label = if (n_ctr > 1) "DE lipids (unique)" else "DE lipids",
-             color = "var(--accent-violet)"),
-        list(value = format(stats$de$up, big.mark = ","), label = paste0("up", over), color = "var(--accent-green)"),
-        list(value = format(stats$de$down, big.mark = ","), label = paste0("down", over), color = "var(--accent-rose)"))
-    de_tags <- c(de_label, sprintf("%s &lt; %s", stats$methods$p_type, stats$methods$p_cutoff),
-                 sprintf("|FC| \u2265 %s", stats$methods$fc_cutoff))
-    step5 <- build_lipid_step_html(5, "\U0001F4CA", "Differential Expression", "phase-de", "analysis",
-        de_desc, de_tags, de_stats)
+    if (!isTRUE(stats$de$ran)) {
+        # No test was applied, so the card names none and shows no count.
+        step5 <- build_lipid_step_html(5, "\U0001F4CA", "Differential Expression", "phase-de", "analysis",
+            "Differential analysis was not run for this dataset, so there are no significance counts.",
+            c("not run"))
+    } else {
+        de_label <- toupper(stats$methods$de_method)
+        de_desc <- sprintf("%s differential expression test. Significance: %s.",
+            de_label, stats$methods$de_rule)
+        # With several contrasts the total counts a feature once, and up / down
+        # are summed over the contrasts: the labels say which is which.
+        n_ctr <- length(stats$de$contrasts)
+        over  <- if (n_ctr > 1) sprintf(" (summed over %d contrasts)", n_ctr) else ""
+        de_stats <- build_lipid_stats_row(
+            list(value = format(stats$de$total, big.mark = ","),
+                 label = if (n_ctr > 1) "DE lipids (unique)" else "DE lipids",
+                 color = "var(--accent-violet)"),
+            list(value = format(stats$de$up, big.mark = ","), label = paste0("up", over), color = "var(--accent-green)"),
+            list(value = format(stats$de$down, big.mark = ","), label = paste0("down", over), color = "var(--accent-rose)"))
+        de_tags <- c(de_label, sprintf("%s &lt; %s", stats$methods$p_type, stats$methods$p_cutoff),
+                     sprintf("|FC| \u2265 %s", stats$methods$fc_cutoff))
+        step5 <- build_lipid_step_html(5, "\U0001F4CA", "Differential Expression", "phase-de", "analysis",
+            de_desc, de_tags, de_stats)
+    }
 
     # Step 6: Feature Selection
     fs_parts <- c()

@@ -209,6 +209,31 @@ test_that("lipidomics: HTML report renders", {
   expect_identical(stats$de$total,
                    sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE))
 
+  expect_true(stats$de$ran)
+
+  # Zero significant features is a result; DE not run is not one.
+  zero <- de_res
+  zero$summary_df[grep("^pass", names(zero$summary_df))] <- 0L
+  zero_stats <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, zero, feature_sel_res = NULL, class_res = class_res))
+  expect_true(zero_stats$de$ran)
+  expect_identical(zero_stats$de$total, 0L)
+  expect_identical(zero_stats$overview$n_de_features_fmt, "0")
+  expect_match(generate_lipid_summary_body_r(zero_stats), "differential expression test", fixed = TRUE)
+
+  not_run <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, list(summary_df = NULL, method = NULL),
+    feature_sel_res = NULL, class_res = class_res))
+  expect_false(not_run$de$ran)
+  expect_true(is.na(not_run$de$total))
+  expect_identical(not_run$overview$n_de_features_fmt, "not run")
+  not_run_body <- generate_lipid_summary_body_r(not_run)
+  expect_match(not_run_body, "Differential analysis was not run", fixed = TRUE)
+  expect_no_match(not_run_body, "differential expression test", fixed = TRUE)
+  expect_no_match(not_run_body, "DE lipids", fixed = TRUE)
+  expect_match(generate_lipid_flowchart_html(not_run), "not run", fixed = TRUE)
+  expect_no_match(generate_lipid_flowchart_html(not_run), "DE features", fixed = TRUE)
+
   # The banner links to the guide, and the guide has its seven tabs.
   expect_match(html, "id=\"lipid-nomenclature-guide\"", fixed = TRUE)
   expect_match(html, "href=['\"]#lipid-nomenclature-guide['\"]")

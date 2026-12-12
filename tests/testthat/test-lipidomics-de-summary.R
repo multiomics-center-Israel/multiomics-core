@@ -185,6 +185,55 @@ test_that("unique features and per-contrast counts are told apart", {
   expect_lt(counts$n_unique, sum(counts$per_contrast$total))
 })
 
+test_that("direction is the sign of the signed linearFC, in the table and in the counts", {
+  # A zero fold-change cutoff lets tiny fold changes be flagged. Their linearFC
+  # rounds to +1 or -1, and a logFC rebuilt from that column is zero for all of
+  # them: reading direction off the rebuilt logFC loses the sign.
+  tbl <- de_table(logFC = c(0, 0.0003, -0.0003, 2, -2, 1),
+                  p     = rep(.001, 6),
+                  padj  = c(.01, .01, .01, .01, .01, .9))
+  res <- de_result(list(A_vs_B = tbl), list(logfc_cutoff = 0))
+  sdf <- res$summary_df
+  expect_identical(sdf$pass.A_vs_B, c(1L, 1L, 1L, 1L, 1L, 0L))
+  expect_identical(sdf$linearFC.A_vs_B[1:3], c(1, 1, -1))
+  rebuilt <- extract_contrast_table(sdf, "A_vs_B")$logFC
+  expect_true(all(rebuilt[1:3] == 0))
+
+  # The convention: positive signed linearFC is Up, negative is Down; an exact
+  # zero log fold change is stored as +1 and so is Up. Unflagged is NS.
+  direction <- lipid_de_direction(sdf, "A_vs_B")
+  expect_identical(direction, c("Up", "Up", "Down", "Up", "Down", "NS"))
+
+  # The table's Direction column and the per-contrast counts cannot disagree.
+  counts <- lipid_de_counts(res)
+  expect_identical(counts_of(counts),
+                   c(sum(direction == "Up"), sum(direction == "Down"), sum(direction != "NS")))
+  expect_identical(counts_of(counts), c(3L, 2L, 5L))
+
+  expect_error(lipid_de_direction(sdf, "no_such_contrast"), "no column")
+})
+
+test_that("direction never marks an unflagged or incomplete feature", {
+  sdf <- data.frame(feature_id = paste0("F", 1:5),
+                    linearFC.A_vs_B = c(4, -4, 4, NA, 4),
+                    pass.A_vs_B = c(1L, 1L, 0L, 1L, NA))
+  expect_identical(lipid_de_direction(sdf, "A_vs_B"), c("Up", "Down", "NS", "NS", "NS"))
+})
+
+test_that("the cutoff panel keeps its note unless a report gives its own", {
+  shared <- "Adjusting the controls here only affects the interactive Volcano / MA plots and the live counts above."
+  expect_match(cutoff_panel_html(1, 0.05), shared, fixed = TRUE)
+  expect_match(cutoff_panel_html(1, 0.05, default_ptype = "pval"), shared, fixed = TRUE)
+
+  own <- cutoff_panel_html(1, 0.05, note = "Only the plots of this section & the count here.")
+  expect_no_match(own, "live counts above", fixed = TRUE)
+  expect_match(own, "<p class=\"cp-note\">Only the plots of this section &amp; the count here.</p>",
+               fixed = TRUE)
+  # Nothing else of the panel depends on the note.
+  strip_note <- function(html) sub("<p class=\"cp-note\">[^<]*</p>", "", html)
+  expect_identical(strip_note(own), strip_note(cutoff_panel_html(1, 0.05)))
+})
+
 test_that("zero significant features is a count; DE not run is not", {
   none <- lipid_de_counts(de_result(list(
     A_vs_B = de_table(logFC = c(2, -2), p = c(.5, .6), padj = c(.9, .9)))))
@@ -224,11 +273,15 @@ test_that("the report takes its rule and its flags from the pipeline", {
   panel <- paste(template_chunk(rmd, "cutoff-panel"), collapse = " ")
   expect_match(panel, "default_ptype = if (de_thr$use_adjusted_p) \"padj\" else \"pval\"",
                fixed = TRUE)
-  # The Direction column of the DE tables comes from the pass flag.
+  # Its note does not point at counts the static summary no longer has.
+  expect_match(panel, "note = ", fixed = TRUE)
+  expect_no_match(panel, "live counts above", fixed = TRUE)
+  # The Direction column of the DE tables is lipid_de_direction(): the pass
+  # flag and the sign of the signed linearFC, never a comparison made here.
   sections <- template_chunk(rmd, "de-sections")
-  direction <- sections[grep("ctr_tbl\\$Direction <- ifelse", sections) + 0:2]
-  expect_true(any(grepl(".pass == 1", direction, fixed = TRUE)))
-  expect_false(any(grepl("padj_cut_de|adj\\.P\\.Val", direction)))
+  direction <- grep("ctr_tbl\\$Direction <-", sections, value = TRUE)
+  expect_true(any(grepl("lipid_de_direction(de_res$summary_df, ctr_label)", direction, fixed = TRUE)))
+  expect_false(any(grepl("ifelse|logFC|adj\\.P\\.Val|padj", direction)))
   # Methods states the resolved rule, not a fixed one.
   methods <- paste(c(template_chunk(rmd, "methods-text"), template_chunk(rmd, "methods-stats")),
                    collapse = " ")

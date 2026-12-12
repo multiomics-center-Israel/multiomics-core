@@ -62,12 +62,55 @@ lipid_de_rule_label <- function(thresholds, html = FALSE) {
 }
 
 
+#' Direction of each feature in one contrast: "Up", "Down" or "NS"
+#'
+#' The one definition of direction for the lipidomics report and its counts.
+#' A feature has a direction only when the pipeline flagged it
+#' (\code{pass.<contrast> == 1}); every other feature is "NS".
+#'
+#' The direction of a flagged feature is the sign of the signed
+#' \code{linearFC.<contrast>} that \code{build_de_summary()} stored: positive
+#' is "Up" (higher in the first group of the contrast), negative is "Down".
+#' That column is +2^logFC for logFC >= 0 and -2^|logFC| otherwise, so its
+#' magnitude is never below 1 and rounding it cannot change its sign. A log
+#' fold change of exactly zero is stored as +1 and is therefore "Up"; it can
+#' only be flagged when the configured fold-change cutoff is zero.
+#'
+#' Direction is deliberately not read from a logFC rebuilt out of the rounded
+#' \code{linearFC} (\code{extract_contrast_table()}): a small fold change
+#' rounds to +1 or -1, both of which rebuild to a log fold change of zero, and
+#' the sign is lost.
+#'
+#' @param summary_df DE summary from \code{run_lipidomics_de()}.
+#' @param contrast   Contrast label, as in \code{names(de_res$de_tables)}.
+#' @return Character vector, one per row of \code{summary_df}.
+#' @examples
+#' sdf <- data.frame(feature_id = c("F1", "F2", "F3"),
+#'                   linearFC.A_vs_B = c(2, -1, 3), pass.A_vs_B = c(1L, 1L, 0L))
+#' lipid_de_direction(sdf, "A_vs_B")
+lipid_de_direction <- function(summary_df, contrast) {
+    pass_col <- paste0("pass.", contrast)
+    fc_col   <- paste0("linearFC.", contrast)
+    missing_cols <- setdiff(c(pass_col, fc_col), colnames(summary_df))
+    if (length(missing_cols) > 0) {
+        stop("lipidomics DE: the DE summary has no column ", paste(missing_cols, collapse = ", "),
+             " for contrast '", contrast, "'.", call. = FALSE)
+    }
+    pass <- summary_df[[pass_col]]
+    fc   <- summary_df[[fc_col]]
+    flagged <- !is.na(pass) & pass == 1 & !is.na(fc)
+    ifelse(flagged & fc > 0, "Up", ifelse(flagged & fc < 0, "Down", "NS"))
+}
+
+
 #' Count the features differential analysis flagged
 #'
 #' Reads the pass flags \code{run_lipidomics_de()} wrote
 #' (\code{pass.<contrast>}, \code{pass_any_contrast}); no p-value or fold
-#' change is compared here. Direction is the sign of the signed
-#' \code{linearFC.<contrast>}, which rounding cannot change.
+#' change is compared here. Up and down follow the direction convention of
+#' \code{lipid_de_direction()}: the sign of the signed
+#' \code{linearFC.<contrast>}, so these counts and the Direction column of the
+#' report's tables always agree.
 #'
 #' @param de_res DE results from \code{mod_lipidomics_de()}.
 #' @return NULL when differential analysis did not run (no \code{summary_df}).
