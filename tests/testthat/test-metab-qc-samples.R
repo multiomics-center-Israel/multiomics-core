@@ -50,7 +50,7 @@ QC_TREATMENT <- list(qc_flag_column = "treatment", qc_flag_value = "QC")
     effects    = list(samples = "sample_id", color = "treatment"),
     de         = list(method = "limma", condition_column = "treatment",
                       p_cutoff = 0.05, linear_fc_cutoff = 1.5),
-    clustering = list(enabled = TRUE, steps = list(
+    clustering = list(enabled = TRUE, group_col = "treatment", steps = list(
       hierarchical    = list(enabled = TRUE),
       partition       = list(enabled = FALSE),
       binary_patterns = list(enabled = FALSE))),
