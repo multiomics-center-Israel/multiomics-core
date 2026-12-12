@@ -485,7 +485,7 @@ compute_ari <- function(clust1, clust2) {
 #' Compute Normalized Mutual Information
 compute_nmi <- function(clust1, clust2) {
     if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::NMI(clust1, clust2))
+        return(aricode::NMI(clust1, clust2, variant = "max"))
     }
 
     # Base R implementation
@@ -511,7 +511,8 @@ compute_nmi <- function(clust1, clust2) {
     h_i <- -sum(p_i[p_i > 0] * log(p_i[p_i > 0]))
     h_j <- -sum(p_j[p_j > 0] * log(p_j[p_j > 0]))
 
-    nmi <- 2 * mi / (h_i + h_j)
+    # aricode::NMI(variant = "max"): MI normalized by the larger entropy
+    nmi <- mi / max(h_i, h_j)
     return(nmi)
 }
 

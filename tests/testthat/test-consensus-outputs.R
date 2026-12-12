@@ -134,3 +134,18 @@ test_that("the compute_ari fallback matches aricode on degenerate labellings", {
     expect_identical(ari_fallback(rep("a", 4), rep("b", 4)), 1)
     expect_true(is.nan(ari_fallback(1:4, 4:1)))
 })
+
+test_that("the compute_nmi fallback matches aricode", {
+    skip_if_not_installed("aricode")
+    # aricode is in renv.lock, so the base-R fallback runs only without it.
+    # Reach that path with a copy whose requireNamespace() reports it missing.
+    nmi_fallback <- compute_nmi
+    environment(nmi_fallback) <- list2env(
+        list(requireNamespace = function(...) FALSE),
+        parent = environment(compute_nmi))
+
+    # Labels on which MI / max(H) and 2 * MI / (H1 + H2) differ.
+    c1 <- c(1, 1, 2, 2)
+    c2 <- c(1, 1, 1, 2)
+    expect_equal(nmi_fallback(c1, c2), aricode::NMI(c1, c2, variant = "max"))
+})
