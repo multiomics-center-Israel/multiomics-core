@@ -15,9 +15,34 @@
 #' Maps abbreviations to full names, categories, and LIPID MAPS two-letter
 #' category codes.
 #'
+#' A row names a token; it does not say the token is an official shorthand
+#' class. Tokens differ in standing, and the comments beside the rows give the
+#' evidence for the ones that were checked:
+#' \itemize{
+#'   \item classes of the LIPID MAPS shorthand, cited by table of Liebisch et
+#'     al., J Lipid Res 2020;61:1539-1555 (doi:10.1194/jlr.S120001025);
+#'   \item abbreviations supported by another named source (MS-DIAL
+#'     nomenclature, Goslin, LIPID MAPS LMSD records);
+#'   \item names of specific members of a broader class (Sph, sphingosine, is a
+#'     member of the sphingoid bases, SPB): kept with their specific name, and
+#'     not aliases;
+#'   \item aliases: another spelling of one class, named in \code{alias_of}.
+#' }
+#'
+#' \code{alias_of} is descriptive metadata. Nothing resolves it: a feature
+#' keeps the \code{lipid_class} it was annotated with, and an alias row simply
+#' carries the name and category of the class it spells.
+#'
 #' @return data.frame with columns: abbreviation, full_name, category,
-#'   lipid_maps_category
+#'   lipid_maps_category, alias_of (the canonical token an alias spells; NA for
+#'   every other row).
 lipid_class_dictionary <- function() {
+    # Tokens that are another spelling of one class: alias = canonical token.
+    aliases <- c("PE-Cer"      = "EPC",      # Liebisch 2020, Table 5A names the class EPC
+                 "SulfoHexCer" = "SHexCer",  # Liebisch 2020, Table 5A names the class SHexCer
+                 "LysoSM"      = "LSM",      # Liebisch 2020, Table 5B names the class LSM
+                 "MLCL"        = "LCL")      # Liebisch 2020, Table 4B names the class LCL
+
     rows <- list(
         # ---- Glycerophospholipids (GP) ----
         c("PC",      "Phosphatidylcholine",                   "Glycerophospholipid", "GP"),
@@ -38,6 +63,9 @@ lipid_class_dictionary <- function() {
         c("PIP2",    "Phosphatidylinositol bisphosphate",     "Glycerophospholipid", "GP"),
         c("PIP3",    "Phosphatidylinositol trisphosphate",    "Glycerophospholipid", "GP"),
         c("PEth",    "Phosphatidylethanol",                   "Glycerophospholipid", "GP"),
+        c("LCL",     "Lysocardiolipin",                       "Glycerophospholipid", "GP"),  # Liebisch 2020, Table 4B
+        c("MLCL",    "Lysocardiolipin",                       "Glycerophospholipid", "GP"),  # alias of LCL
+        c("DLCL",    "Dilysocardiolipin",                     "Glycerophospholipid", "GP"),  # MS-DIAL nomenclature; Goslin
         c("PC-O",    "Plasmanyl-phosphatidylcholine",         "Glycerophospholipid", "GP"),
         c("PC-P",    "Plasmenyl-phosphatidylcholine",         "Glycerophospholipid", "GP"),
         c("PE-O",    "Plasmanyl-phosphatidylethanolamine",    "Glycerophospholipid", "GP"),
@@ -48,15 +76,27 @@ lipid_class_dictionary <- function() {
         # ---- Sphingolipids (SP) ----
         c("SM",      "Sphingomyelin",                         "Sphingolipid",        "SP"),
         c("Cer",     "Ceramide",                              "Sphingolipid",        "SP"),
-        c("CerP",    "Ceramide-1-phosphate",                  "Sphingolipid",        "SP"),
+        # The shorthand tells a known phosphate position from an unknown one,
+        # so the class names of CerP and SPBP do not assume position 1.
+        c("CerP",    "Ceramide phosphate",                    "Sphingolipid",        "SP"),
         c("HexCer",  "Hexosylceramide",                       "Sphingolipid",        "SP"),
-        c("Hex2Cer", "Dihexosylceramide (Lactosylceramide)",  "Sphingolipid",        "SP"),
+        c("Hex2Cer", "Dihexosylceramide",                     "Sphingolipid",        "SP"),
         c("Hex3Cer", "Trihexosylceramide",                    "Sphingolipid",        "SP"),
         c("GlcCer",  "Glucosylceramide",                      "Sphingolipid",        "SP"),
         c("GalCer",  "Galactosylceramide",                    "Sphingolipid",        "SP"),
         c("LacCer",  "Lactosylceramide",                      "Sphingolipid",        "SP"),
-        c("SulfoHexCer", "Sulfatide",                         "Sphingolipid",        "SP"),
-        c("PE-Cer",  "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),
+        c("SHexCer", "Sulfatide",                             "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("SulfoHexCer", "Sulfatide",                         "Sphingolipid",        "SP"),  # alias of SHexCer
+        c("EPC",     "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("PE-Cer",  "Ceramide phosphoethanolamine",          "Sphingolipid",        "SP"),  # alias of EPC
+        c("SPB",     "Sphingoid base",                        "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("SPBP",    "Sphingoid base phosphate",              "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5A
+        c("LSM",     "Lysosphingomyelin",                     "Sphingolipid",        "SP"),  # Liebisch 2020, Table 5B
+        c("LysoSM",  "Lysosphingomyelin",                     "Sphingolipid",        "SP"),  # alias of LSM
+        # Sph, SphP, S1P, dhSph, dhCer and phSM name specific members of the
+        # classes above (sphingosine is one sphingoid base). They keep their
+        # specific names and are not aliases of the broader class.
+        c("S1P",     "Sphingosine-1-phosphate",               "Sphingolipid",        "SP"),
         c("Sph",     "Sphingosine",                           "Sphingolipid",        "SP"),
         c("SphP",    "Sphingosine-1-phosphate",               "Sphingolipid",        "SP"),
         c("dhSph",   "Dihydrosphingosine (Sphinganine)",      "Sphingolipid",        "SP"),
@@ -70,6 +110,11 @@ lipid_class_dictionary <- function() {
         c("GD2",     "Ganglioside GD2",                       "Sphingolipid",        "SP"),
         c("GD3",     "Ganglioside GD3",                       "Sphingolipid",        "SP"),
         c("GT1b",    "Ganglioside GT1b",                      "Sphingolipid",        "SP"),
+        # GT1a, GT1c, GT2, GT3: LIPID MAPS LMSD records (not the 2020 tables).
+        c("GT1a",    "Ganglioside GT1a",                      "Sphingolipid",        "SP"),
+        c("GT1c",    "Ganglioside GT1c",                      "Sphingolipid",        "SP"),
+        c("GT2",     "Ganglioside GT2",                       "Sphingolipid",        "SP"),
+        c("GT3",     "Ganglioside GT3",                       "Sphingolipid",        "SP"),
         c("GQ1b",    "Ganglioside GQ1b",                      "Sphingolipid",        "SP"),
 
         # ---- Glycerolipids (GL) ----
@@ -79,6 +124,10 @@ lipid_class_dictionary <- function() {
         c("MGDG",    "Monogalactosyldiacylglycerol",          "Glycerolipid",        "GL"),
         c("DGDG",    "Digalactosyldiacylglycerol",            "Glycerolipid",        "GL"),
         c("SQDG",    "Sulfoquinovosyldiacylglycerol",         "Glycerolipid",        "GL"),
+        # MGMG, DGMG, SQMG: Liebisch 2020, Table 3A.
+        c("MGMG",    "Monogalactosylmonoacylglycerol",        "Glycerolipid",        "GL"),
+        c("DGMG",    "Digalactosylmonoacylglycerol",          "Glycerolipid",        "GL"),
+        c("SQMG",    "Sulfoquinovosylmonoacylglycerol",       "Glycerolipid",        "GL"),
         c("DGTS",    "Diacylglyceryl trimethylhomoserine",    "Glycerolipid",        "GL"),
         c("LDGTS",   "Lysodiacylglyceryl trimethylhomoserine","Glycerolipid",        "GL"),
 
@@ -89,6 +138,9 @@ lipid_class_dictionary <- function() {
         c("SE",      "Steryl ester",                          "Sterol lipid",        "ST"),
         c("BA",      "Bile acid",                             "Sterol lipid",        "ST"),
         c("SHex",    "Steryl hexoside",                       "Sterol lipid",        "ST"),
+        # SG, ASG: Liebisch 2020, Table 6A.
+        c("SG",      "Steryl glycoside",                      "Sterol lipid",        "ST"),
+        c("ASG",     "Acylated steryl glycoside",             "Sterol lipid",        "ST"),
         c("BASulfate","Bile acid sulfate",                    "Sterol lipid",        "ST"),
 
         # ---- Fatty acyls (FA) ----
@@ -121,6 +173,7 @@ lipid_class_dictionary <- function() {
         lipid_maps_category = vapply(rows, `[`, character(1), 4),
         stringsAsFactors   = FALSE
     )
+    df$alias_of <- unname(aliases[df$abbreviation])
     rownames(df) <- NULL
     df
 }
@@ -359,9 +412,29 @@ compute_lipid_category_composition <- function(pre, config) {
 #'   \code{class_norm} matrix (classes x groups, percent).
 #'   When \code{class_norm} is absent, only the single-ring category donut is
 #'   drawn.
+#'
+#' A category is labelled inside its slice only when the slice is at least 5%
+#' of the ring: labels of smaller slices overlap. The legend lists every
+#' category, the small ones included, with its full name and its percentage.
+#'
 #' @param group Character scalar. If NULL, averages across all groups.
 #' @return ggplot object.
 plot_lipid_category_donut <- function(cat_data, group = NULL) {
+
+    # A slice narrower than this fraction of the ring gets no label inside it.
+    min_label_fraction <- 0.05
+
+    # Legend entry of a category: full name, code and percentage. The names
+    # are the dictionary's; "Unknown" has no other name.
+    dict_categories <- lipid_class_dictionary()
+    category_names <- stats::setNames(dict_categories$category,
+                                      dict_categories$lipid_maps_category)
+    category_legend <- function(code, fraction) {
+        full <- unname(category_names[code])
+        name <- ifelse(is.na(full), code, paste0(full, " (", code, ")"))
+        pct  <- fraction * 100
+        paste0(name, ": ", ifelse(pct < 0.1, "<0.1", sprintf("%.1f", pct)), "%")
+    }
 
     # ---- category (inner) ring data ----
     cat_mat <- cat_data$cat_norm
@@ -486,15 +559,12 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
         )
 
         # Build named colour vector for legend (categories + classes)
+        inner_legend <- category_legend(inner_df$label, inner_df$fraction)
         legend_fills <- c(
-            stats::setNames(inner_df$fill, paste0(inner_df$label, " (", round(inner_df$fraction * 100, 1), "%)")),
+            stats::setNames(inner_df$fill, inner_legend),
             stats::setNames(outer_df$fill, outer_df$label)
         )
-        combined$legend_label <- ifelse(
-            combined$ring == "inner",
-            paste0(combined$label, " (", round(combined$ymax * 100 - combined$ymin * 100, 1), "%)"),
-            combined$label
-        )
+        combined$legend_label <- c(inner_legend, outer_df$label)
 
         p <- ggplot2::ggplot(combined) +
             ggplot2::geom_rect(
@@ -504,10 +574,13 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
             ) +
             ggplot2::scale_fill_manual(
                 values = legend_fills,
+                breaks = names(legend_fills),
                 name = NULL
             ) +
             ggplot2::geom_text(
-                data = combined[combined$ring == "inner", , drop = FALSE],
+                data = combined[combined$ring == "inner" &
+                                combined$ymax - combined$ymin >= min_label_fraction, ,
+                                drop = FALSE],
                 ggplot2::aes(x = (xmin + xmax) / 2, y = ymid, label = label),
                 size = 3.5, fontface = "bold"
             ) +
@@ -527,7 +600,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
                 legend.position = "bottom",
                 legend.text = ggplot2::element_text(size = 8)
             ) +
-            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 4))
+            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 3))
     } else {
         # Single ring (category only)
         cat_df$xmin <- 2
@@ -536,7 +609,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
         cat_df$fill <- cat_colours[cat_df$label]
         cat_df$fill[is.na(cat_df$fill)] <- "#bcbd22"
 
-        cat_df$legend_label <- paste0(cat_df$label, " (", round(cat_df$fraction * 100, 1), "%)")
+        cat_df$legend_label <- category_legend(cat_df$label, cat_df$fraction)
         legend_fills_single <- stats::setNames(cat_df$fill, cat_df$legend_label)
 
         p <- ggplot2::ggplot(cat_df) +
@@ -547,9 +620,11 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
             ) +
             ggplot2::scale_fill_manual(
                 values = legend_fills_single,
+                breaks = names(legend_fills_single),
                 name = NULL
             ) +
             ggplot2::geom_text(
+                data = cat_df[cat_df$fraction >= min_label_fraction, , drop = FALSE],
                 ggplot2::aes(x = 3, y = ymid, label = label),
                 size = 3.5, fontface = "bold"
             ) +
@@ -563,7 +638,7 @@ plot_lipid_category_donut <- function(cat_data, group = NULL) {
                 legend.position = "bottom",
                 legend.text = ggplot2::element_text(size = 8)
             ) +
-            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 4))
+            ggplot2::guides(fill = ggplot2::guide_legend(ncol = 3))
     }
 
     p

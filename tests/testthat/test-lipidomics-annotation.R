@@ -137,9 +137,8 @@ test_that("display names come from the annotation, not the feature ID", {
                    c("Phosphatidylcholine (34:1)", "Phosphatidylcholine (34:1) copy 1"))
   expect_identical(display[2], "Phosphatidylcholine (O-16:0/18:1)")
   expect_identical(display[4], "Phosphatidylcholine (O-34:1)")
-  # A class the dictionary does not define, and a name that is not shorthand,
-  # are shown as they are.
-  expect_identical(display[c(8, 12)], c("SPB 18:1;O2", "Co(Q8)"))
+  # A name that is not shorthand is shown as it is.
+  expect_identical(display[c(8, 12)], c("Sphingoid base (18:1;O2)", "Co(Q8)"))
   # Plots and the report's Lipid Explorer look features up by display name.
   expect_false(anyDuplicated(display) > 0)
 })
