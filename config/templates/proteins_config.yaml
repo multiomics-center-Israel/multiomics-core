@@ -338,8 +338,10 @@ modes:
     # --------------------------------------------------------
     # Protein domain & functional feature analysis
     # --------------------------------------------------------
+    # Off unless enabled: true. This step needs internet access: it queries
+    # biomaRt (InterPro/Pfam) and UniProt, and has no local annotation source.
     domain_analysis:
-      enabled: true               # InterPro/Pfam enrichment + UniProt features
+      enabled: false              # InterPro/Pfam enrichment + UniProt features
 
     # --------------------------------------------------------
     # Advanced statistics

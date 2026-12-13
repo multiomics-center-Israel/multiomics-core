@@ -138,7 +138,9 @@ run_domain_enrichment <- function(sig_genes, all_genes, organism, output_dir) {
 
     domain_annotations <- NULL
 
-    # Strategy 1: biomaRt
+    # biomaRt is the only annotation source. There is deliberately no second
+    # one: a fallback that annotates part of the background would be tested
+    # against all of it.
     if (requireNamespace("biomaRt", quietly = TRUE)) {
         domain_annotations <- tryCatch({
             dataset <- .domain_ensembl_dataset(organism)
@@ -158,16 +160,6 @@ run_domain_enrichment <- function(sig_genes, all_genes, organism, output_dir) {
             annotations
         }, error = function(e) {
             message("  biomaRt domain lookup failed: ", e$message)
-            NULL
-        })
-    }
-
-    # Strategy 2: UniProt REST API fallback for InterPro domains
-    if (is.null(domain_annotations) || nrow(domain_annotations) == 0) {
-        domain_annotations <- tryCatch({
-            fetch_interpro_from_uniprot(all_genes, organism)
-        }, error = function(e) {
-            message("  UniProt InterPro fallback failed: ", e$message)
             NULL
         })
     }
@@ -453,63 +445,6 @@ query_uniprot_features <- function(genes, organism, output_dir) {
     )
     organism_norm <- normalize_organism_name(organism)
     unname(taxids[organism_norm])
-}
-
-#' Fetch InterPro annotations from UniProt as fallback
-#' @keywords internal
-fetch_interpro_from_uniprot <- function(genes, organism) {
-    taxid <- .uniprot_taxid(organism)
-    if (is.null(taxid)) return(NULL)
-
-    if (length(genes) > 100) genes <- genes[1:100]
-
-    gene_query <- paste(genes, collapse = "+OR+gene_exact:")
-    url <- paste0(
-        "https://rest.uniprot.org/uniprotkb/search?query=",
-        "(gene_exact:", gene_query, ")+AND+(organism_id:", taxid, ")",
-        "&fields=accession,gene_names,xref_interpro,xref_pfam",
-        "&format=tsv&size=500"
-    )
-
-    resp <- utils::read.delim(url(url), stringsAsFactors = FALSE, quote = "", fill = TRUE)
-    if (nrow(resp) == 0) return(NULL)
-
-    # Parse into the expected format
-    gene_col <- if ("Gene.Names" %in% colnames(resp)) "Gene.Names"
-                else if ("Gene Names" %in% colnames(resp)) "Gene Names"
-                else colnames(resp)[1]
-
-    rows <- list()
-    for (i in seq_len(nrow(resp))) {
-        gene <- trimws(strsplit(as.character(resp[[gene_col]][i]), " ")[[1]][1])
-
-        # InterPro
-        ipro_col <- grep("interpro", colnames(resp), ignore.case = TRUE, value = TRUE)[1]
-        if (!is.null(ipro_col) && !is.na(resp[[ipro_col]][i]) && nzchar(resp[[ipro_col]][i])) {
-            for (ipro in strsplit(resp[[ipro_col]][i], ";\\s*")[[1]]) {
-                rows <- c(rows, list(data.frame(
-                    external_gene_name = gene, interpro = trimws(ipro),
-                    interpro_description = "", pfam = NA_character_,
-                    pfam_start = NA, pfam_end = NA, stringsAsFactors = FALSE
-                )))
-            }
-        }
-
-        # Pfam
-        pfam_col <- grep("pfam", colnames(resp), ignore.case = TRUE, value = TRUE)[1]
-        if (!is.null(pfam_col) && !is.na(resp[[pfam_col]][i]) && nzchar(resp[[pfam_col]][i])) {
-            for (pf in strsplit(resp[[pfam_col]][i], ";\\s*")[[1]]) {
-                rows <- c(rows, list(data.frame(
-                    external_gene_name = gene, interpro = NA_character_,
-                    interpro_description = NA_character_, pfam = trimws(pf),
-                    pfam_start = NA, pfam_end = NA, stringsAsFactors = FALSE
-                )))
-            }
-        }
-    }
-
-    if (length(rows) == 0) return(NULL)
-    do.call(rbind, rows)
 }
 
 # -----------------------------------------------------------------------------
