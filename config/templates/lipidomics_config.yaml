@@ -169,7 +169,8 @@ modes:
       #   t_test_equal has no paired form and stops.
       # pairing_col: metadata column with the subject of every sample (no
       # missing values). Fold changes are then within-subject. PERMANOVA is
-      # not run for a paired study.
+      # not run for a paired study. The lipid class analysis tests its totals
+      # with the same paired method.
       paired: false
       pairing_col: null
 
