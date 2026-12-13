@@ -1,6 +1,6 @@
 # ADR 0009: Proteomics reads KEGG from local annotation tables through the loader RNA uses
 
-**Status:** Proposed.
+**Status:** Accepted. Not yet implemented; implementation is tracked in #543.
 
 ## Context
 
@@ -137,6 +137,7 @@ never see.
 
 ## References
 
+- Issue #543 (implementation, staged).
 - Issues #338, #339, #341 (RNA local annotation), #335 (annotation provenance).
 - `R/domain/proteomics/07b_pathway.R`, `R/core/09_enrichment.R`
   (`load_local_pathway_tables()`, `term2gene_to_gene_sets()`,

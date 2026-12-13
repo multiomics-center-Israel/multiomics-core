@@ -14,7 +14,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0006](0006-remove-commentary-ai-and-services-layer.md) | Reports are deterministic: no AI commentary, AI summaries, PowerPoint decks or `R/services/` layer | Accepted |
 | [0007](0007-lipidomics-biological-samples-and-fold-changes.md) | Lipidomics group analyses read one biological-samples view; fold changes and class totals describe normalized data | Accepted |
 | [0008](0008-metabolomics-qc-samples-named-explicitly.md) | Metabolomics QC samples are named explicitly by two required config keys, read by one function | Accepted |
-| [0009](0009-proteomics-local-kegg-through-shared-annotation-loader.md) | Proteomics reads KEGG from local annotation tables through the loader RNA uses; its statistical engine, GO and Reactome sources are unchanged | Proposed |
+| [0009](0009-proteomics-local-kegg-through-shared-annotation-loader.md) | Proteomics reads KEGG from local annotation tables through the loader RNA uses; its statistical engine, GO and Reactome sources are unchanged | Accepted (implementation tracked in #543) |
 
 ## Format
 
