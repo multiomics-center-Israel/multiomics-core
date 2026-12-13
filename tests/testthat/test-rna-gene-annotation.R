@@ -174,11 +174,12 @@ test_that("the file is written from the annotation, with no enrichment result ne
 
     # pathway_res as mod_rnaseq_pathway() returns it when enrichment is disabled.
     disabled <- list(annotation = NULL, pathway_results = list(), plot_files = list())
-    suppressMessages(write_rna_gene_annotation(
+    path <- suppressMessages(write_rna_gene_annotation(
         de_res, ensembl_annot(), annot_source_config("Ensembl"), out_dir, pathway_res = disabled))
 
-    written <- read.csv(file.path(out_dir, "Enrichment", "gene_annotation.csv"),
-                        stringsAsFactors = FALSE)
+    # The path is the target's value: the target tracks the file itself.
+    expect_identical(path, file.path(out_dir, "Enrichment", "gene_annotation.csv"))
+    written <- read.csv(path, stringsAsFactors = FALSE)
     expect_named(written, c("gene_id", "symbol", "description", "entrez_id"))
     expect_identical(written$gene_id,
                      c("ENSG00000000001.4", "ENSG00000000002", "ENSG00000000009"))
@@ -194,7 +195,7 @@ test_that("a stale file is removed when this run has no symbols to write", {
 
         res <- suppressMessages(write_rna_gene_annotation(
             de_res_with("g1"), annot, annot_source_config("Generic"), out_dir))
-        expect_null(res)
+        expect_identical(res, character(0))
         expect_false(file.exists(stale))
     }
 })
@@ -227,6 +228,6 @@ test_that("the online route's own file is left alone", {
                                          pathway_res = online),
         "online enrichment route"
     )
-    expect_null(res)
+    expect_identical(res, online_file)
     expect_identical(readLines(online_file), before)
 })

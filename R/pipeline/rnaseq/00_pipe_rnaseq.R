@@ -81,7 +81,8 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
     # de_integration), from the annotation file. Declared here, before the
     # single-omics / multiomics split, so both graphs have it. It takes
     # rna_pathway_res to run after the enrichment module, whose online route
-    # still writes the same file itself.
+    # still writes the same file itself. format = "file" so that a deleted or
+    # edited copy is rebuilt; with no symbols to write it returns character(0).
     tar_target(
       rna_gene_annotation,
       write_rna_gene_annotation(
@@ -90,7 +91,8 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         config      = config,
         out_dir     = rna_out_dir,
         pathway_res = rna_pathway_res
-      )
+      ),
+      format = "file"
     )
   )
 

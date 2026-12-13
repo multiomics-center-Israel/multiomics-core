@@ -63,6 +63,8 @@ test_that("the gene annotation export is in both RNA graphs and feeds the report
         # and from the annotation layer, not from the enrichment result alone.
         expect_true(all(c("rna_annot", "rna_de_res", "rna_pathway_res", "rna_out_dir")
                         %in% target_deps(by_name$rna_gene_annotation)), info = skip)
+        # Tracked as a file, so a deleted or edited export is rebuilt.
+        expect_identical(by_name$rna_gene_annotation$settings$format, "file", info = skip)
     }
     single <- pipe_rnaseq()
     by_name <- setNames(single, get_target_names(single))

@@ -181,8 +181,10 @@ build_rna_gene_annotation <- function(feature_ids, lookup) {
 #' @param out_dir RNA output directory.
 #' @param pathway_res Result of \code{mod_rnaseq_pathway()}. Passing it also
 #'   makes this run after the enrichment module.
-#' @return The table written, invisibly; NULL when no file was written by this
-#'   function.
+#' @return Path of \code{gene_annotation.csv} when this run has one (written
+#'   here, or left by the online route), otherwise \code{character(0)}. The
+#'   target is \code{format = "file"}, so a copy deleted or edited after the
+#'   run is rebuilt.
 write_rna_gene_annotation <- function(de_res, annot, config, out_dir,
                                       pathway_res = NULL) {
     anno_file <- file.path(out_dir, "Enrichment", "gene_annotation.csv")
@@ -190,18 +192,18 @@ write_rna_gene_annotation <- function(de_res, annot, config, out_dir,
     if (!is.null(pathway_res$annotation)) {
         message("[annotation] gene_annotation.csv was written by the online ",
                 "enrichment route; leaving it in place.")
-        return(invisible(NULL))
+        return(anno_file[file.exists(anno_file)])
     }
     unlink(anno_file)
 
     lookup <- rna_annotation_lookup(annot, config$modes$rna$annotation$source)
     feature_ids <- unlist(lapply(de_res$tables, function(x) x$FeatureID),
                           use.names = FALSE)
-    if (is.null(lookup) || length(feature_ids) == 0) return(invisible(NULL))
+    if (is.null(lookup) || length(feature_ids) == 0) return(character(0))
 
     table <- build_rna_gene_annotation(feature_ids, lookup)
     ensure_dir(dirname(anno_file))
     utils::write.csv(table, anno_file, row.names = FALSE)
     message("[annotation] Saved gene annotation to: ", anno_file)
-    invisible(table)
+    anno_file
 }
