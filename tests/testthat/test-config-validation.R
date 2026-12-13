@@ -62,6 +62,20 @@ test_that("validate_proteomics_config accepts a leftover fdrtool_correction: fal
     expect_true(validate_proteomics_config(cfg))
 })
 
+test_that("validate_proteomics_config warns when the removed domain analysis is enabled", {
+    cfg <- create_mock_proteomics_config()
+    cfg$domain_analysis <- list(enabled = TRUE)
+    expect_warning(validate_proteomics_config(cfg),
+                   "domain_analysis.*has been removed")
+})
+
+test_that("validate_proteomics_config is silent about a disabled or absent domain_analysis", {
+    cfg <- create_mock_proteomics_config()
+    expect_no_warning(validate_proteomics_config(cfg))
+    cfg$domain_analysis <- list(enabled = FALSE)
+    expect_no_warning(validate_proteomics_config(cfg))
+})
+
 test_that("validate_proteomics_config errors on missing protein_id", {
     cfg <- create_mock_proteomics_config()
     cfg$id_columns$protein_id <- NULL

@@ -31,7 +31,6 @@ Where config de: is READ in code:
 •	/home/user/multiomics-core/R/modules/metabolomics/02_mod_de.R:22 → de_cfg <- cfg$de %||% list()
 •	/home/user/multiomics-core/R/domain/metabolomics/03_differential.R:190 → de_cfg <- cfg$de %||% list()
 •	/home/user/multiomics-core/R/modules/metabolomics/04_mod_clustering.R:24 → (cfg$de %||% list())$condition_column
-•	/home/user/multiomics-core/R/modules/metabolomics/04b_mod_network.R:47 → p_cutoff <- metab_cfg$de$p_cutoff
 •	/home/user/multiomics-core/R/domain/metabolomics/07_shiny_export.R:60 → de_cfg <- metab_cfg$de %||% list()
 Risk: The config key name de: is hard-coded in all these locations. A rename to da: would require changes in every file that accesses cfg$de or config$modes$metabolomics$de.
  
