@@ -1,0 +1,363 @@
+# tests/testthat/test-de-paired-engines.R
+#
+# Paired / blocked differential analysis in the shared DE engines
+# (R/domain/metabolomics/03_differential.R, 03b_differential_blocked.R).
+# All data is synthetic and seeded.
+#
+# The reference for every number is computed independently of the engine:
+# stats::t.test(paired = TRUE) and stats::wilcox.test(paired = TRUE) on vectors
+# paired by hand, the mean of within-pair differences, and limma fitted on a
+# design written out here.
+#
+# What these protect:
+#   - nothing changes when no block is given;
+#   - a paired test pairs by subject ID, whatever the order of the samples;
+#   - incomplete pairs, missing values, repeated samples, missing IDs and
+#     designs that cannot estimate a contrast are handled explicitly, never by
+#     silently dropping data or falling back to an unpaired test;
+#   - blocked limma is the fixed-subject model, with one variance estimate for
+#     every contrast of a run.
+
+# Paired data: n subjects measured in every group, on a log2 scale, with a
+# subject effect large enough that pairing matters. Columns are then shuffled,
+# so position says nothing about who is paired with whom.
+paired_fixture <- function(n_subjects = 6, groups = c("A", "B"), n_features = 8, seed = 1) {
+  withr::with_seed(seed, {
+    subject <- rep(paste0("S", seq_len(n_subjects)), times = length(groups))
+    group   <- rep(groups, each = n_subjects)
+    subject_effect <- matrix(stats::rnorm(n_features * n_subjects, sd = 2), nrow = n_features)
+    group_effect   <- matrix(stats::rnorm(n_features * length(groups)), nrow = n_features)
+    mat <- 10 + subject_effect[, match(subject, unique(subject)), drop = FALSE] +
+      group_effect[, match(group, groups), drop = FALSE] +
+      matrix(stats::rnorm(n_features * length(subject), sd = 0.3), nrow = n_features)
+    shuffled <- sample(length(subject))
+  })
+  mat <- mat[, shuffled, drop = FALSE]
+  dimnames(mat) <- list(paste0("f", seq_len(n_features)), paste0("x", seq_along(shuffled)))
+  list(mat = mat, condition = factor(group[shuffled], levels = groups),
+       block = subject[shuffled])
+}
+
+# Values of one group, ordered by subject: the hand-made pairing.
+by_subject <- function(fx, group, row) {
+  cols <- which(fx$condition == group)
+  fx$mat[row, cols[order(fx$block[cols])]]
+}
+
+test_that("without a block the engines return what they returned before", {
+  fx <- paired_fixture()
+  for (engine in list(de_t_test, de_t_test_equal, de_wilcoxon)) {
+    default  <- engine(fx$mat, fx$condition, "B - A")
+    explicit <- engine(fx$mat, fx$condition, "B - A", block = NULL)
+    expect_identical(default, explicit)
+    expect_null(attr(default, "pairing"))
+  }
+  # The unpaired test is still the unpaired test.
+  welch <- de_t_test(fx$mat, fx$condition, "B - A")
+  ref <- stats::t.test(fx$mat[1, fx$condition == "B"], fx$mat[1, fx$condition == "A"])
+  expect_equal(welch$P.Value[1], ref$p.value)
+  expect_equal(welch$statistic[1], unname(ref$statistic))
+})
+
+test_that("the paired t-test pairs by subject, whatever the column order", {
+  fx <- paired_fixture()
+  res <- de_t_test(fx$mat, fx$condition, "B - A", block = fx$block)
+  for (row in seq_len(nrow(fx$mat))) {
+    b <- by_subject(fx, "B", row)
+    a <- by_subject(fx, "A", row)
+    ref <- stats::t.test(b, a, paired = TRUE)
+    expect_equal(res$P.Value[row], ref$p.value, info = row)
+    expect_equal(res$statistic[row], unname(ref$statistic), info = row)
+    # Fold change on the tested scale: the mean within-pair difference.
+    expect_equal(res$logFC[row], mean(b - a), info = row)
+  }
+  expect_equal(res$adj.P.Val, stats::p.adjust(res$P.Value, method = "BH"))
+  expect_identical(attr(res, "pairing"), list(n_pairs = 6L, n_incomplete = 0L))
+
+  # It is not the unpaired test: with a strong subject effect the two differ.
+  unpaired <- de_t_test(fx$mat, fx$condition, "B - A")
+  expect_false(isTRUE(all.equal(res$P.Value, unpaired$P.Value)))
+
+  # The same samples in another order give the same table.
+  again <- rev(seq_len(ncol(fx$mat)))
+  reordered <- de_t_test(fx$mat[, again], fx$condition[again], "B - A", block = fx$block[again])
+  expect_equal(reordered, res, ignore_attr = FALSE)
+})
+
+test_that("the equal-variance t-test becomes the paired t-test under pairing", {
+  fx <- paired_fixture()
+  expect_equal(de_t_test_equal(fx$mat, fx$condition, "B - A", block = fx$block),
+               de_t_test(fx$mat, fx$condition, "B - A", block = fx$block))
+})
+
+test_that("the paired Wilcoxon test is the signed-rank test on the pairs", {
+  fx <- paired_fixture()
+  res <- de_wilcoxon(fx$mat, fx$condition, "B - A", block = fx$block)
+  for (row in seq_len(nrow(fx$mat))) {
+    ref <- stats::wilcox.test(by_subject(fx, "B", row), by_subject(fx, "A", row),
+                              paired = TRUE, exact = FALSE)
+    expect_equal(res$P.Value[row], ref$p.value, info = row)
+    expect_equal(res$statistic[row], unname(ref$statistic), info = row)
+  }
+})
+
+test_that("a paired fold change is the within-subject log2 ratio of the tested pairs", {
+  fx <- paired_fixture()
+  linear <- 2^fx$mat
+  res <- de_t_test(fx$mat, fx$condition, "B - A", mat_for_fc = linear, block = fx$block)
+  # On log2 data the within-subject log2 ratio is the mean within-pair
+  # difference: the fold change is the effect the test is about.
+  plain <- de_t_test(fx$mat, fx$condition, "B - A", block = fx$block)
+  expect_equal(res$logFC, plain$logFC)
+  expect_equal(res$P.Value, plain$P.Value)
+  # It is not the ratio of the group means, which is what the unpaired
+  # analysis reports.
+  ratio_of_means <- log2(rowMeans(linear[, fx$condition == "B"]) /
+                         rowMeans(linear[, fx$condition == "A"]))
+  expect_false(isTRUE(all.equal(res$logFC, unname(ratio_of_means))))
+
+  expect_equal(block_log2_ratio(c(4, 8), c(2, 2), c("S1", "S2"), c("S1", "S2")), 1.5)
+  # Replicates are averaged per subject first; a subject seen on one side
+  # only, or with a value that is not positive, has no ratio.
+  expect_equal(block_log2_ratio(c(4, 4, 8, 16), c(2, 2), c("S1", "S1", "S2", "S3"),
+                                c("S1", "S2")), 1.5)
+  expect_equal(block_log2_ratio(c(4, 8), c(2, 0), c("S1", "S2"), c("S1", "S2")), 1)
+  expect_true(is.na(block_log2_ratio(c(4, 8), c(2, 2), c("S1", "S2"), c("S3", "S4"))))
+})
+
+test_that("a subject seen in one group only is left out, and counted", {
+  fx <- paired_fixture()
+  # Remove one subject's B sample: that subject has no pair any more.
+  drop <- which(fx$block == "S3" & fx$condition == "B")
+  incomplete <- de_t_test(fx$mat[, -drop], fx$condition[-drop], "B - A", block = fx$block[-drop])
+  # The same as an analysis that never had that subject.
+  without <- fx$block != "S3"
+  complete <- de_t_test(fx$mat[, without], fx$condition[without], "B - A",
+                        block = fx$block[without])
+  expect_equal(incomplete$P.Value, complete$P.Value)
+  expect_equal(incomplete$logFC, complete$logFC)
+  expect_identical(attr(incomplete, "pairing"), list(n_pairs = 5L, n_incomplete = 1L))
+})
+
+test_that("a missing value removes its pair from that feature's test and fold change", {
+  fx <- paired_fixture()
+  hole <- which(fx$block == "S2" & fx$condition == "A")
+  fx$mat[1, hole] <- NA
+  res <- de_t_test(fx$mat, fx$condition, "B - A", mat_for_fc = 2^fx$mat, block = fx$block)
+
+  keep <- sort(unique(fx$block)) != "S2"
+  b <- by_subject(fx, "B", 1)[keep]
+  a <- by_subject(fx, "A", 1)[keep]
+  ref <- stats::t.test(b, a, paired = TRUE)
+  expect_equal(res$P.Value[1], ref$p.value)
+  # The fold change uses the five pairs that were tested, not the lone
+  # remaining sample of the sixth subject.
+  expect_equal(res$logFC[1], mean(b - a))
+  # Other features still use all six pairs.
+  expect_equal(res$P.Value[2],
+               stats::t.test(by_subject(fx, "B", 2), by_subject(fx, "A", 2), paired = TRUE)$p.value)
+
+  # Fewer than two complete pairs: the feature is not tested.
+  sparse <- fx$mat
+  sparse[3, fx$condition == "A" & fx$block != "S1"] <- NA
+  one_pair <- de_t_test(sparse, fx$condition, "B - A", block = fx$block)
+  expect_true(is.na(one_pair$P.Value[3]))
+  expect_true(is.na(one_pair$statistic[3]))
+  expect_false(is.na(one_pair$P.Value[4]))
+})
+
+test_that("subject IDs that make.names() would merge stay apart", {
+  fx <- paired_fixture(n_subjects = 4)
+  ids <- c(S1 = "S-1", S2 = "S.1", S3 = "S 1", S4 = "S_1")
+  expect_identical(length(unique(make.names(ids))), 2L)
+  block <- unname(ids[fx$block])
+  expect_identical(nlevels(de_block_factor(block, length(block))), 4L)
+  expect_equal(de_t_test(fx$mat, fx$condition, "B - A", block = block)$P.Value,
+               de_t_test(fx$mat, fx$condition, "B - A", block = fx$block)$P.Value)
+})
+
+test_that("an invalid block stops a paired test with the reason", {
+  fx <- paired_fixture()
+  run <- function(block, mat = fx$mat, condition = fx$condition) {
+    de_t_test(mat, condition, "B - A", block = block)
+  }
+  missing_id <- fx$block; missing_id[2] <- NA
+  expect_error(run(missing_id), "have no subject ID")
+  empty_id <- fx$block; empty_id[2] <- "  "
+  expect_error(run(empty_id), "have no subject ID")
+  expect_error(run(fx$block[-1]), "subject ID\\(s\\) for")
+
+  # Two samples of one subject in the same group are not silently reduced to one.
+  repeated <- fx$block
+  repeated[which(fx$condition == "A")[1:2]] <- "S1"
+  expect_error(run(repeated), "more than one sample in a group")
+
+  # Subjects that never span the two groups leave no pair to test.
+  nested <- paste0(fx$block, "_", fx$condition)
+  expect_error(run(nested), "complete pair")
+})
+
+test_that("blocked limma is the fixed-subject model", {
+  skip_if_not_installed("limma")
+  fx <- paired_fixture()
+  res <- fit_blocked_limma_contrasts(fx$mat, fx$condition, fx$block, "B - A", "B_vs_A")
+  tbl <- res$de_tables$B_vs_A
+  fit <- res$fits$B_vs_A
+  expect_identical(tbl$feature_id, rownames(fx$mat))
+
+  # With complete pairs and two groups, the fixed-subject model is the paired
+  # t-test: same effect, same ordinary t statistic, n - 1 residual df.
+  coef <- 2
+  ordinary_t <- fit$coefficients[, coef] / (fit$stdev.unscaled[, coef] * fit$sigma)
+  for (row in seq_len(nrow(fx$mat))) {
+    b <- by_subject(fx, "B", row)
+    a <- by_subject(fx, "A", row)
+    expect_equal(tbl$logFC[row], mean(b - a), info = row)
+    expect_equal(unname(ordinary_t[row]), unname(stats::t.test(b, a, paired = TRUE)$statistic),
+                 info = row)
+  }
+  expect_true(all(fit$df.residual == 5))
+  expect_equal(res$design$df_residual, 5)
+  expect_identical(res$design$n_subjects, 6L)
+  expect_identical(res$design$subjects_in_both, c(B_vs_A = 6L))
+
+  # Against limma on a design written out by hand.
+  design <- stats::model.matrix(~ 0 + fx$condition + factor(fx$block))
+  colnames(design) <- c("A", "B", paste0("subject", seq_len(ncol(design) - 2)))
+  by_hand <- limma::eBayes(limma::contrasts.fit(
+    limma::lmFit(fx$mat, design), limma::makeContrasts(B - A, levels = design)))
+  hand_tbl <- limma::topTable(by_hand, coef = 1, number = Inf, sort.by = "none")
+  expect_equal(tbl$logFC, hand_tbl$logFC)
+  expect_equal(tbl$statistic, hand_tbl$t)
+  expect_equal(tbl$P.Value, hand_tbl$P.Value)
+  expect_equal(tbl$adj.P.Val, hand_tbl$adj.P.Val)
+})
+
+test_that("every contrast of a blocked run shares one variance estimate", {
+  skip_if_not_installed("limma")
+  fx <- paired_fixture(groups = c("A", "B", "C"), seed = 2)
+  contrasts <- c("B - A", "C - A", "C - B")
+  labels <- c("B_vs_A", "C_vs_A", "C_vs_B")
+  res <- fit_blocked_limma_contrasts(fx$mat, fx$condition, fx$block, contrasts, labels)
+  expect_identical(names(res$de_tables), labels)
+
+  # One model in three parametrisations: the same residual and moderated
+  # variance, whichever contrast is read.
+  expect_equal(res$fits$C_vs_A$sigma, res$fits$B_vs_A$sigma)
+  expect_equal(res$fits$C_vs_B$s2.post, res$fits$B_vs_A$s2.post)
+  expect_equal(res$fits$C_vs_B$df.total, res$fits$B_vs_A$df.total)
+
+  # Against one joint fit of the hand-written design.
+  design <- stats::model.matrix(~ 0 + fx$condition + factor(fx$block))
+  colnames(design) <- c("A", "B", "C", paste0("subject", seq_len(ncol(design) - 3)))
+  by_hand <- limma::eBayes(limma::contrasts.fit(
+    limma::lmFit(fx$mat, design),
+    limma::makeContrasts(B - A, C - A, C - B, levels = design)))
+  for (i in seq_along(labels)) {
+    hand_tbl <- limma::topTable(by_hand, coef = i, number = Inf, sort.by = "none")
+    expect_equal(res$de_tables[[i]]$logFC, hand_tbl$logFC, info = labels[i])
+    expect_equal(res$de_tables[[i]]$statistic, hand_tbl$t, info = labels[i])
+    expect_equal(res$de_tables[[i]]$P.Value, hand_tbl$P.Value, info = labels[i])
+  }
+
+  # The order of the samples does not matter.
+  again <- rev(seq_len(ncol(fx$mat)))
+  reordered <- fit_blocked_limma_contrasts(fx$mat[, again], fx$condition[again],
+                                           fx$block[again], contrasts, labels)
+  expect_equal(reordered$de_tables, res$de_tables)
+})
+
+test_that("blocked limma handles incomplete subjects and missing values exactly", {
+  skip_if_not_installed("limma")
+  fx <- paired_fixture()
+
+  # A subject with a single sample adds one observation and one parameter: it
+  # changes no estimate and no test.
+  drop <- which(fx$block == "S3" & fx$condition == "B")
+  incomplete <- fit_blocked_limma_contrasts(fx$mat[, -drop], fx$condition[-drop],
+                                            fx$block[-drop], "B - A", "B_vs_A")
+  without <- fx$block != "S3"
+  complete <- fit_blocked_limma_contrasts(fx$mat[, without], fx$condition[without],
+                                          fx$block[without], "B - A", "B_vs_A")
+  expect_equal(incomplete$de_tables$B_vs_A$logFC, complete$de_tables$B_vs_A$logFC)
+  expect_equal(incomplete$de_tables$B_vs_A$statistic, complete$de_tables$B_vs_A$statistic)
+  expect_equal(incomplete$de_tables$B_vs_A$P.Value, complete$de_tables$B_vs_A$P.Value)
+  expect_identical(incomplete$design$subjects_in_both, c(B_vs_A = 5L))
+
+  # A missing value: for that feature the model is fitted to what was
+  # observed, and the contrast is still the paired comparison of the
+  # remaining pairs, exactly.
+  holed <- fx$mat
+  holed[1, which(fx$block == "S2" & fx$condition == "A")] <- NA
+  res <- fit_blocked_limma_contrasts(holed, fx$condition, fx$block, "B - A", "B_vs_A")
+  fit <- res$fits$B_vs_A
+  keep <- sort(unique(fx$block)) != "S2"
+  b <- by_subject(list(mat = holed, condition = fx$condition, block = fx$block), "B", 1)[keep]
+  a <- by_subject(list(mat = holed, condition = fx$condition, block = fx$block), "A", 1)[keep]
+  expect_equal(res$de_tables$B_vs_A$logFC[1], mean(b - a))
+  ordinary_t <- fit$coefficients[1, 2] / (fit$stdev.unscaled[1, 2] * fit$sigma[1])
+  expect_equal(unname(ordinary_t), unname(stats::t.test(b, a, paired = TRUE)$statistic))
+  expect_equal(unname(fit$df.residual[1]), 4)
+
+  # The fold change from a linear matrix uses the observations the model used.
+  with_fc <- fit_blocked_limma_contrasts(holed, fx$condition, fx$block, "B - A", "B_vs_A",
+                                         mat_for_fc = 2^fx$mat)
+  expect_equal(with_fc$de_tables$B_vs_A$logFC[1], mean(b - a))
+  expect_equal(with_fc$de_tables$B_vs_A$P.Value, res$de_tables$B_vs_A$P.Value)
+})
+
+test_that("blocked limma accepts a contrast estimated through a third group", {
+  skip_if_not_installed("limma")
+  # Subjects 1-4 are measured in A and C, subjects 5-8 in C and B. No subject
+  # has both A and B, yet B - A is estimable through C: estimability in the
+  # joint model is a weaker requirement than complete pairs.
+  withr::with_seed(3, {
+    mat <- matrix(stats::rnorm(5 * 16, mean = 10), nrow = 5,
+                  dimnames = list(paste0("f", 1:5), paste0("x", 1:16)))
+  })
+  condition <- factor(rep(c("A", "C", "C", "B"), each = 4), levels = c("A", "B", "C"))
+  block <- c(paste0("S", 1:4), paste0("S", 1:4), paste0("S", 5:8), paste0("S", 5:8))
+  res <- fit_blocked_limma_contrasts(mat, condition, block, c("B - A", "C - A"),
+                                     c("B_vs_A", "C_vs_A"))
+  expect_identical(res$design$subjects_in_both, c(B_vs_A = 0L, C_vs_A = 4L))
+  expect_false(anyNA(res$de_tables$B_vs_A$P.Value))
+  # The paired t-test, which needs complete pairs, refuses the same contrast.
+  expect_error(de_t_test(mat, condition, "B - A", block = block), "complete pair")
+})
+
+test_that("blocked limma refuses designs that cannot estimate the contrasts", {
+  skip_if_not_installed("limma")
+  fx <- paired_fixture(groups = c("A", "B", "C"), seed = 4)
+  fit <- function(block, contrasts = "B - A", labels = "B_vs_A", condition = fx$condition,
+                  mat = fx$mat) {
+    fit_blocked_limma_contrasts(mat, condition, block, contrasts, labels)
+  }
+
+  # Every subject in one group only: the subject is the group.
+  nested <- paste0(fx$block, "_", fx$condition)
+  expect_error(fit(nested), "rank-deficient")
+  expect_error(fit(nested), "B_vs_A")
+
+  # Group C measured on its own subjects: A and B are paired, C is not.
+  separate <- ifelse(fx$condition == "C", paste0("C_", fx$block), fx$block)
+  expect_error(fit(separate, c("B - A", "C - A"), c("B_vs_A", "C_vs_A")), "C_vs_A")
+  # Refused even when only the estimable contrast is asked for.
+  expect_error(fit(separate), "full-rank design is required")
+
+  # One pair and one unpaired sample: as many parameters as samples, so
+  # nothing is left to estimate a variance from.
+  few <- (fx$block == "S1" & fx$condition %in% c("A", "B")) |
+    (fx$block == "S2" & fx$condition == "A")
+  expect_error(fit(fx$block[few], condition = droplevels(fx$condition[few]),
+                   mat = fx$mat[, few]),
+               "no residual degrees of freedom")
+
+  # A pairing column with one value is not a subject.
+  expect_error(fit(rep("S1", ncol(fx$mat))), "same subject ID")
+
+  # Bad input.
+  missing_id <- fx$block; missing_id[1] <- NA
+  expect_error(fit(missing_id), "have no subject ID")
+  expect_error(fit(fx$block, "D - A"), "must compare two of the groups present")
+  expect_error(fit(fx$block, c("B - A", "C - A"), "only_one"), "one name per contrast")
+})
