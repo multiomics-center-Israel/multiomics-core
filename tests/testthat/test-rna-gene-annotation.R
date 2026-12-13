@@ -212,22 +212,133 @@ test_that("a file from an earlier run is replaced, not merged", {
     expect_identical(written$gene_id, "ENSG00000000001")
 })
 
-test_that("the online route's own file is left alone", {
-    out_dir <- withr::local_tempdir()
-    online_file <- file.path(out_dir, "Enrichment", "gene_annotation.csv")
-    dir.create(dirname(online_file), recursive = TRUE)
-    writeLines("gene_id,symbol\nENSG00000000001,ONLINE1", online_file)
-    before <- readLines(online_file)
+# ---- the online route: one writer, from the enrichment result -------------------
 
-    # The online route reports its annotation through pathway_res$annotation.
-    online <- list(annotation = list(annotation = data.frame(gene_id = "ENSG00000000001")),
-                   pathway_results = list(), plot_files = list())
-    expect_message(
-        res <- write_rna_gene_annotation(de_res_with("ENSG00000000001"), ensembl_annot(),
-                                         annot_source_config("Ensembl"), out_dir,
-                                         pathway_res = online),
-        "online enrichment route"
+# pathway_res as the online route returns it: the annotation it looked up, with
+# the gene ids of the DE tables.
+online_pathway_res <- function() {
+    list(annotation = list(
+             annotation = data.frame(gene_id = c("ENSG00000000001.4", "ENSG00000000002"),
+                                     symbol = c("ONLINE1", "ONLINE2"),
+                                     description = c("one", "two"),
+                                     entrez_id = c("11", "22"),
+                                     stringsAsFactors = FALSE),
+             stats = list(source = "orgdb")),
+         pathway_results = list(), plot_files = list())
+}
+
+test_that("the online route's annotation is written as that route returned it", {
+    out_dir <- withr::local_tempdir()
+    path <- suppressMessages(write_rna_gene_annotation(
+        de_res_with(c("ENSG00000000001.4", "ENSG00000000002")), ensembl_annot(),
+        annot_source_config("Ensembl"), out_dir, pathway_res = online_pathway_res()))
+
+    written <- read.csv(path, stringsAsFactors = FALSE, colClasses = "character")
+    expect_identical(written, online_pathway_res()$annotation$annotation)
+})
+
+test_that("a deleted or stale file is rebuilt from a cached online result", {
+    # The enrichment module is not rerun here: only its stored result is read,
+    # as when rna_pathway_res is up to date and this target is not.
+    out_dir <- withr::local_tempdir()
+    anno_file <- file.path(out_dir, "Enrichment", "gene_annotation.csv")
+    run <- function() suppressMessages(write_rna_gene_annotation(
+        de_res_with("ENSG00000000001.4"), NULL, annot_source_config("Ensembl"),
+        out_dir, pathway_res = online_pathway_res()))
+
+    run()
+    unlink(anno_file)
+    expect_identical(run(), anno_file)
+    expect_true(file.exists(anno_file))
+
+    writeLines("gene_id,symbol\nold,OLD", anno_file)
+    run()
+    expect_identical(read.csv(anno_file, stringsAsFactors = FALSE)$symbol,
+                     c("ONLINE1", "ONLINE2"))
+})
+
+test_that("an online run that returns no annotation does not keep an earlier file", {
+    # skip_annotation, or an early return before annotation: annotation is NULL.
+    out_dir <- withr::local_tempdir()
+    anno_file <- file.path(out_dir, "Enrichment", "gene_annotation.csv")
+    dir.create(dirname(anno_file), recursive = TRUE)
+    writeLines("gene_id,symbol\nold,OLD", anno_file)
+    no_annotation <- list(annotation = NULL, pathway_results = list(), plot_files = list())
+
+    # Without an annotation file there is nothing to write: the old file goes.
+    res <- suppressMessages(write_rna_gene_annotation(
+        de_res_with("g1"), NULL, annot_source_config("Ensembl"), out_dir,
+        pathway_res = no_annotation))
+    expect_identical(res, character(0))
+    expect_false(file.exists(anno_file))
+
+    # With one, the symbols come from it.
+    writeLines("gene_id,symbol\nold,OLD", anno_file)
+    suppressMessages(write_rna_gene_annotation(
+        de_res_with("ENSG00000000001"), ensembl_annot(), annot_source_config("Ensembl"),
+        out_dir, pathway_res = no_annotation))
+    expect_identical(read.csv(anno_file, stringsAsFactors = FALSE)$symbol, "AAA1")
+})
+
+# ---- the online route itself -----------------------------------------------------
+
+# Sourced functions live in one environment, not a package, so the two network
+# steps of the online route are stubbed by assignment and restored afterwards.
+stub_online_route <- function(gene_sets, env = parent.frame()) {
+    target <- environment(mod_rnaseq_pathway)
+    stubs <- list(
+        annotate_genes_v2 = function(gene_ids, ...) list(
+            annotation = data.frame(gene_id = gene_ids, symbol = paste0("SYM_", gene_ids),
+                                    description = NA_character_, entrez_id = NA_character_,
+                                    stringsAsFactors = FALSE),
+            stats = list(source = "stub")),
+        load_gene_sets = function(...) gene_sets
     )
-    expect_identical(res, online_file)
-    expect_identical(readLines(online_file), before)
+    # One closure per function: defer() evaluates its expression at exit, when
+    # a loop variable would hold the last name only.
+    restore <- function(nm, real) {
+        force(nm); force(real)
+        withr::defer(assign(nm, real, envir = target), envir = env)
+    }
+    for (nm in names(stubs)) {
+        restore(nm, get(nm, envir = target))
+        assign(nm, stubs[[nm]], envir = target)
+    }
+}
+
+online_config <- function() {
+    list(modes = list(rna = list(
+        annotation = list(organism = "Homo sapiens"),
+        pathway = list(enabled = TRUE))))
+}
+
+test_that("an online run that returns early still hands its annotation to the writer", {
+    # No gene set loads, so the route returns before it would have saved
+    # anything. The annotation it looked up must still reach the file, with the
+    # versioned ids of the DE tables, and a file from an earlier run must go.
+    stub_online_route(gene_sets = list())
+    out_dir <- withr::local_tempdir()
+    anno_file <- file.path(out_dir, "Enrichment", "gene_annotation.csv")
+    dir.create(dirname(anno_file), recursive = TRUE)
+    writeLines("gene_id,symbol\nold,OLD", anno_file)
+
+    ids <- c("ENSG00000000001.4", "ENSG00000000002.1")
+    de_res <- list(tables = list(c1 = data.frame(
+        FeatureID = ids, log2FoldChange = c(1, -1), pvalue = c(0.01, 0.02),
+        padj = c(0.02, 0.03), stringsAsFactors = FALSE)))
+
+    pathway_res <- suppressWarnings(suppressMessages(
+        mod_rnaseq_pathway(de_res, list(expr_filt = NULL, meta = NULL),
+                           online_config(), out_dir)))
+    expect_length(pathway_res$pathway_results, 0L)
+    # The module itself no longer writes or keeps the file's content current...
+    expect_identical(pathway_res$annotation$annotation$gene_id, ids)
+
+    # ...the writer does, from the module's result.
+    path <- suppressMessages(write_rna_gene_annotation(
+        de_res, NULL, online_config(), out_dir, pathway_res = pathway_res))
+    written <- read.csv(path, stringsAsFactors = FALSE)
+    expect_identical(written$gene_id, ids)
+    expect_identical(written$symbol,
+                     c("SYM_ENSG00000000001", "SYM_ENSG00000000002"))
 })
