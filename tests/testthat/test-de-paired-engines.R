@@ -306,6 +306,38 @@ test_that("blocked limma handles incomplete subjects and missing values exactly"
   expect_equal(with_fc$de_tables$B_vs_A$P.Value, res$de_tables$B_vs_A$P.Value)
 })
 
+test_that("blocked limma does not test a feature whose observed samples cannot estimate the contrast", {
+  skip_if_not_installed("limma")
+  # Three subjects, two samples each in A and in B: the design is fine.
+  subject   <- rep(rep(c("S1", "S2", "S3"), each = 2), times = 2)
+  condition <- factor(rep(c("A", "B"), each = 6))
+  withr::with_seed(5, {
+    mat <- matrix(stats::rnorm(6 * 12, mean = 10), nrow = 6,
+                  dimnames = list(paste0("f", 1:6), paste0("x", 1:12)))
+  })
+  # Feature 1 is seen only in B for S1 and only in A for S2 and S3. Six
+  # values and residual degrees of freedom remain, but no subject is left in
+  # both groups: B - A cannot be told from S1 against the others. lmFit()
+  # alone would still return an effect and a p-value for it.
+  mat[1, !((subject == "S1" & condition == "B") | (subject != "S1" & condition == "A"))] <- NA
+  # Feature 2 loses one subject entirely and stays estimable.
+  mat[2, subject == "S3"] <- NA
+
+  res <- fit_blocked_limma_contrasts(mat, condition, subject, "B - A", "B_vs_A",
+                                     mat_for_fc = 2^mat)
+  tbl <- res$de_tables$B_vs_A
+  expect_true(all(is.na(unlist(tbl[1, c("logFC", "statistic", "P.Value", "adj.P.Val")]))))
+  expect_false(anyNA(tbl[-1, c("logFC", "statistic", "P.Value", "adj.P.Val")]))
+  # The untested feature is not counted in the multiple-testing adjustment.
+  expect_equal(tbl$adj.P.Val[-1], stats::p.adjust(tbl$P.Value[-1], method = "BH"))
+
+  design <- stats::model.matrix(~ condition + factor(subject))
+  expect_identical(blocked_coef_estimable(!is.na(mat), design, 2L),
+                   c(FALSE, rep(TRUE, 5)))
+  # A feature with no value at all is not estimable either.
+  expect_identical(blocked_coef_estimable(matrix(FALSE, 1, 12), design, 2L), FALSE)
+})
+
 test_that("blocked limma accepts a contrast estimated through a third group", {
   skip_if_not_installed("limma")
   # Subjects 1-4 are measured in A and C, subjects 5-8 in C and B. No subject

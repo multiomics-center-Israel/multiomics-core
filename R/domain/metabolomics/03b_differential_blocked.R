@@ -150,6 +150,43 @@ assess_blocked_design <- function(condition, block, groups, labels) {
 }
 
 
+#' Which features can estimate one coefficient from their observed samples
+#'
+#' \code{assess_blocked_design()} checks the design of all the samples. A
+#' feature with missing values is fitted to fewer of them, and what is left
+#' may no longer connect the two groups through a subject: for example a
+#' feature seen only in the numerator for one subject and only in the
+#' denominator for the others. \code{lmFit()} still returns a number for the
+#' condition coefficient there (it aliases a subject column instead), a number
+#' that mixes the group difference with a subject difference.
+#'
+#' A coefficient is estimable iff its unit vector lies in the row space of the
+#' observed design. Features sharing a missingness pattern share the answer,
+#' so it is worked out once per pattern.
+#'
+#' @param observed   Logical matrix (features x samples), TRUE where a value
+#'   is present.
+#' @param design     Design matrix, one row per sample.
+#' @param coef_index Column of \code{design} holding the contrast.
+#' @return Logical vector, one per feature.
+blocked_coef_estimable <- function(observed, design, coef_index) {
+    estimable <- rep(TRUE, nrow(observed))
+    incomplete <- which(rowSums(!observed) > 0)
+    if (length(incomplete) == 0) return(estimable)
+    unit <- as.numeric(seq_len(ncol(design)) == coef_index)
+    pattern <- apply(observed[incomplete, , drop = FALSE], 1, function(row) {
+        paste(which(row), collapse = ",")
+    })
+    for (key in unique(pattern)) {
+        rows <- observed[incomplete[match(key, pattern)], ]
+        ok <- any(rows) &&
+            max(abs(qr.resid(qr(t(design[rows, , drop = FALSE])), unit))) <= 1e-8
+        estimable[incomplete[pattern == key]] <- ok
+    }
+    estimable
+}
+
+
 #' Fit limma with the subject as a fixed effect and test every contrast
 #'
 #' One model, \code{~ condition + subject}, fitted to all the samples given.
@@ -167,6 +204,11 @@ assess_blocked_design <- function(condition, block, groups, labels) {
 #' Subjects may be incomplete or replicated. A subject with a single sample
 #' contributes nothing to any contrast; one seen in two of three groups
 #' contributes to the contrast between those two.
+#'
+#' A feature whose missing values leave the contrast non-estimable from its
+#' own observed samples (\code{blocked_coef_estimable()}) gets NA for logFC,
+#' statistic and p-value, and is left out of the BH adjustment, as an untested
+#' feature is in \code{de_two_group()}.
 #'
 #' @param mat       Numeric matrix (features x samples).
 #' @param condition Factor of conditions, one per column of \code{mat}.
@@ -251,6 +293,11 @@ fit_blocked_limma_contrasts <- function(mat, condition, block, contrasts, labels
                 block_log2_ratio(fc_values[f, idx_num], fc_values[f, idx_den],
                                  block[idx_num], block[idx_den])
             }, numeric(1))
+        }
+        estimable <- blocked_coef_estimable(!is.na(mat), design, coef_index)
+        if (!all(estimable)) {
+            tbl[!estimable, c("logFC", "statistic", "P.Value")] <- NA_real_
+            tbl$adj.P.Val <- stats::p.adjust(tbl$P.Value, method = "BH")
         }
         de_tables[[labels[i]]] <- tbl
         fits[[labels[i]]] <- fit
