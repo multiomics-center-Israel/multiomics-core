@@ -323,8 +323,13 @@ test_that("blocked limma does not test a feature whose observed samples cannot e
   # Feature 2 loses one subject entirely and stays estimable.
   mat[2, subject == "S3"] <- NA
 
-  res <- fit_blocked_limma_contrasts(mat, condition, subject, "B - A", "B_vs_A",
-                                     mat_for_fc = 2^mat)
+  # limma says that some coefficients could not be fitted; that warning is
+  # left to reach the user.
+  expect_warning(
+    res <- fit_blocked_limma_contrasts(mat, condition, subject, "B - A", "B_vs_A",
+                                       mat_for_fc = 2^mat),
+    "Partial NA coefficients"
+  )
   tbl <- res$de_tables$B_vs_A
   expect_true(all(is.na(unlist(tbl[1, c("logFC", "statistic", "P.Value", "adj.P.Val")]))))
   expect_false(anyNA(tbl[-1, c("logFC", "statistic", "P.Value", "adj.P.Val")]))
