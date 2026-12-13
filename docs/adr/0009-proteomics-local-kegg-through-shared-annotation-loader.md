@@ -94,9 +94,17 @@ never see.
 - **Config migration.** A config with `pathway.enabled: true` and `KEGG` in
   `databases` (the template default) and no `annotation_dir` stops at
   validation with a message that names the key and the Release to download.
-  Removing `KEGG` from `databases` is the other way out. GO, Reactome and GMT
-  configs need no change. A non-model config with no GMT stops instead of
-  going online.
+  Removing `KEGG` from `databases` is the other way out. A model-organism
+  config that requests only GO or Reactome needs no change.
+- **Non-model GMT configs must list only what they have a source for.** Today
+  a built-in database the organism has no source for is skipped without a
+  word, so a GMT config can carry the template's `databases: ["GO", "KEGG",
+  "Reactome"]` and still run. Under rule 2 each listed database is a request:
+  such a config stops until `databases` is reduced to the entries it can
+  supply (an empty list for a GMT-only run), or the sources are provided. An
+  absent `databases` key keeps meaning all three, so it is a request too. The
+  GMT collections themselves are read and tested as before. A non-model
+  config with no GMT stops instead of going online.
 - **KEGG results are not assumed unchanged.** Today's sets are a live KEGG
   download joined through Entrez ids; the tables are a dated snapshot keyed on
   another route. Before the online route is removed, one project is run both
