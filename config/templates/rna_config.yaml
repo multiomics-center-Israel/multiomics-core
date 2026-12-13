@@ -330,18 +330,38 @@ modes:
     #   ""   -> existing online enrichment workflow (default).
     #   Path -> offline local annotation tables.
     #
-    # Expected files in annotation_dir (GO tables must be pre-expanded):
+    # ---- Local annotation contract (offline workflow) ----
+    # The tables come from a multiomics-annotation-prep Release; nothing in
+    # this repository builds them. A relative annotation_dir is resolved against
+    # project.dir.
+    #
+    # Files, one pair per database (both files of a pair are required):
     #   KEGG_pathway2gene.tab   KEGG_pathway2name.tab
     #   GO2gene_BP.tab          GO2name_BP.tab
     #   GO2gene_MF.tab          GO2name_MF.tab
     #   GO2gene_CC.tab          GO2name_CC.tab
     #
-    # Table format (REQUIRED): tab-separated, WITH A HEADER ROW. Only the first
-    # two columns are used (column names are free text; the header row is skipped).
+    # Format: tab-separated, with a header row. Only the first two columns are
+    # read; column names are free text.
     #   *2gene.tab (TERM2GENE): col1 = term ID (GO:...|KEGG path id), col2 = gene ID.
     #   *2name.tab (TERM2NAME): col1 = term ID,                       col2 = term name.
-    # A file without a header loses its first data row; a file with <2 columns is
-    # skipped with a warning.
+    # A headerless file is also read, as long as its first term looks like an ID.
+    #
+    # Content the pipeline does not check:
+    #   - GO tables must already be propagated to ancestor terms.
+    #   - Gene IDs must be the IDs of your count table. Matching is exact and
+    #     case-sensitive.
+    #
+    # What happens when something is wrong:
+    #   - A database whose file is missing, unreadable, has fewer than 2 columns
+    #     or has no usable row is skipped with a warning; the others still run.
+    #   - If every database that loaded shares no gene ID with the data, the run
+    #     stops: the tables are in a different ID namespace.
+    #   - Enrichment/annotation_coverage.csv records, per requested database,
+    #     what happened and how many of the run's gene IDs its table holds.
+    #
+    # R packages the offline workflow needs: clusterProfiler, fgsea, BiocParallel;
+    # GO.db and GOSemSim for GO term simplification and GO term names.
     # --------------------------------------------------------
     enrichment:
 

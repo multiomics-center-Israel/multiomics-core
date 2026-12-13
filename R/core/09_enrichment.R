@@ -1740,6 +1740,36 @@ generate_clustered_dotplots <- function(clustered_dir, output_dir) {
     x
 }
 
+#' Load the local TERM2GENE / TERM2NAME tables of an annotation directory
+#'
+#' Each database is a fixed pair of tab-separated files with a header row:
+#' \code{KEGG_pathway2gene.tab} + \code{KEGG_pathway2name.tab}, and
+#' \code{GO2gene_<BP|MF|CC>.tab} + \code{GO2name_<BP|MF|CC>.tab}. Only the first
+#' two columns are read (term and gene, term and name). The tables are used as
+#' they are: GO tables are expected to be propagated to ancestor terms already,
+#' and gene ids must be the ids the analysis tests on.
+#'
+#' One database failing does not stop the others. A database whose files are
+#' missing, cannot be read, have fewer than two columns, or hold no usable row
+#' in either table is skipped with a warning that names the file. What happened
+#' to every requested database is returned in the \code{coverage} attribute, so
+#' a caller can tell a resource that is missing or invalid from a valid one
+#' that shares no id with the data.
+#'
+#' Repeated term-gene rows are reported and left in place: removing them here
+#' would change what the enrichment functions receive.
+#'
+#' @param annotation_dir Directory holding the tables.
+#' @param databases Databases to load: any of "KEGG", "GO_BP", "GO_MF", "GO_CC".
+#' @param feature_ids Optional feature ids of the analysis. When given, the
+#'   number of them found in each TERM2GENE table is counted and reported.
+#' @return Named list, one element per loaded database, each a list of
+#'   \code{TERM2GENE} (columns term, gene) and \code{TERM2NAME} (term, name).
+#'   Its \code{coverage} attribute is a data frame with one row per requested
+#'   database: \code{database}, \code{status} ("loaded", "unknown_database",
+#'   "missing_file", "unreadable" or "invalid"), \code{n_pairs}, \code{n_terms},
+#'   \code{n_duplicate_pairs}, \code{n_features} and \code{n_overlap} (NA where
+#'   not applicable).
 load_local_pathway_tables <- function(annotation_dir,
                                       databases = c("KEGG", "GO_BP", "GO_MF", "GO_CC"),
                                       feature_ids = NULL) {
@@ -1757,11 +1787,29 @@ load_local_pathway_tables <- function(annotation_dir,
     )
 
     result <- list()
+    coverage <- list()
+    has_features <- !is.null(feature_ids) && length(feature_ids) > 0
+    record <- function(db, status, n_pairs = NA_integer_, n_terms = NA_integer_,
+                       n_duplicate_pairs = NA_integer_, n_overlap = NA_integer_) {
+        data.frame(database = db, status = status, n_pairs = n_pairs,
+                   n_terms = n_terms, n_duplicate_pairs = n_duplicate_pairs,
+                   n_features = if (has_features) length(feature_ids) else NA_integer_,
+                   n_overlap = n_overlap, stringsAsFactors = FALSE)
+    }
+    # A file read.delim cannot parse is one database's problem, not the run's.
+    read_or_null <- function(path, db) {
+        tryCatch(.read_term_table(path), error = function(e) {
+            warning(db, ": could not read ", path, " (", conditionMessage(e),
+                    ") — skipping", call. = FALSE)
+            NULL
+        })
+    }
 
     for (db in databases) {
         if (!db %in% names(file_map)) {
             warning("Unknown database '", db, "' — skipping. ",
                     "Valid: ", paste(names(file_map), collapse = ", "))
+            coverage[[db]] <- record(db, "unknown_database")
             next
         }
 
@@ -1771,26 +1819,34 @@ load_local_pathway_tables <- function(annotation_dir,
 
         if (!file.exists(gene_file)) {
             warning("TERM2GENE file not found for ", db, ": ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "missing_file")
             next
         }
         if (!file.exists(name_file)) {
             warning("TERM2NAME file not found for ", db, ": ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "missing_file")
             next
         }
 
         # Read two-column tab files. Header-carrying is the documented format;
         # .read_term_table() also tolerates a genuinely headerless file (which
         # would otherwise silently drop its first mapping row).
-        term2gene <- .read_term_table(gene_file)
-        term2name <- .read_term_table(name_file)
+        term2gene <- read_or_null(gene_file, db)
+        term2name <- if (!is.null(term2gene)) read_or_null(name_file, db)
+        if (is.null(term2gene) || is.null(term2name)) {
+            coverage[[db]] <- record(db, "unreadable")
+            next
+        }
 
         # Validate column count
         if (ncol(term2gene) < 2) {
             warning(db, " TERM2GENE file has fewer than 2 columns: ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
         if (ncol(term2name) < 2) {
             warning(db, " TERM2NAME file has fewer than 2 columns: ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
 
@@ -1808,11 +1864,24 @@ load_local_pathway_tables <- function(annotation_dir,
 
         if (nrow(term2gene) == 0) {
             warning(db, " TERM2GENE table is empty after cleaning: ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
+            next
+        }
+        if (nrow(term2name) == 0) {
+            warning(db, " TERM2NAME table is empty after cleaning: ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
 
+        n_dup <- sum(duplicated(term2gene))
+        if (n_dup > 0) {
+            message("  ", db, ": ", n_dup, " repeated term-gene row(s) in ",
+                    gene_file, " (left in place)")
+        }
+
         # Overlap check against pipeline feature IDs
-        if (!is.null(feature_ids) && length(feature_ids) > 0) {
+        overlap <- NA_integer_
+        if (has_features) {
             genes_in_db <- unique(term2gene$gene)
             overlap <- length(intersect(genes_in_db, feature_ids))
             pct <- round(100 * overlap / length(feature_ids), 1)
@@ -1828,6 +1897,9 @@ load_local_pathway_tables <- function(annotation_dir,
                     length(unique(term2gene$term)), " terms")
         }
 
+        coverage[[db]] <- record(db, "loaded", n_pairs = nrow(term2gene),
+                                 n_terms = length(unique(term2gene$term)),
+                                 n_duplicate_pairs = n_dup, n_overlap = overlap)
         result[[db]] <- list(TERM2GENE = term2gene, TERM2NAME = term2name)
     }
 
@@ -1835,6 +1907,11 @@ load_local_pathway_tables <- function(annotation_dir,
         warning("No local pathway tables loaded from: ", annotation_dir)
     }
 
+    attr(result, "coverage") <- if (length(coverage) > 0) {
+        do.call(rbind, unname(coverage))
+    } else {
+        record("", "")[0, , drop = FALSE]
+    }
     result
 }
 
