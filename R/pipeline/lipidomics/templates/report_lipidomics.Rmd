@@ -2705,8 +2705,8 @@ if (!is.null(class_res)) {
   } else {
     paste0(lipid_class_test_phrase(class_res$pairing), ", pairing samples by subject")
   }
-  .cls_paired_m <- if (!is.null(class_res$pairing) && class_res$pairing$method != "limma") {
-    "Their fold changes are within-subject: the mean log2 ratio of a subject's totals in the two groups over the tested pairs; a pair with a zero total was left out of that test and fold change. "
+  .cls_paired_m <- if (!is.null(class_res$pairing)) {
+    "The log2FC reported for a total is on the tested scale: the within-subject difference in log2(total + 1) between the two groups, which is not the log2 of a ratio of totals when totals are small against the pseudocount of 1. The normalized intensities had no missing values, so the two totals of a subject are sums over the same lipids. "
   } else ""
   cat(sep = "", " Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with ", .cls_test_m, ", Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. ", .cls_paired_m, "Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
 }

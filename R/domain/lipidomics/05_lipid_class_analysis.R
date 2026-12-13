@@ -77,7 +77,7 @@ lipid_class_context <- function(pre, config, de_res = NULL) {
 
     ctx <- list(mat = mat, condition = condition, groups = unique(condition),
                 contrasts = contrasts)
-    pairing <- lipid_class_pairing(cfg, meta, pre$info$normalization$transform)
+    pairing <- lipid_class_pairing(cfg, meta, pre$info$normalization$transform, mat)
     if (!is.null(pairing)) ctx$pairing <- pairing
     ctx
 }
@@ -137,8 +137,7 @@ category_contrast_stats <- function(totals, condition, contrasts, pairing = NULL
     y <- y[varies, , drop = FALSE]
     if (nrow(y) == 0) return(NULL)
     if (!is.null(pairing)) {
-        return(category_paired_stats(y, totals[varies, , drop = FALSE], condition,
-                                     contrasts, pairing))
+        return(category_paired_stats(y, condition, contrasts, pairing))
     }
 
     # One syntactic design name per group. unique = TRUE keeps groups apart

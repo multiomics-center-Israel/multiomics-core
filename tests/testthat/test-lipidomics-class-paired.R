@@ -12,9 +12,10 @@
 #   - an unpaired class analysis is unchanged, and has no pairing element;
 #   - a paired study tests the same totals, on log2(total + 1), with the paired
 #     engine of de$method, pairing by the subject column whatever the order;
-#   - the fold change and the test of a category use the same pairs: an
-#     incomplete subject and a zero total are handled as in differential
-#     analysis;
+#   - the reported effect is on the tested scale, log2(total + 1), for every
+#     paired method, and a zero total is a value like any other;
+#   - a paired class analysis refuses intensities with missing values, whose
+#     totals would not be comparable within a subject;
 #   - the pairing comes from de$paired / de$pairing_col, with the same refusals.
 
 # Category totals (linear scale) of n subjects measured in A and in B, with a
@@ -54,7 +55,7 @@ test_that("an unpaired class statistic is unchanged by the new argument", {
                                            pairing = NULL))
 })
 
-test_that("paired class tests pair by subject and report a within-subject fold change", {
+test_that("paired class tests pair by subject and report the effect they test", {
   fx <- paired_class_totals()
   y  <- log2(fx$totals + 1)
   refs <- list(
@@ -69,9 +70,9 @@ test_that("paired class tests pair by subject and report a within-subject fold c
     for (row in seq_len(nrow(y))) {
       ref <- refs[[method]](class_by_subject(y, fx, "B", row), class_by_subject(y, fx, "A", row))
       expect_equal(res$p_value[row], ref$p.value, info = paste(method, row))
+      # The mean within-subject difference on the tested scale.
       expect_equal(res$log2FC[row],
-                   mean(log2(class_by_subject(fx$totals, fx, "B", row) /
-                             class_by_subject(fx$totals, fx, "A", row))),
+                   mean(class_by_subject(y, fx, "B", row) - class_by_subject(y, fx, "A", row)),
                    info = paste(method, row))
     }
     expect_equal(res$fdr, stats::p.adjust(res$p_value, method = "BH"), info = method)
@@ -120,70 +121,97 @@ test_that("a subject measured in one group only informs no paired class statisti
   }
 })
 
-test_that("a zero total leaves the paired test and the fold change of its category together", {
+test_that("the paired effect is on the pseudocount scale, where it can differ from a ratio of totals", {
+  # Totals small against the pseudocount of 1. Subject S1 goes from 0.1 to 0.8
+  # (an eightfold increase, but 1.1 to 1.8 after the pseudocount); S2 and S3
+  # halve from 8 to 4. The mean log2 ratio of the totals is positive, the mean
+  # difference in log2(total + 1), which is what the test is about, negative.
+  totals <- matrix(c(0.1, 8, 8, 0.8, 4, 4,
+                     50, 60, 70, 55, 62, 75), nrow = 2, byrow = TRUE,
+                   dimnames = list(c("low", "high"), paste0("x", 1:6)))
+  condition <- rep(c("A", "B"), each = 3)
+  subject   <- rep(c("S1", "S2", "S3"), 2)
+  ratio_of_totals <- mean(log2(totals["low", 4:6] / totals["low", 1:3]))
+  on_tested_scale <- mean(log2(totals["low", 4:6] + 1) - log2(totals["low", 1:3] + 1))
+  expect_gt(ratio_of_totals, 0)
+  expect_lt(on_tested_scale, 0)
+
+  methods <- c("t_test", "wilcoxon", if (requireNamespace("limma", quietly = TRUE)) "limma")
+  for (method in methods) {
+    res <- category_contrast_stats(totals, condition, class_contrast_ba(),
+                                   pairing = list(method = method, block = subject))
+    expect_equal(res$log2FC[res$category == "low"], on_tested_scale, info = method)
+  }
+  # The sign of the effect agrees with the statistic of the test.
+  t_ref <- stats::t.test(log2(totals["low", 4:6] + 1), log2(totals["low", 1:3] + 1), paired = TRUE)
+  expect_lt(unname(t_ref$statistic), 0)
+  res <- category_contrast_stats(totals, condition, class_contrast_ba(),
+                                 pairing = list(method = "t_test", block = subject))
+  expect_equal(res$p_value[res$category == "low"], t_ref$p.value)
+})
+
+test_that("a zero total is a value on the tested scale, not a missing pair", {
   fx <- paired_class_totals()
   zero <- which(fx$subject == "S2" & fx$condition == "A")
   fx$totals[1, zero] <- 0
   y <- log2(fx$totals + 1)
+  expect_identical(unname(y[1, zero]), 0)
+  methods <- c("t_test", if (requireNamespace("limma", quietly = TRUE)) "limma")
+  for (method in methods) {
+    res <- category_contrast_stats(fx$totals, fx$condition, class_contrast_ba(),
+                                   pairing = list(method = method, block = fx$subject))
+    # All six pairs, the zero included.
+    expect_equal(res$log2FC[1],
+                 mean(class_by_subject(y, fx, "B", 1) - class_by_subject(y, fx, "A", 1)),
+                 info = method)
+    expect_false(anyNA(res$p_value), info = method)
+  }
   res <- category_contrast_stats(fx$totals, fx$condition, class_contrast_ba(),
                                  pairing = list(method = "t_test", block = fx$subject))
-  keep <- sort(unique(fx$subject)) != "S2"
-  b <- class_by_subject(y, fx, "B", 1)[keep]
-  a <- class_by_subject(y, fx, "A", 1)[keep]
-  expect_equal(res$p_value[1], stats::t.test(b, a, paired = TRUE)$p.value)
-  expect_equal(res$log2FC[1],
-               mean(log2(class_by_subject(fx$totals, fx, "B", 1)[keep] /
-                         class_by_subject(fx$totals, fx, "A", 1)[keep])))
-  # The other categories keep all six pairs.
-  expect_equal(res$p_value[2],
-               stats::t.test(class_by_subject(y, fx, "B", 2), class_by_subject(y, fx, "A", 2),
+  expect_equal(res$p_value[1],
+               stats::t.test(class_by_subject(y, fx, "B", 1), class_by_subject(y, fx, "A", 1),
                              paired = TRUE)$p.value)
-
-  # Fewer than two pairs left: not tested, and not counted in the adjustment.
-  fx$totals[3, fx$condition == "A" & fx$subject != "S1"] <- 0
-  sparse <- category_contrast_stats(fx$totals, fx$condition, class_contrast_ba(),
-                                    pairing = list(method = "t_test", block = fx$subject))
-  expect_true(is.na(sparse$p_value[3]))
-  expect_true(is.na(sparse$fdr[3]))
-  expect_equal(sparse$fdr[-3], stats::p.adjust(sparse$p_value[-3], method = "BH"))
-
-  # limma tests log2(total + 1), where a zero total is the value 0, as in an
-  # unpaired run: the fold change is still the coefficient of what was tested.
-  skip_if_not_installed("limma")
-  fx2 <- paired_class_totals()
-  fx2$totals[1, zero] <- 0
-  y2 <- log2(fx2$totals + 1)
-  lim <- category_contrast_stats(fx2$totals, fx2$condition, class_contrast_ba(),
-                                 pairing = list(method = "limma", block = fx2$subject))
-  expect_equal(lim$log2FC[1],
-               mean(class_by_subject(y2, fx2, "B", 1) - class_by_subject(y2, fx2, "A", 1)))
 })
 
-test_that("totals are summed before the paired test, missing lipids included as before", {
+test_that("a paired class analysis refuses intensities with missing values", {
   fx <- paired_class_totals()
-  # Two lipids per class, each half of the class total; one lipid missing in
-  # one sample, and a whole class missing in another.
+  # Two lipids per class, each half of the class total.
   lipids <- rbind(fx$totals / 2, fx$totals / 2)
   rownames(lipids) <- paste0("L", seq_len(nrow(lipids)))
+  meta <- data.frame(sample_id = colnames(lipids), condition = fx$condition,
+                     subject = fx$subject, stringsAsFactors = FALSE)
+  config <- function(paired) list(modes = list(lipidomics = list(
+    effects = list(samples = "sample_id"),
+    de = list(method = "t_test", condition_column = "condition", contrasts = list("B - A"),
+              paired = paired, pairing_col = "subject"))))
+  pre <- function(mat) list(expr_norm_lin = mat, meta = meta,
+                            info = list(normalization = list(transform = "log2")))
+
+  # Complete intensities: the paired context is built, zeros included.
+  with_zero <- lipids
+  with_zero["L1", 1] <- 0
+  expect_false(is.null(lipid_class_context(pre(with_zero), config(TRUE))$pairing))
+
+  # One lipid missing in one sample: its class total there would be a sum
+  # over fewer lipids than the same subject's total in the other group.
+  holed <- lipids
+  holed["L2", which(fx$subject == "S4" & fx$condition == "B")] <- NA
+  expect_error(lipid_class_context(pre(holed), config(TRUE)),
+               "needs normalized intensities without missing values")
+  # A class missing altogether in a sample would have become a total of zero.
+  gone <- lipids
+  gone[c("L1", "L6"), which(fx$subject == "S2" & fx$condition == "A")] <- NA
+  expect_error(lipid_class_context(pre(gone), config(TRUE)), "na_policy")
+
+  # An unpaired class analysis aggregates as before.
+  ctx <- lipid_class_context(pre(gone), config(FALSE))
+  expect_false("pairing" %in% names(ctx))
   membership <- data.frame(feature_id = rownames(lipids),
                            category = rep(rownames(fx$totals), 2), stringsAsFactors = FALSE)
-  one <- which(fx$subject == "S4" & fx$condition == "B")
-  all_missing <- which(fx$subject == "S2" & fx$condition == "A")
-  lipids["L2", one] <- NA
-  lipids[c("L1", "L6"), all_missing] <- NA
-
-  totals <- category_totals(lipids, membership)
-  expect_equal(totals["Class2", one], unname(fx$totals["Class2", one] / 2))
-  expect_identical(unname(totals["Class1", all_missing]), 0)
-
-  res <- category_contrast_stats(totals, fx$condition, class_contrast_ba(),
-                                 pairing = list(method = "t_test", block = fx$subject))
-  # Class1 has no total for S2 in A: that pair is not tested.
-  y <- log2(totals + 1)
-  keep <- sort(unique(fx$subject)) != "S2"
-  ref <- stats::t.test(class_by_subject(y, fx, "B", 1)[keep],
-                       class_by_subject(y, fx, "A", 1)[keep], paired = TRUE)
-  expect_equal(res$p_value[1], ref$p.value)
+  totals <- category_totals(ctx$mat, membership)
+  expect_identical(unname(totals["Class1", which(fx$subject == "S2" & fx$condition == "A")]), 0)
+  expect_equal(category_totals(holed, membership)["Class2", which(fx$subject == "S4" & fx$condition == "B")],
+               unname(fx$totals["Class2", which(fx$subject == "S4" & fx$condition == "B")] / 2))
 })
 
 test_that("the class context takes its pairing from de$paired and de$pairing_col", {

@@ -23,13 +23,24 @@ can disagree with the paired lipid-level analysis shown beside it.
    effect; `t_test`: paired t-test; `wilcoxon`: signed-rank test. The engines
    are those of ADR 0010; the class analysis adds no statistic of its own.
    An unpaired class analysis stays limma whatever `de.method` is.
-4. **Fold changes.** limma: the model coefficient on `log2(total + 1)`, as in
-   an unpaired run. Paired tests: the mean within-subject log2 ratio of the
-   totals over the tested pairs.
-5. **Same pairs for the test and the fold change.** In a paired test, a pair
-   with a zero total on either side has no log ratio and leaves both. A
-   category left with fewer than two pairs is not tested. limma tests
-   `log2(total + 1)`, where a zero total is the value 0, as it is unpaired.
+4. **The reported effect is on the tested scale.** Every paired method tests
+   `log2(total + 1)` and reports `log2FC` as a within-subject difference on
+   that scale: the model coefficient for limma; for the paired tests the mean
+   over the pairs of `log2(total_num + 1) - log2(total_den + 1)`. It is not
+   log2 of a ratio of totals: when totals are small against the pseudocount of
+   1 the two differ, and can differ in sign. No fold change is taken from a
+   second matrix. An unpaired run already reports the limma coefficient on
+   this scale.
+5. **A paired class analysis needs intensities without missing values.**
+   `category_totals()` leaves a missing intensity out of a total, so with
+   missing values the two totals of a subject can be sums over different
+   lipids, and a category missing altogether becomes a total of zero. When the
+   normalized matrix of a paired run holds a missing value
+   (`na_policy: keep`), the class analysis stops and says which settings
+   remove them; it does not test totals that are not comparable. In a matrix
+   without missing values a zero total is a measured zero (or, with
+   `na_policy: zero`, a zero the configuration declared) and is the value 0 on
+   the tested scale. Unpaired aggregation is not changed.
 6. **Multiple testing is unchanged:** Benjamini-Hochberg within a contrast,
    across the categories of one analysis; untested categories are left out.
 7. **The result says what ran.** A paired class result carries
@@ -47,6 +58,12 @@ totals, so paired limma's need for log2 data is met whatever
 
 ## Alternatives considered
 
+- **Fold change of a paired class test as the mean log2 ratio of the totals,**
+  as for lipids in ADR 0010. Implemented first and replaced: the test runs on
+  `log2(total + 1)`, so the two could disagree in sign for small totals.
+- **Drop the pairs of a category that has a missing member,** or impute within
+  the class analysis. A missing-data scheme of its own; a stop is simpler and
+  cannot be overlooked.
 - **Always blocked limma for paired class statistics,** mirroring the unpaired
   case. Simpler, but a run configured for a paired signed-rank test would
   report a moderated t-test at class level.
@@ -55,10 +72,13 @@ totals, so paired limma's need for log2 data is met whatever
 
 ## Consequences
 
-- With `na_policy: keep`, a lipid missing in a sample is left out of that
-  sample's total, as before; a paired ratio then compares totals of different
-  membership for that subject. This is the existing aggregation rule, now more
-  visible. The default `min_half` leaves no missing value.
+- A paired study with `na_policy: keep` and missing values left cannot run
+  the class analysis; its differential analysis, which handles missing values
+  per lipid, is not affected by this rule. The default `min_half` leaves no
+  missing value.
+- The class-level effect of a paired test (difference in `log2(total + 1)`)
+  and the lipid-level one of ADR 0010 (log2 ratio of normalized intensities)
+  are different definitions, each the effect its own test is about.
 - The class over-representation test uses the lipids flagged by differential
   analysis, so it follows the paired analysis without a change of its own.
 - Clustering, Random Forest, PLS-DA, biomarker and pathway analysis still
