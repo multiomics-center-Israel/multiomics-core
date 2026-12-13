@@ -360,6 +360,13 @@ modes:
     #   - Enrichment/annotation_coverage.csv records, per requested database,
     #     what happened and how many of the run's gene IDs its table holds.
     #
+    # The pipeline does not track the contents of annotation_dir. Replacing or
+    # editing tables at the same path does NOT make enrichment rerun: only a
+    # changed annotation_dir value (or other config/input change) does. After
+    # changing tables in place, rerun enrichment explicitly:
+    #   targets::tar_invalidate(rna_pathway_res)
+    # Unpacking each Release into its own dated directory avoids the problem.
+    #
     # R packages the offline workflow needs: clusterProfiler, fgsea, BiocParallel;
     # GO.db and GOSemSim for GO term simplification and GO term names.
     # --------------------------------------------------------
