@@ -81,6 +81,8 @@ mod_rnaseq_pathway <- function(de_res, pre, config, out_dir, clustering_res = NU
     # one left by an earlier run must not outlive a run that disables, skips or
     # reroutes enrichment. Only .run_local_enrichment() writes it again.
     unlink(file.path(out_dir, "Enrichment", "enrichment_manifest.csv"))
+    # Same for the per-database coverage record of the local annotation tables.
+    unlink(file.path(out_dir, "Enrichment", "annotation_coverage.csv"))
 
     # Decide whether to run enrichment. Skip when either switch is explicitly
     # false (`pathway.enabled: false` or `enrichment.enabled: false`), OR when the
@@ -293,6 +295,42 @@ mod_rnaseq_pathway <- function(de_res, pre, config, out_dir, clustering_res = NU
 # LOCAL ENRICHMENT PATH (offline, table-driven) — enrichment migration v2
 # ==============================================================================
 
+#' Stop when no loaded annotation table shares an id with the data
+#'
+#' A database that is missing or invalid was skipped by the loader with a
+#' warning, and the run goes on with the others. This is the other case: every
+#' table that did load is valid, yet none of them contains a single feature id
+#' of the run. Enrichment would then return nothing for every database and read
+#' as "no pathway is enriched", when the tables are in another id namespace
+#' than the data. A database with some overlap keeps the run going, however
+#' low; the loader's own low-overlap warning covers that.
+#'
+#' @param local_tables Output of \code{load_local_pathway_tables()}.
+#' @param coverage Its \code{coverage} attribute.
+#' @param feature_ids Feature ids of the run.
+#' @param annotation_dir The resolved annotation directory, for the message.
+#' @return NULL, invisibly; called for the error.
+#' @noRd
+.stop_if_no_annotation_overlap <- function(local_tables, coverage, feature_ids,
+                                           annotation_dir) {
+    loaded <- coverage[coverage$status == "loaded", , drop = FALSE]
+    if (nrow(loaded) == 0 || any(is.na(loaded$n_overlap)) || any(loaded$n_overlap > 0)) {
+        return(invisible(NULL))
+    }
+    example <- function(x) paste0("'", utils::head(unique(x), 3), "'", collapse = ", ")
+    table_ids <- local_tables[[loaded$database[1]]]$TERM2GENE$gene
+    stop("None of the feature ids of this run is in any of the loaded annotation ",
+         "tables (", paste(loaded$database, collapse = ", "), ") in:\n  ",
+         normalizePath(annotation_dir, winslash = "/", mustWork = FALSE), "\n",
+         "The tables and the data use different gene identifiers.\n",
+         "  ids in the data:   ", example(feature_ids), "\n",
+         "  ids in the tables: ", example(table_ids), "\n",
+         "Use annotation tables keyed on the ids of your count table. ",
+         "Per-database details are in Enrichment/annotation_coverage.csv.",
+         call. = FALSE)
+}
+
+
 #' Internal: run enrichment using local precomputed KEGG/GO tables
 #'
 #' Offline path activated by enrichment.annotation_dir. Runs cluster-based ORA
@@ -369,6 +407,15 @@ mod_rnaseq_pathway <- function(de_res, pre, config, out_dir, clustering_res = NU
         databases      = databases,
         feature_ids    = feature_ids
     )
+
+    # What happened to each requested database, and how many of the run's
+    # feature ids its table holds: the record of whether a database was
+    # missing, invalid, or valid but in another id namespace.
+    coverage <- attr(local_tables, "coverage")
+    dir.create(enrich_dir, recursive = TRUE, showWarnings = FALSE)
+    write.csv(coverage, file.path(enrich_dir, "annotation_coverage.csv"),
+              row.names = FALSE)
+    .stop_if_no_annotation_overlap(local_tables, coverage, feature_ids, annotation_dir)
 
     if (length(local_tables) == 0) {
         warning("No local pathway tables loaded. Returning empty enrichment result.")
