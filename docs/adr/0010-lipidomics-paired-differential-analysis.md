@@ -45,7 +45,9 @@ mean, so the answers are fixed here.
    (`limma_blocked_model`, `paired_expr_norm_lin`).
 6. **The fold change and the test of a lipid use the same observations.** The
    engines guarantee it; the pipeline and the report recompute neither a fold
-   change nor a pair count.
+   change nor a pair count. In a paired test, a pair with a missing or
+   non-positive normalized intensity on either side has no log ratio and
+   leaves both the test and the fold change of that lipid.
 7. **A lipid that cannot be tested has no p-value** and is left out of the
    Benjamini-Hochberg adjustment: fewer than two complete pairs (paired tests);
    a contrast its observed values cannot estimate, or no residual degrees of

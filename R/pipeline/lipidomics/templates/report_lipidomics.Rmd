@@ -2674,7 +2674,7 @@ if (is.null(de_counts)) {
       if (identical(tolower(de_method), "limma")) {
         "The model was fitted to all samples; a lipid was not tested in a contrast when its observed values could not estimate that contrast or left no residual degrees of freedom. "
       } else {
-        "A contrast used the subjects measured in both of its groups; for a lipid, a pair with a missing value was left out of its test and of its fold change, and a lipid with fewer than two pairs was not tested. "
+        "A contrast used the subjects measured in both of its groups; for a lipid, a pair with a missing or zero normalized intensity was left out of its test and of its fold change, and a lipid with fewer than two pairs was not tested. "
       }), de_res$pairing$column))
   }
 
@@ -2758,7 +2758,7 @@ if (is.null(de_counts)) {
     pairs_df <- de_res$pairing$per_contrast
     colnames(pairs_df) <- c("Contrast", "Subjects measured in both groups", "Lipids tested")
     print(make_dt(pairs_df, caption = "Paired design: subjects and tested lipids per contrast"))
-    cat("\n\nA lipid with missing values can be tested on fewer subjects than its contrast has. ",
+    cat("\n\nA lipid with missing or zero values can be tested on fewer subjects than its contrast has. ",
         "Lipids that were not tested have no p-value and are not counted in the multiple-testing adjustment.\n\n", sep = "")
     cat("Only the differential analysis used the pairing. Clustering, Random Forest, PLS-DA, ",
         "lipid class analysis, biomarker discovery and pathway analysis, where they were run, ",

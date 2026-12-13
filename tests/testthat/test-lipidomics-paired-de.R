@@ -120,6 +120,27 @@ test_that("the paired t-test and signed-rank test pair by the subject column", {
                                 unpaired$de_tables$B_vs_A$P.Value)))
 })
 
+test_that("a retained zero leaves the test and the fold change of its lipid together", {
+  # na_policy "keep" or "zero" can leave a zero normalized intensity, which a
+  # pseudocount makes finite on the tested scale.
+  pre <- paired_lipid_pre()
+  zero <- which(pre$meta$subject == "S2" & pre$meta$condition == "A")
+  pre$expr_norm_lin[1, zero] <- 0
+  pre$expr_log <- pre$expr_work <- log2(pre$expr_norm_lin + 1)
+  de  <- suppressMessages(run_lipidomics_de(pre, paired_lipid_config("t_test")))
+  tbl <- de$de_tables$B_vs_A
+
+  keep <- sort(unique(pre$meta$subject)) != "S2"
+  b <- lipid_by_subject(pre$expr_log, pre$meta, "B", 1)[keep]
+  a <- lipid_by_subject(pre$expr_log, pre$meta, "A", 1)[keep]
+  expect_equal(tbl$P.Value[1], stats::t.test(b, a, paired = TRUE)$p.value)
+  lin_b <- lipid_by_subject(pre$expr_norm_lin, pre$meta, "B", 1)[keep]
+  lin_a <- lipid_by_subject(pre$expr_norm_lin, pre$meta, "A", 1)[keep]
+  expect_equal(tbl$logFC[1], mean(log2(lin_b / lin_a)))
+  # The contrast still has six subjects; this lipid was tested on five.
+  expect_identical(de$pairing$per_contrast$subjects_in_both, 6L)
+})
+
 test_that("a paired fold change is in log2 units whatever the transform", {
   log2_run  <- suppressMessages(run_lipidomics_de(paired_lipid_pre("log2"),
                                                   paired_lipid_config("t_test", "log2")))

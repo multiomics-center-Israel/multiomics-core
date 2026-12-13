@@ -151,6 +151,35 @@ test_that("a missing value removes its pair from that feature's test and fold ch
   expect_equal(one_pair$adj.P.Val[-3], stats::p.adjust(one_pair$P.Value[-3], method = "BH"))
 })
 
+test_that("a pair without a log ratio leaves the test as well as the fold change", {
+  fx <- paired_fixture()
+  # A zero on the linear scale that a pseudocount makes finite on the tested
+  # scale: the pair has no log ratio, so it must not be tested either.
+  linear <- 2^fx$mat
+  hole <- which(fx$block == "S2" & fx$condition == "A")
+  linear[1, hole] <- 0
+  tested <- log2(linear + 1)
+  expect_true(is.finite(tested[1, hole]))
+  res <- de_paired_t_test(tested, fx$condition, "B - A", block = fx$block, mat_for_fc = linear)
+
+  keep <- sort(unique(fx$block)) != "S2"
+  by_subj <- function(m, group) {
+    cols <- which(fx$condition == group)
+    m[1, cols[order(fx$block[cols])]][keep]
+  }
+  ref <- stats::t.test(by_subj(tested, "B"), by_subj(tested, "A"), paired = TRUE)
+  expect_equal(res$P.Value[1], ref$p.value)
+  expect_equal(res$statistic[1], unname(ref$statistic))
+  expect_equal(res$logFC[1], mean(log2(by_subj(linear, "B") / by_subj(linear, "A"))))
+  # Other features keep all six pairs.
+  expect_equal(res$P.Value[2],
+               stats::t.test(by_subject(list(mat = tested, condition = fx$condition,
+                                             block = fx$block), "B", 2),
+                             by_subject(list(mat = tested, condition = fx$condition,
+                                             block = fx$block), "A", 2),
+                             paired = TRUE)$p.value)
+})
+
 test_that("subject IDs that make.names() would merge stay apart", {
   fx <- paired_fixture(n_subjects = 4)
   ids <- c(S1 = "S-1", S2 = "S.1", S3 = "S 1", S4 = "S_1")
