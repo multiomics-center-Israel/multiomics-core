@@ -725,9 +725,14 @@ test_that("a paired lipidomics run goes end to end and the reports describe it",
   # the report says so.
   expect_identical(env$lipid_class_res$pairing, list(column = "subject", method = "limma"))
   expect_false(is.null(env$lipid_class_res$abundance$stats))
-  expect_match(html, "with the subject as a fixed effect, on log2(total + 1)", fixed = TRUE)
-  expect_match(html, "The differential analysis and the lipid class statistics used the pairing",
+  # pandoc wraps long paragraphs, so the sentences are matched with any white
+  # space between their words.
+  html_flat <- gsub("[[:space:]]+", " ", html)
+  expect_match(html_flat, "with the subject as a fixed effect, on log2(total + 1)", fixed = TRUE)
+  expect_match(html_flat,
+               "The differential analysis and the lipid class statistics used the pairing",
                fixed = TRUE)
+  expect_match(html_flat, "within-subject difference in log2(total + 1)", fixed = TRUE)
 
   for (nm in c("lipid_final_results", "lipid_qc_report", "lipid_report",
                "lipid_pipeline_summary")) {
