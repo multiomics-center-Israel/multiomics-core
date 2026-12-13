@@ -34,6 +34,16 @@ modes:
     # Annotation processing (optional)
     # Only used if files.annotation is specified
     # --------------------------------------------------------
+    # The gene symbols shown in the report, and Enrichment/gene_annotation.csv
+    # (which de_integration can read), come from files.annotation:
+    #   "Ensembl"  an Ensembl BioMart export with the columns "Gene stable ID"
+    #              and "Gene name" (and "Gene description").
+    #   "Generic"  the Annotation.tab of a multiomics-annotation-prep Release:
+    #              columns "Gene" and "gene_name" (and "description" or
+    #              "protein_name").
+    #   "NCBI_GTF" no gene symbols are read.
+    # Gene ids are matched exactly. An Ensembl gene id is also matched without
+    # its version suffix (ENSG... .12); no other id is altered.
     annotation:
       source: "Ensembl"   # "Ensembl" | "NCBI_GTF" | "Generic"
       # Column mappings are currently hardcoded per source type.

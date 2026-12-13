@@ -201,6 +201,11 @@ mod_rnaseq_pathway <- function(de_res, pre, config, out_dir, clustering_res = NU
     if (!is.null(annotation_df) && !is.null(versioned_for)) {
         annotation_df$gene_id <- unname(versioned_for[annotation_df$gene_id])
     }
+    # The table is returned as it is to be saved: gene_annotation.csv is written
+    # from this result by write_rna_gene_annotation(), in its own target, so
+    # that an early return below or a cached run of this module cannot leave the
+    # file missing or stale.
+    if (!is.null(annotation_df)) annotation_result$annotation <- annotation_df
 
     # ------------------------------------------------------------------
     # 4. Load gene sets (GO, KEGG, and/or custom GMT)
@@ -263,13 +268,6 @@ mod_rnaseq_pathway <- function(de_res, pre, config, out_dir, clustering_res = NU
 
     saved_files <- save_pathway_results(pathway_results, enrich_dir)
     plot_files  <- generate_pathway_plots(pathway_results, plot_dir)
-
-    # Save annotation table
-    if (!is.null(annotation_df)) {
-        anno_file <- file.path(enrich_dir, "gene_annotation.csv")
-        write.csv(annotation_df, anno_file, row.names = FALSE)
-        message("Saved gene annotation to: ", anno_file)
-    }
 
     # Build pathway-colored volcano data
     pw_volcano_enabled <- isTRUE(pw_cfg$pathway_volcano) || is.null(pw_cfg$pathway_volcano)
