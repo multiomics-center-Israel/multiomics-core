@@ -45,6 +45,13 @@ not in question here.
    A GMT never stands in for a requested database and a database never stands
    in for a GMT: each is its own collection with its own FDR family, as today.
    Proteomics makes no network call for annotation or gene sets.
+
+   No resource is required beyond the ones requested. Local KEGG tables do not
+   depend on the organism being a model organism, so a non-model run with
+   `databases: ["KEGG"]` and an `annotation_dir` needs no GMT. A GMT is needed
+   only for a collection that has no other source: GO for an organism without
+   an OrgDb package, or any custom set. A run has to end up with at least one
+   collection; which ones is the config's choice.
 3. **Gene annotation is `custom_mapping_file`, then OrgDb.** biomaRt and
    KEGGREST leave the proteomics chain. The Entrez id is no longer needed to
    reach KEGG.
@@ -54,6 +61,14 @@ not in question here.
      first symbol of its `Genes` entry, so the KEGG table is keyed on symbols;
    - *raw protein ids* (`skip_annotation: true`): the table is keyed on the ids
      in the data, which annotation-prep's proteomics build already produces.
+
+   **One directory, one namespace.** The file names are fixed, so a directory
+   holds one KEGG table and therefore one namespace. Each namespace is its own
+   annotation-prep Release, unpacked into its own directory, and its
+   `manifest.json` names the namespace. Core never chooses between namespaces
+   inside a directory, and there are no per-namespace file names. RNA and
+   proteomics each have their own `annotation_dir` key; they point at the same
+   directory only when both test in the same namespace.
 5. **Validation.** At config time, with `pathway.enabled: true` and `KEGG` in
    `databases`: `annotation_dir` must be set, and the directory and both files
    must exist. At run time: the share of tested
@@ -72,8 +87,8 @@ not in question here.
 ## Rationale
 
 The loader, the converter and the file contract exist and are tested; reusing
-them adds one config key and no second annotation mechanism. One Release then
-serves RNA and proteomics, with one provenance record. Keeping the engine keeps
+them adds one config key and no second annotation mechanism. RNA and proteomics
+then read one Release format, with one provenance record. Keeping the engine keeps
 the proteomics results comparable with earlier runs in everything but the KEGG
 resource. Stopping when a source is missing replaces a warning the reader may
 never see.
@@ -103,8 +118,9 @@ never see.
   such a config stops until `databases` is reduced to the entries it can
   supply (an empty list for a GMT-only run), or the sources are provided. An
   absent `databases` key keeps meaning all three, so it is a request too. The
-  GMT collections themselves are read and tested as before. A non-model
-  config with no GMT stops instead of going online.
+  GMT collections themselves are read and tested as before. A run whose
+  requested databases and GMT files leave it with no collection stops instead
+  of going online.
 - **KEGG results are not assumed unchanged.** Today's sets are a live KEGG
   download joined through Entrez ids; the tables are a dated snapshot keyed on
   another route. Before the online route is removed, one project is run both
