@@ -211,16 +211,6 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
       
-      # ---- Protein domain analysis ----
-      tar_target(
-        prot_domain_res,
-        mod_proteomics_domain_analysis(
-          de_res  = prot_de_res,
-          config  = config,
-          out_dir = prot_out_dir
-        )
-      ),
-      
       # ---- Advanced statistics ----
       tar_target(
         prot_adv_stats,
@@ -256,7 +246,6 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           force(prot_pathway_res)
           force(prot_pathway_pooled_res)
           force(prot_ppi_res)
-          force(prot_domain_res)
           force(prot_adv_stats)
           force(prot_exec_summary)
           force(prot_exports)

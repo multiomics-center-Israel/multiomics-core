@@ -228,7 +228,7 @@ test_that("the proteomics bundle is a single-omics leaf written from finished ob
 
     # Same contract as rna_bundle: scientific results, not report artefacts.
     reporting <- c("prot_qc_pre_obj", "prot_qc_post_obj", "prot_exports", "prot_ppi_res",
-                   "prot_domain_res", "prot_adv_stats", "prot_exec_summary",
+                   "prot_adv_stats", "prot_exec_summary",
                    "prot_report", "prot_pipeline_summary")
     expect_length(intersect(reporting, target_deps(by_name$prot_bundle)), 0L)
 
