@@ -27,8 +27,8 @@ test_that("clear_pathway_outputs removes only the pathway writers' files", {
                                          "pathway_A_vs_B_KEGG_fgsea.png"))
     expect_false(any(file.exists(removed)))
     expect_true(file.exists(file.path(d, "notes.txt")))
-    # The report's gene-symbol source stays until the offline route writes its
-    # own (#338); removing it now would leave offline reports with raw IDs.
+    # Not a pathway output: write_rna_gene_annotation() owns the file and
+    # removes a stale copy itself.
     expect_true(file.exists(file.path(d, "gene_annotation.csv")))
     expect_true(file.exists(file.path(d, "plots", "other.png")))
     # The offline route's subtrees are not touched
