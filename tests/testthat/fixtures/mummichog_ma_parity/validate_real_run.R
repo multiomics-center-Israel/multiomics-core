@@ -156,7 +156,7 @@ if (do_report) {
   report_file <- tryCatch(mod_metabolomics_report(
     pre = pre, qc_res = opt_t("metab_qc_pre_obj"), de_res = de_res,
     clustering_res = opt_t("metab_clustering_obj"), feature_sel_res = fs,
-    enrichment_res = enrichment_res, network_res = opt_t("metab_network"),
+    enrichment_res = enrichment_res,
     config = cfg_ma, out_dir = out_dir, qc_comparison_file = NULL,
     qc_suite_files = NULL, mummichog_sections = sections),
     error = function(e) { message("report: ", conditionMessage(e)); NULL })

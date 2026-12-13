@@ -562,15 +562,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       )
     ),
     tar_target(
-      metab_network,
-      mod_metabolomics_network(
-        de_res  = metab_de_res,
-        pre     = metab_pre,
-        config  = config,
-        out_dir = metab_out_dir
-      )
-    ),
-    tar_target(
       metab_standard_outputs,
       write_metabolomics_outputs(
         pre     = metab_pre,
@@ -623,7 +614,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         clustering_res     = metab_clustering_obj,
         feature_sel_res    = metab_feature_sel_res,
         enrichment_res     = metab_enrichment_res,
-        network_res        = metab_network,
         config             = config,
         out_dir            = metab_out_dir,
         qc_comparison_file = NULL,
