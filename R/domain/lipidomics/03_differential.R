@@ -171,11 +171,22 @@ lipid_de_counts <- function(de_res) {
 #' \code{pre} must hold the samples to test: the pipeline passes
 #' \code{lipid_biological_pre()}, so QC pools are not a level of the design.
 #'
+#' With \code{de$paired: true} the paired engines run instead
+#' (\code{run_lipid_paired_de()}), pairing samples by the subject in
+#' \code{de$pairing_col}. Fold changes are then within-subject: the limma
+#' coefficient of the model with the subject as a fixed effect
+#' (\code{"limma_blocked_model"}), or for the paired tests the mean
+#' within-subject log2 ratio of normalized intensities over the tested pairs
+#' (\code{"paired_expr_norm_lin"}). An unpaired run is not affected.
+#'
 #' @param pre    List from preprocess_lipidomics() (pre contract).
 #' @param config Full pipeline config.
 #' @return list conforming to the DE contract:
 #'   summary_df, method, de_tables, de_model, plus \code{fold_change_from}
-#'   (\code{"limma_model"} or \code{"expr_norm_lin"}).
+#'   (\code{"limma_model"} or \code{"expr_norm_lin"}; paired:
+#'   \code{"limma_blocked_model"} or \code{"paired_expr_norm_lin"}). A paired
+#'   run adds \code{paired = TRUE} and \code{pairing}: list(column,
+#'   per_contrast), see \code{run_lipid_paired_de()}.
 run_lipidomics_de <- function(pre, config) {
     cfg <- config$modes$lipidomics
     de_cfg <- cfg$de %||% list()
@@ -203,6 +214,7 @@ run_lipidomics_de <- function(pre, config) {
     thresholds <- lipid_de_thresholds(de_cfg)
 
     transform <- tolower(pre$info$normalization$transform %||% "none")
+    pairing <- lipid_de_pairing(cfg, transform)
     fc_from_model <- method == "limma" && identical(transform, "log2")
     mat_for_fc <- if (fc_from_model) NULL else pre$expr_norm_lin
     if (!fc_from_model && is.null(mat_for_fc)) {
@@ -212,6 +224,32 @@ run_lipidomics_de <- function(pre, config) {
     }
     if (!fc_from_model) {
         mat_for_fc <- mat_for_fc[rownames(mat_for_test), colnames(mat_for_test), drop = FALSE]
+    }
+
+    if (!is.null(pairing)) {
+        if (!pairing$column %in% colnames(meta)) {
+            stop("lipidomics DE: de$pairing_col '", pairing$column, "' is not a column of ",
+                 "the sample metadata (", paste(colnames(meta), collapse = ", "), ").",
+                 call. = FALSE)
+        }
+        message("lipidomics DE [", method, ", paired by '", pairing$column, "']: ",
+                paste(contrasts, collapse = "; "))
+        paired_res <- run_lipid_paired_de(mat_for_test, condition, meta[[pairing$column]],
+                                          contrasts, method, mat_for_fc = mat_for_fc)
+        summary_df <- build_de_summary(paired_res$de_tables, thresholds$p_cutoff,
+                                       thresholds$log2fc_cutoff,
+                                       use_adjusted_pval = thresholds$use_adjusted_p)
+        message("lipidomics DE complete: ", nrow(summary_df), " features, ",
+                sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant")
+        return(list(
+            summary_df = summary_df,
+            method     = method,
+            de_tables  = paired_res$de_tables,
+            de_model   = paired_res$de_model,
+            fold_change_from = if (fc_from_model) "limma_blocked_model" else "paired_expr_norm_lin",
+            paired     = TRUE,
+            pairing    = list(column = pairing$column, per_contrast = paired_res$per_contrast)
+        ))
     }
 
     de_tables <- list()

@@ -15,7 +15,8 @@
 #' @param feature_sel_res List from mod_lipidomics_feature_selection() (for PLS-DA).
 #' @param config          Full config.
 #' @param out_dir         Output directory for this mode.
-#' @return list(plots, files, permanova)
+#' @return list(plots, files, permanova), plus \code{permanova_skipped} (the
+#'   reason, as text) when PERMANOVA was not run because the study is paired.
 mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
                                         config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
@@ -144,13 +145,23 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     }
 
     # ---- PERMANOVA ----
-    permanova <- tryCatch(
-        run_permanova(pre, config),
-        error = function(e) {
-            warning("PERMANOVA failed: ", e$message)
-            NULL
-        }
-    )
+    # Not run for a paired study: its free permutation of the group labels
+    # assumes independent samples. The reason travels with the result so the
+    # reports state it instead of guessing why the table is missing.
+    permanova_skipped <- NULL
+    permanova <- if (lipid_de_is_paired(cfg)) {
+        permanova_skipped <- lipid_permanova_paired_note(cfg$de$pairing_col)
+        message("lipidomics QC: ", permanova_skipped)
+        NULL
+    } else {
+        tryCatch(
+            run_permanova(pre, config),
+            error = function(e) {
+                warning("PERMANOVA failed: ", e$message)
+                NULL
+            }
+        )
+    }
     if (!is.null(permanova)) {
         perm_df <- data.frame(
             statistic = c("F", "R2", "p_value"),
@@ -161,9 +172,12 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
         files <- c(files, f_perm)
     }
 
-    list(
+    res <- list(
         plots     = plots,
         files     = unique(files),
         permanova = permanova
     )
+    # Present only for a paired study, so an unpaired result is unchanged.
+    if (!is.null(permanova_skipped)) res$permanova_skipped <- permanova_skipped
+    res
 }

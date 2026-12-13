@@ -27,7 +27,8 @@
         format(signif(thr$linear_fc_cutoff, 3)))
 }
 
-.explain_de_test <- function(method) {
+.explain_de_test <- function(method, paired = FALSE) {
+    if (isTRUE(paired)) return(lipid_de_test_name(method, paired = TRUE))
     switch(tolower(method %||% ""),
         limma        = "a moderated t-test (limma)",
         t_test       = "Welch's t-test",
@@ -48,7 +49,8 @@
 #'   "de_heatmaps", "clustering", "class_abundance", "chain_saturation",
 #'   "chain_length", "chain_profiles", "class_correlation", "class_ora",
 #'   "structure_map", "rf", "plsda", "biomarker" or "pathway".
-#' @param ctx Facts of the run the text states: \code{de_method} and
+#' @param ctx Facts of the run the text states: \code{de_method},
+#'   \code{de_paired} (whether the run was paired) and
 #'   \code{thresholds}, the result of \code{lipid_de_thresholds()}. Only the
 #'   differential-analysis box uses them; when they are missing it points to
 #'   Methods and states no rule.
@@ -154,7 +156,7 @@ lipid_report_explanation <- function(key, ctx = list()) {
         "tell the two apart.</p>"),
     de_overview = paste0(
         "<p><b>Differential analysis</b> tests every lipid separately for a difference between the ",
-        "two groups of each contrast, here with ", .explain_de_test(ctx$de_method), ". <b>logFC</b> is ",
+        "two groups of each contrast, here with ", .explain_de_test(ctx$de_method, ctx$de_paired), ". <b>logFC</b> is ",
         "the log2 fold change: +1 means twice as high in the first group of the contrast, &minus;1 half ",
         "as high. <b>P.Value</b> is the raw p-value; <b>adj.P.Val</b> is the Benjamini-Hochberg ",
         "adjusted p-value, which limits the expected share of false positives among the lipids called ",

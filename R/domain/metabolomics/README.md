@@ -106,6 +106,11 @@ the template comments show how to write the keys.
 | `metab_shiny_payload` | `save_shiny_payload_metabolomics()` → `build_shiny_payload_metabolomics()` | `07_shiny_export.R` |
 | `metab_report` | `mod_metabolomics_report()` | `R/pipeline/metabolomics/templates/report_metabolomics.Rmd` |
 
+Paired engines live beside `03_differential.R` and are not called by the metabolomics plan:
+`03c_differential_paired.R` (`de_paired_t_test()`, `de_paired_wilcoxon()`) and
+`03b_differential_blocked.R` (`fit_blocked_limma_contrasts()`, limma with the subject as a
+fixed effect). Lipidomics uses them when `de.paired` is set (ADR 0010).
+
 ## Enrichment reference files
 
 Two files outside the data folder decide enrichment results, and both are

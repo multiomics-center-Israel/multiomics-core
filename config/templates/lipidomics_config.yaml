@@ -162,6 +162,16 @@ modes:
       # Tested matrix: normalized + transformed, never feature-scaled.
       # Fold changes: with limma on a log2 transform, the model estimate;
       # otherwise the ratio of the group mean normalized intensities.
+      # Paired design (the same subjects measured in more than one group).
+      # Off unless paired is true; never inferred from a column name.
+      #   limma    -> subject as a fixed effect; needs transform "log2"
+      #   t_test   -> paired t-test;  wilcoxon -> signed-rank test
+      #   t_test_equal has no paired form and stops.
+      # pairing_col: metadata column with the subject of every sample (no
+      # missing values). Fold changes are then within-subject. PERMANOVA is
+      # not run for a paired study.
+      paired: false
+      pairing_col: null
 
     # ---- Clustering ----
     clustering:

@@ -108,6 +108,9 @@ validate_lipidomics_config <- function(cfg) {
         }
     }
 
+    # Paired differential analysis: column, method and transform rules.
+    lipid_de_pairing(cfg, cfg$normalization$transform %||% "none")
+
     invisible(TRUE)
 }
 

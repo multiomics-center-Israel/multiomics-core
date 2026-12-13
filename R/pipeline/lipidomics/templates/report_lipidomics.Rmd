@@ -163,7 +163,7 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
                      "lipid_nomenclature_guide", "lipid_class_glossary_counts",
                      "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts",
-                     "lipid_de_direction")
+                     "lipid_de_direction", "lipid_de_test_name")
 .lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
 if (length(.lip_missing_fns) > 0) {
   stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
@@ -276,6 +276,10 @@ if (!is.null(pre$info$normalization)) {
 }
 
 de_method <- if (!is.null(de_res$method)) de_res$method else "N/A"
+# A paired run is recorded by run_lipidomics_de(); the config flag alone is not
+# read here.
+de_paired <- isTRUE(de_res$paired)
+de_method_label <- if (de_paired) paste0(de_method, " (paired)") else de_method
 
 # DE contrasts
 # Source of truth is names(de_res$de_tables): these labels are what the DE
@@ -429,7 +433,7 @@ settings <- data.frame(
   Value = c(
     norm_method,
     if (is.null(de_counts)) "Not run" else "Completed",
-    de_method,
+    de_method_label,
     if (de_thr$use_adjusted_p) "Benjamini-Hochberg adjusted p-value" else "Raw p-value",
     paste("<", format(de_thr$p_cutoff)),
     sprintf("|log2 fold change| >= %s (fold change >= %s)",
@@ -539,7 +543,7 @@ if (identical(norm_cfg$sample_norm, "bio_factor") && nzchar(norm_cfg$biological_
 if (is.null(de_counts)) {
     cat("- **Differential analysis:** not run\n")
 } else {
-    cat(sprintf("- **DE method:** %s; significance: %s\n", de_method, de_rule))
+    cat(sprintf("- **DE method:** %s; significance: %s\n", de_method_label, de_rule))
 }
 cat(sprintf("- **Pathway analysis:** %s\n",
             if (isTRUE(lipid_cfg$pathway$enabled)) "enabled" else "disabled"))
@@ -866,6 +870,10 @@ if (!is.null(qc_enhanced)) {
     cat("</div>\n")
 
     figure_legend("PERMANOVA (Permutational Multivariate Analysis of Variance) tests whether the centroids and dispersion of lipid profiles differ between groups. A significant p-value (< 0.05) indicates that group membership explains a significant proportion of the overall variation in the lipidome.")
+  } else if (!is.null(qc_enhanced$permanova_skipped)) {
+    cat("<div style='background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px; padding: 16px 20px; margin: 10px 0 20px 0;'>\n")
+    cat(sprintf("<p>%s</p>\n", htmltools::htmlEscape(qc_enhanced$permanova_skipped)))
+    cat("</div>\n")
   } else {
     cat("<div style='background: #fff3cd; border: 1px solid #ffc107; border-radius: 8px; padding: 16px 20px; margin: 10px 0 20px 0;'>\n")
     cat("<p><strong>PERMANOVA not available</strong> — the <code>vegan</code> package is not installed. Install it with <code>install.packages('vegan')</code> to enable permutational multivariate analysis of variance.</p>\n")
@@ -939,7 +947,7 @@ if (!is.null(ni_r)) {
 ```{r de-info, results='asis'}
 if (!is.null(de_res) && !is.null(de_res$summary_df)) {
   lip_info("de_overview", "What is this? Differential analysis, volcano plots and tables",
-           ctx = list(de_method = de_res$method, thresholds = de_thr))
+           ctx = list(de_method = de_res$method, de_paired = de_paired, thresholds = de_thr))
 }
 ```
 
@@ -2637,12 +2645,7 @@ make_dt(files_tbl, "Key Output Files", pageLength = 25)
 # The rule and the counts are the ones the Executive Summary shows: de_rule
 # from lipid_de_thresholds(), the counts from the pipeline's pass flags.
 n_lipids <- if (!is.null(pre)) format(nrow(pre$expr_work), big.mark = ",") else "N"
-de_test_m <- switch(tolower(de_method),
-  t_test       = "Welch's t-test",
-  t_test_equal = "Student's t-test (equal variances)",
-  wilcoxon     = "the Wilcoxon rank-sum test",
-  limma        = "limma moderated t-tests",
-  de_method)
+de_test_m <- lipid_de_test_name(de_method, paired = de_paired)
 
 cat("**Lipidomics Analysis Methods**\n\n")
 
@@ -2665,11 +2668,22 @@ if (is.null(de_counts)) {
     "A total of %s lipid features were analysed. Differential analysis was not run. ", n_lipids))
 } else {
   cat(sprintf("Each lipid feature was tested per contrast with %s. ", de_test_m))
+  if (de_paired) {
+    cat(sprintf(paste0(
+      "Samples were paired by the subject in metadata column `%s`. ",
+      if (identical(tolower(de_method), "limma")) {
+        "The model was fitted to all samples; a lipid was not tested in a contrast when its observed values could not estimate that contrast or left no residual degrees of freedom. "
+      } else {
+        "A contrast used the subjects measured in both of its groups; for a lipid, a pair with a missing or zero normalized intensity was left out of its test and of its fold change, and a lipid with fewer than two pairs was not tested. "
+      }), de_res$pairing$column))
+  }
 
   # What the reported fold changes are, as recorded by run_lipidomics_de().
   fc_sentence <- switch(de_res$fold_change_from %||% "",
     limma_model   = "Fold changes are the model estimates: the difference in mean log2 normalized intensity between the groups. ",
     expr_norm_lin = "Fold changes are the ratio of the group mean normalized intensities. ",
+    limma_blocked_model  = "Fold changes are the model estimates: the within-subject difference in log2 normalized intensity between the groups. ",
+    paired_expr_norm_lin = "Fold changes are within-subject: the ratio of a subject's normalized intensities in the two groups, averaged on the log2 scale over the pairs that were tested. ",
     "")
   cat(fc_sentence)
 
@@ -2726,7 +2740,10 @@ cat("\n</div>\n")
 if (is.null(de_counts)) {
   cat("Differential analysis was not run, so no statistical test was applied to individual lipids.\n\n")
 } else {
-  test_desc <- switch(tolower(de_method),
+  test_desc <- if (de_paired) {
+    sprintf("Each lipid feature was tested with %s, pairing samples by subject (metadata column `%s`).",
+            lipid_de_test_name(de_method, paired = TRUE), de_res$pairing$column)
+  } else switch(tolower(de_method),
     "t_test"       = "Welch's t-tests (unequal variance) were performed for each lipid feature.",
     "t_test_equal" = "Student's t-tests (equal variance assumed, MetaboAnalyst convention) were performed for each lipid feature.",
     "wilcoxon"     = "Wilcoxon rank-sum tests were performed for each lipid feature.",
@@ -2734,6 +2751,19 @@ if (is.null(de_counts)) {
     sprintf("Differential analysis used the *%s* method.", de_method)
   )
   cat(test_desc, "\n\n")
+
+  if (de_paired) {
+    # Counted by the paired engines (run_lipid_paired_de()); nothing is
+    # recounted here.
+    pairs_df <- de_res$pairing$per_contrast
+    colnames(pairs_df) <- c("Contrast", "Subjects measured in both groups", "Lipids tested")
+    print(make_dt(pairs_df, caption = "Paired design: subjects and tested lipids per contrast"))
+    cat("\n\nA lipid with missing or zero values can be tested on fewer subjects than its contrast has. ",
+        "Lipids that were not tested have no p-value and are not counted in the multiple-testing adjustment.\n\n", sep = "")
+    cat("Only the differential analysis used the pairing. Clustering, Random Forest, PLS-DA, ",
+        "lipid class analysis, biomarker discovery and pathway analysis, where they were run, ",
+        "treat the samples as independent. PERMANOVA was not run.\n\n", sep = "")
+  }
 
   cat("P-values were adjusted for multiple testing with the Benjamini-Hochberg procedure, across the lipid features of each contrast. ")
   cat(sprintf("A feature was called significant at %s%s.\n\n", de_rule,

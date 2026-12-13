@@ -43,8 +43,11 @@ paired_log2_fc <- function(num, den) {
 #' a group of the contrast stops the run. A subject seen in only one of the two
 #' groups is left out of this contrast, and at least two complete pairs are
 #' required. For a feature, a pair with a missing value on either side is left
-#' out of that feature's test and of its fold change; with fewer than two pairs
-#' left the feature is not tested (NA) and is not counted in the
+#' out of that feature's test and of its fold change; so is, when
+#' \code{mat_for_fc} is given, a pair whose linear value is missing or not
+#' positive on either side, because it has no log ratio. The test and the fold
+#' change of a feature therefore always use the same pairs. With fewer than two
+#' pairs left the feature is not tested (NA) and is not counted in the
 #' Benjamini-Hochberg adjustment.
 #'
 #' The fold change is the within-subject one: \code{paired_log2_fc()} of the
@@ -103,6 +106,15 @@ de_paired_two_group <- function(mat, condition, contrast_str, block, mat_for_fc 
         # The pairs observed on both sides for this feature: the test and the
         # fold change use exactly these.
         ok <- !is.na(mat[i, idx_A]) & !is.na(mat[i, idx_B])
+        if (!is.null(mat_for_fc)) {
+            # A value that is not positive has no log ratio. Its pair leaves
+            # the test too, or the fold change would describe other subjects
+            # than the p-value (a zero can be finite in `mat` after a
+            # pseudocount).
+            lin_A <- mat_for_fc[i, idx_A]
+            lin_B <- mat_for_fc[i, idx_B]
+            ok <- ok & is.finite(lin_A) & lin_A > 0 & is.finite(lin_B) & lin_B > 0
+        }
         pair_A <- idx_A[ok]
         pair_B <- idx_B[ok]
         if (length(pair_A) == 0) next
