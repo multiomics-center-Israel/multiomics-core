@@ -31,7 +31,9 @@ not in question here.
    into the collection `run_pathway_analysis()` already takes. The proteomics
    engine does not change: standard and pooled enrichment, ranking, the ORA
    background, size limits, result keys and output files stay as they are.
-2. **One source per resource, and no fallback between sources.**
+2. **One source per resource, and no fallback between sources.** A missing
+   source stops the run only when pathway enrichment is enabled and that
+   database is requested; a resource nobody asked for is never checked.
 
    | Requested | Source | When the source is missing |
    |---|---|---|
@@ -52,10 +54,11 @@ not in question here.
      first symbol of its `Genes` entry, so the KEGG table is keyed on symbols;
    - *raw protein ids* (`skip_annotation: true`): the table is keyed on the ids
      in the data, which annotation-prep's proteomics build already produces.
-5. **Validation.** At config time: `KEGG` requested needs `annotation_dir`, and
-   the directory and both files must exist. At run time: the share of tested
-   ids found in the KEGG table is reported, and no overlap at all stops the run
-   with a message naming both namespaces. This check lives in the proteomics
+5. **Validation.** At config time, with `pathway.enabled: true` and `KEGG` in
+   `databases`: `annotation_dir` must be set, and the directory and both files
+   must exist. At run time: the share of tested
+   ids found in the KEGG table is reported, and no overlap at all is an error
+   whose message names both namespaces. This check lives in the proteomics
    caller; the loader's behaviour for RNA is unchanged (#338 decides that).
 6. **Provenance is read, not typed.** When `annotation_dir` holds the Release's
    `manifest.json`, its tag and KEGG dates are carried on the pathway result
