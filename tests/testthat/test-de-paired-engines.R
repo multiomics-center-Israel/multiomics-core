@@ -306,9 +306,12 @@ test_that("blocked limma does not test a feature whose observed samples cannot e
   # of freedom, so its p-value would come from the other features' variance.
   mat[3, !(seq_along(subject) %in% c(1, 7))] <- NA
 
-  # lmFit() warns about the coefficients it could not estimate.
-  res <- suppressWarnings(
-    fit_blocked_limma_contrasts(mat, condition, subject, "B - A", "B_vs_A"))
+  # limma says that some coefficients could not be fitted; that warning is
+  # left to reach the user.
+  expect_warning(
+    res <- fit_blocked_limma_contrasts(mat, condition, subject, "B - A", "B_vs_A"),
+    "Partial NA coefficients"
+  )
   tbl <- res$de_tables$B_vs_A
   untested <- c(1, 3)
   expect_true(all(is.na(unlist(tbl[untested, c("logFC", "statistic", "P.Value", "adj.P.Val")]))))
