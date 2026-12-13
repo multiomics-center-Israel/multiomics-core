@@ -663,3 +663,65 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
                              "lipid_report"), function(nm) env[[nm]]))
   expect_true(all(startsWith(normalizePath(written), normalizePath(dir))))
 })
+
+
+# --- end to end, paired ----------------------------------------------------------
+
+test_that("a paired lipidomics run goes end to end and the reports describe it", {
+  skip_if_not_installed("limma")
+  skip_if_not_installed("ggplot2")
+  skip_if_not_installed("openxlsx")
+  skip_if_not_installed("rmarkdown")
+  if (!rmarkdown::pandoc_available()) skip("pandoc not available")
+
+  dir <- withr::local_tempdir()
+  fx  <- .lipid_fixture()
+  .write_lipid_fixture(fx, dir)
+  config <- .lipid_test_config(dir)
+  config$modes$lipidomics$de$paired      <- TRUE
+  config$modes$lipidomics$de$pairing_col <- "subject"
+
+  env <- new.env(parent = environment())
+  env$config  <- validate_config(config)
+  env$run_dir <- get_run_out_dir(env$config)
+  plan <- .lipid_plan()
+
+  withr::with_dir(e2e_repo_root(), {
+    for (nm in names(plan)) {
+      value <- NULL
+      for (e in as.list(plan[[nm]]$command$expr)) {
+        value <- suppressMessages(suppressWarnings(eval(e, env)))
+      }
+      if (nm == "lipid_pre") {
+        # The fixture has no metadata file: A1 and B1 are subject 1, and so
+        # on; a pool is its own subject.
+        value$meta$subject <- sub("^[AB]", "", value$meta$sample_id)
+      }
+      assign(nm, value, envir = env)
+    }
+  })
+
+  de <- env$lipid_de_res
+  expect_true(de$paired)
+  expect_identical(de$fold_change_from, "limma_blocked_model")
+  expect_identical(de$pairing$per_contrast$subjects_in_both, 5L)
+  called <- de$summary_df$feature_id[de$summary_df$pass_any_contrast == 1]
+  expect_setequal(called, fx$truth)
+
+  # PERMANOVA was not run, and the result says why.
+  expect_null(env$lipid_qc_enhanced$permanova)
+  expect_match(env$lipid_qc_enhanced$permanova_skipped, "paired design", fixed = TRUE)
+  expect_false(any(grepl("permanova", list.files(dir, recursive = TRUE), ignore.case = TRUE)))
+
+  html <- paste(readLines(env$lipid_report, warn = FALSE), collapse = "\n")
+  expect_match(html, "with the subject as a fixed effect", fixed = TRUE)
+  expect_match(html, "PERMANOVA was not run because this is a paired design", fixed = TRUE)
+  expect_match(html, "Subjects measured in both groups", fixed = TRUE)
+  expect_match(html, "within-subject difference in log2 normalized intensity", fixed = TRUE)
+  expect_match(html, "treat the samples as independent", fixed = TRUE)
+
+  for (nm in c("lipid_final_results", "lipid_qc_report", "lipid_report",
+               "lipid_pipeline_summary")) {
+    expect_true(all(file.exists(env[[nm]])), info = nm)
+  }
+})

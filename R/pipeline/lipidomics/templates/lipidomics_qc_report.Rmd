@@ -118,7 +118,9 @@ show_img("sample_correlation_heatmap.png")
 
 ```{r permanova}
 perm <- params$qc_enhanced$permanova
-if (is.null(perm) || (is.list(perm) && length(perm) == 0)) {
+if (!is.null(params$qc_enhanced$permanova_skipped)) {
+  cat(params$qc_enhanced$permanova_skipped)
+} else if (is.null(perm) || (is.list(perm) && length(perm) == 0)) {
   cat("_PERMANOVA result not available (vegan missing, or skipped)._")
 } else if (is.data.frame(perm)) {
   knitr::kable(perm, caption = "PERMANOVA on full distance matrix.")
