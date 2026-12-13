@@ -119,3 +119,5 @@ never see.
   `run_pathway_analysis()`), `R/core/11_annotation.R`.
 - multiomics-annotation-prep: `src/download_kegg_org.py`,
   `src/annotation_manifest.py`.
+- multiomics-annotation-prep issue #34 (symbol-keyed KEGG tables, identifier
+  namespace in `manifest.json`).
