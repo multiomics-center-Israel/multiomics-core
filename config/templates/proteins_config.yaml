@@ -336,12 +336,6 @@ modes:
       complex_analysis: true
 
     # --------------------------------------------------------
-    # Protein domain & functional feature analysis
-    # --------------------------------------------------------
-    domain_analysis:
-      enabled: true               # InterPro/Pfam enrichment + UniProt features
-
-    # --------------------------------------------------------
     # Advanced statistics
     # --------------------------------------------------------
     advanced_stats:
