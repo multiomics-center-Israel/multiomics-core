@@ -4,6 +4,7 @@
 #   1. lipid_class_context()          - samples, groups and contrasts
 #   2. category_totals()              - per-sample sums of a set of lipids
 #   3. category_contrast_stats()      - limma on log2 totals, BH per contrast
+#                                       (paired study: 05c_lipid_class_paired.R)
 #   4. class / saturation / length / per-class chain analyses
 #   5. lipid_class_ora_by_contrast()  - directional class over-representation
 #   6. lipid_structure_map_data()     - lipids placed by carbons x double bonds
@@ -30,7 +31,8 @@
 #' @return list(mat, condition, groups, contrasts): \code{mat} is the
 #'   normalized linear matrix, \code{condition} its per-column group,
 #'   \code{contrasts} a data.frame(label, expression, num, den), with no rows
-#'   when no contrast is configured.
+#'   when no contrast is configured. A paired study adds \code{pairing}
+#'   (\code{lipid_class_pairing()}); an unpaired context has no such element.
 lipid_class_context <- function(pre, config, de_res = NULL) {
     cfg        <- config$modes$lipidomics
     cond_col   <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
@@ -73,8 +75,11 @@ lipid_class_context <- function(pre, config, de_res = NULL) {
         }
     }
 
-    list(mat = mat, condition = condition, groups = unique(condition),
-         contrasts = contrasts)
+    ctx <- list(mat = mat, condition = condition, groups = unique(condition),
+                contrasts = contrasts)
+    pairing <- lipid_class_pairing(cfg, meta, pre$info$normalization$transform, mat)
+    if (!is.null(pairing)) ctx$pairing <- pairing
+    ctx
 }
 
 
@@ -113,19 +118,27 @@ category_totals <- function(mat, membership) {
 #' are not tested. Without replication (no residual degrees of freedom) nothing
 #' is tested: NULL is returned with a warning.
 #'
+#' With \code{pairing}, the same totals on the same scale go to the paired
+#' engine instead (\code{category_paired_stats()}).
+#'
 #' @param totals    Categories x samples matrix from \code{category_totals()}.
 #' @param condition Group of each column of \code{totals}.
 #' @param contrasts data.frame(label, expression, num, den) from
 #'   \code{lipid_class_context()}.
+#' @param pairing   NULL (unpaired, the default), or the pairing of a paired
+#'   study from \code{lipid_class_pairing()}.
 #' @return data.frame(category, contrast, expression, num, den, log2FC,
 #'   p_value, fdr), or NULL when there is no contrast, nothing to test or no
 #'   replication.
-category_contrast_stats <- function(totals, condition, contrasts) {
+category_contrast_stats <- function(totals, condition, contrasts, pairing = NULL) {
     if (is.null(contrasts) || nrow(contrasts) == 0 || nrow(totals) == 0) return(NULL)
     y <- log2(pmax(totals, 0) + 1)
     varies <- apply(y, 1, function(r) isTRUE(stats::sd(r, na.rm = TRUE) > 0))
     y <- y[varies, , drop = FALSE]
     if (nrow(y) == 0) return(NULL)
+    if (!is.null(pairing)) {
+        return(category_paired_stats(y, condition, contrasts, pairing))
+    }
 
     # One syntactic design name per group. unique = TRUE keeps groups apart
     # whose names differ only in characters make.names() replaces ("A-B" and
@@ -200,7 +213,8 @@ class_abundance_analysis <- function(ctx, annotation) {
     n_lipids <- as.data.frame(table(lipid_class = counted), responseName = "n_lipids",
                               stringsAsFactors = FALSE)
     list(totals = totals,
-         stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+         stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts,
+                                           ctx$pairing),
          long   = category_long(totals, ctx$condition),
          n_lipids = n_lipids)
 }
@@ -231,7 +245,8 @@ chain_saturation_analysis <- function(ctx, chains) {
             membership)
     }
     totals <- category_totals(ctx$mat, membership)
-    stats  <- category_contrast_stats(totals, ctx$condition, ctx$contrasts)
+    stats  <- category_contrast_stats(totals, ctx$condition, ctx$contrasts,
+                                           ctx$pairing)
     long   <- category_long(totals, ctx$condition)
 
     panel_order <- c("all chain types", "acyl", "ether (O-)", "plasmalogen (P-)")
@@ -275,10 +290,12 @@ chain_length_analysis <- function(ctx, chains) {
         stringsAsFactors = FALSE))
 
     list(totals   = totals,
-         stats    = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+         stats    = category_contrast_stats(totals, ctx$condition, ctx$contrasts,
+                                           ctx$pairing),
          long     = category_long(totals, ctx$condition),
          totals_c = totals_c,
-         stats_c  = category_contrast_stats(totals_c, ctx$condition, ctx$contrasts),
+         stats_c  = category_contrast_stats(totals_c, ctx$condition, ctx$contrasts,
+                                           ctx$pairing),
          long_c   = category_long(totals_c, ctx$condition))
 }
 
@@ -304,7 +321,8 @@ per_class_chain_analysis <- function(ctx, chains) {
             stringsAsFactors = FALSE))
         if (nrow(totals) == 0) next
         out[[cl]] <- list(totals = totals,
-                          stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts),
+                          stats  = category_contrast_stats(totals, ctx$condition, ctx$contrasts,
+                                           ctx$pairing),
                           long   = category_long(totals, ctx$condition))
     }
     out

@@ -1,6 +1,6 @@
 # ADR 0010: Lipidomics paired differential analysis is an explicit opt-in with fixed subject effects
 
-**Status:** Accepted.
+**Status:** Accepted. Decision 9 is amended by [ADR 0011](0011-lipidomics-paired-class-analysis.md): the class analysis of a paired study is paired too.
 
 ## Context
 

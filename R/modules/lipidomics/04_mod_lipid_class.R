@@ -92,7 +92,7 @@
 #'   \code{figs}; \code{coverage} holds the shorthand source, the numbers of
 #'   lipids, resolved lipids, lipids contributing fatty chains and fatty-chain
 #'   occurrences, and \code{by_status}, the number of lipids per parsing
-#'   outcome.
+#'   outcome. A paired study adds \code{pairing}: list(column, method).
 mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
 
@@ -282,7 +282,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         }
     }
 
-    list(
+    res <- list(
         annotation    = annotation,
         chains        = chains,
         coverage      = coverage,
@@ -298,4 +298,8 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         structure_map = structure_map,
         files         = unique(files)
     )
+    # Present only for a paired study, so an unpaired result is unchanged: what
+    # the statistics above were paired by, and the engine they used.
+    if (!is.null(ctx$pairing)) res$pairing <- ctx$pairing[c("column", "method")]
+    res
 }

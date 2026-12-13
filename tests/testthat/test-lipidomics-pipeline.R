@@ -634,6 +634,7 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
   expect_false(is.null(env$lipid_qc_pre_obj$plots))
   expect_false(is.null(env$lipid_class_res$abundance$stats))
   expect_false(is.null(env$lipid_class_res$ora))
+  expect_false("pairing" %in% names(env$lipid_class_res))
   expect_type(env$lipid_clustering_obj, "list")
   expect_false(is.null(env$lipid_pool_cv$cv_result))
   expect_null(env$lipid_biomarker_res)
@@ -719,6 +720,19 @@ test_that("a paired lipidomics run goes end to end and the reports describe it",
   expect_match(html, "Subjects measured in both groups", fixed = TRUE)
   expect_match(html, "within-subject difference in log2 normalized intensity", fixed = TRUE)
   expect_match(html, "treat the samples as independent", fixed = TRUE)
+
+  # The class analysis is paired by the same keys, with the same method, and
+  # the report says so.
+  expect_identical(env$lipid_class_res$pairing, list(column = "subject", method = "limma"))
+  expect_false(is.null(env$lipid_class_res$abundance$stats))
+  # pandoc wraps long paragraphs, so the sentences are matched with any white
+  # space between their words.
+  html_flat <- gsub("[[:space:]]+", " ", html)
+  expect_match(html_flat, "with the subject as a fixed effect, on log2(total + 1)", fixed = TRUE)
+  expect_match(html_flat,
+               "The differential analysis and the lipid class statistics used the pairing",
+               fixed = TRUE)
+  expect_match(html_flat, "within-subject difference in log2(total + 1)", fixed = TRUE)
 
   for (nm in c("lipid_final_results", "lipid_qc_report", "lipid_report",
                "lipid_pipeline_summary")) {

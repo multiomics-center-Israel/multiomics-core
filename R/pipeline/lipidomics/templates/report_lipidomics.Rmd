@@ -163,7 +163,7 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
                      "lipid_nomenclature_guide", "lipid_class_glossary_counts",
                      "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts",
-                     "lipid_de_direction", "lipid_de_test_name")
+                     "lipid_de_direction", "lipid_de_test_name", "lipid_class_test_phrase")
 .lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
 if (length(.lip_missing_fns) > 0) {
   stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
@@ -2043,7 +2043,10 @@ cat("\n---\n\n")
 
 .cls_legend <- function(family) paste0(
   "Mean &plusmn; SE of the per-sample totals, summed from sample-normalized intensities of the ",
-  "biological samples. Statistics: for each contrast, limma (moderated t-test) on log2(total + 1); ",
+  "biological samples. Statistics: for each contrast, ", lipid_class_test_phrase(class_res$pairing), "; ",
+  if (!is.null(class_res$pairing)) paste0(
+    "samples paired by the subject in metadata column <code>",
+    htmltools::htmlEscape(class_res$pairing$column), "</code>; "),
   "Benjamini-Hochberg FDR within the contrast, across ", family, ". Brackets mark contrasts with ",
   "FDR &lt; 0.05 (* FDR &lt; 0.05, ** FDR &lt; 0.01, *** FDR &lt; 0.001). The Statistics table lists the raw ",
   "p-value and the FDR of every test.")
@@ -2697,7 +2700,15 @@ if (is.null(de_counts)) {
 }
 
 if (!is.null(class_res)) {
-  cat(" Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with limma on log2(total + 1), Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
+  .cls_test_m <- if (is.null(class_res$pairing)) {
+    "limma on log2(total + 1)"
+  } else {
+    paste0(lipid_class_test_phrase(class_res$pairing), ", pairing samples by subject")
+  }
+  .cls_paired_m <- if (!is.null(class_res$pairing)) {
+    "The log2FC reported for a total is on the tested scale: the within-subject difference in log2(total + 1) between the two groups, which is not the log2 of a ratio of totals when totals are small against the pseudocount of 1. The normalized intensities had no missing values, so the two totals of a subject are sums over the same lipids. "
+  } else ""
+  cat(sep = "", " Lipid class analysis covered class abundance, fatty-chain saturation and length, per-class chain profiles, class correlation, directional class over-representation and a per-class structure map. Class and chain totals are sums of sample-normalized intensities of the biological samples; chain-level totals add a lipid's intensity once per fatty chain read from its shorthand name. Totals were compared per contrast with ", .cls_test_m, ", Benjamini-Hochberg adjusted within each contrast and analysis; brackets on the plots mark FDR < 0.05. ", .cls_paired_m, "Class over-representation used one-sided Fisher's exact tests on the lipids flagged by differential analysis, separately for increased and decreased lipids, Benjamini-Hochberg adjusted across classes within each contrast and direction.")
 }
 
 if (!is.null(rf_res) || !is.null(plsda_res)) {
@@ -2760,8 +2771,16 @@ if (is.null(de_counts)) {
     print(make_dt(pairs_df, caption = "Paired design: subjects and tested lipids per contrast"))
     cat("\n\nA lipid with missing or zero values can be tested on fewer subjects than its contrast has. ",
         "Lipids that were not tested have no p-value and are not counted in the multiple-testing adjustment.\n\n", sep = "")
-    cat("Only the differential analysis used the pairing. Clustering, Random Forest, PLS-DA, ",
-        "lipid class analysis, biomarker discovery and pathway analysis, where they were run, ",
+    # The class statistics say for themselves whether they were paired
+    # (class_res$pairing, set by the class module).
+    cat(if (!is.null(class_res$pairing)) {
+          "The differential analysis and the lipid class statistics used the pairing. "
+        } else {
+          "Only the differential analysis used the pairing. "
+        },
+        "Clustering, Random Forest, PLS-DA, ",
+        if (is.null(class_res$pairing)) "lipid class analysis, ",
+        "biomarker discovery and pathway analysis, where they were run, ",
         "treat the samples as independent. PERMANOVA was not run.\n\n", sep = "")
   }
 
