@@ -477,6 +477,16 @@ test_that("validate_config keeps config$modes$multiomics a list", {
     )
 })
 
+test_that("resolve_multiomics_condition_column prefers modes, then design, then the default", {
+    both <- list(modes = list(multiomics = list(condition_column = "group")),
+                 design = list(condition_column = "treatment"))
+    expect_identical(resolve_multiomics_condition_column(both), "group")
+    expect_identical(
+        resolve_multiomics_condition_column(list(design = list(condition_column = "treatment"))),
+        "treatment")
+    expect_identical(resolve_multiomics_condition_column(list()), "condition")
+})
+
 # --- Project name / analysis round (#463) ---
 
 config_with_project <- function(project) {

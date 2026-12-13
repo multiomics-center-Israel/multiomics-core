@@ -1,3 +1,20 @@
+#' Resolve the multi-omics condition column
+#'
+#' The one reading of which metadata column holds the sample condition, shared
+#' by every multi-omics step so that all of them use the same column:
+#' \code{modes$multiomics$condition_column}, then
+#' \code{design$condition_column}, then \code{"condition"}.
+#'
+#' @param config Full pipeline config.
+#' @return The condition column name (a single string).
+#' @examples
+#' resolve_multiomics_condition_column(list(design = list(condition_column = "group")))
+resolve_multiomics_condition_column <- function(config) {
+    config$modes$multiomics$condition_column %||%
+        config$design$condition_column %||%
+        "condition"
+}
+
 #' Validate multi-omics configuration
 #'
 #' Checks that multi-omics config contains all required fields and that

@@ -257,9 +257,7 @@ compute_mae_concordance <- function(mae, om1, om2, config, out_dir = NULL) {
                     om1, om2, length(shared)))
 
     # Get condition grouping
-    condition_col <- config$design$condition_column %||%
-                     config$modes$multiomics$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
     coldata <- SummarizedExperiment::colData(mae)
     conditions <- coldata[[condition_col]]
 

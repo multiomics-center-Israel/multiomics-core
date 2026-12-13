@@ -205,7 +205,7 @@ if (!is.null(per_omics_n) && length(per_omics_n) > 0) {
         ")"
     )
 }
-cond_col <- multi_cfg$condition_column %||% cfg$design$condition_column %||% "condition"
+cond_col <- resolve_multiomics_condition_column(cfg)
 
 settings <- data.frame(
   Parameter = c(

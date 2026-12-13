@@ -260,9 +260,7 @@ extract_mofa_results <- function(mofa_model, metadata, config) {
     factor_df <- factor_df[, c("sample_id", setdiff(colnames(factor_df), "sample_id"))]
 
     # Add metadata
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
     if (condition_col %in% colnames(metadata)) {
         factor_df[[condition_col]] <- metadata[factor_df$sample_id, condition_col]
     }
@@ -338,9 +336,7 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
                               feature_name_map = NULL, gene_symbol_map = NULL) {
     message("Creating MOFA2 plots...")
 
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     plots <- list()
 
@@ -652,9 +648,7 @@ test_mofa_factor_associations <- function(mofa_results, metadata, config, out_di
     message("Testing MOFA factor associations with phenotypes...")
 
     factors <- mofa_results$factors
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     results <- list()
 
