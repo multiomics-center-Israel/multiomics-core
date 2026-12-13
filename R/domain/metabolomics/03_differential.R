@@ -800,59 +800,14 @@ de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
 #' @param contrast_str Character, e.g. "B - A".
 #' @param mat_for_fc   Optional pre-scaling matrix for logFC computation.
 #' @param test_fn      Function(vals_B, vals_A) returning list(statistic, p.value).
-#' @param block        Optional subject ID of each column of \code{mat}. NULL
-#'   (the default) is the unpaired analysis, unchanged. When given, the test is
-#'   paired: \code{test_fn} receives the numerator and denominator values of
-#'   the same subjects, in the same order, and has to run a paired test.
-#'
-#'   A paired test needs complete pairs. A subject with more than one sample in
-#'   a group of the contrast stops the run. A subject seen in only one of the
-#'   two groups is left out of this contrast, and at least two complete pairs
-#'   are required. For a feature, a pair with a missing value on either side is
-#'   left out of that feature's test and of its fold change; with fewer than
-#'   two pairs left the feature is not tested (NA).
-#'
-#'   The fold change of a paired test is the within-subject one
-#'   (\code{block_log2_ratio()}): the mean over the pairs of
-#'   log2(numerator / denominator) when \code{mat_for_fc} is given, otherwise
-#'   the mean within-pair difference on the scale of \code{mat}. It describes
-#'   the pairs that were tested and the effect the test is about.
-#' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value,
-#'   adj.P.Val. With \code{block}, attribute \code{"pairing"}:
-#'   list(n_pairs, n_incomplete), the complete pairs of the contrast and the
-#'   subjects left out because they were seen in one group only.
-de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_fn,
-                         block = NULL) {
+#' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val.
+de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_fn) {
     groups <- parse_metab_contrast(contrast_str)
     idx_A <- which(condition == groups$denominator)
     idx_B <- which(condition == groups$numerator)
 
     if (length(idx_A) == 0 || length(idx_B) == 0) {
         stop("No samples for one of the groups in contrast: ", contrast_str)
-    }
-
-    paired <- !is.null(block)
-    if (paired) {
-        ids <- as.character(de_block_factor(block, ncol(mat)))
-        repeated <- unique(c(ids[idx_A][duplicated(ids[idx_A])],
-                             ids[idx_B][duplicated(ids[idx_B])]))
-        if (length(repeated) > 0) {
-            stop("paired DE: ", length(repeated), " subject(s) have more than one sample in a ",
-                 "group of contrast '", contrast_str, "' (e.g. ",
-                 paste(utils::head(repeated, 3), collapse = ", "), "). A paired test ",
-                 "takes one sample per subject and group; combine the replicates first, ",
-                 "or use limma, which accepts them.", call. = FALSE)
-        }
-        subjects <- intersect(ids[idx_B], ids[idx_A])
-        if (length(subjects) < 2) {
-            stop("paired DE: contrast '", contrast_str, "' has ", length(subjects),
-                 " complete pair(s); a paired test needs at least 2 subjects measured ",
-                 "in both groups.", call. = FALSE)
-        }
-        n_incomplete <- length(setdiff(union(ids[idx_A], ids[idx_B]), subjects))
-        # Pair i of the numerator is pair i of the denominator from here on.
-        idx_A <- idx_A[match(subjects, ids[idx_A])]
-        idx_B <- idx_B[match(subjects, ids[idx_B])]
     }
 
     res <- data.frame(
@@ -865,34 +820,6 @@ de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_f
     )
 
     for (i in seq_len(nrow(mat))) {
-        if (paired) {
-            # The pairs observed on both sides for this feature: the test and
-            # the fold change use exactly these.
-            ok <- !is.na(mat[i, idx_A]) & !is.na(mat[i, idx_B])
-            pair_A <- idx_A[ok]
-            pair_B <- idx_B[ok]
-            if (!is.null(mat_for_fc)) {
-                res$logFC[i] <- block_log2_ratio(mat_for_fc[i, pair_B], mat_for_fc[i, pair_A],
-                                                 subjects[ok], subjects[ok])
-                paired_values <- c(mat_for_fc[i, pair_A], mat_for_fc[i, pair_B])
-                res$AveExpr[i] <- if (length(paired_values) > 0) {
-                    log2(mean(paired_values, na.rm = TRUE))
-                } else NA_real_
-            } else if (length(pair_A) > 0) {
-                res$logFC[i]   <- mean(mat[i, pair_B] - mat[i, pair_A])
-                res$AveExpr[i] <- mean(c(mat[i, pair_A], mat[i, pair_B]))
-            }
-            if (length(pair_A) >= 2) {
-                tt <- tryCatch(test_fn(mat[i, pair_B], mat[i, pair_A]),
-                               error = function(e) NULL)
-                if (!is.null(tt)) {
-                    res$statistic[i] <- tt$statistic
-                    res$P.Value[i]   <- tt$p.value
-                }
-            }
-            next
-        }
-
         # Compute log2(FC) from raw intensities if available
         # (MetaboAnalyst-compatible: FC = mean_B / mean_A, then log2)
         if (!is.null(mat_for_fc)) {
@@ -925,9 +852,6 @@ de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_f
     }
 
     res$adj.P.Val <- stats::p.adjust(res$P.Value, method = "BH")
-    if (paired) {
-        attr(res, "pairing") <- list(n_pairs = length(subjects), n_incomplete = n_incomplete)
-    }
     res
 }
 
@@ -935,16 +859,9 @@ de_two_group <- function(mat, condition, contrast_str, mat_for_fc = NULL, test_f
 # ---- t-test ----------------------------------------------------------------
 
 #' Run Welch t-tests per feature on a single contrast
-#'
-#' @inheritParams de_two_group
-#' @param block Optional subject ID of each column of \code{mat}; when given the
-#'   paired t-test is run instead (see \code{de_two_group()}).
-#' @return As \code{de_two_group()}.
-de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL, block = NULL) {
-    paired <- !is.null(block)
+de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::t.test(b, a, var.equal = FALSE, paired = paired),
-                 block = block)
+                 test_fn = function(b, a) stats::t.test(b, a, var.equal = FALSE))
 }
 
 
@@ -952,34 +869,18 @@ de_t_test <- function(mat, condition, contrast_str, mat_for_fc = NULL, block = N
 
 #' Run equal-variance (Student's) t-tests per feature on a single contrast
 #' (MetaboAnalyst default)
-#'
-#' @inheritParams de_two_group
-#' @param block Optional subject ID of each column of \code{mat}; when given the
-#'   paired t-test is run. A paired t-test has no equal-variance variant (it
-#'   tests the within-pair differences), so with \code{block} this is the same
-#'   test as \code{de_t_test()}.
-#' @return As \code{de_two_group()}.
-de_t_test_equal <- function(mat, condition, contrast_str, mat_for_fc = NULL, block = NULL) {
-    paired <- !is.null(block)
+de_t_test_equal <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::t.test(b, a, var.equal = TRUE, paired = paired),
-                 block = block)
+                 test_fn = function(b, a) stats::t.test(b, a, var.equal = TRUE))
 }
 
 
 # ---- wilcoxon --------------------------------------------------------------
 
 #' Run Wilcoxon rank-sum tests per feature on a single contrast
-#'
-#' @inheritParams de_two_group
-#' @param block Optional subject ID of each column of \code{mat}; when given the
-#'   Wilcoxon signed-rank test on the pairs is run instead.
-#' @return As \code{de_two_group()}.
-de_wilcoxon <- function(mat, condition, contrast_str, mat_for_fc = NULL, block = NULL) {
-    paired <- !is.null(block)
+de_wilcoxon <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
     de_two_group(mat, condition, contrast_str, mat_for_fc,
-                 test_fn = function(b, a) stats::wilcox.test(b, a, exact = FALSE, paired = paired),
-                 block = block)
+                 test_fn = function(b, a) stats::wilcox.test(b, a, exact = FALSE))
 }
 
 

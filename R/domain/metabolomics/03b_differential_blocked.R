@@ -1,19 +1,18 @@
 # R/domain/metabolomics/03b_differential_blocked.R
 #
-# Paired / blocked differential analysis for the shared DE engines of
-# 03_differential.R (used by metabolomics and lipidomics).
+# Blocked differential analysis: limma with the subject as a fixed effect
+# (fit_blocked_limma_contrasts()), next to the unpaired engines of
+# 03_differential.R (used by metabolomics and lipidomics), which are not
+# changed.
 #
-# A block is a subject measured more than once. Two analyses use it:
-#   - the per-feature paired tests of de_two_group() (paired t, Wilcoxon signed
-#     rank), which need complete pairs: one sample per subject in each of the
-#     two groups of a contrast;
-#   - limma with the subject as a fixed effect (fit_blocked_limma_contrasts()),
-#     which needs the contrast to be estimable in the joint model. That is a
-#     weaker requirement: subjects may be incomplete, may have replicates, and
-#     a contrast can be estimable through a third group.
+# A block is a subject measured more than once. The model needs each contrast
+# to be estimable; it does not need complete pairs: subjects may be incomplete,
+# may have replicates, and a contrast can be estimable through a third group.
+# The per-feature paired tests, which do need complete pairs, are in
+# 03c_differential_paired.R.
 #
 # Nothing here is switched on by a column name or falls back to an unpaired
-# analysis. A caller passes `block` or does not; an invalid block stops.
+# analysis. An invalid block stops.
 #
 # Subject IDs are used as factor levels, never passed through make.names():
 # "S-1" and "S.1" are two subjects.
@@ -44,36 +43,6 @@ de_block_factor <- function(block, n) {
              "has no partner its own unique ID.", call. = FALSE)
     }
     factor(ids)
-}
-
-
-#' Within-subject log2 fold change of one feature
-#'
-#' The fold change of a paired analysis: for every subject observed in both
-#' groups, log2 of the ratio of its numerator value to its denominator value
-#' (the mean of its samples in a group, when it has replicates); then the mean
-#' of those log ratios over the subjects. It uses the observations the paired
-#' test uses and estimates the effect it tests, a within-subject change, in
-#' log2 units whatever transform the test ran on.
-#'
-#' A subject seen in one group only, or whose value in a group is missing or
-#' not positive, has no ratio and is left out.
-#'
-#' @param num,den   Linear-scale values of the numerator and denominator
-#'   samples of one feature.
-#' @param block_num,block_den Subject ID of each of those samples.
-#' @return The mean log2 ratio, or NA when no subject has both values.
-#' @examples
-#' block_log2_ratio(c(4, 8), c(2, 2), c("S1", "S2"), c("S1", "S2"))
-block_log2_ratio <- function(num, den, block_num, block_den) {
-    mean_num <- tapply(num, as.character(block_num), mean, na.rm = TRUE)
-    mean_den <- tapply(den, as.character(block_den), mean, na.rm = TRUE)
-    subjects <- intersect(names(mean_num), names(mean_den))
-    a <- mean_den[subjects]
-    b <- mean_num[subjects]
-    ok <- is.finite(a) & is.finite(b) & a > 0 & b > 0
-    if (!any(ok)) return(NA_real_)
-    mean(log2(b[ok] / a[ok]))
 }
 
 
@@ -205,20 +174,24 @@ blocked_coef_estimable <- function(observed, design, coef_index) {
 #' contributes nothing to any contrast; one seen in two of three groups
 #' contributes to the contrast between those two.
 #'
-#' A feature whose missing values leave the contrast non-estimable from its
-#' own observed samples (\code{blocked_coef_estimable()}) gets NA for logFC,
-#' statistic and p-value, and is left out of the BH adjustment, as an untested
-#' feature is in \code{de_two_group()}.
+#' \code{logFC} is the model coefficient: the estimate the statistic and the
+#' p-value test, never a fold change computed apart from the model. It is a
+#' log2 fold change only when \code{mat} is log2-transformed, so the caller
+#' must pass log2 data.
 #'
-#' @param mat       Numeric matrix (features x samples).
+#' A feature is not tested (NA for logFC, statistic and p-value, and left out
+#' of the Benjamini-Hochberg adjustment) when its own observed samples
+#' \itemize{
+#'   \item cannot estimate the contrast (\code{blocked_coef_estimable()}), or
+#'   \item leave it no residual degrees of freedom: its p-value would rest on
+#'     the variance of the other features alone.
+#' }
+#'
+#' @param mat       Numeric matrix (features x samples), log2 scale.
 #' @param condition Factor of conditions, one per column of \code{mat}.
 #' @param block     Subject ID of each column of \code{mat}.
 #' @param contrasts Character vector of two-group contrasts, e.g. \code{"B - A"}.
 #' @param labels    Contrast names, one per contrast, unique.
-#' @param mat_for_fc Optional linear-scale matrix, rows and columns as
-#'   \code{mat}. When given, \code{logFC} is the within-subject log2 fold
-#'   change (\code{block_log2_ratio()}) over the observations that are not
-#'   missing in \code{mat}, instead of the model coefficient.
 #' @return list(\code{de_tables}, \code{fits}, \code{design}):
 #'   \code{de_tables} a list named by \code{labels} of data.frames with
 #'   feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val, in the row order
@@ -229,8 +202,7 @@ blocked_coef_estimable <- function(observed, design, coef_index) {
 #'               dimnames = list(c("f1", "f2"), paste0("s", 1:6)))
 #' fit_blocked_limma_contrasts(mat, factor(rep(c("A", "B"), each = 3)),
 #'                             rep(c("S1", "S2", "S3"), 2), "B - A", "B_vs_A")$de_tables
-fit_blocked_limma_contrasts <- function(mat, condition, block, contrasts, labels,
-                                        mat_for_fc = NULL) {
+fit_blocked_limma_contrasts <- function(mat, condition, block, contrasts, labels) {
     if (!requireNamespace("limma", quietly = TRUE)) {
         stop("Package 'limma' is required for limma DE.")
     }
@@ -283,22 +255,10 @@ fit_blocked_limma_contrasts <- function(mat, condition, block, contrasts, labels
             adj.P.Val  = tt$adj.P.Val,
             stringsAsFactors = FALSE
         )
-        if (!is.null(mat_for_fc)) {
-            idx_num <- which(condition == g$numerator)
-            idx_den <- which(condition == g$denominator)
-            # Only the observations the model was fitted to.
-            fc_values <- mat_for_fc
-            fc_values[is.na(mat)] <- NA
-            tbl$logFC <- vapply(seq_len(nrow(mat)), function(f) {
-                block_log2_ratio(fc_values[f, idx_num], fc_values[f, idx_den],
-                                 block[idx_num], block[idx_den])
-            }, numeric(1))
-        }
-        estimable <- blocked_coef_estimable(!is.na(mat), design, coef_index)
-        if (!all(estimable)) {
-            tbl[!estimable, c("logFC", "statistic", "P.Value")] <- NA_real_
-            tbl$adj.P.Val <- stats::p.adjust(tbl$P.Value, method = "BH")
-        }
+        testable <- blocked_coef_estimable(!is.na(mat), design, coef_index) &
+            fit$df.residual >= 1
+        tbl[!testable, c("logFC", "statistic", "P.Value")] <- NA_real_
+        tbl$adj.P.Val <- stats::p.adjust(tbl$P.Value, method = "BH")
         de_tables[[labels[i]]] <- tbl
         fits[[labels[i]]] <- fit
     }
