@@ -76,7 +76,22 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
     ),
     tar_target(rna_pre, preprocess_rna(rna_inputs, config, gene_lengths = NULL, verbose = TRUE)),
     tar_target(rna_out_dir, get_mode_out_dir(run_dir, "rna")),
-    tar_target(rna_de_res, mod_rnaseq_de(rna_pre, rna_inputs, config, verbose = TRUE))
+    tar_target(rna_de_res, mod_rnaseq_de(rna_pre, rna_inputs, config, verbose = TRUE)),
+    # Enrichment/gene_annotation.csv (gene symbols for the report and for
+    # de_integration), from the annotation file. Declared here, before the
+    # single-omics / multiomics split, so both graphs have it. It takes
+    # rna_pathway_res to run after the enrichment module, whose online route
+    # still writes the same file itself.
+    tar_target(
+      rna_gene_annotation,
+      write_rna_gene_annotation(
+        de_res      = rna_de_res,
+        annot       = rna_annot,
+        config      = config,
+        out_dir     = rna_out_dir,
+        pathway_res = rna_pathway_res
+      )
+    )
   )
 
   # ---- Pathway / enrichment (multiomics depends on this) ----
@@ -324,6 +339,7 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         {
           # Force dependencies so report renders AFTER all results are ready
           force(rna_pathway_res)
+          force(rna_gene_annotation)
           force(rna_qc_post_obj)
           force(rna_outputs_legacy)
           force(rna_exec_summary)

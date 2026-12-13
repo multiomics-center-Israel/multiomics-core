@@ -49,6 +49,26 @@ test_that("pipe_rnaseq contains expected target names", {
     expect_true("rna_out_dir" %in% names)
 })
 
+test_that("the gene annotation export is in both RNA graphs and feeds the report", {
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    for (skip in c(FALSE, TRUE)) {
+        graph <- pipe_rnaseq(skip_outputs = skip)
+        by_name <- setNames(graph, get_target_names(graph))
+        expect_true("rna_gene_annotation" %in% names(by_name), info = skip)
+        # After the enrichment module (whose online route writes the same file)
+        # and from the annotation layer, not from the enrichment result alone.
+        expect_true(all(c("rna_annot", "rna_de_res", "rna_pathway_res", "rna_out_dir")
+                        %in% target_deps(by_name$rna_gene_annotation)), info = skip)
+    }
+    single <- pipe_rnaseq()
+    by_name <- setNames(single, get_target_names(single))
+    expect_true("rna_gene_annotation" %in% target_deps(by_name$rna_report))
+})
+
 test_that("pipe_rnaseq returns expected number of targets", {
     result <- pipe_rnaseq()
     expect_gte(length(result), 15)

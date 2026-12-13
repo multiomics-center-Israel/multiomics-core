@@ -175,6 +175,10 @@ rna_qc_sentence <- if (is.null(rna_qc_tr)) {
 show_de_ma_rna       <- isTRUE(.rna_de_subs$ma %||% FALSE)
 show_de_pvalhist_rna <- isTRUE(.rna_de_subs$pval_hist %||% FALSE)
 
+# Gene symbols come from Enrichment/gene_annotation.csv, written from the
+# configured annotation file (or by the online enrichment route).
+gene_symbols_available <- file.exists(file.path(enrich_dir, "gene_annotation.csv"))
+
 # Load DE data (used in multiple sections)
 final_results_file <- file.path(datasets_dir, "final_results.tsv")
 de_data <- NULL
@@ -1389,6 +1393,8 @@ if (length(contrast_names) > 0) {
 ### Interactive {.tabset}
 
 Hover over points to see gene names and statistics. Enter gene names to highlight them on the plot.
+
+`r if (!gene_symbols_available) "Genes are shown by their identifiers throughout this report: no gene-symbol table was written for this run (files.annotation is not set, or the annotation file does not provide gene symbols for the configured annotation.source)."`
 
 ```{r volcano-interactive, results='asis', fig.height=6}
 if (!is.null(de_data) && length(contrast_names) > 0) {

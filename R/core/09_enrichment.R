@@ -1215,9 +1215,8 @@ run_pathway_analysis <- function(de_tables,
 #' Only the files those two writers (and the RNA module's pathway-volcano
 #' tables) produce are removed; subdirectories such as the offline route's
 #' \code{ORA/} and \code{GSEA/} trees are left alone. \code{gene_annotation.csv}
-#' is left too: the report takes gene symbols from it and the offline route does
-#' not write one yet, so removing it would turn offline reports to raw IDs. It
-#' is retired together with its replacement (#338).
+#' is left too: it is not a pathway output. For RNA it belongs to
+#' \code{write_rna_gene_annotation()}, which removes a stale copy itself.
 #'
 #' @param enrich_dir The Enrichment directory, e.g. \code{<out_dir>/Enrichment}.
 #' @return The removed paths, invisibly (empty when there was nothing to remove).
