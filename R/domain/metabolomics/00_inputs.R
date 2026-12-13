@@ -171,6 +171,17 @@ validate_metabolomics_config <- function(cfg) {
          "Leaving it in place would silently fall back to defaults and change your results.")
   }
 
+  # The DE metabolite network step was removed. A config that asked for it would
+  # otherwise run without it and without a word. A warning, not an error: the
+  # rest of the analysis is unaffected by the key.
+  if (isTRUE(cfg[["enrichment"]][["run_network"]])) {
+    warning("metabolomics: enrichment$run_network is set to true, but the DE ",
+            "metabolite network step has been removed from the pipeline. ",
+            "No network is built and the report has no network section. ",
+            "Delete 'run_network' from the config to silence this warning.",
+            call. = FALSE)
+  }
+
   # Which samples are QC must be stated, not inferred: fail here, before any
   # computation, when the two QC keys are absent or only half set.
   metab_qc_flag_mask(NULL, cfg[["qc"]])
