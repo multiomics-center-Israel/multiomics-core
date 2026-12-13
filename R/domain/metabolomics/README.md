@@ -340,7 +340,7 @@ Enrichment/
     `Enrichment/enrichment_{ora,gsea}_*.png`.
 -   The mummichog stage is separate and keeps its own `mummichog_pinned/` tree.
 
-Other domain files: `08_metabolite_network.R`, `10_drift_correction.R`,
+Other domain files: `10_drift_correction.R`,
 `10_pipeline_summary.R`. The preprocessing modules
 (`mod_met_*`) are in `R/modules/metabolomics/00_mod_preprocessing.R`.
 

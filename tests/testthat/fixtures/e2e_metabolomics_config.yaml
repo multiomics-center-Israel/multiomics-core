@@ -71,7 +71,6 @@ modes:
 
     enrichment:
       run_enrichment: false
-      run_network: false
       mummichog:
         enabled: false
 

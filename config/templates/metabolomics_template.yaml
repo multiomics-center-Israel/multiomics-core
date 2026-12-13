@@ -340,9 +340,6 @@ modes:
     # automatically when they exist. There is no separate switch for that.
     enrichment:
       run_enrichment: false
-      # Build the significant-metabolite KEGG network (the report's "Network/"
-      # HTML). Off by default.
-      run_network: false
       libraries: []
       gmt_file: null         # pathway library: one .gmt path or a list
       mapping_file: null     # HMDB -> KEGG id table

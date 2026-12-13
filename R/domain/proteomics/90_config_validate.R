@@ -310,9 +310,15 @@ validate_proteomics_config <- function(cfg) {
         }
     }
 
-    # 4d. Domain analysis validation
-    if (!is.null(cfg$domain_analysis)) {
-        assert_scalar_bool(cfg$domain_analysis$enabled, "domain_analysis$enabled", allow_null = TRUE)
+    # 4d. Protein domain analysis was removed. A config that asked for it would
+    # otherwise run without it and without a word. A warning, not an error: no
+    # other result depends on the key.
+    if (isTRUE(cfg[["domain_analysis"]][["enabled"]])) {
+        warning("proteomics: domain_analysis$enabled is set to true, but protein ",
+                "domain analysis has been removed from the pipeline. No domain ",
+                "enrichment or UniProt feature table is produced and the report ",
+                "has no domain section. Delete the 'domain_analysis' block from ",
+                "the config to silence this warning.", call. = FALSE)
     }
 
     # 5. PPI validation

@@ -22,7 +22,6 @@ params:
   rf_res: NULL
   plsda_res: NULL
   enrichment_res: NULL
-  network_res: NULL
   clustering_res: NULL
   qc_comparison_file: NULL
   qc_suite_files: NULL
@@ -402,7 +401,6 @@ show_executive_summary <- isTRUE(rs$executive_summary %||% TRUE)
 show_parameters        <- isTRUE(rs$parameters        %||% TRUE)
 show_module_status     <- isTRUE(rs$module_status      %||% TRUE)
 show_de_heatmaps       <- isTRUE(rs$de_heatmaps        %||% TRUE)
-show_network           <- isTRUE(rs$network             %||% TRUE)
 show_mummichog         <- isTRUE(rs$mummichog           %||% TRUE)
 show_output_files      <- isTRUE(rs$output_files        %||% TRUE)
 show_methods           <- isTRUE(rs$methods             %||% TRUE)
@@ -2523,87 +2521,6 @@ if (!is.null(gsea_tbl)) {
 
 ---
 
-`r if (is.null(params$network_res) || !show_network) "<!--"`
-
-# DE Metabolite Network
-
-```{r network-description, results='asis'}
-net <- params$network_res
-if (!is.null(net)) {
-  cat(sprintf(
-    "Interactive network of differentially expressed metabolites connected by **known KEGG reaction pairs** (substrate-product relationships). Nodes are colored by regulation direction (red = up-regulated, blue = down-regulated) and sized by statistical significance (-log10 p-value). Gray edges represent known biochemical reactions from the KEGG database.\n\n"))
-  cat(sprintf(
-    "**Summary:** %d total DE metabolites | %d with valid KEGG compound IDs | %d connected by reaction pairs | %d edges | %d isolated nodes removed\n\n",
-    net$n_total_de, net$n_with_kegg, net$n_connected,
-    nrow(net$edges), net$n_isolated))
-}
-```
-
-```{r network-plotly, fig.width=12, fig.height=10, results='asis'}
-if (!is.null(net) && !is.null(net$graph)) {
-  # Rebuild plotly inline from graph data
-  g <- net$graph
-  nodes_df <- net$nodes
-
-  set.seed(42)
-  layout_mat <- igraph::layout_with_fr(g)
-
-  node_x <- layout_mat[, 1]
-  node_y <- layout_mat[, 2]
-
-  # Edge traces
-  edge_x <- c(); edge_y <- c()
-  el <- igraph::as_edgelist(g)
-  if (nrow(el) > 0) {
-    for (i in seq_len(nrow(el))) {
-      src <- which(igraph::V(g)$name == el[i, 1])
-      tgt <- which(igraph::V(g)$name == el[i, 2])
-      edge_x <- c(edge_x, node_x[src], node_x[tgt], NA)
-      edge_y <- c(edge_y, node_y[src], node_y[tgt], NA)
-    }
-  }
-
-  idx <- match(igraph::V(g)$name, nodes_df$name)
-  hover_text <- paste0(
-    "<b>", nodes_df$name[idx], "</b><br>",
-    "KEGG: ", nodes_df$kegg_id[idx], "<br>",
-    "log2FC: ", round(nodes_df$logFC[idx], 2), "<br>",
-    "p-value: ", signif(nodes_df$pvalue[idx], 3), "<br>",
-    "Direction: ", nodes_df$direction[idx])
-
-  fig <- plotly::plot_ly()
-  if (length(edge_x) > 0) {
-    fig <- plotly::add_trace(fig, x = edge_x, y = edge_y, type = "scatter",
-      mode = "lines", line = list(color = "#CCCCCC", width = 1),
-      hoverinfo = "none", showlegend = FALSE)
-  }
-  for (dir in c("Up", "Down")) {
-    mask <- nodes_df$direction[idx] == dir
-    if (!any(mask)) next
-    fig <- plotly::add_trace(fig, x = node_x[mask], y = node_y[mask],
-      type = "scatter", mode = "markers+text",
-      marker = list(size = nodes_df$size[idx][mask],
-                    color = nodes_df$color[idx][mask],
-                    line = list(color = "#333333", width = 1)),
-      text = nodes_df$name[idx][mask], textposition = "top center",
-      textfont = list(size = 8), hovertext = hover_text[mask],
-      hoverinfo = "text", name = paste0(dir, "-regulated"))
-  }
-  fig <- plotly::layout(fig,
-    title = list(text = "DE Metabolite Network (KEGG Reaction Pairs)", font = list(size = 16)),
-    xaxis = list(showgrid = FALSE, zeroline = FALSE, showticklabels = FALSE, title = ""),
-    yaxis = list(showgrid = FALSE, zeroline = FALSE, showticklabels = FALSE, title = ""),
-    plot_bgcolor = "white", paper_bgcolor = "white",
-    legend = list(x = 0.02, y = 0.98))
-  print(htmltools::tagList(fig))
-  figure_legend("Interactive DE metabolite network. Nodes represent differentially expressed metabolites with valid KEGG compound IDs. Edges (gray lines) represent known KEGG reaction pairs where metabolites are substrates and products in the same biochemical reaction. Isolated metabolites (no known reaction links) are removed for clarity.")
-}
-```
-
-`r if (is.null(params$network_res) || !show_network) "-->"`
-
----
-
 `r if (length(mummi_sections) == 0 || !show_mummichog) "<!--"`
 
 # Mummichog Pathway Analysis (m/z-based) {.tabset}
@@ -3185,17 +3102,6 @@ if (!is.null(plsda_res))
     File = "plsda_vip_scores.csv",
     Description = "PLS-DA VIP scores for all features",
     stringsAsFactors = FALSE))
-
-# Add network outputs
-if (!is.null(params$network_res)) {
-  files_tbl <- rbind(files_tbl, data.frame(
-    File = c("de_metabolite_network.html", "network_nodes.tsv", "network_edges.tsv"),
-    Description = c(
-      "Interactive DE metabolite network (KEGG reaction pairs)",
-      "Network node table with KEGG IDs, fold changes, and p-values",
-      "Network edge table (KEGG reaction pairs)"),
-    stringsAsFactors = FALSE))
-}
 
 # Add mummichog outputs. The engine writes one result directory per contrast,
 # so list the directory. Gate on the results we actually rendered, not the
