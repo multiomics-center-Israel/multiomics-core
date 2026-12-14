@@ -50,6 +50,18 @@
 # an explicitly configured id_columns$shorthand_col.
 .shorthand_source_columns <- c("Name_Shorthand", "Metabolite", "Name", "feature_id")
 
+# Where the lipid class of a feature came from, see resolve_lipid_annotation().
+# Only "shorthand" is a class read from a LIPID MAPS shorthand name. The others
+# are kept as the input gave them and are not checked against LIPID MAPS: a
+# supplied Family value can be a vendor token. "%s" is the column's name.
+.class_source_levels <- c(
+    shorthand    = "shorthand name",
+    supplied     = "%s column, as supplied",
+    own_name     = "name without class prefix, used as its own class",
+    none         = "none (no name, no Family value): Unknown",
+    input_parser = "input table, no shorthand names"
+)
+
 # Outcomes of parsing one name, see parse_shorthand_chains().
 .chain_status_levels <- c(
     "contributes fatty chains",
@@ -98,11 +110,20 @@ has_shorthand_class_prefix <- function(x) {
 #' at all (e.g. a LipidSearch export): \code{row_data$lipid_class} is then kept
 #' as it is, or parsed from the names when absent.
 #'
+#' \code{class_source} records which of these gave each feature its class. It
+#' describes, it does not decide: the classes are the ones above. A class
+#' taken from a \code{Family} column is the supplied annotation, not a class
+#' this function verified.
+#'
 #' @param row_data Feature annotations with \code{feature_id}.
 #' @param cfg      The \code{modes$lipidomics} config block (optional).
-#' @return data.frame(feature_id, shorthand_name, lipid_class), one row per
-#'   feature in the order of \code{row_data}, with attribute \code{"source"}:
-#'   the column the names were read from.
+#' @return data.frame(feature_id, shorthand_name, lipid_class, class_source),
+#'   one row per feature in the order of \code{row_data}, with attribute
+#'   \code{"source"}: the column the names were read from. \code{class_source}
+#'   is one of "shorthand name", "<column> column, as supplied" (Family, Class
+#'   or ClassKey), "name without class prefix, used as its own class",
+#'   "none (no name, no Family value): Unknown" or "input table, no shorthand
+#'   names".
 #' @examples
 #' rd <- data.frame(feature_id = c("F1", "F2"),
 #'                  Name_Shorthand = c("PC 16:0_18:1", "Co(Q8)"))
@@ -139,26 +160,35 @@ resolve_lipid_annotation <- function(row_data, cfg = NULL) {
 
     has_prefix <- has_shorthand_class_prefix(shorthand)
     if (any(has_prefix)) {
-        lipid_class <- parse_lipid_class(shorthand)
-        own_class <- shorthand
+        lipid_class  <- parse_lipid_class(shorthand)
+        class_source <- rep(.class_source_levels[["shorthand"]], length(shorthand))
+        own_class  <- shorthand
+        own_source <- rep(.class_source_levels[["own_name"]], length(shorthand))
         family_col <- setdiff(intersect(c("Family", "Class", "ClassKey"), colnames(row_data)),
                               source)[1]
         if (!is.na(family_col)) {
             family <- trimws(as.character(row_data[[family_col]]))
             has_family <- !is.na(family) & nzchar(family)
-            own_class[has_family] <- family[has_family]
+            own_class[has_family]  <- family[has_family]
+            own_source[has_family] <- sprintf(.class_source_levels[["supplied"]], family_col)
         }
-        lipid_class[!has_prefix] <- own_class[!has_prefix]
-        lipid_class[is.na(lipid_class)] <- "Unknown"
+        lipid_class[!has_prefix]  <- own_class[!has_prefix]
+        class_source[!has_prefix] <- own_source[!has_prefix]
+        unknown <- is.na(lipid_class)
+        lipid_class[unknown]  <- "Unknown"
+        class_source[unknown] <- .class_source_levels[["none"]]
     } else if ("lipid_class" %in% colnames(row_data)) {
-        lipid_class <- as.character(row_data$lipid_class)
+        lipid_class  <- as.character(row_data$lipid_class)
+        class_source <- rep(.class_source_levels[["input_parser"]], length(shorthand))
     } else {
-        lipid_class <- parse_lipid_class(shorthand)
+        lipid_class  <- parse_lipid_class(shorthand)
+        class_source <- rep(.class_source_levels[["input_parser"]], length(shorthand))
     }
 
     out <- data.frame(feature_id     = as.character(row_data$feature_id),
                       shorthand_name = shorthand,
                       lipid_class    = lipid_class,
+                      class_source   = class_source,
                       stringsAsFactors = FALSE)
     attr(out, "source") <- source
     out

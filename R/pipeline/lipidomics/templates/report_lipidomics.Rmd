@@ -2081,6 +2081,24 @@ The summed normalized intensity of each lipid class per sample, compared across 
 if (!is.null(class_res$abundance)) lip_info("class_abundance")
 ```
 
+```{r class-abundance-source, results='asis'}
+# Where the classes come from, as preprocessing recorded it (class_source);
+# counted by the module, only described here.
+.cls_src <- .cls_cov$by_class_source
+if (!is.null(class_res$abundance) && !is.null(.cls_src) && nrow(.cls_src) > 0) {
+  cat(paste0(
+    "**Where the classes come from.** A class read from a LIPID MAPS shorthand name follows that ",
+    "nomenclature. A class taken from a Family column is the annotation supplied with the input ",
+    "table, used as it is: it is not an independently verified LIPID MAPS class, and a vendor ",
+    "abbreviation can mean a different class there (in LipidSearch ST is a sulfatide, in LIPID MAPS ",
+    "shorthand a sterol). A name without a class prefix and without a Family value is its own class; ",
+    "a feature with neither is counted as Unknown. The class of every lipid and its source are in ",
+    "lipid_chain_coverage.tsv (column class_source).\n\n"))
+  print(knitr::kable(.cls_src, col.names = c("Class taken from", "Lipids")))
+  cat("\n\n")
+}
+```
+
 ### Plot {.tabset}
 
 ```{r class-abundance-plot, results='asis'}
