@@ -152,6 +152,59 @@ lipid_de_counts <- function(de_res) {
 }
 
 
+#' The lipids of the Top DE heatmaps, in display order
+#'
+#' The heatmaps show the lipids the pipeline flagged
+#' (\code{pass_any_contrast == 1}) and nothing else: no p-value or fold change
+#' is compared here, so the heatmaps, the result tables and the Excel export
+#' cannot disagree about which lipids are DE. Flagged lipids are ranked by
+#' their smallest p-value of the configured type over the contrasts in which
+#' they were flagged, so a contrast that did not flag a lipid cannot lift it in
+#' the ranking. Ties are broken by \code{feature_id}.
+#'
+#' @param summary_df DE summary from \code{run_lipidomics_de()}.
+#' @param use_adjusted_p Logical; rank by the Benjamini-Hochberg adjusted
+#'   p-value (\code{padj.<contrast>}) when TRUE, by the raw p-value
+#'   (\code{pvalue.<contrast>}) otherwise. Pass the run's
+#'   \code{lipid_de_thresholds()$use_adjusted_p}.
+#' @return Character vector of feature IDs, most significant first; empty when
+#'   no lipid was flagged.
+#' @examples
+#' sdf <- data.frame(feature_id = c("F1", "F2", "F3"),
+#'                   pvalue.A_vs_B = c(0.04, 0.001, 0.01),
+#'                   padj.A_vs_B = c(0.04, 0.003, 0.02),
+#'                   pass.A_vs_B = c(1L, 0L, 1L), pass_any_contrast = c(1L, 0L, 1L))
+#' lipid_de_heatmap_features(sdf, use_adjusted_p = TRUE)
+lipid_de_heatmap_features <- function(summary_df, use_adjusted_p) {
+    if (!all(c("feature_id", "pass_any_contrast") %in% colnames(summary_df))) {
+        stop("lipidomics DE heatmaps: the DE summary needs the columns feature_id and ",
+             "pass_any_contrast, which run_lipidomics_de() writes. Rebuild the DE results ",
+             "with the current pipeline.", call. = FALSE)
+    }
+    flagged <- which(!is.na(summary_df$pass_any_contrast) & summary_df$pass_any_contrast == 1)
+    if (length(flagged) == 0) return(character(0))
+
+    p_prefix  <- if (isTRUE(use_adjusted_p)) "padj." else "pvalue."
+    pass_cols <- grep("^pass\\.", colnames(summary_df), value = TRUE)
+    p_cols    <- paste0(p_prefix, sub("^pass\\.", "", pass_cols))
+    missing_cols <- setdiff(p_cols, colnames(summary_df))
+    if (length(missing_cols) > 0) {
+        stop("lipidomics DE heatmaps: the DE summary has no column ",
+             paste(missing_cols, collapse = ", "), " to rank the flagged lipids by.",
+             call. = FALSE)
+    }
+
+    # A p-value counts only in a contrast that flagged the lipid.
+    p_mat    <- as.matrix(summary_df[flagged, p_cols, drop = FALSE])
+    pass_mat <- as.matrix(summary_df[flagged, pass_cols, drop = FALSE])
+    p_mat[is.na(pass_mat) | pass_mat != 1] <- NA
+    best_p <- apply(p_mat, 1, function(p) if (all(is.na(p))) NA_real_ else min(p, na.rm = TRUE))
+
+    ids <- as.character(summary_df$feature_id[flagged])
+    ids[order(best_p, ids, na.last = TRUE)]
+}
+
+
 # ---- public entry point -----------------------------------------------------
 
 #' Run lipidomics differential analysis

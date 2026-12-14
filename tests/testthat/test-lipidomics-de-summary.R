@@ -10,7 +10,9 @@
 #     itself, so the report's counts cannot differ from the result tables at a
 #     boundary, under either p-value type, or because linearFC is rounded;
 #   - the Executive Summary is static: nothing in it is tied to the
-#     interactive cutoff panel.
+#     interactive cutoff panel;
+#   - the Top DE heatmaps show exactly the flagged lipids
+#     (lipid_de_heatmap_features()), ranked by the configured p-value type.
 
 # A per-contrast DE table as the DE engines return it.
 de_table <- function(logFC, p, padj) {
@@ -288,4 +290,95 @@ test_that("the report takes its rule and its flags from the pipeline", {
   expect_match(methods, "de_rule", fixed = TRUE)
   expect_no_match(methods, "adjusted p-value <=|adjusted p <=|leq")
   expect_no_match(methods, "Reactome|v1\\.0")
+})
+
+
+# ---- Top DE heatmaps (#520) --------------------------------------------------
+
+# The flagged lipids of a result, as the pipeline flagged them.
+flagged_ids <- function(res) {
+  sdf <- res$summary_df
+  sdf$feature_id[sdf$pass_any_contrast == 1]
+}
+
+test_that("heatmap lipids follow the configured p-value type, in set and in order", {
+  # Fold changes all pass; only the p-values decide.
+  tables <- list(A_vs_B = de_table(
+    logFC = c(1,    1,    -1,   1),
+    p     = c(.001, .010, .002, .30),
+    padj  = c(.200, .030, .040, .60)))
+
+  adj <- de_result(tables)
+  expect_identical(lipid_de_heatmap_features(adj$summary_df, use_adjusted_p = TRUE),
+                   c("F2", "F3"))
+  expect_setequal(lipid_de_heatmap_features(adj$summary_df, TRUE), flagged_ids(adj))
+
+  raw <- de_result(tables, list(use_adjusted_pval = FALSE))
+  expect_identical(lipid_de_heatmap_features(raw$summary_df, use_adjusted_p = FALSE),
+                   c("F1", "F3", "F2"))
+  expect_setequal(lipid_de_heatmap_features(raw$summary_df, FALSE), flagged_ids(raw))
+})
+
+test_that("heatmap lipids respect the fold-change cutoff and the strict p-value boundary", {
+  res <- de_result(list(A_vs_B = de_table(
+    #        F1: smallest p, fold change below the cutoff
+    #               F2         F3: |logFC| exactly at the cutoff
+    #                                      F4: padj exactly at the cutoff
+    logFC = c(0.1,    -1,    log2(1.5), 2),
+    p     = c(.00001, .005,  .01,       .02),
+    padj  = c(.0001,  .020,  .03,       .05))))
+  feats <- lipid_de_heatmap_features(res$summary_df, use_adjusted_p = TRUE)
+  expect_identical(feats, c("F2", "F3"))
+  expect_setequal(feats, flagged_ids(res))
+})
+
+test_that("heatmap lipids combine contrasts and rank by the contrasts that flagged them", {
+  res <- de_result(list(
+    A_vs_B = de_table(logFC = c(1,    0.1,   1,  1),
+                      p     = c(.02,  .00005, .25, .005),
+                      padj  = c(.04,  .0001,  .5,  .01)),
+    C_vs_D = de_table(logFC = c(0.1,  1,     -1,   1),
+                      p     = c(.0005, .015, .01,  .25),
+                      padj  = c(.001,  .03,  .02,  .5))))
+  feats <- lipid_de_heatmap_features(res$summary_df, use_adjusted_p = TRUE)
+  # F1 and F2 have their smallest p-value in a contrast that did not flag
+  # them; that p-value does not move them up.
+  expect_identical(feats, c("F4", "F3", "F2", "F1"))
+  expect_setequal(feats, flagged_ids(res))
+})
+
+test_that("zero flagged lipids give an empty heatmap selection, not an error", {
+  res <- de_result(list(A_vs_B = de_table(logFC = c(2, -2), p = c(.01, .02), padj = c(.9, .9))))
+  expect_identical(lipid_de_heatmap_features(res$summary_df, use_adjusted_p = TRUE), character(0))
+  # The same lipids pass on raw p-values: the selection follows the flags.
+  raw <- de_result(res$de_tables, list(use_adjusted_pval = FALSE))
+  expect_identical(lipid_de_heatmap_features(raw$summary_df, use_adjusted_p = FALSE),
+                   c("F1", "F2"))
+  expect_error(lipid_de_heatmap_features(data.frame(feature_id = "F1"), TRUE),
+               "pass_any_contrast")
+})
+
+test_that("the Top DE heatmaps take their lipids from the pass flags and say so", {
+  rmd <- lipid_report_rmd()
+  chunk <- template_chunk(rmd, "de-heatmaps")
+  code  <- chunk[!grepl("^\\s*#", chunk)]
+  expect_true(any(grepl("de_feats <- lipid_de_heatmap_features(de_res$summary_df, de_thr$use_adjusted_p)",
+                        code, fixed = TRUE)))
+  # No significance is decided in the report.
+  expect_false(any(grepl("padj_cut_de|p_cutoff|log2_lfc_de|pvalue\\.|padj\\.", code)))
+  # Titles and the zero case.
+  expect_true(any(grepl("Top %d DE Lipids (z-score)", code, fixed = TRUE)))
+  expect_true(any(grepl("All %d DE Lipids (z-score)", code, fixed = TRUE)))
+  expect_true(any(grepl("No lipid was", code, fixed = TRUE)))
+
+  # The section lead and the explanation box describe the flagged set.
+  lead <- rmd[grep("^# Top DE Heatmaps", rmd) + 2]
+  expect_match(lead, "flagged by differential analysis", fixed = TRUE)
+  expect_no_match(lead, "at or below", fixed = TRUE)
+  box_raw <- lipid_report_explanation("de_heatmaps",
+    list(thresholds = lipid_de_thresholds(list(use_adjusted_pval = FALSE))))
+  expect_match(box_raw, "flagged when its raw p-value", fixed = TRUE)
+  expect_no_match(box_raw, "broader", fixed = TRUE)
+  box_adj <- lipid_report_explanation("de_heatmaps", list(thresholds = lipid_de_thresholds(list())))
+  expect_match(box_adj, "Benjamini-Hochberg adjusted p-value", fixed = TRUE)
 })

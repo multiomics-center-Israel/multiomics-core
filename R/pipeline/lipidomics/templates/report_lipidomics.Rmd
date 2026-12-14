@@ -163,7 +163,8 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
                      "lipid_nomenclature_guide", "lipid_class_glossary_counts",
                      "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts",
-                     "lipid_de_direction", "lipid_de_test_name", "lipid_class_test_phrase")
+                     "lipid_de_direction", "lipid_de_heatmap_features", "lipid_de_test_name",
+                     "lipid_class_test_phrase")
 .lip_missing_fns <- .lip_report_fns[!vapply(.lip_report_fns, exists, logical(1), mode = "function")]
 if (length(.lip_missing_fns) > 0) {
   stop("The lipidomics report needs the pipeline's functions, and these are not loaded: ",
@@ -1704,10 +1705,10 @@ function exportBoxplot(fmt) {
 
 # Top DE Heatmaps {.tabset}
 
-Heatmaps of the lipids with a raw p-value at or below `r padj_cut_de` in at least one contrast (z-score per lipid), with hierarchical clustering.
+Heatmaps of the lipids flagged by differential analysis in at least one contrast (`r de_rule`), ranked by their smallest `r if (de_thr$use_adjusted_p) "Benjamini-Hochberg adjusted" else "raw"` p-value among the contrasts in which they were flagged (z-score per lipid), with hierarchical clustering.
 
 ```{r de-heatmaps, results='asis', fig.width=10, fig.height=8}
-if (!is.null(de_res$summary_df)) lip_info("de_heatmaps")
+if (!is.null(de_res$summary_df)) lip_info("de_heatmaps", ctx = list(thresholds = de_thr))
 if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE)) {
   # Find the Diagnostic_plots directory for heatmap images
   hm_out_dir <- NULL
@@ -1722,24 +1723,9 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
   if (is.null(hm_out_dir)) hm_out_dir <- file.path(dirname(knitr::current_input(dir = TRUE)), "lipidomics", "Diagnostic_plots")
   dir.create(hm_out_dir, recursive = TRUE, showWarnings = FALSE)
 
-  # Identify DE features for heatmaps using raw P.Value (ignoring FC cutoff).
-  # Heatmaps benefit from showing all significant lipids; the clustering
-  # pattern reveals biology even for features with modest fold changes.
-  sum_df <- de_res$summary_df
-  pval_cols <- grep("^pvalue\\.", colnames(sum_df), value = TRUE)
-  if (length(pval_cols) > 0) {
-    pval_mat <- sum_df[, pval_cols, drop = FALSE]
-    min_pval_per_feat <- apply(pval_mat, 1, function(x) min(x, na.rm = TRUE))
-    de_feats <- sum_df$feature_id[min_pval_per_feat <= padj_cut_de]
-  } else {
-    de_feats <- character(0)
-  }
-
-  # Sort by minimum raw p-value
-  if (length(de_feats) > 0) {
-    feat_pval <- min_pval_per_feat[sum_df$feature_id %in% de_feats]
-    de_feats <- de_feats[order(feat_pval)]
-  }
+  # The pipeline's pass flags decide which lipids are DE; the report only orders them.
+  de_feats <- lipid_de_heatmap_features(de_res$summary_df, de_thr$use_adjusted_p)
+  hm_ptype <- if (de_thr$use_adjusted_p) "Benjamini-Hochberg adjusted" else "raw"
 
   # Use expr_log (transform-only) for heatmaps -- z-scoring removes scale anyway,
   # but expr_log preserves natural variance structure better than auto-scaled data.
@@ -1804,8 +1790,8 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
       if (hm_ok && file.exists(hm_file)) {
         cat(sprintf("\n![Top %d DE Heatmap](%s){width=100%%}\n\n", n_top, hm_file))
         figure_legend(sprintf(
-          "Heatmap of the top %d lipids, ranked by their smallest raw p-value across contrasts. Values are z-score normalized per lipid. Rows and columns are hierarchically clustered.",
-          n_top
+          "Heatmap of the top %d of the %d lipids flagged by differential analysis, ranked by their smallest %s p-value among the contrasts in which they were flagged. Values are z-score normalized per lipid. Rows and columns are hierarchically clustered.",
+          n_top, length(de_feats), hm_ptype
         ))
         cat("\n\n")
       }
@@ -1850,13 +1836,14 @@ if (!is.null(de_res$summary_df) && requireNamespace("pheatmap", quietly = TRUE))
         cat(sprintf("\n![All DE Heatmap](%s){width=100%%}\n\n", hm_all_file))
       }
       figure_legend(sprintf(
-        "Heatmap of all %d differentially expressed lipids. Values are z-score normalized per lipid.",
+        "Heatmap of all %d lipids flagged by differential analysis. Values are z-score normalized per lipid.",
         n_all
       ))
       cat("\n\n")
     }
   } else if (length(de_feats) < 2) {
-    cat("\n*Fewer than 2 DE lipids -- heatmap not generated.*\n\n")
+    cat(sprintf("\n*%s flagged by differential analysis in any contrast; a heatmap needs at least two, so none is drawn.*\n\n",
+                if (length(de_feats) == 0) "No lipid was" else "Only one lipid was"))
   }
 }
 ```

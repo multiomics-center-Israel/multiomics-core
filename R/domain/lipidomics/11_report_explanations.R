@@ -52,8 +52,8 @@
 #' @param ctx Facts of the run the text states: \code{de_method},
 #'   \code{de_paired} (whether the run was paired) and
 #'   \code{thresholds}, the result of \code{lipid_de_thresholds()}. Only the
-#'   differential-analysis box uses them; when they are missing it points to
-#'   Methods and states no rule.
+#'   differential-analysis and Top DE heatmap boxes use them; when they are
+#'   missing they point to Methods and state no rule.
 #' @return HTML string, the body of the box.
 #' @examples
 #' lipid_report_explanation("qc_scree")
@@ -185,11 +185,12 @@ lipid_report_explanation <- function(key, ctx = list()) {
         "<p>One row per lipid, one column per sample. Values are z-scores per row (each lipid relative ",
         "to its own mean across the samples), so rows are comparable although their intensities ",
         "differ. Rows and columns are ordered by hierarchical clustering.</p>",
-        "<p><b>Which lipids are shown:</b> those whose raw p-value is at or below the p-value cutoff in ",
-        "at least one contrast, whatever their fold change, ordered by their smallest raw p-value ",
-        "(the top 10, 25, 50 and 100, and all of them). This selection is made for display. It is ",
-        "broader than the set of lipids flagged in the Differential Expression tables and the Excel ",
-        "files, which also apply the fold-change cutoff and the configured p-value type.</p>"),
+        "<p><b>Which lipids are shown:</b> the lipids flagged by differential analysis in at least one ",
+        "contrast, the same set as in the Differential Expression tables and the Excel files. ",
+        .explain_de_rule(ctx), " They are ranked by the p-value the rule uses, at its smallest among ",
+        "the contrasts in which they were flagged. The top 10, 25, 50 and 100 of that ranking are ",
+        "drawn where there are that many, and one of all flagged lipids when there are at most 500. ",
+        "With fewer than two flagged lipids no heatmap is drawn.</p>"),
     clustering = paste0(
         "<p>Clustering groups the lipids flagged by differential analysis by the similarity of their ",
         "profiles across the samples. It helps to see which lipids behave alike. The clusters describe ",
