@@ -75,6 +75,29 @@ Set `input.format` (`processed_wide`, `cd_raw` or `multi_level`), `files.data` (
 
 The template defaults to normalization review (`preprocessing.chosen_norm: null`). Inspect QC, choose a justified normalization method and set `chosen_norm` before rerunning for DE and downstream analysis. See the [metabolomics domain guide](../R/domain/metabolomics/README.md).
 
+## Lipidomics
+
+[Lipidomics template](../config/templates/lipidomics_config.yaml) · [Standard-input fixture](../tests/testthat/fixtures/lipidomics_standard/) (synthetic).
+
+The standard input is a **processed-wide table with a metadata file**. Shorthand names are produced before the table is delivered (LIPID MAPS shorthand, e.g. with Goslin); the pipeline reads them and does not translate names itself.
+
+Intensity table (excerpt; the actual table carries more annotation columns):
+
+| Name | Name_Shorthand | m/z | RT [min] | Family | CTRL_01 | CTRL_02 | TRT_01 | TRT_02 |
+|---|---|---:|---:|---|---:|---:|---:|---:|
+| PC(16:0_18:1) | PC 16:0_18:1 | 760.585 | 12.41 | PC | 18400 | 20800 | 40000 | 36800 |
+| ST(d18:1_24:0) | ST(d18:1_24:0) | 890.630 | 16.71 | ST | 27600 | 31200 | 30000 | 27600 |
+| AcCa(18:1) | | 425.350 | 5.44 | AcCa | 72000 | 66240 | 77760 | 72000 |
+
+Configuration: `input.format: "processed_wide"`, `files.metadata` set, `id_columns.name_col: "Name"`. What the pipeline does with such a table:
+
+- **Samples** are exactly the metadata's sample IDs (`effects.samples`). Every other column is kept as an annotation, whatever it holds. A metadata sample missing from the table stops the run.
+- **Rows** are all kept on input; the missingness filters of preprocessing apply afterwards. The feature ID is the `Name` (a `Molecule` column or `id_columns.feature_id_col`, when present, would take precedence); a repeated name is made unique (`PC(16:0_18:1)_1`). The input `Name` is kept as `original_name`.
+- **Shorthand names** are read from `Name_Shorthand` (`id_columns.shorthand_col` names another column). A name that is not in "CLASS chains" form, such as a vendor name kept after a failed translation, or an empty one, keeps its row: it is analysed like every other lipid, is left out of the chain-level analyses, and is counted in `lipid_chain_coverage.tsv`.
+- **Lipid class**: the class token of the shorthand name. For a row without a shorthand name the class is taken from the `Family` column (or `Class` / `ClassKey`) as supplied; without one the name is its own class, and a row with neither is `Unknown`. This fallback applies when at least one name in the table is in shorthand form. If none is (an entirely untranslated table), `Family` is not used: every class is the one the input parser gave, a `ClassKey` column or else the class token of `Name` (`PC(16:0_18:1)` → `PC`). `class_source` in the feature annotations, the final results and `lipid_chain_coverage.tsv` says which applied. A class from `Family` is the supplied annotation, not a verified LIPID MAPS class: a vendor token can mean a different class in LIPID MAPS (LipidSearch `ST` is a sulfatide, LIPID MAPS `ST` a sterol).
+
+The bundled `data/example_lipidomics/` table is the older `translated_csv` shape (a `Metabolite` column and sample columns only); that format reads no annotation columns.
+
 ## Before running
 
 1. Check files exist relative to `project.dir/paths.raw`.

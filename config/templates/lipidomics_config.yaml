@@ -19,17 +19,26 @@ modes:
   lipidomics:
 
     # ---- Input specification ----
+    # Standard input (see docs/input_data.md, "Lipidomics"): format
+    # "processed_wide" with a metadata file and id_columns$name_col "Name".
+    # The table holds one row per lipid: a Name column, a Name_Shorthand column
+    # of LIPID MAPS shorthand names produced outside the pipeline (where
+    # translation failed it keeps the original name, or is empty), any
+    # annotation columns (Formula, m/z, RT [min], Family, ...), and the sample
+    # columns. The samples are exactly the metadata's sample IDs; every other
+    # column is kept as an annotation. No row is dropped on input.
     input:
+      # "processed_wide" : standard input; requires metadata
       # "lipidsearch"    : LipidSearch export (Excel or CSV with annotation columns)
-      # "translated_csv" : Translated CSV (Metabolite col + sample cols, optional Label row)
-      # "processed_wide" : Already-processed wide table (clean sample columns)
-      format: "lipidsearch"
-      sheet: "RAW Data"         # Excel sheet name/index (for xlsx)
+      # "translated_csv" : Translated CSV (Metabolite col + sample cols only,
+      #                    optional Label row); no annotation columns
+      format: "processed_wide"
+      sheet: "Sheet1"            # Excel sheet name/index (for xlsx)
       has_group_row: false       # Set true if row 1 contains group labels
 
     files:
       data: "lipidomics/lipidomics_data.xlsx"                    # REQUIRED
-      metadata: "lipidomics/sample_metadata.csv"                 # Optional
+      metadata: "lipidomics/sample_metadata.csv"                 # REQUIRED for processed_wide
 
     # ---- Feature ID construction ----
     # Unlike metabolomics, the lipid feature_id is normally taken from an id or
@@ -51,14 +60,17 @@ modes:
     id_columns:
       # If set and exists in data, use this column directly as feature_id
       feature_id_col: null
-      name_col: "Metabolite"
+      # The standard input names its lipids in "Name": the feature IDs are
+      # those names, a repeated one made unique ("PC(16:0_18:1)_1").
+      name_col: "Name"
       # Optional. Column of LIPID MAPS shorthand names ("PC 16:0_18:1"). The
       # lipid class and the fatty chains are read from it; feature IDs are not
       # affected. When left out, the first of these columns that exists is
       # used: Name_Shorthand, Metabolite, Name, feature_id. With the
       # "lipidsearch" format the column must also be listed in annotation_cols.
       # shorthand_col: "Name_Shorthand"
-      # LipidSearch annotation columns (used to separate annotation from sample data)
+      # LipidSearch annotation columns (used to separate annotation from sample data).
+      # Read by the "lipidsearch" format only.
       annotation_cols:
         - "Molecule List Name"
         - "Molecule"

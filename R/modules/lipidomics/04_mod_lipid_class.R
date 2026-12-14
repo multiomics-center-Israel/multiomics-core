@@ -91,8 +91,11 @@
 #'   structure_map, files). The analyses are lists with \code{stats} and
 #'   \code{figs}; \code{coverage} holds the shorthand source, the numbers of
 #'   lipids, resolved lipids, lipids contributing fatty chains and fatty-chain
-#'   occurrences, and \code{by_status}, the number of lipids per parsing
-#'   outcome. A paired study adds \code{pairing}: list(column, method).
+#'   occurrences, \code{by_status}, the number of lipids per parsing
+#'   outcome, and \code{by_class_source}, the number of lipids per source of
+#'   their class (\code{resolve_lipid_annotation()}). The per-lipid
+#'   \code{class_source} is also written to lipid_chain_coverage.tsv.
+#'   A paired study adds \code{pairing}: list(column, method).
 mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
 
@@ -117,6 +120,14 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     by_status  <- as.data.frame(
         table(chain_status = factor(per_lipid$chain_status, levels = .chain_status_levels)),
         responseName = "n_lipids", stringsAsFactors = FALSE)
+    # Where each class came from, as preprocessing resolved it; NA for a pre
+    # built before class_source existed.
+    per_lipid$class_source <- if ("class_source" %in% colnames(pre$row_data)) {
+        as.character(pre$row_data$class_source)[
+            match(per_lipid$feature_id, as.character(pre$row_data$feature_id))]
+    } else NA_character_
+    by_class_source <- as.data.frame(table(class_source = per_lipid$class_source),
+                                     responseName = "n_lipids", stringsAsFactors = FALSE)
     coverage <- list(
         shorthand_source    = pre$info$shorthand_source %||% NA_character_,
         n_lipids            = attr(chains, "n_lipids"),
@@ -124,6 +135,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         n_contributing      = attr(chains, "n_contributing"),
         n_chain_occurrences = attr(chains, "n_chain_occurrences"),
         by_status           = by_status,
+        by_class_source     = by_class_source,
         excluded_classes    = .chain_excluded_classes
     )
     message(sprintf(

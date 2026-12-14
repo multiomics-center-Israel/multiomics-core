@@ -88,6 +88,7 @@ preprocess_lipidomics <- function(inputs, config) {
     shorthand_source <- attr(annotation, "source")
     row_data$shorthand_name <- annotation$shorthand_name
     row_data$lipid_class    <- annotation$lipid_class
+    row_data$class_source   <- annotation$class_source
     sample_ids <- colnames(expr_raw)
 
     assert_numeric_matrix(expr_raw, "lipid_expr_raw")
