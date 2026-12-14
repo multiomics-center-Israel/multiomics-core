@@ -60,9 +60,15 @@ de_uses_adjusted_p <- function(de_cfg, mode = "proteomics") {
 #' The fold-change cutoff of a mode's DE step, in both forms
 #'
 #' The one place the fold-change keys of a \code{de} block are turned into a
-#' threshold. The DE steps, the Cutoffs sheet, the static volcano and MA plots
-#' and the clustering annotations call it, so the threshold that flagged a
-#' feature and the one a workbook or plot states cannot differ.
+#' threshold. The DE steps, the Cutoffs sheet, the static volcano and MA plots,
+#' the clustering annotations, the metabolomics report, pipeline summary and
+#' Shiny payload call it, so they all state and apply the same threshold.
+#'
+#' The threshold is the same; a comparison made with it elsewhere can still
+#' differ at the boundary. The workbook's \code{manual_cutoffs} formulas compare
+#' the rounded \code{linearFC} column (3 significant digits) with
+#' \code{LFC_CO}, and compare the p-value with \code{<=} where the pass flags
+#' use \code{<}, so a feature lying on a cutoff can be called differently there.
 #'
 #' \code{linear_fc_cutoff} is the recommended key: a linear fold change,
 #' compared on |log2 fold change| as \code{log2(linear_fc_cutoff)}.

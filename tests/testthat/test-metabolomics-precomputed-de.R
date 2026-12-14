@@ -193,3 +193,31 @@ test_that("a relative path is resolved under paths.raw, not the project root", {
     expect_error(load_quietly("elsewhere/de_B.tsv", project_dir = project),
                  "not found: .*data/elsewhere/de_B\\.tsv")
 })
+
+
+# ---- fold-change cutoff (#525) -----------------------------------------------
+
+test_that("precomputed DE flags with de_fc_cutoff(): logfc_cutoff, precedence, linear unchanged", {
+    # |logFC| 1.5, 0.8, 0.3; every adjusted p-value passes, so only the
+    # fold-change cutoff decides.
+    df <- de_frame()
+    df$logFC     <- c(1.5, 0.8, 0.3)
+    df$adj.P.Val <- c(0.01, 0.01, 0.01)
+    path <- write_de(df)
+    flags_with <- function(de) {
+        cfg <- de_config(path)
+        cfg$modes$metabolomics$de <- c(list(p_cutoff = 0.05, use_adjusted_pval = TRUE), de)
+        res <- suppressMessages(load_precomputed_metabolomics_de(cfg))
+        res$summary_df[[paste0("pass.", names(res$de_tables))]]
+    }
+
+    # Linear-only and neither: log2(linear_fc_cutoff %||% 1.5), as before.
+    legacy <- as.integer(abs(df$logFC) >= log2(1.5))
+    expect_identical(flags_with(list(linear_fc_cutoff = 1.5)), legacy)
+    expect_identical(flags_with(list()), legacy)
+    expect_identical(legacy, c(1L, 1L, 0L))
+    # logfc_cutoff alone is applied to |logFC| as given.
+    expect_identical(flags_with(list(logfc_cutoff = 1)), c(1L, 0L, 0L))
+    # Both set: logfc_cutoff wins, as in the computed-DE path.
+    expect_identical(flags_with(list(linear_fc_cutoff = 1.5, logfc_cutoff = 1)), c(1L, 0L, 0L))
+})

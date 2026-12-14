@@ -376,7 +376,9 @@ test_that("LFC_CO is unchanged for configurations without logfc_cutoff", {
 test_that("with logfc_cutoff, LFC_CO is the threshold the pass flags use", {
     skip_if_not_installed("openxlsx")
     # The manual_cutoffs formulas compare ABS(linearFC) with LFC_CO, and
-    # linearFC is the signed 2^logFC, so 2^logfc_cutoff is the same rule.
+    # linearFC is the signed 2^logFC, so 2^logfc_cutoff is the same threshold.
+    # (linearFC is rounded and the formulas compare p with <=, so a feature on
+    # a cutoff can still be called differently there: a known boundary issue.)
     for (mode in c("metabolomics", "lipidomics")) {
         expect_equal(lfc_co_value(mode, fc_cases$log_only), 2^0.8, info = mode)
         expect_equal(lfc_co_value(mode, fc_cases$both), 2, info = mode)
