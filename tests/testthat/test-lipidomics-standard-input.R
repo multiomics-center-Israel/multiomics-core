@@ -143,6 +143,18 @@ test_that("failed and missing translations keep their rows and their supplied cl
   expect_true(all(is.na(rd$bond_type[13:14])))
 })
 
+test_that("an entirely untranslated table keeps the classes the input parser gave", {
+  # No name in shorthand form: resolve_lipid_annotation() does not use Family
+  # then, and keeps the processed_wide parser's class (the class token of Name,
+  # as no ClassKey column is present). Documented in docs/input_data.md.
+  raw <- .std_raw()
+  raw$Name_Shorthand <- NA_character_
+  rd <- .std_run(raw)$pre$row_data
+  expect_identical(nrow(rd), nrow(raw))
+  expect_identical(rd$lipid_class, parse_lipid_class(raw$Name))
+  expect_identical(unique(rd$class_source), "input table, no shorthand names")
+})
+
 test_that("differential and class analyses keep every lipid and report the class source", {
   skip_if_not_installed("limma")
   skip_if_not_installed("ggplot2")

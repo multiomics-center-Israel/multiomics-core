@@ -2092,7 +2092,10 @@ if (!is.null(class_res$abundance) && !is.null(.cls_src) && nrow(.cls_src) > 0) {
     "table, used as it is: it is not an independently verified LIPID MAPS class, and a vendor ",
     "abbreviation can mean a different class there (in LipidSearch ST is a sulfatide, in LIPID MAPS ",
     "shorthand a sterol). A name without a class prefix and without a Family value is its own class; ",
-    "a feature with neither is counted as Unknown. The class of every lipid and its source are in ",
+    "a feature with neither is counted as Unknown. This holds when at least one name of the table is a ",
+    "shorthand name; when none is, every class is the one the input table gave (a ClassKey column or ",
+    "the class token of the name) and the Family column is not used. The class of every lipid and its ",
+    "source are in ",
     "lipid_chain_coverage.tsv (column class_source).\n\n"))
   print(knitr::kable(.cls_src, col.names = c("Class taken from", "Lipids")))
   cat("\n\n")
