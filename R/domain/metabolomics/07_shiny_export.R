@@ -449,10 +449,11 @@ build_shiny_payload_metabolomics <- function(
     # Canonical key names (overwrite init_shiny_payload defaults)
     payload$padj_cutoff <- de_cfg$padj_cutoff %||% de_cfg$p_cutoff %||% 0.05
 
-    linear_fc <- de_cfg$linear_fc_cutoff %||% 1.5
-    payload$log_fc_cutoff <- log2(linear_fc)
+    # Same keys as before; the values follow the DE step's resolver.
+    fc_cut <- de_fc_cutoff(de_cfg, "metabolomics")
+    payload$log_fc_cutoff <- fc_cut$log2fc_cutoff
 
-    payload$fc_cutoff <- linear_fc
+    payload$fc_cutoff <- fc_cut$linear_fc_cutoff
     # Build normalization method description. Report the ACTUAL selected sample
     # normalization (chosen_norm) rather than the legacy preprocessing$sample_norm
     # field, which stays at its template default (e.g. "pqn") even when

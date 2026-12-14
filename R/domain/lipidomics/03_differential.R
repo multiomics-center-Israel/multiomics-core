@@ -15,30 +15,29 @@
 #' the pipeline summary and the clustering annotations describe the run with
 #' the same ones, so a description cannot drift from what was applied.
 #'
-#' \code{logfc_cutoff} is applied to |log2 fold change| as given;
-#' \code{linear_fc_cutoff} is the older spelling, converted with
-#' \code{log2()}. When both are set, \code{logfc_cutoff} is used. Whether the
+#' The fold-change cutoff is resolved by \code{de_fc_cutoff()}, the resolver
+#' the Excel Cutoffs sheet and the static plots use: \code{linear_fc_cutoff}
+#' (recommended) is converted with \code{log2()}; \code{logfc_cutoff}, still
+#' accepted, is applied to |log2 fold change| as given and wins when both are
+#' set. Whether the
 #' p-value cutoff applies to the raw or the Benjamini-Hochberg adjusted p-value
 #' is read by \code{de_uses_adjusted_p()}, the resolver the Excel export uses,
 #' so the pass flags and the workbook's cutoff sheet cannot disagree about it.
 #'
 #' @param de_cfg The \code{modes$lipidomics$de} config block (may be NULL).
 #' @return list(p_cutoff, log2fc_cutoff, linear_fc_cutoff, use_adjusted_p):
-#'   \code{linear_fc_cutoff} is \code{2^log2fc_cutoff}, for display. A feature
+#'   \code{linear_fc_cutoff} is the same cutoff as a linear fold change, for
+#'   display (as configured, or \code{2^logfc_cutoff}). A feature
 #'   passes when its p-value is below \code{p_cutoff} and its absolute log2
 #'   fold change is at least \code{log2fc_cutoff} (see \code{build_de_summary()}).
 #' @examples
 #' lipid_de_thresholds(list(p_cutoff = 0.01, linear_fc_cutoff = 2))
 lipid_de_thresholds <- function(de_cfg) {
     de_cfg <- de_cfg %||% list()
-    log2fc_cutoff <- if (!is.null(de_cfg$logfc_cutoff)) {
-        de_cfg$logfc_cutoff
-    } else {
-        log2(de_cfg$linear_fc_cutoff %||% 1.5)
-    }
+    fc <- de_fc_cutoff(de_cfg, "lipidomics")
     list(p_cutoff         = de_cfg$p_cutoff %||% 0.05,
-         log2fc_cutoff    = log2fc_cutoff,
-         linear_fc_cutoff = 2^log2fc_cutoff,
+         log2fc_cutoff    = fc$log2fc_cutoff,
+         linear_fc_cutoff = fc$linear_fc_cutoff,
          use_adjusted_p   = de_uses_adjusted_p(de_cfg, "lipidomics"))
 }
 

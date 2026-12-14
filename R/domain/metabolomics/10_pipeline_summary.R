@@ -56,8 +56,10 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
     de_contrasts <- list()
 
     p_cut  <- metab_cfg$de$p_cutoff %||% 0.05
-    fc_lin <- metab_cfg$de$linear_fc_cutoff %||% 1.0
-    log2_fc <- if (fc_lin > 1) log2(fc_lin) else 0
+    # The fold-change cutoff as the DE step resolved it. This used to default
+    # to 1.0 when no key was set, while DE applied 1.5.
+    fc_cut  <- de_fc_cutoff(metab_cfg$de, "metabolomics")
+    log2_fc <- max(fc_cut$log2fc_cutoff, 0)
 
 
     if (!is.null(de_res$summary_df)) {
@@ -179,7 +181,7 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
             scaling      = norm_cfg$scaling %||% "none",
             de_method    = metab_cfg$de$method %||% "limma",
             p_cutoff     = metab_cfg$de$p_cutoff %||% 0.05,
-            fc_cutoff    = metab_cfg$de$linear_fc_cutoff %||% 1.0
+            fc_cutoff    = fc_cut$linear_fc_cutoff
         ),
         filtering = list(
             features_before = n_features_raw %||% 0,

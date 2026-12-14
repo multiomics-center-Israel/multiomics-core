@@ -560,6 +560,10 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 #' @param de_tbl Data frame with logFC, P.Value, adj.P.Val
 #' @param cfg Config list (sections de$p_cutoff, de$linear_fc_cutoff)
 #' @param title Plot title
+#' @param mode Mode string passed to \code{de_fc_cutoff()}, which resolves the
+#'   fold-change cutoff the way that mode's DE step does ("metabolomics" and
+#'   "lipidomics" also read \code{de$logfc_cutoff}). NULL reads
+#'   \code{de$linear_fc_cutoff} only.
 #' @param pvalue_type Which p-value to plot: "padj" (adjusted / FDR, default) or
 #'   "pval" (raw p-value). Selecting "pval" when the table has no raw p-value
 #'   column is an error — we'd rather fail loudly than silently draw the FDR plot
@@ -579,7 +583,7 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 #' Xiao et al. (2014), Bioinformatics 30(6):801-807.
 
 plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pval"),
-                         n_label = NULL, ...) {
+                         n_label = NULL, mode = NULL, ...) {
   pvalue_type <- match.arg(pvalue_type)
   n_label <- as.integer(n_label %||% cfg$de$volcano_n_label %||% 0L)
 
@@ -627,8 +631,7 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 
   # 2. Thresholds from config
   p_cut <- cfg$de$p_cutoff %||% 0.05
-  lin_fc_cut <- cfg$de$linear_fc_cutoff %||% 1.5
-  log2fc_cut <- log2(lin_fc_cut)
+  log2fc_cut <- de_fc_cutoff(cfg$de, mode)$log2fc_cutoff
 
   # 3. Prepare Data
   # We create a local 'plot_df' so we don't mess with the original de_tbl
@@ -757,9 +760,11 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 #' @param cfg mode config (e.g., config$modes$proteomics)
 #' @param title optional plot title
 #' @param use_adj logical; if TRUE uses adj.P.Val, else P.Value
+#' @param mode Mode string passed to \code{de_fc_cutoff()}; NULL reads
+#'   \code{de$linear_fc_cutoff} only (see \code{plot_volcano()}).
 #'
 #' @return ggplot object
-plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE) {
+plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE, mode = NULL) {
   stopifnot(is.data.frame(de_tbl))
   if (!("logFC" %in% colnames(de_tbl))) stop("plot_ma: de_tbl missing 'logFC' column.")
   
@@ -778,8 +783,7 @@ plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE) {
   
   # thresholds
   p_cut <- cfg$de$p_cutoff %||% 0.1
-  lin_fc_cut <- cfg$de$linear_fc_cutoff %||% 1.5
-  log2fc_cut <- log2(lin_fc_cut)
+  log2fc_cut <- de_fc_cutoff(cfg$de, mode)$log2fc_cutoff
   
   df <- de_tbl
   df$.A <- A

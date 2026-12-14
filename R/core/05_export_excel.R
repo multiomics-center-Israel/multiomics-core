@@ -57,6 +57,52 @@ de_uses_adjusted_p <- function(de_cfg, mode = "proteomics") {
     default
 }
 
+#' The fold-change cutoff of a mode's DE step, in both forms
+#'
+#' The one place the fold-change keys of a \code{de} block are turned into a
+#' threshold. The DE steps, the Cutoffs sheet, the static volcano and MA plots,
+#' the clustering annotations, the metabolomics report, pipeline summary and
+#' Shiny payload call it, so they all state and apply the same threshold.
+#'
+#' The threshold is the same; a comparison made with it elsewhere can still
+#' differ at the boundary. The workbook's \code{manual_cutoffs} formulas compare
+#' the rounded \code{linearFC} column (3 significant digits) with
+#' \code{LFC_CO}, and compare the p-value with \code{<=} where the pass flags
+#' use \code{<}, so a feature lying on a cutoff can be called differently there.
+#'
+#' \code{linear_fc_cutoff} is the recommended key: a linear fold change,
+#' compared on |log2 fold change| as \code{log2(linear_fc_cutoff)}.
+#' Metabolomics and lipidomics also accept \code{logfc_cutoff}, applied to
+#' |log2 fold change| as given; when both are set, \code{logfc_cutoff} is used,
+#' as their DE steps always did. RNA and proteomics DE never read
+#' \code{logfc_cutoff}, so it is ignored for them (and for an unknown or NULL
+#' mode) and their thresholds are unchanged. Neither key gives a fold change of
+#' 1.5.
+#'
+#' The key that was set is returned as given, so a configuration that sets
+#' only \code{linear_fc_cutoff} gets exactly that number back (not
+#' \code{2^log2()} of it); the other form is derived from it.
+#'
+#' @param de_cfg The \code{de} config list for the mode (may be NULL).
+#' @param mode Mode string, e.g. "metabolomics", "lipidomics", "rna",
+#'   "proteomics"; NULL reads \code{linear_fc_cutoff} only.
+#' @return list(log2fc_cutoff, linear_fc_cutoff): the cutoff on |log2 fold
+#'   change| and the same cutoff as a linear fold change
+#'   (\code{2^log2fc_cutoff}).
+#' @examples
+#' de_fc_cutoff(list(linear_fc_cutoff = 1.5), "metabolomics")
+#' de_fc_cutoff(list(logfc_cutoff = 1), "lipidomics")
+de_fc_cutoff <- function(de_cfg, mode = NULL) {
+    de_cfg <- de_cfg %||% list()
+    reads_log_key <- length(mode) == 1L && mode %in% c("metabolomics", "lipidomics")
+    if (reads_log_key && !is.null(de_cfg$logfc_cutoff)) {
+        log2fc <- de_cfg$logfc_cutoff
+        return(list(log2fc_cutoff = log2fc, linear_fc_cutoff = 2^log2fc))
+    }
+    linear_fc <- de_cfg$linear_fc_cutoff %||% 1.5
+    list(log2fc_cutoff = log2(linear_fc), linear_fc_cutoff = linear_fc)
+}
+
 #' Drop worksheet relationships for parts openxlsx never writes
 #'
 #' \code{openxlsx::addWorksheet()} registers a drawing relationship, a
@@ -142,7 +188,7 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
 
     FDR_ADJ <- de_uses_adjusted_p(de_cfg, mode)
     P_CUTOFF <- de_cfg$p_cutoff %||% 0.05
-    LINEAR_FC_CUTOFF <- de_cfg$linear_fc_cutoff %||% 1.5
+    LINEAR_FC_CUTOFF <- de_fc_cutoff(de_cfg, mode)$linear_fc_cutoff
 
     if (sheet %in% names(wb)) openxlsx::removeWorksheet(wb, sheet)
     openxlsx::addWorksheet(wb, sheetName = sheet, gridLines = TRUE)

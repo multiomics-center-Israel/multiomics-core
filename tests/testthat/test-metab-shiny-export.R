@@ -741,3 +741,21 @@ test_that("the pipeline hands the payload the report's own mummichog sections", 
         expect_false("metab_mummichog_report_pathways" %in% deps, info = enabled)
     }
 })
+
+
+# ---- fold-change cutoff fields (#525) ----------------------------------------
+
+test_that("the payload's cutoff fields follow de_fc_cutoff(), with the same keys", {
+    fx <- make_metab_export_fixture()
+    lin <- build_metab_payload(fx)
+    # Linear-only: unchanged values.
+    expect_identical(lin$fc_cutoff, 1.5)
+    expect_identical(lin$log_fc_cutoff, log2(1.5))
+
+    fx$config$modes$metabolomics$de$logfc_cutoff <- 1
+    both <- build_metab_payload(fx)
+    # logfc_cutoff wins, as in the DE step; the linear form is 2^logfc_cutoff.
+    expect_identical(both$log_fc_cutoff, 1)
+    expect_identical(both$fc_cutoff, 2)
+    expect_identical(names(both), names(lin))
+})

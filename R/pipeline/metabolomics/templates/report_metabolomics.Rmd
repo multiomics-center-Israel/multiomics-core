@@ -362,6 +362,9 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 # ---------------------------------------------------------------------------
 cfg       <- params$config
 metab_cfg <- cfg$modes$metabolomics
+# The fold-change cutoff as the DE step resolved it (de_fc_cutoff()): every
+# section below states and draws this one threshold.
+fc_cut_metab <- de_fc_cutoff(metab_cfg$de, "metabolomics")
 
 # ---------------------------------------------------------------------------
 # Report section visibility (all TRUE by default; override via config)
@@ -576,12 +579,7 @@ if (!is.null(de_contrasts) && length(de_contrasts) > 0 && !is.null(de_res$summar
   padj_cut <- metab_cfg$de$p_cutoff %||% 0.05
   # Match the DE significance gate (build_de_summary): adjusted (default) or raw.
   pcol_de <- if (isTRUE(metab_cfg$de$use_adjusted_pval %||% TRUE)) "adj.P.Val" else "P.Value"
-  if (!is.null(metab_cfg$de$logfc_cutoff)) {
-    log2_lfc <- metab_cfg$de$logfc_cutoff
-  } else {
-    lfc_cut  <- metab_cfg$de$linear_fc_cutoff %||% 1.5
-    log2_lfc <- log2(lfc_cut)
-  }
+  log2_lfc <- fc_cut_metab$log2fc_cutoff
 
   cat("<div style='margin: 12px 0;'>\n")
   cat("<strong>Differential Expression per Contrast:</strong>\n<ul style='margin: 6px 0; padding-left: 20px;'>\n")
@@ -674,7 +672,7 @@ if (!is.na(.tm_n_before) && !is.na(.tm_n_after) && .tm_n_before > 0) {
         sprintf("%s (p &le; %s, |linear FC| &ge; %s)",
                 toupper(metab_cfg$de$method %||% "limma"),
                 signif(metab_cfg$de$p_cutoff %||% 0.05, 3),
-                metab_cfg$de$linear_fc_cutoff %||% 1.5))
+                fc_cut_metab$linear_fc_cutoff))
 cat('</tbody></table>\n')
 ```
 
@@ -733,7 +731,7 @@ settings <- data.frame(
     norm_method,
     de_method,
     as.character(metab_cfg$de$p_cutoff %||% 0.05),
-    as.character(metab_cfg$de$linear_fc_cutoff %||% 1.5),
+    as.character(fc_cut_metab$linear_fc_cutoff),
     if (!is.null(rf_res)) "Enabled" else "Disabled",
     if (!is.null(plsda_res)) "Enabled" else "Disabled",
     if (!is.null(enrichment_res)) "Enabled" else "Disabled"
@@ -1028,11 +1026,7 @@ if (!is.null(qc_res$files)) {
 
 ```{r cutoff-panel, results='asis'}
 if (exists("cutoff_panel_html")) {
-    .lfc_default <- if (!is.null(metab_cfg$de$logfc_cutoff)) {
-        metab_cfg$de$logfc_cutoff
-    } else {
-        log2(metab_cfg$de$linear_fc_cutoff %||% 1.5)
-    }
+    .lfc_default <- fc_cut_metab$log2fc_cutoff
     .p_default <- metab_cfg$de$p_cutoff %||% 0.05
     cat(cutoff_panel_html(.lfc_default, .p_default,
         default_ptype = if (isTRUE(metab_cfg$de$use_adjusted_pval %||% TRUE)) "padj" else "pval"))
@@ -1046,14 +1040,7 @@ padj_cut_de <- metab_cfg$de$p_cutoff %||% 0.05
 use_adj_de     <- isTRUE(metab_cfg$de$use_adjusted_pval %||% TRUE)
 pcol_de        <- if (use_adj_de) "adj.P.Val" else "P.Value"
 ptype_label_de <- if (use_adj_de) "adjusted p-value" else "raw p-value"
-# logfc_cutoff is applied directly to |logFC| (in the transform's scale).
-# linear_fc_cutoff is a backwards-compat alias converted via log2().
-if (!is.null(metab_cfg$de$logfc_cutoff)) {
-  log2_lfc_de <- metab_cfg$de$logfc_cutoff
-} else {
-  lfc_cut_de  <- metab_cfg$de$linear_fc_cutoff %||% 1.5
-  log2_lfc_de <- log2(lfc_cut_de)
-}
+log2_lfc_de <- fc_cut_metab$log2fc_cutoff
 
 # Build feature_id -> Name lookup
 name_map_v <- NULL
@@ -3144,7 +3131,7 @@ make_dt(files_tbl, "Key Output Files")
 
 ```{r methods-text, results='asis'}
 padj_cut_m <- metab_cfg$de$p_cutoff %||% 0.05
-lfc_cut_m  <- metab_cfg$de$linear_fc_cutoff %||% 1.5
+lfc_cut_m  <- fc_cut_metab$linear_fc_cutoff
 # Resolved as the DE step resolves it: significance is gated on the raw
 # p-value when de$use_adjusted_pval is false, and the text must say so.
 p_label_m <- if (isTRUE(metab_cfg$de$use_adjusted_pval %||% TRUE))
