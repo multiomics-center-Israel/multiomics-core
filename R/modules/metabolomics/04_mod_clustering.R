@@ -71,7 +71,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
   annot_context <- list(
     summary_df    = de_res$summary_df,
     p_cutoff      = de_cfg$p_cutoff %||% 0.05,
-    log2fc_cutoff = log2(de_cfg$linear_fc_cutoff %||% 1.5),
+    log2fc_cutoff = de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff,
     id_col        = "feature_id"
   )
   

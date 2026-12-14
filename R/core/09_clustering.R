@@ -52,8 +52,6 @@ run_binary_patterns <- function(expr_mat_corr,
   stopifnot(is.data.frame(meta))
   stopifnot(is.character(de_features))
   
-  de_cfg <- cfg$de %||% list()  
-  
   # If no separate counts matrix provided, use the corr matrix for gating (legacy behavior)
   if (is.null(expr_mat_counts)) {
     expr_mat_counts <- expr_mat_corr
@@ -224,11 +222,6 @@ run_binary_patterns <- function(expr_mat_corr,
     }
     
     # Build DE pattern row annotations (up/down per contrast)
-    
-    lin_fc_cutoff <- de_cfg$linear_fc_cutoff %||% 1.5
-    log2fc_cutoff <- log2(lin_fc_cutoff)
-    
-    
     p_bin <- wrap_clustering_heatmap(
       expr_mat = mat2plot,
       meta = meta2,

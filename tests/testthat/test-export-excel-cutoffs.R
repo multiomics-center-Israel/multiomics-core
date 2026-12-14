@@ -11,6 +11,10 @@
 #   C4 the manual_cutoffs formulas reference FDR_CO (not PVAL_CO) for "rna"
 #   C5 the pruning is inert: a workbook holding a real image keeps its drawing
 #   C6 a vsn proteomics run adds a note under the cutoffs; the cells are unchanged
+#   C7 de_fc_cutoff resolves linear-only, log-only, both and neither, per mode,
+#      exactly as the DE steps and the old Excel/plot code did (#525)
+#   C8 the Cutoffs sheet's LFC_CO cell follows the resolver: unchanged without
+#      logfc_cutoff, the DE threshold with it
 #
 # All fixtures are synthetic (g1/g2/g3, S1..S4) — no project data.
 
@@ -290,4 +294,93 @@ test_that("pruning is inert when the sheet really holds a drawing", {
     expect_true(file.exists(file.path(dir, "xl", "drawings", "drawing1.xml")))
     expect_equal(dangling_rel_targets(dir), character(0))
     expect_equal(dangling_overrides(dir), character(0))
+})
+
+
+# ---- C7: one fold-change resolver (#525) ------------------------------------
+
+# What the code resolved before de_fc_cutoff(): the metabolomics/lipidomics DE
+# steps honoured logfc_cutoff first; the Cutoffs sheet and the static plots
+# read linear_fc_cutoff only.
+legacy_de_log2fc <- function(de_cfg) {
+    if (!is.null(de_cfg$logfc_cutoff)) de_cfg$logfc_cutoff else log2(de_cfg$linear_fc_cutoff %||% 1.5)
+}
+legacy_linear_only <- function(de_cfg) de_cfg$linear_fc_cutoff %||% 1.5
+
+fc_cases <- list(
+    linear_only = list(linear_fc_cutoff = 1.2),
+    log_only    = list(logfc_cutoff = 0.8),
+    both        = list(linear_fc_cutoff = 1.5, logfc_cutoff = 1),
+    neither     = list(p_cutoff = 0.05)
+)
+
+test_that("de_fc_cutoff resolves the four key combinations as the DE steps did", {
+    for (mode in c("metabolomics", "lipidomics")) {
+        for (nm in names(fc_cases)) {
+            cfg <- fc_cases[[nm]]
+            fc  <- de_fc_cutoff(cfg, mode)
+            info <- paste(mode, nm)
+            expect_identical(fc$log2fc_cutoff, legacy_de_log2fc(cfg), info = info)
+            expect_equal(fc$linear_fc_cutoff, 2^fc$log2fc_cutoff, info = info)
+        }
+        # logfc_cutoff wins when both are set; neither gives 1.5.
+        expect_identical(de_fc_cutoff(fc_cases$both, mode)$log2fc_cutoff, 1)
+        expect_identical(de_fc_cutoff(fc_cases$neither, mode)$linear_fc_cutoff, 1.5)
+        expect_identical(de_fc_cutoff(NULL, mode), de_fc_cutoff(list(), mode))
+    }
+})
+
+test_that("a configured linear_fc_cutoff comes back exactly, not through 2^log2()", {
+    for (mode in list("metabolomics", "lipidomics", "rna", "proteomics", NULL)) {
+        fc <- de_fc_cutoff(list(linear_fc_cutoff = 1.2), mode)
+        expect_identical(fc$linear_fc_cutoff, 1.2)
+        expect_identical(fc$log2fc_cutoff, log2(1.2))
+    }
+})
+
+test_that("modes whose DE step never reads logfc_cutoff keep the linear cutoff", {
+    # RNA and proteomics DE gate on log2(linear_fc_cutoff) only; a stray
+    # logfc_cutoff must not move their Cutoffs sheet or plots.
+    for (mode in list("rna", "proteomics", NULL)) {
+        for (nm in names(fc_cases)) {
+            cfg <- fc_cases[[nm]]
+            fc  <- de_fc_cutoff(cfg, mode)
+            expect_identical(fc$linear_fc_cutoff, legacy_linear_only(cfg), info = nm)
+            expect_identical(fc$log2fc_cutoff, log2(legacy_linear_only(cfg)), info = nm)
+        }
+    }
+})
+
+# ---- C8: the Cutoffs sheet --------------------------------------------------
+
+lfc_co_value <- function(mode, de_cfg) {
+    wb <- openxlsx::createWorkbook()
+    cfg <- list(modes = stats::setNames(list(list(de = de_cfg)), mode))
+    add_cutoffs_sheet_legacy(wb, cfg, mode = mode)
+    f <- tempfile(fileext = ".xlsx")
+    openxlsx::saveWorkbook(wb, f)
+    openxlsx::read.xlsx(f, sheet = "Cutoffs", rows = 6, cols = 3, colNames = FALSE)[[1]]
+}
+
+test_that("LFC_CO is unchanged for configurations without logfc_cutoff", {
+    skip_if_not_installed("openxlsx")
+    for (mode in c("metabolomics", "lipidomics", "rna", "proteomics")) {
+        for (nm in c("linear_only", "neither")) {
+            cfg <- fc_cases[[nm]]
+            expect_identical(lfc_co_value(mode, cfg), legacy_linear_only(cfg),
+                             info = paste(mode, nm))
+        }
+    }
+})
+
+test_that("with logfc_cutoff, LFC_CO is the threshold the pass flags use", {
+    skip_if_not_installed("openxlsx")
+    # The manual_cutoffs formulas compare ABS(linearFC) with LFC_CO, and
+    # linearFC is the signed 2^logFC, so 2^logfc_cutoff is the same rule.
+    for (mode in c("metabolomics", "lipidomics")) {
+        expect_equal(lfc_co_value(mode, fc_cases$log_only), 2^0.8, info = mode)
+        expect_equal(lfc_co_value(mode, fc_cases$both), 2, info = mode)
+    }
+    # RNA does not read logfc_cutoff: its sheet keeps the linear cutoff.
+    expect_identical(lfc_co_value("rna", fc_cases$both), 1.5)
 })

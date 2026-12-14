@@ -151,3 +151,36 @@ test_that("plot_ma still builds (it shares the point layer's look, not the cap)"
     p <- plot_ma(de, volcano_cfg, title = "x")
     expect_s3_class(ggplot2::ggplot_build(p), "ggplot_built")
 })
+
+
+# ---- the fold-change cutoff follows the DE step's resolver (#525) -----------
+
+test_that("static volcano and MA plots use the mode's resolved fold-change cutoff", {
+    # F1 has |log2FC| = 0.8: above log2(1.5) but below logfc_cutoff = 1.
+    de <- data.frame(FeatureID = c("F1", "F2", "F3"),
+                     logFC     = c(0.8, -2.0, 0.1),
+                     AveExpr   = c(10, 10, 10),
+                     P.Value   = c(1e-4, 1e-4, 1e-4),
+                     adj.P.Val = c(1e-3, 1e-3, 1e-3),
+                     stringsAsFactors = FALSE)
+    cfg <- list(de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5, logfc_cutoff = 1))
+    dir_of <- function(p) {
+        d <- p$data
+        stats::setNames(as.character(d$.direction), d$FeatureID)[c("F1", "F2", "F3")]
+    }
+
+    # Metabolomics and lipidomics DE flag with logfc_cutoff, and so do their plots.
+    for (mode in c("metabolomics", "lipidomics")) {
+        expect_identical(unname(dir_of(plot_volcano(de, cfg, mode = mode))), c("NS", "Down", "NS"),
+                         info = mode)
+        expect_identical(unname(dir_of(plot_ma(de, cfg, mode = mode))), c("NS", "Down", "NS"),
+                         info = mode)
+    }
+    # Without a mode (RNA, proteomics) the plots read linear_fc_cutoff, as before.
+    expect_identical(unname(dir_of(plot_volcano(de, cfg))), c("Up", "Down", "NS"))
+    expect_identical(unname(dir_of(plot_ma(de, cfg))), c("Up", "Down", "NS"))
+    # A linear-only config draws the same plot with or without a mode.
+    lin <- list(de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))
+    expect_identical(dir_of(plot_volcano(de, lin, mode = "metabolomics")),
+                     dir_of(plot_volcano(de, lin)))
+})

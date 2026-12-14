@@ -201,8 +201,7 @@ load_precomputed_metabolomics_de <- function(config) {
     if (is.list(de_files)) de_files <- unlist(de_files)
 
     padj_cutoff <- de_cfg$p_cutoff %||% 0.05
-    linear_fc   <- de_cfg$linear_fc_cutoff %||% 1.5
-    log2fc_cut  <- log2(linear_fc)
+    log2fc_cut  <- de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff
     # Match the computed-DE path (build_de_summary): gate on the adjusted
     # (default) or raw p-value per de$use_adjusted_pval.
     use_adjusted_pval <- isTRUE(de_cfg$use_adjusted_pval %||% TRUE)
@@ -521,14 +520,7 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # Thresholds for significance flags
     padj_cutoff <- de_cfg$p_cutoff %||% 0.05
 
-    # logfc_cutoff: applied directly to |logFC| in whatever scale the DE matrix uses.
-    # linear_fc_cutoff: convenience alias — converted via log2() for backwards compat.
-    if (!is.null(de_cfg$logfc_cutoff)) {
-        log2fc_cut <- de_cfg$logfc_cutoff
-    } else {
-        linear_fc  <- de_cfg$linear_fc_cutoff %||% 1.5
-        log2fc_cut <- log2(linear_fc)
-    }
+    log2fc_cut <- de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff
 
     # Raw filtered matrix for computing log2(FC) from intensity ratios
     # (MetaboAnalyst-compatible: FC = mean_B / mean_A on raw scale). Align it to

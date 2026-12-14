@@ -93,7 +93,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
                 pv <- plot_volcano(ctr_tbl, cfg,
                                    title = paste0("Volcano: ", ctr_label,
                                                   " (", if (ptype == "padj") "adj.P.Val" else "P.Value", ")"),
-                                   pvalue_type = ptype)
+                                   pvalue_type = ptype, mode = "metabolomics")
                 ggplot2::ggsave(f_volcano, pv, width = 8, height = 6, dpi = 300)
                 pv
             }, error = function(e) {
@@ -121,7 +121,7 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
         # MA plot (using core plot_ma)
         f_ma <- file.path(out_qc, paste0("MA_", ctr_label, ".png"))
         p_ma <- tryCatch({
-            pm <- plot_ma(ctr_tbl, cfg, title = paste0("MA: ", ctr_label))
+            pm <- plot_ma(ctr_tbl, cfg, title = paste0("MA: ", ctr_label), mode = "metabolomics")
             ggplot2::ggsave(f_ma, pm, width = 8, height = 6, dpi = 300)
             pm
         }, error = function(e) {

@@ -1005,11 +1005,7 @@ run_metabolomics_ora <- function(pre, de_res, config, contrast = NULL) {
     # ---- Determine significance thresholds ----
     de_cfg       <- cfg$de %||% list()
     p_cutoff     <- de_cfg$p_cutoff %||% 0.05
-    if (!is.null(de_cfg$logfc_cutoff)) {
-        lfc_cutoff <- de_cfg$logfc_cutoff
-    } else {
-        lfc_cutoff <- log2(de_cfg$linear_fc_cutoff %||% 1.5)
-    }
+    lfc_cutoff   <- de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff
     mapping_file <- enr_cfg$mapping_file
     # Provenance: checksum of the mapping table before anything reads it.
     mapping_md5_read <- .metab_prov_md5(mapping_file)
