@@ -11,6 +11,8 @@
 #     boundary, under either p-value type, or because linearFC is rounded;
 #   - the Executive Summary is static: nothing in it is tied to the
 #     interactive cutoff panel;
+#   - the tested count is per contrast and counts p-values, not table rows,
+#     and the pipeline summary stores that count (#547);
 #   - the Top DE heatmaps show exactly the flagged lipids
 #     (lipid_de_heatmap_features()), ranked by the configured p-value type.
 
@@ -141,7 +143,9 @@ test_that("counts follow the pass flags at the exact boundaries (adjusted p)", {
   expect_identical(as.integer(counts$per_contrast$down), 2L)   # F2, F8
   expect_identical(as.integer(counts$per_contrast$total), 4L)
   expect_identical(counts$n_unique, 4L)
-  expect_identical(counts$n_tested, 8L)
+  # Every feature has a p-value here, so every one was tested.
+  expect_identical(counts$per_contrast$tested, 8L)
+  expect_null(counts$n_tested)
   # The counts are the flags, nothing else.
   expect_identical(as.integer(counts$per_contrast$total),
                    sum(res$summary_df$pass.A_vs_B == 1, na.rm = TRUE))
@@ -242,7 +246,7 @@ test_that("zero significant features is a count; DE not run is not", {
   expect_type(none, "list")
   expect_identical(none$n_unique, 0L)
   expect_identical(counts_of(none), c(0L, 0L, 0L))
-  expect_identical(none$n_tested, 2L)
+  expect_identical(none$per_contrast$tested, 2L)
 
   # What mod_lipidomics_de() returns when differential analysis is disabled.
   expect_null(lipid_de_counts(list(summary_df = NULL, method = NULL)))
@@ -290,6 +294,60 @@ test_that("the report takes its rule and its flags from the pipeline", {
   expect_match(methods, "de_rule", fixed = TRUE)
   expect_no_match(methods, "adjusted p-value <=|adjusted p <=|leq")
   expect_no_match(methods, "Reactome|v1\\.0")
+})
+
+
+# ---- tested lipids per contrast (#547) ---------------------------------------
+
+test_that("a lipid without a p-value is not counted as tested", {
+  counts <- lipid_de_counts(de_result(list(A_vs_B = de_table(
+    logFC = c(2,   -2,   1,  1),
+    p     = c(.001, .001, NA, .2),
+    padj  = c(.01,  .01,  NA, .4)))))
+  expect_identical(counts$per_contrast$tested, 3L)
+  # The flags are unchanged: the untested lipid is never flagged.
+  expect_identical(counts_of(counts), c(1L, 1L, 2L))
+})
+
+test_that("tested lipids are counted separately for each contrast", {
+  counts <- lipid_de_counts(de_result(list(
+    A_vs_C = de_table(logFC = c(2, 2, 2, 2), p = c(.001, NA, .001, .5),
+                      padj = c(.01, NA, .01, .9)),
+    B_vs_C = de_table(logFC = c(2, 2, 2, 2), p = c(NA, NA, .001, .5),
+                      padj = c(NA, NA, .01, .9)),
+    D_vs_C = de_table(logFC = c(2, 2, 2, 2), p = rep(NA_real_, 4),
+                      padj = rep(NA_real_, 4)))))
+  expect_identical(counts$per_contrast$contrast, c("A_vs_C", "B_vs_C", "D_vs_C"))
+  expect_identical(counts$per_contrast$tested, c(3L, 2L, 0L))
+  # Zero tested is a count, not "not run".
+  expect_identical(as.integer(counts$per_contrast$total), c(2L, 1L, 0L))
+})
+
+test_that("zero significant lipids still report the lipids tested", {
+  counts <- lipid_de_counts(de_result(list(A_vs_B = de_table(
+    logFC = c(2, -2, 2), p = c(.5, NA, .6), padj = c(.9, NA, .9)))))
+  expect_identical(counts$n_unique, 0L)
+  expect_identical(counts_of(counts), c(0L, 0L, 0L))
+  expect_identical(counts$per_contrast$tested, 2L)
+})
+
+test_that("the pipeline summary stores each contrast's own tested count", {
+  config <- list(project = list(name = "synthetic"),
+                 modes = list(lipidomics = list(de = list())))
+  pre <- list(meta = data.frame(sample_type = c("A", "B", "C"), stringsAsFactors = FALSE))
+  res <- de_result(list(
+    A_vs_C = de_table(logFC = c(2, 2, 2), p = c(.001, NA, .5), padj = c(.01, NA, .9)),
+    B_vs_C = de_table(logFC = c(2, 2, 2), p = c(.001, .001, .5), padj = c(.01, .01, .9))))
+  stats <- suppressMessages(collect_lipid_pipeline_stats(config, pre, res, NULL, NULL))
+  expect_true(stats$de$ran)
+  expect_identical(stats$de$contrasts$A_vs_C$tested, 2L)
+  expect_identical(stats$de$contrasts$B_vs_C$tested, 3L)
+
+  # DE not run: no contrast and no tested count, rather than a zero.
+  not_run <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, list(summary_df = NULL, method = NULL), NULL, NULL))
+  expect_false(not_run$de$ran)
+  expect_length(not_run$de$contrasts, 0)
 })
 
 
