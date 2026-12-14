@@ -52,7 +52,8 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
     # The pipeline's own pass flags, counted by lipid_de_counts(), and the
     # thresholds as lipid_de_thresholds() resolved them for the DE step. The
     # total counts a feature once, however many contrasts flagged it; up and
-    # down are summed over the contrasts.
+    # down are summed over the contrasts. `tested` is per contrast: the
+    # features with a p-value in that contrast.
     #
     # de_counts is NULL when differential analysis did not run. That is not
     # "nothing was significant": the counts stay NA and de_ran says why, so no
@@ -69,7 +70,7 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
             row <- de_counts$per_contrast[i, ]
             de_contrasts[[row$contrast]] <- list(
                 name = row$contrast, total = row$total,
-                up = row$up, down = row$down, tested = de_counts$n_tested)
+                up = row$up, down = row$down, tested = row$tested)
             n_de_up <- n_de_up + row$up; n_de_down <- n_de_down + row$down
         }
     }

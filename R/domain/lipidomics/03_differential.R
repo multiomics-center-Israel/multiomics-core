@@ -112,19 +112,27 @@ lipid_de_direction <- function(summary_df, contrast) {
 #' \code{linearFC.<contrast>}, so these counts and the Direction column of the
 #' report's tables always agree.
 #'
+#' A feature counts as tested in a contrast when it has a p-value there
+#' (\code{pvalue.<contrast>} not NA). A feature can be in the DE table and
+#' still be untested in a contrast, for instance with too few observations or,
+#' in a paired run, too few complete pairs, so the count can differ between
+#' contrasts and be smaller than the number of rows of \code{summary_df}.
+#'
 #' @param de_res DE results from \code{mod_lipidomics_de()}.
 #' @return NULL when differential analysis did not run (no \code{summary_df}).
-#'   Otherwise list(per_contrast, n_unique, n_tested): \code{per_contrast} a
-#'   data.frame(contrast, up, down, total), one row per contrast in the order
-#'   of \code{de_res$de_tables}; \code{n_unique} the number of features flagged
-#'   in at least one contrast, each counted once; \code{n_tested} the number of
-#'   features tested. Zero flagged features give zeros, not NULL.
+#'   Otherwise list(per_contrast, n_unique): \code{per_contrast} a
+#'   data.frame(contrast, up, down, total, tested), one row per contrast in the
+#'   order of \code{de_res$de_tables}, where \code{tested} is the number of
+#'   features with a p-value in that contrast (NA if the summary has no
+#'   \code{pvalue.<contrast>} column); \code{n_unique} the number of features
+#'   flagged in at least one contrast, each counted once. Zero flagged or zero
+#'   tested features give zeros, not NULL.
 #' @examples
 #' de_res <- list(
 #'     de_tables  = list(A_vs_B = NULL),
 #'     summary_df = data.frame(feature_id = c("F1", "F2"),
-#'                             linearFC.A_vs_B = c(2, -3), pass.A_vs_B = c(1L, 0L),
-#'                             pass_any_contrast = c(1L, 0L)))
+#'                             linearFC.A_vs_B = c(2, -3), pvalue.A_vs_B = c(0.001, NA),
+#'                             pass.A_vs_B = c(1L, 0L), pass_any_contrast = c(1L, 0L)))
 #' lipid_de_counts(de_res)
 lipid_de_counts <- function(de_res) {
     summary_df <- de_res$summary_df
@@ -145,10 +153,13 @@ lipid_de_counts <- function(de_res) {
                                    stringsAsFactors = FALSE)
     }
     rownames(per_contrast) <- NULL
+    per_contrast$tested <- vapply(per_contrast$contrast, function(cn) {
+        p <- summary_df[[paste0("pvalue.", cn)]]
+        if (is.null(p)) NA_integer_ else sum(!is.na(p))
+    }, integer(1), USE.NAMES = FALSE)
     any_flag <- summary_df$pass_any_contrast
     list(per_contrast = per_contrast,
-         n_unique     = sum(!is.na(any_flag) & any_flag == 1),
-         n_tested     = nrow(summary_df))
+         n_unique     = sum(!is.na(any_flag) & any_flag == 1))
 }
 
 
