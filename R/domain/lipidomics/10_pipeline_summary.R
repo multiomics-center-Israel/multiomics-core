@@ -101,7 +101,8 @@ collect_lipid_pipeline_stats <- function(config, pre, de_res,
         }
         # Directional ORA: one row per contrast, direction and class.
         if (!is.null(class_res$ora) && is.data.frame(class_res$ora)) {
-            n_class_ora_sig <- sum(!is.na(class_res$ora$fdr) & class_res$ora$fdr < 0.05)
+            n_class_ora_sig <- sum(!is.na(class_res$ora$fdr) &
+                                   class_res$ora$fdr < lipid_class_fdr_cutoff())
         }
     }
 

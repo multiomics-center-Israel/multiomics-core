@@ -443,6 +443,35 @@ test_that("brackets are drawn for FDR < 0.05, never for a raw p-value", {
   expect_identical(fdr_stars(c(0.0005, 0.005, 0.03, 0.05, NA)), c("***", "**", "*", "", ""))
 })
 
+test_that("one class FDR cutoff, unchanged at 0.05, draws brackets and colours the ORA plot", {
+  skip_if_not_installed("ggplot2")
+  expect_identical(lipid_class_fdr_cutoff(), 0.05)
+
+  # The cutoff is strict: an FDR equal to it is not significant.
+  long <- data.frame(category = rep(c("x", "y"), each = 6),
+                     group = rep(rep(c("A", "B"), each = 3), 2),
+                     value = c(1, 2, 3, 4, 5, 6, 3, 2, 1, 3, 2, 1),
+                     stringsAsFactors = FALSE)
+  stats <- data.frame(category = c("x", "y"), contrast = "B_vs_A", num = "B", den = "A",
+                      log2FC = c(1, 1), p_value = c(0.01, 0.01), fdr = c(0.049, 0.05),
+                      stringsAsFactors = FALSE)
+  p <- plot_group_bars_stats(long, stats, "t", "y")
+  geoms <- vapply(p$layers, function(l) class(l$geom)[1], character(1))
+  text_layer <- p$layers[[which(geoms == "GeomText")]]
+  expect_identical(as.character(text_layer$data$category), "x")
+
+  # The ORA colours keep their labels.
+  ora <- data.frame(contrast = "B_vs_A", expression = "B - A",
+                    direction = c("Up", "Up", "Down"), lipid_class = c("PC", "PE", "TG"),
+                    n_class = 5L, n_changed = c(3L, 1L, 2L), n_changed_total = 6L,
+                    pct_class_changed = 20, expected = 1, odds_ratio = 2,
+                    p_value = c(0.001, 0.03, 0.5), fdr = c(0.01, 0.2, 0.6),
+                    stringsAsFactors = FALSE)
+  p_ora <- plot_class_ora_contrast(ora, "t")
+  expect_identical(as.character(p_ora$data$sig),
+                   c("FDR < 0.05", "p < 0.05 (FDR >= 0.05)", "n.s."))
+})
+
 test_that("a bracket sits on its own category when a listed category is absent", {
   skip_if_not_installed("ggplot2")
   # Real data rarely has short chains: two of the four length categories occur.
