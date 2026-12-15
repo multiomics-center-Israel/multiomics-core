@@ -92,9 +92,10 @@
 #'   \code{figs}; \code{coverage} holds the shorthand source, the numbers of
 #'   lipids, resolved lipids, lipids contributing fatty chains and fatty-chain
 #'   occurrences, \code{by_status}, the number of lipids per parsing
-#'   outcome, and \code{by_class_source}, the number of lipids per source of
-#'   their class (\code{resolve_lipid_annotation()}). The per-lipid
-#'   \code{class_source} is also written to lipid_chain_coverage.tsv.
+#'   outcome, \code{by_class_source}, the number of lipids per source of
+#'   their class (\code{resolve_lipid_annotation()}), and \code{per_lipid},
+#'   the per-lipid table written to lipid_chain_coverage.tsv (parse outcome
+#'   and \code{class_source}).
 #'   A paired study adds \code{pairing}: list(column, method).
 mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
@@ -136,7 +137,10 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
         n_chain_occurrences = attr(chains, "n_chain_occurrences"),
         by_status           = by_status,
         by_class_source     = by_class_source,
-        excluded_classes    = .chain_excluded_classes
+        excluded_classes    = .chain_excluded_classes,
+        # The table lipid_chain_coverage.tsv holds: the parse outcome and class
+        # source of every lipid.
+        per_lipid           = per_lipid
     )
     message(sprintf(
         "lipid class analysis: shorthand names from '%s'; %d of %d lipids resolved, %d contribute fatty chains (%d chain occurrences)",

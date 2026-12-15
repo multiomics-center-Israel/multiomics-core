@@ -449,6 +449,29 @@ test_that("write_lipidomics_final_results() writes the TSV and both workbooks", 
     write_lipidomics_final_results(s$pre_bio, NULL, s$config, out)), character(0))
 })
 
+test_that("build_lipidomics_final_results() is the table the writer saves", {
+  skip_if_not_installed("openxlsx")
+  skip_if_not_installed("limma")
+  s   <- .lipid_setup()
+  out <- withr::local_tempdir()
+  de  <- suppressMessages(run_lipidomics_de(s$pre_bio, s$config))
+  fr  <- suppressMessages(build_lipidomics_final_results(s$pre_bio, de))
+  files <- suppressMessages(suppressWarnings(
+    write_lipidomics_final_results(s$pre_bio, de, s$config, out)))
+  tsv <- utils::read.delim(files[basename(files) == "Final_results_lipidomics.tsv"],
+                           check.names = FALSE, stringsAsFactors = FALSE)
+
+  expect_identical(names(tsv), names(fr))
+  expect_identical(as.character(tsv$feature_id), as.character(fr$feature_id))
+  for (col in names(fr)[vapply(fr, is.numeric, logical(1))]) {
+    expect_equal(tsv[[col]], fr[[col]], tolerance = 1e-6, info = col)
+  }
+
+  # No DE result: no table.
+  expect_null(build_lipidomics_final_results(s$pre_bio, NULL))
+  expect_null(build_lipidomics_final_results(s$pre_bio, list(summary_df = NULL)))
+})
+
 
 # --- opt-in modules -------------------------------------------------------------
 
@@ -661,8 +684,65 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
 
   # Everything was written under the run directory, nothing into the repo.
   written <- unlist(lapply(c("lipid_standard_outputs", "lipid_final_results",
-                             "lipid_report"), function(nm) env[[nm]]))
+                             "lipid_report", "lipid_shiny_payload"), function(nm) env[[nm]]))
   expect_true(all(startsWith(normalizePath(written), normalizePath(dir))))
+
+  # --- Shiny payload: the contract, filled from the objects above ---
+  expect_match(basename(env$lipid_shiny_payload), "^shiny_payload_lipidomics_.*\\.rds$")
+  p <- readRDS(env$lipid_shiny_payload)
+  expect_identical(p$payload_source, "lipidomics")
+  expect_true(all(get_canonical_keys() %in% names(p)))
+  expect_error(assert_shiny_payload_contract(p, strict = TRUE, context = "lipidomics"), NA)
+
+  # The analysed samples, and the PCA rows in sample_meta order.
+  expect_identical(rownames(p$sample_meta), fx$bio)
+  expect_identical(colnames(p$expr_norm), fx$bio)
+  expect_identical(rownames(p$pca_object$x), rownames(p$sample_meta))
+  expect_s3_class(p$samples_hm, "pheatmap")
+  expect_null(p$pca_3d)   # the fixture sets min_samples_for_pca3d above its 10 samples
+  expect_identical(nrow(p$analysis_info$display_fill), 0L)
+
+  # With the pools: a separate fit, the one the QC report shows.
+  qa <- p$qc_all_samples
+  expect_identical(rownames(qa$sample_meta), colnames(env$lipid_pre$expr_work))
+  expect_identical(qa$sample_meta$analysed, rownames(qa$sample_meta) %in% fx$bio)
+  expect_identical(rownames(qa$pca_object$x), rownames(qa$sample_meta))
+  expect_equal(qa$pca_object$x, env$lipid_qc_pre_obj$objects$norm_log_counts_pca$x)
+
+  # DE keys are the pipeline's: flags, counts, cutoffs and exact fold changes.
+  sdf <- de$summary_df
+  expect_identical(p$de_stats$feature_id, sdf$feature_id)
+  expect_identical(p$de_stats[["pass.B_vs_A"]], sdf[["pass.B_vs_A"]])
+  tbl <- de$de_tables[["B_vs_A"]]
+  l2  <- p$de_stats[["log2FC.B_vs_A"]]
+  expect_identical(l2, tbl$logFC[match(p$de_stats$feature_id, tbl$feature_id)])
+  expect_equal(abs(p$de_stats[["linearFC.B_vs_A"]]), signif(2^abs(l2), 3))
+  expect_identical(p$de_sig_stats$feature_id, sdf$feature_id[sdf$pass_any_contrast == 1])
+  expect_identical(p$de_summary, lipid_de_counts(de)$per_contrast)
+  expect_identical(p$contrasts$Contrast_name, names(de$de_tables))
+  thr <- lipid_de_thresholds(env$config$modes$lipidomics$de)
+  expect_identical(c(p$padj_cutoff, p$log_fc_cutoff, p$fc_cutoff),
+                   c(thr$p_cutoff, thr$log2fc_cutoff, thr$linear_fc_cutoff))
+  expect_identical(p$de_rule$use_adjusted_p, thr$use_adjusted_p)
+  expect_identical(p$de_rule$label, lipid_de_rule_label(thr))
+  expect_identical(p$norm_method, "sum/log2/auto")
+  expect_identical(p$analysis_info$fold_change_from, "limma_model")
+  expect_true(p$analysis_info$ave_expr_is_log2)
+  expect_false(p$analysis_info$paired)
+  expect_setequal(p$de_final_table$feature_id, fx$truth)
+  expect_true(is.raw(p$all_final_xlsx) && is.raw(p$de_final_xlsx))
+  de_xlsx <- env$lipid_final_results[grepl("^Final_results_DE_P_", basename(env$lipid_final_results))]
+  expect_identical(p$de_final_xlsx, readBin(de_xlsx, "raw", file.size(de_xlsx)))
+  expect_false(is.null(p$clust_heatmap_hier))
+
+  # Class analysis: the module's tables and figures, without file paths.
+  lc <- p$lipid_class
+  expect_false(any(c("files", "annotation", "chains") %in% names(lc)))
+  expect_identical(lc$abundance$stats, env$lipid_class_res$abundance$stats)
+  expect_identical(lc$ora, env$lipid_class_res$ora)
+  expect_identical(lc$fdr_cutoff, lipid_class_fdr_cutoff())
+  expect_true(all(c("class_abundance", "class_ora", "structure_map") %in% names(lc$notes)))
+  expect_true("class_source" %in% names(lc$coverage$per_lipid))
 })
 
 
@@ -735,7 +815,18 @@ test_that("a paired lipidomics run goes end to end and the reports describe it",
   expect_match(html_flat, "within-subject difference in log2(total + 1)", fixed = TRUE)
 
   for (nm in c("lipid_final_results", "lipid_qc_report", "lipid_report",
-               "lipid_pipeline_summary")) {
+               "lipid_pipeline_summary", "lipid_shiny_payload")) {
     expect_true(all(file.exists(env[[nm]])), info = nm)
   }
+
+  # The Shiny payload says what ran, for the app to name the test.
+  p <- readRDS(env$lipid_shiny_payload)
+  expect_true(p$analysis_info$paired)
+  expect_identical(p$analysis_info$pairing_column, "subject")
+  expect_identical(p$analysis_info$fold_change_from, "limma_blocked_model")
+  expect_identical(p$analysis_info$pairing_per_contrast, de$pairing$per_contrast)
+  expect_identical(p$analysis_info$de_test, lipid_de_test_name("limma", paired = TRUE))
+  expect_identical(p$lipid_class$pairing, list(column = "subject", method = "limma"))
+  expect_match(p$lipid_class$test_phrase, "subject as a fixed effect", fixed = TRUE)
+  expect_error(assert_shiny_payload_contract(p, strict = TRUE, context = "lipidomics"), NA)
 })

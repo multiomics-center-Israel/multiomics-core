@@ -46,14 +46,7 @@ lipid_class_context <- function(pre, config, de_res = NULL) {
              cond_col, "'.", call. = FALSE)
     }
 
-    expressions <- as.character(unlist(cfg$de$contrasts))
-    parsed <- lapply(expressions, parse_metab_contrast)
-    contrasts <- data.frame(
-        label      = vapply(expressions, make_contrast_label, character(1), USE.NAMES = FALSE),
-        expression = expressions,
-        num        = vapply(parsed, function(x) x$numerator, character(1)),
-        den        = vapply(parsed, function(x) x$denominator, character(1)),
-        stringsAsFactors = FALSE)
+    contrasts <- lipid_contrast_table(cfg)
     for (i in seq_len(nrow(contrasts))) {
         absent <- setdiff(c(contrasts$num[i], contrasts$den[i]), condition)
         if (length(absent) > 0) {

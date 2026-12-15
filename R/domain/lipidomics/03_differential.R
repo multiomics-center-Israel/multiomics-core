@@ -42,6 +42,29 @@ lipid_de_thresholds <- function(de_cfg) {
 }
 
 
+#' The configured contrasts of a run, under the labels of their DE tables
+#'
+#' Differential analysis names each contrast's table with
+#' \code{make_contrast_label()}; the class analysis and the Shiny payload read
+#' the contrasts here, so the three use the same labels.
+#'
+#' @param cfg The \code{modes$lipidomics} config block.
+#' @return data.frame(label, expression, num, den), one row per configured
+#'   contrast; zero rows when none is configured.
+#' @examples
+#' lipid_contrast_table(list(de = list(contrasts = list("B - A"))))
+lipid_contrast_table <- function(cfg) {
+    expressions <- as.character(unlist(cfg$de$contrasts))
+    parsed <- lapply(expressions, parse_metab_contrast)
+    data.frame(
+        label      = vapply(expressions, make_contrast_label, character(1), USE.NAMES = FALSE),
+        expression = expressions,
+        num        = vapply(parsed, function(x) x$numerator, character(1)),
+        den        = vapply(parsed, function(x) x$denominator, character(1)),
+        stringsAsFactors = FALSE)
+}
+
+
 #' The significance rule of a run, as a phrase
 #'
 #' @param thresholds Result of \code{lipid_de_thresholds()}.

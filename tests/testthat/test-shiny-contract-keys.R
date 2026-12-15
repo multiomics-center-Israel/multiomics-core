@@ -65,6 +65,30 @@ build_min_payload <- function(omics, pca_res = NULL, clustering_res = NULL,
 
 omics_types <- c("rnaseq", "proteomics", "metabolomics")
 
+# Lipidomics takes its contrasts from the config and its QC views from its own
+# target, not from `inputs` and `pca_res`, so it is checked on its own here.
+test_that("the lipidomics builder keeps every canonical key present when optional inputs are absent", {
+    samples <- paste0("s", 1:4)
+    feats   <- paste0("f", 1:6)
+    mat <- matrix(as.numeric(1:24), nrow = 6, ncol = 4, dimnames = list(feats, samples))
+    pre <- list(expr_filt = mat, expr_work = mat,
+                meta = data.frame(sample_id = samples, grp = c("A", "A", "B", "B"),
+                                  stringsAsFactors = FALSE),
+                row_data = data.frame(feature_id = feats, stringsAsFactors = FALSE),
+                info = list(normalization = list(sample_norm = "none", transform = "log2",
+                                                 scaling = "none")))
+    config <- list(modes = list(lipidomics = list(
+        effects = list(samples = "sample_id", color = "grp"),
+        de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))))
+    p <- quiet(build_shiny_payload_lipidomics(pre = pre, config = config))
+
+    expect_identical(p$payload_source, "lipidomics")
+    expect_true(all(get_canonical_keys() %in% names(p)))
+    expect_null(p$contrasts)
+    expect_null(p$clust_patterns_list)
+    expect_error(init_shiny_payload("lipidomics"), NA)
+})
+
 test_that("contrasts, clust_patterns_list and clust_heatmap_partition_fig are registered and optional", {
     new_keys <- c("contrasts", "clust_patterns_list", "clust_heatmap_partition_fig")
     expect_true(all(new_keys %in% get_canonical_keys()))
@@ -157,8 +181,10 @@ test_that("new_batch_qc_payload pairs the PCA plots with their labels and drops 
                                panels, bq_columns())
 
     expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
-                       "figures"))
+                       "figures", "corrected"))
     expect_named(bq$figures, c("pca", "samples_hm", "top_de_hm"))
+    # Without corrected counterparts, each one is there as NULL.
+    expect_identical(bq$corrected, list(pca_object = NULL, pca_3d = NULL, expr_norm = NULL))
     expect_length(bq$figures$pca, 2)
     expect_identical(bq$figures$pca[[2]]$column, "Batch")
     expect_identical(bq$figures$pca[[2]]$label, "Batch (batch)")
@@ -259,6 +285,61 @@ test_that("the payload contract passes a valid batch_qc without a warning about 
     p <- build_min_payload("rnaseq")
     p["batch_qc"] <- list(valid_bq())
     expect_length(batch_qc_warnings(p), 0)
+})
+
+bq_corrected <- function() {
+    m <- matrix(c(1, 2, 3, 4, 6, 5, 7, 9, 8), nrow = 3,
+                dimnames = list(paste0("f", 1:3), paste0("S", 1:3)))
+    list(pca_object = stats::prcomp(t(m)), pca_3d = NULL, expr_norm = m)
+}
+
+test_that("new_batch_qc_payload stores the corrected counterparts it is given", {
+    skip_if_not_installed("ggplot2")
+    corr <- bq_corrected()
+    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
+                               corrected = corr)
+    expect_identical(bq$corrected, corr)
+    expect_true(validate_batch_qc_payload(bq))
+})
+
+test_that("a batch_qc block written before `corrected` existed stays valid", {
+    skip_if_not_installed("ggplot2")
+    old <- valid_bq()
+    old$corrected <- NULL
+    expect_false("corrected" %in% names(old))
+    expect_true(validate_batch_qc_payload(old))
+})
+
+test_that("validate_batch_qc_payload checks each corrected entry on its own", {
+    skip_if_not_installed("ggplot2")
+    with_corrected <- function(corr) {
+        bq <- valid_bq()
+        bq$corrected <- corr
+        bq
+    }
+    expect_error(validate_batch_qc_payload(with_corrected("limma")), "\\$corrected must be")
+
+    corr <- bq_corrected()
+    corr$pca_object <- corr$pca_object$x
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$pca_object")
+
+    corr <- bq_corrected()
+    corr$pca_3d <- "not a widget"
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$pca_3d")
+
+    corr <- bq_corrected()
+    corr$expr_norm[1, 1] <- NA
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$expr_norm")
+
+    corr <- bq_corrected()
+    colnames(corr$expr_norm) <- NULL
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$expr_norm")
+
+    # Any one entry may be missing (e.g. a 3D PCA skipped for too few samples).
+    corr <- bq_corrected()
+    corr$pca_object <- NULL
+    expect_true(validate_batch_qc_payload(with_corrected(corr)))
 })
 
 test_that("validate_batch_qc_payload names the field that is wrong", {
