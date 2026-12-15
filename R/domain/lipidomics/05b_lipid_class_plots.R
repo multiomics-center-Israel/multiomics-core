@@ -6,6 +6,21 @@
 # Plot designs from the reference implementation (PR #496).
 
 
+#' The FDR below which a class-level statistic is called significant
+#'
+#' One value for the lipid class analysis: the significance brackets of the
+#' grouped bars, the colours of the class ORA plot and the Shiny payload read
+#' it here. It is a fixed convention of the class analysis, independent of the
+#' lipid-level rule of differential analysis (\code{lipid_de_thresholds()}).
+#'
+#' @return Numeric scalar, 0.05.
+#' @examples
+#' lipid_class_fdr_cutoff()
+lipid_class_fdr_cutoff <- function() {
+    0.05
+}
+
+
 #' Significance stars for an FDR
 #'
 #' @param fdr Numeric vector of BH-adjusted p-values.
@@ -19,7 +34,8 @@ fdr_stars <- function(fdr) {
 #' Grouped bars (mean +/- SE per group) with significance brackets
 #'
 #' A bracket joins the two groups of a contrast whose BH-adjusted p-value
-#' (\code{fdr}) is below 0.05, with stars from \code{fdr_stars()}. Raw p-values
+#' (\code{fdr}) is below \code{lipid_class_fdr_cutoff()}, with stars from
+#' \code{fdr_stars()}. Raw p-values
 #' never draw a bracket.
 #'
 #' @param long   Per-sample data.frame(category, group, value[, panel]).
@@ -93,7 +109,7 @@ plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRU
     }
 
     if (!is.null(stats) && nrow(stats) > 0) {
-        sig <- stats[!is.na(stats$fdr) & stats$fdr < 0.05 &
+        sig <- stats[!is.na(stats$fdr) & stats$fdr < lipid_class_fdr_cutoff() &
                      stats$category %in% cat_levels &
                      stats$num %in% grp_levels & stats$den %in% grp_levels, , drop = FALSE]
         if (nrow(sig) > 0 && !has_panel) sig$panel <- "all"
@@ -170,8 +186,11 @@ plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRU
 plot_class_ora_contrast <- function(ora, title) {
     if (is.null(ora) || nrow(ora) == 0) return(NULL)
     ora$neglog10 <- -log10(pmax(ora$p_value, 1e-300))
-    ora$sig <- ifelse(ora$fdr < 0.05, "FDR < 0.05",
-               ifelse(ora$p_value < 0.05, "p < 0.05 (FDR >= 0.05)", "n.s."))
+    fdr_cut <- lipid_class_fdr_cutoff()
+    lab_fdr <- sprintf("FDR < %s", format(fdr_cut))
+    lab_raw <- sprintf("p < 0.05 (FDR >= %s)", format(fdr_cut))
+    ora$sig <- ifelse(ora$fdr < fdr_cut, lab_fdr,
+               ifelse(ora$p_value < 0.05, lab_raw, "n.s."))
     ord <- stats::aggregate(neglog10 ~ lipid_class, ora, max)
     ora$lipid_class <- factor(ora$lipid_class, levels = ord$lipid_class[order(ord$neglog10)])
     ora$direction   <- factor(ora$direction, levels = c("Up", "Down"))
@@ -180,9 +199,8 @@ plot_class_ora_contrast <- function(ora, title) {
         ggplot2::geom_point(alpha = 0.85) +
         ggplot2::geom_vline(xintercept = -log10(0.05), linetype = "dashed", colour = "grey50") +
         ggplot2::facet_wrap(~ direction, drop = FALSE) +
-        ggplot2::scale_colour_manual(values = c("FDR < 0.05" = "#c0392b",
-                                                "p < 0.05 (FDR >= 0.05)" = "#e67e22",
-                                                "n.s." = "grey60")) +
+        ggplot2::scale_colour_manual(values = stats::setNames(
+            c("#c0392b", "#e67e22", "grey60"), c(lab_fdr, lab_raw, "n.s."))) +
         ggplot2::scale_size_continuous(range = c(1.5, 8)) +
         ggplot2::labs(title = title, x = "-log10(p), one-sided Fisher exact test", y = NULL,
                       size = "# changed lipids", colour = NULL) +

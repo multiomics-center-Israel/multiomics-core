@@ -449,6 +449,29 @@ test_that("write_lipidomics_final_results() writes the TSV and both workbooks", 
     write_lipidomics_final_results(s$pre_bio, NULL, s$config, out)), character(0))
 })
 
+test_that("build_lipidomics_final_results() is the table the writer saves", {
+  skip_if_not_installed("openxlsx")
+  skip_if_not_installed("limma")
+  s   <- .lipid_setup()
+  out <- withr::local_tempdir()
+  de  <- suppressMessages(run_lipidomics_de(s$pre_bio, s$config))
+  fr  <- suppressMessages(build_lipidomics_final_results(s$pre_bio, de))
+  files <- suppressMessages(suppressWarnings(
+    write_lipidomics_final_results(s$pre_bio, de, s$config, out)))
+  tsv <- utils::read.delim(files[basename(files) == "Final_results_lipidomics.tsv"],
+                           check.names = FALSE, stringsAsFactors = FALSE)
+
+  expect_identical(names(tsv), names(fr))
+  expect_identical(as.character(tsv$feature_id), as.character(fr$feature_id))
+  for (col in names(fr)[vapply(fr, is.numeric, logical(1))]) {
+    expect_equal(tsv[[col]], fr[[col]], tolerance = 1e-6, info = col)
+  }
+
+  # No DE result: no table.
+  expect_null(build_lipidomics_final_results(s$pre_bio, NULL))
+  expect_null(build_lipidomics_final_results(s$pre_bio, list(summary_df = NULL)))
+})
+
 
 # --- opt-in modules -------------------------------------------------------------
 
