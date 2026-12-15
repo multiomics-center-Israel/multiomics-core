@@ -194,7 +194,10 @@ test_that("each QC view keeps PCA rows in sample_meta order; all samples flag th
     # Metadata rows in another order than the matrix columns.
     bio$meta <- bio$meta[c(4, 1, 5, 2, 6, 3), ]
     all_pre <- bio
-    all_pre$expr_work <- cbind(bio$expr_work, Pool_1 = rowMeans(bio$expr_work))
+    # An off-centre pool: a sample at the exact mean would leave the centre
+    # and the principal directions, and so the biological scores, unchanged.
+    all_pre$expr_work <- cbind(bio$expr_work,
+                               Pool_1 = rowMeans(bio$expr_work) + c(4, -3, 2, -1))
     all_pre$meta <- rbind(bio$meta, data.frame(sample_id = "Pool_1", condition = "Pool"))
 
     views <- quiet(mod_lipidomics_shiny_qc(all_pre, bio, fx$config))
@@ -208,9 +211,10 @@ test_that("each QC view keeps PCA rows in sample_meta order; all samples flag th
     expect_identical(rownames(s$sample_meta), all_pre$meta$sample_id)
     expect_identical(rownames(s$pca_object$x), rownames(s$sample_meta))
     expect_identical(s$sample_meta$analysed, s$sample_meta$sample_id != "Pool_1")
-    # A separate fit: the two PCAs do not share their scores.
-    expect_false(isTRUE(all.equal(unname(a$pca_object$x[, 1]),
-                                  unname(s$pca_object$x[rownames(a$pca_object$x), 1]))))
+    # A separate fit, on every sample: its own rows and its own centre.
+    expect_identical(nrow(s$pca_object$x), nrow(a$pca_object$x) + 1L)
+    expect_false(isTRUE(all.equal(unname(a$pca_object$center),
+                                  unname(s$pca_object$center))))
 
     # Every sample biological: no second view.
     expect_null(quiet(mod_lipidomics_shiny_qc(bio, bio, fx$config))$all_samples)
