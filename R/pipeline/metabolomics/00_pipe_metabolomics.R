@@ -480,9 +480,11 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       # that produced them, not in the outputs block, because they are
       # analytical artefacts rather than report furniture: they used to be
       # written inside mod_metabolomics_report(), which made them conditional on
-      # `rmarkdown` and absent in multiomics mode (issue #306). A leaf -- nothing
-      # consumes it -- and format = "file" so a deleted export rebuilds just this
-      # target, without re-running the GSEA permutations behind it.
+      # `rmarkdown` and absent in multiomics mode (issue #306). format = "file"
+      # so a deleted export rebuilds just this target, without re-running the
+      # GSEA permutations behind it. Its only consumer is the Shiny payload,
+      # which embeds the all-contrast workbook from these tracked paths; the
+      # report and the sections never depend on it.
       tar_target(
         metab_mummichog_exports,
         mod_mummichog_exports(
@@ -497,9 +499,12 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     analysis_core <- c(analysis_core, list(
       tar_target(metab_mummichog_report_pathways, NULL),
       tar_target(metab_mummichog_report_files, NULL),
-      # Stable symbol for the report target in both branches; no exports target
-      # here, because a disabled stage has nothing to export.
-      tar_target(metab_mummichog_sections, NULL)
+      # Stable symbols for the report and Shiny payload targets in both
+      # branches. A disabled stage writes nothing, so the exports are NULL --
+      # a plain target, not a file target -- and the payload embeds no
+      # workbook, even one an earlier run left on disk.
+      tar_target(metab_mummichog_sections, NULL),
+      tar_target(metab_mummichog_exports, NULL)
     ))
   }
 
@@ -599,6 +604,9 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         # The sections the HTML report renders, so the app gets the same
         # ORA and GSEA objects without anything being computed again.
         mummichog_sections = metab_mummichog_sections,
+        # The exports' tracked paths, so the payload embeds the workbook this
+        # run wrote (and rebuilds when it changes); NULL when disabled.
+        mummichog_files = metab_mummichog_exports,
         out_file       = file.path(metab_out_dir,
                                    sprintf("shiny_payload_metabolomics_%s.rds",
                                            get_run_name(config)))

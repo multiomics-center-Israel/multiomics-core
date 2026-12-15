@@ -1994,25 +1994,43 @@ attach_final_results_xlsx_bytes <- function(payload, xlsx_files) {
                 "all_final_xlsx / de_final_xlsx left NULL")
         return(payload)
     }
-    xlsx_files <- as.character(xlsx_files)
 
-    read_one <- function(pattern, key) {
-        hits <- xlsx_files[grepl(pattern, basename(xlsx_files))]
-        if (length(hits) == 0) {
-            message(sprintf("[shiny payload] no match for %s; %s left NULL",
-                            pattern, key))
-            return(NULL)
-        }
-        path <- hits[[1]]
-        if (!file.exists(path)) {
-            message(sprintf("[shiny payload] file missing: %s; %s left NULL",
-                            path, key))
-            return(NULL)
-        }
-        readBin(path, what = "raw", n = file.info(path)$size)
-    }
-
-    payload$all_final_xlsx <- read_one(.final_xlsx_all_pattern, "all_final_xlsx")
-    payload$de_final_xlsx  <- read_one(.final_xlsx_de_pattern,  "de_final_xlsx")
+    payload$all_final_xlsx <- read_xlsx_bytes(xlsx_files, .final_xlsx_all_pattern,
+                                              "all_final_xlsx")
+    payload$de_final_xlsx  <- read_xlsx_bytes(xlsx_files, .final_xlsx_de_pattern,
+                                              "de_final_xlsx")
     payload
+}
+
+#' Raw bytes of the first tracked file whose name matches a pattern
+#'
+#' Reads only from \code{files}, the paths a \code{format = "file"} target
+#' returned, never from a path built here: a file left on disk by an earlier
+#' run is therefore never picked up, and targets reruns the caller when the
+#' file changes.
+#'
+#' @param files Character vector of file paths (NULL or empty is allowed).
+#' @param pattern Regular expression matched against \code{basename(files)}.
+#' @param key Payload key the bytes are for; used only in messages.
+#' @return A \code{raw} vector with the file's exact bytes, or NULL (with a
+#'   \code{message()}) when no path matches or the file is missing.
+#' @examples
+#' f <- tempfile(fileext = ".xlsx")
+#' writeBin(as.raw(1:4), f)
+#' read_xlsx_bytes(f, "[.]xlsx$", "example_xlsx")
+read_xlsx_bytes <- function(files, pattern, key) {
+    files <- as.character(files)
+    hits <- files[grepl(pattern, basename(files))]
+    if (length(hits) == 0) {
+        message(sprintf("[shiny payload] no match for %s; %s left NULL",
+                        pattern, key))
+        return(NULL)
+    }
+    path <- hits[[1]]
+    if (!file.exists(path)) {
+        message(sprintf("[shiny payload] file missing: %s; %s left NULL",
+                        path, key))
+        return(NULL)
+    }
+    readBin(path, what = "raw", n = file.info(path)$size)
 }

@@ -13,8 +13,9 @@
 #
 # Wired into 00_pipe_metabolomics.R as metab_mummichog_sections (ordinary
 # target, consumed by the report) and metab_mummichog_exports (format = "file",
-# a leaf). Both sit in the CORE targets beside the stage they describe, so the
-# exports are produced in both single-omics and multiomics mode. See issue #306.
+# consumed only by the Shiny payload, for the workbook). Both sit in the CORE
+# targets beside the stage they describe, so the exports are produced in both
+# single-omics and multiomics mode. See issue #306.
 
 
 #' Build the per-contrast mummichog report sections
