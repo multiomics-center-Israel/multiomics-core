@@ -50,6 +50,40 @@ write_lipidomics_outputs <- function(pre, config, out_dir) {
 }
 
 
+#' The lipidomics final-results table
+#'
+#' One row per lipid with its annotations, the analysed values and the DE
+#' statistics of every contrast: the data.frame behind the final-results TSV,
+#' both Excel workbooks and the Shiny payload's \code{de_final_table}. Built by
+#' the shared \code{build_final_results_metabolomics()}; nothing is computed
+#' here.
+#'
+#' @param pre Preprocessing results for the analysed samples (expr_work, meta,
+#'   row_data); the pipeline passes \code{lipid_biological_pre()}.
+#' @param de_res DE results from \code{mod_lipidomics_de()}.
+#' @return data.frame, or NULL when DE did not run (no \code{summary_df}).
+build_lipidomics_final_results <- function(pre, de_res) {
+    if (is.null(de_res) || is.null(de_res$summary_df)) return(NULL)
+    contrast_labels <- names(de_res$de_tables)
+    if (is.null(contrast_labels) || length(contrast_labels) == 0) {
+        stop("lipidomics final_results: no contrast labels found in de_res$de_tables")
+    }
+
+    # build_final_results_generic() matches annotations by row name.
+    row_data <- pre$row_data
+    if (!is.null(row_data)) rownames(row_data) <- as.character(row_data$feature_id)
+
+    build_final_results_metabolomics(
+        pre             = pre,
+        summary_df      = de_res$summary_df,
+        contrast_labels = contrast_labels,
+        row_data        = row_data,
+        feature_id_col  = "feature_id",
+        mode            = "lipidomics"
+    )
+}
+
+
 #' Write lipidomics final results (TSV + Excel)
 #'
 #' The same deliverable as the other omics, built by the shared writers: one
@@ -80,25 +114,9 @@ write_lipidomics_final_results <- function(pre, de_res, config, out_dir,
         message("lipidomics final_results: skipped (no DE results)")
         return(character(0))
     }
-    contrast_labels <- names(de_res$de_tables)
-    if (is.null(contrast_labels) || length(contrast_labels) == 0) {
-        stop("lipidomics final_results: no contrast labels found in de_res$de_tables")
-    }
+    final_results <- build_lipidomics_final_results(pre, de_res)
 
-    dirs <- create_legacy_output_dirs(out_dir)
-
-    # build_final_results_generic() matches annotations by row name.
-    row_data <- pre$row_data
-    if (!is.null(row_data)) rownames(row_data) <- as.character(row_data$feature_id)
-
-    final_results <- build_final_results_metabolomics(
-        pre             = pre,
-        summary_df      = de_res$summary_df,
-        contrast_labels = contrast_labels,
-        row_data        = row_data,
-        feature_id_col  = "feature_id",
-        mode            = "lipidomics"
-    )
+    dirs  <- create_legacy_output_dirs(out_dir)
     files <- save_tsv(final_results, dirs$datasets, "Final_results_lipidomics.tsv")
 
     cfg_mode  <- config$modes$lipidomics
