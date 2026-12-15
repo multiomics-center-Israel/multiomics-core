@@ -197,7 +197,7 @@ test_that("each QC view keeps PCA rows in sample_meta order; all samples flag th
     all_pre$expr_work <- cbind(bio$expr_work, Pool_1 = rowMeans(bio$expr_work))
     all_pre$meta <- rbind(bio$meta, data.frame(sample_id = "Pool_1", condition = "Pool"))
 
-    views <- quiet(lipid_shiny_qc_views(all_pre, bio, fx$config))
+    views <- quiet(mod_lipidomics_shiny_qc(all_pre, bio, fx$config))
     a <- views$analysed
     expect_identical(rownames(a$sample_meta), bio$meta$sample_id)
     expect_identical(rownames(a$pca_object$x), rownames(a$sample_meta))
@@ -213,7 +213,7 @@ test_that("each QC view keeps PCA rows in sample_meta order; all samples flag th
                                   unname(s$pca_object$x[rownames(a$pca_object$x), 1]))))
 
     # Every sample biological: no second view.
-    expect_null(quiet(lipid_shiny_qc_views(bio, bio, fx$config))$all_samples)
+    expect_null(quiet(mod_lipidomics_shiny_qc(bio, bio, fx$config))$all_samples)
 
     # The payload refuses a view whose samples or order differ from its own.
     expect_error(.build(.shiny_lipid_fixture(), qc_views = views), "QC view")

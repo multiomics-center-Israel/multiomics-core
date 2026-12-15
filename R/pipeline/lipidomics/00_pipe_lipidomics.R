@@ -216,7 +216,7 @@ pipe_lipidomics <- function() {
         # samples, and separately of every sample (QC / pools included).
         tar_target(
             lipid_shiny_qc,
-            lipid_shiny_qc_views(lipid_pre, lipid_pre_bio, config)
+            mod_lipidomics_shiny_qc(lipid_pre, lipid_pre_bio, config)
         ),
         tar_target(
             lipid_shiny_payload,
