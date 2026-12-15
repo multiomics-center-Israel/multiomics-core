@@ -847,3 +847,142 @@ build_feature_annot <- function(row_data, id_col = NULL) {
 
     body
 }
+
+
+# ------------------------------------------------------------
+# Shared payload helpers
+# ------------------------------------------------------------
+# The RNA-seq, proteomics and metabolomics builders carry the same logic
+# inline; they are not migrated to these helpers yet (a separate change).
+
+#' The \code{de_final_table} key: the DE rows of a final-results table
+#'
+#' Takes the final-results data.frame that also feeds the Final_results
+#' workbooks and keeps the rows differential analysis flagged
+#' (\code{pass_any_contrast == 1}), without the workbook's
+#' \code{manual_cutoffs*} formula columns and without the flag itself. When the
+#' clustering produced an order, \code{order} (the feature's rank in the
+#' clustering order) and one \code{<sample>.zscore} column per sample are
+#' appended. Rows keep the order of \code{final_results}.
+#'
+#' @param final_results Final-results data.frame, or NULL.
+#' @param id_col Name of the feature ID column of \code{final_results}.
+#' @param clustering_res Clustering result, or NULL. Its \code{excel_order}
+#'   (\code{ordered_ids}, \code{zscore_mat}) is used when present.
+#' @return A data.frame, with zero rows when no feature passes; NULL when
+#'   \code{final_results} is NULL or has no \code{pass_any_contrast} column.
+#' @examples
+#' fr <- data.frame(feature_id = c("F1", "F2"), pass_any_contrast = c(1L, 0L),
+#'                  manual_cutoffs.A_vs_B = c("x", "y"))
+#' build_shiny_de_final_table(fr)
+build_shiny_de_final_table <- function(final_results, id_col = "feature_id",
+                                       clustering_res = NULL) {
+    if (is.null(final_results) || !"pass_any_contrast" %in% names(final_results)) {
+        return(NULL)
+    }
+    if (!id_col %in% names(final_results)) {
+        stop("build_shiny_de_final_table(): the final-results table has no ID column '",
+             id_col, "'. Columns: ", paste(utils::head(names(final_results), 10), collapse = ", "),
+             call. = FALSE)
+    }
+    is_de <- !is.na(final_results$pass_any_contrast) & final_results$pass_any_contrast == 1
+    de_df <- final_results[is_de, , drop = FALSE]
+    keep  <- !startsWith(names(de_df), "manual_cutoffs") & names(de_df) != "pass_any_contrast"
+    de_df <- de_df[, keep, drop = FALSE]
+
+    excel_ord <- clustering_res$excel_order
+    if (!is.null(excel_ord) && !is.null(excel_ord$ordered_ids)) {
+        ids <- de_df[[id_col]]
+        de_df$order <- match(ids, excel_ord$ordered_ids)
+        if (!is.null(excel_ord$zscore_mat)) {
+            zmat  <- excel_ord$zscore_mat
+            de_df <- cbind(de_df, zmat[match(ids, rownames(zmat)), , drop = FALSE])
+        }
+    }
+    de_df
+}
+
+#' The \code{clust_*} keys of a payload, from a clustering result
+#'
+#' Reads the shape every clustering module returns: \code{objects}
+#' (\code{clusters}, \code{patterns}, \code{patterns_list},
+#' \code{heatmaps_by_pattern}, \code{hm_hier_de}) and \code{plots}
+#' (\code{partition_heatmap}; \code{hm_hier_de} or \code{p_cluster_hier} as a
+#' fallback for the hierarchical heatmap). The drawable figures are the
+#' \code{gtable} of the stored pheatmap objects. Nothing is computed.
+#'
+#' @param clustering_res Clustering result, or NULL.
+#' @return Named list with the eight \code{clust_*} canonical keys, each NULL
+#'   when the clustering did not produce it. Assign with
+#'   \code{payload[names(keys)] <- keys}, which keeps NULL keys present.
+#' @examples
+#' names(extract_shiny_clustering_keys(NULL))
+extract_shiny_clustering_keys <- function(clustering_res) {
+    keys <- c("clust_partition", "clust_patterns", "clust_patterns_list",
+              "clust_heatmap_hier", "clust_heatmaps_by_pattern",
+              "clust_heatmap_partition", "clust_heatmap_partition_fig",
+              "clust_heatmap_hier_fig")
+    out <- stats::setNames(vector("list", length(keys)), keys)
+    if (is.null(clustering_res)) return(out)
+
+    # Exact lookups: `$` would let a missing `patterns` partially match
+    # `patterns_list`.
+    src <- clustering_res[["objects"]] %||% clustering_res
+    out["clust_partition"] <- list(src[["clusters"]] %||% src[["New_clusters"]])
+    # The pattern list belongs to the patterns: without patterns it stays NULL.
+    if (!is.null(src[["patterns"]])) {
+        out["clust_patterns"]      <- list(src[["patterns"]])
+        out["clust_patterns_list"] <- list(src[["patterns_list"]])
+    }
+    out["clust_heatmaps_by_pattern"] <- list(src[["heatmaps"]] %||% src[["heatmaps_by_pattern"]])
+
+    partition <- clustering_res$plots$partition_heatmap
+    out["clust_heatmap_partition"]     <- list(partition)
+    out["clust_heatmap_partition_fig"] <- list(if (is.list(partition)) partition$gtable)
+
+    hier <- clustering_res$objects$hm_hier_de
+    if (is.null(hier) && !is.null(clustering_res$plots)) {
+        hier <- clustering_res$plots$hm_hier_de %||% clustering_res$plots$p_cluster_hier
+    }
+    out["clust_heatmap_hier"]     <- list(hier)
+    out["clust_heatmap_hier_fig"] <- list(if (is.list(hier) && is.list(hier$pheatmap)) {
+        hier$pheatmap$gtable
+    })
+    out
+}
+
+#' Fill missing values for display, and record which cells were filled
+#'
+#' The canonical \code{expr_norm} may hold no NA, while a working matrix can.
+#' Each missing value is replaced by the median of its feature's observed
+#' values (0 for a feature with none), the rule the metabolomics payload uses.
+#' The filled values are for drawing only: no statistic is computed from them,
+#' and the returned \code{filled} table says which cells they are.
+#'
+#' @param mat Numeric matrix (features x samples) with row and column names,
+#'   or NULL.
+#' @return list(mat, filled): \code{mat} without NA, and \code{filled} a
+#'   data.frame(feature_id, sample_id) with one row per filled cell (zero rows
+#'   when nothing was missing).
+#' @examples
+#' m <- matrix(c(1, NA, 3, 4), 2, dimnames = list(c("F1", "F2"), c("S1", "S2")))
+#' fill_shiny_display_na(m)
+fill_shiny_display_na <- function(mat) {
+    none <- data.frame(feature_id = character(0), sample_id = character(0),
+                       stringsAsFactors = FALSE)
+    if (is.null(mat) || !anyNA(mat)) return(list(mat = mat, filled = none))
+    if (is.null(rownames(mat)) || is.null(colnames(mat))) {
+        stop("fill_shiny_display_na(): the matrix needs feature (row) and sample ",
+             "(column) names, so the filled cells can be recorded.", call. = FALSE)
+    }
+    na_idx <- which(is.na(mat), arr.ind = TRUE)
+    filled <- data.frame(feature_id = rownames(mat)[na_idx[, 1]],
+                         sample_id  = colnames(mat)[na_idx[, 2]],
+                         stringsAsFactors = FALSE)
+    for (i in unique(na_idx[, 1])) {
+        row_median <- stats::median(mat[i, ], na.rm = TRUE)
+        if (is.na(row_median)) row_median <- 0
+        mat[i, is.na(mat[i, ])] <- row_median
+    }
+    list(mat = mat, filled = filled)
+}
