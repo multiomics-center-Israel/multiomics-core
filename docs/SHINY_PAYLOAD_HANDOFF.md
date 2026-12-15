@@ -490,13 +490,13 @@ If the app was written against an earlier payload, these are the differences.
    batch-correction figures as R objects, filled for RNA-seq only for now;
    `NULL` in proteomics and metabolomics, and absent from older payloads (read
    it defensively).
-10. **New metabolomics extension key `mummichog_results_xlsx`** (5.2): the
-    all-contrast mummichog workbook as raw bytes. Absent from older payloads;
-    read it with `[[` and `is.null()`.
 10. **`batch_qc$corrected`** (section 3): corrected `pca_object`, `pca_3d` and
     `expr_norm` for the app's interactive views. Additive; absent from
     `batch_qc` blocks written earlier (read each entry defensively).
-11. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+11. **New metabolomics extension key `mummichog_results_xlsx`** (5.2): the
+    all-contrast mummichog workbook as raw bytes. Absent from older payloads;
+    read it with `[[` and `is.null()`.
+12. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
 
 ## 8. Open items and questions for the app owner
