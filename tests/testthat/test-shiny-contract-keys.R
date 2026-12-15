@@ -181,8 +181,10 @@ test_that("new_batch_qc_payload pairs the PCA plots with their labels and drops 
                                panels, bq_columns())
 
     expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
-                       "figures"))
+                       "figures", "corrected"))
     expect_named(bq$figures, c("pca", "samples_hm", "top_de_hm"))
+    # Without corrected counterparts, each one is there as NULL.
+    expect_identical(bq$corrected, list(pca_object = NULL, pca_3d = NULL, expr_norm = NULL))
     expect_length(bq$figures$pca, 2)
     expect_identical(bq$figures$pca[[2]]$column, "Batch")
     expect_identical(bq$figures$pca[[2]]$label, "Batch (batch)")
@@ -283,6 +285,61 @@ test_that("the payload contract passes a valid batch_qc without a warning about 
     p <- build_min_payload("rnaseq")
     p["batch_qc"] <- list(valid_bq())
     expect_length(batch_qc_warnings(p), 0)
+})
+
+bq_corrected <- function() {
+    m <- matrix(c(1, 2, 3, 4, 6, 5, 7, 9, 8), nrow = 3,
+                dimnames = list(paste0("f", 1:3), paste0("S", 1:3)))
+    list(pca_object = stats::prcomp(t(m)), pca_3d = NULL, expr_norm = m)
+}
+
+test_that("new_batch_qc_payload stores the corrected counterparts it is given", {
+    skip_if_not_installed("ggplot2")
+    corr <- bq_corrected()
+    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
+                               corrected = corr)
+    expect_identical(bq$corrected, corr)
+    expect_true(validate_batch_qc_payload(bq))
+})
+
+test_that("a batch_qc block written before `corrected` existed stays valid", {
+    skip_if_not_installed("ggplot2")
+    old <- valid_bq()
+    old$corrected <- NULL
+    expect_false("corrected" %in% names(old))
+    expect_true(validate_batch_qc_payload(old))
+})
+
+test_that("validate_batch_qc_payload checks each corrected entry on its own", {
+    skip_if_not_installed("ggplot2")
+    with_corrected <- function(corr) {
+        bq <- valid_bq()
+        bq$corrected <- corr
+        bq
+    }
+    expect_error(validate_batch_qc_payload(with_corrected("limma")), "\\$corrected must be")
+
+    corr <- bq_corrected()
+    corr$pca_object <- corr$pca_object$x
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$pca_object")
+
+    corr <- bq_corrected()
+    corr$pca_3d <- "not a widget"
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$pca_3d")
+
+    corr <- bq_corrected()
+    corr$expr_norm[1, 1] <- NA
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$expr_norm")
+
+    corr <- bq_corrected()
+    colnames(corr$expr_norm) <- NULL
+    expect_error(validate_batch_qc_payload(with_corrected(corr)), "\\$corrected\\$expr_norm")
+
+    # Any one entry may be missing (e.g. a 3D PCA skipped for too few samples).
+    corr <- bq_corrected()
+    corr$pca_object <- NULL
+    expect_true(validate_batch_qc_payload(with_corrected(corr)))
 })
 
 test_that("validate_batch_qc_payload names the field that is wrong", {

@@ -256,7 +256,9 @@ get_payload_key_definitions <- function() {
             description = paste(
                 "Before/after batch-correction QC figures as R objects: method,",
                 "batch_cols, group_col, qc_keys_corrected, de, figures (pca,",
-                "samples_hm, top_de_hm). Filled for RNA-seq when a correction",
+                "samples_hm, top_de_hm) and corrected (pca_object, pca_3d,",
+                "expr_norm; absent in blocks written before it existed).",
+                "Filled for RNA-seq when a correction",
                 "ran; NULL otherwise, and NULL in proteomics and metabolomics",
                 "for now. See new_batch_qc_payload() and",
                 "validate_batch_qc_payload()."
@@ -583,9 +585,15 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
 #'   in the order of `pca_panels`.
 #' @param samples_hm,top_de_hm Lists with `uncorrected` and `corrected`
 #'   heatmap objects (either may be `NULL`), or `NULL`.
+#' @param corrected List of the batch-corrected counterparts of canonical
+#'   keys: `pca_object` (prcomp), `pca_3d` (plotly) and `expr_norm` (matrix),
+#'   each `NULL` when it was not built; or `NULL` (default) for none. Unlike
+#'   the PCA panels, `pca_object` keeps its loadings: it is the corrected
+#'   counterpart of the canonical `pca_object`, which keeps them too.
 #' @return A list: `method`, `batch_cols`, `group_col`, `qc_keys_corrected`,
 #'   `de`, `figures` (`pca`: a list of `list(column, label, uncorrected,
-#'   corrected)`; `samples_hm`, `top_de_hm`: a pair or `NULL`).
+#'   corrected)`; `samples_hm`, `top_de_hm`: a pair or `NULL`) and
+#'   `corrected` (`pca_object`, `pca_3d`, `expr_norm`, each possibly `NULL`).
 #' @examples
 #' p <- ggplot2::ggplot(data.frame(x = 1:2, y = 1:2), ggplot2::aes(x, y))
 #' bq <- new_batch_qc_payload(
@@ -598,7 +606,8 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
 #' is.null(bq$figures$samples_hm)  # TRUE: one side is missing
 new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_corrected, de,
                                  pca_panels, pca_columns,
-                                 samples_hm = NULL, top_de_hm = NULL) {
+                                 samples_hm = NULL, top_de_hm = NULL,
+                                 corrected = NULL) {
     if (length(pca_panels) != 2 * nrow(pca_columns)) {
         stop("[batch_qc] Expected two PCA plots (uncorrected, corrected) per colour column: ",
              nrow(pca_columns), " column(s) but ", length(pca_panels), " plot(s). ",
@@ -632,6 +641,12 @@ new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_correcte
             pca        = pca,
             samples_hm = pair_or_null(samples_hm),
             top_de_hm  = pair_or_null(top_de_hm)
+        ),
+        # list() keeps NULL entries, so the three names are always present.
+        corrected         = list(
+            pca_object = corrected$pca_object,
+            pca_3d     = corrected$pca_3d,
+            expr_norm  = corrected$expr_norm
         )
     )
 }
@@ -640,7 +655,10 @@ new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_correcte
 #'
 #' Checks the fields the app reads, in the shape [new_batch_qc_payload()]
 #' builds. The figures' classes are not checked, only that each one is there:
-#' they are whatever the report's plotting functions return.
+#' they are whatever the report's plotting functions return. The entries of
+#' `corrected` are checked against the canonical keys they stand in for,
+#' since the app draws them with the same code; `corrected` itself may be
+#' absent (a block written before it existed).
 #'
 #' @param batch_qc The block, or `NULL` (valid: no correction ran, or a
 #'   payload written before the key existed).
@@ -740,6 +758,30 @@ validate_batch_qc_payload <- function(batch_qc, strict = TRUE, context = "payloa
                     signal("$figures$", k, " must be NULL or a list with both ",
                            "uncorrected and corrected")
                 }
+            }
+        }
+    }
+
+    # `corrected` came later than the other fields: a block written before it
+    # lacks it, and each of its entries is NULL when it was not built.
+    corr <- batch_qc$corrected
+    if (!is.null(corr)) {
+        if (!is.list(corr)) {
+            signal("$corrected must be NULL or a list with pca_object, pca_3d and expr_norm")
+        } else {
+            if (!is.null(corr$pca_object) && !inherits(corr$pca_object, "prcomp")) {
+                signal("$corrected$pca_object must be NULL or a prcomp, got ",
+                       class(corr$pca_object)[1])
+            }
+            if (!is.null(corr$pca_3d) && !inherits(corr$pca_3d, "plotly")) {
+                signal("$corrected$pca_3d must be NULL or a plotly widget, got ",
+                       class(corr$pca_3d)[1])
+            }
+            m <- corr$expr_norm
+            if (!is.null(m) &&
+                (!is.matrix(m) || !is.numeric(m) || is.null(colnames(m)) || anyNA(m))) {
+                signal("$corrected$expr_norm must be NULL or a numeric matrix with sample ",
+                       "column names and no NA, like the canonical expr_norm")
             }
         }
     }
