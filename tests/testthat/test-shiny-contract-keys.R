@@ -65,6 +65,30 @@ build_min_payload <- function(omics, pca_res = NULL, clustering_res = NULL,
 
 omics_types <- c("rnaseq", "proteomics", "metabolomics")
 
+# Lipidomics takes its contrasts from the config and its QC views from its own
+# target, not from `inputs` and `pca_res`, so it is checked on its own here.
+test_that("the lipidomics builder keeps every canonical key present when optional inputs are absent", {
+    samples <- paste0("s", 1:4)
+    feats   <- paste0("f", 1:6)
+    mat <- matrix(as.numeric(1:24), nrow = 6, ncol = 4, dimnames = list(feats, samples))
+    pre <- list(expr_filt = mat, expr_work = mat,
+                meta = data.frame(sample_id = samples, grp = c("A", "A", "B", "B"),
+                                  stringsAsFactors = FALSE),
+                row_data = data.frame(feature_id = feats, stringsAsFactors = FALSE),
+                info = list(normalization = list(sample_norm = "none", transform = "log2",
+                                                 scaling = "none")))
+    config <- list(modes = list(lipidomics = list(
+        effects = list(samples = "sample_id", color = "grp"),
+        de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))))
+    p <- quiet(build_shiny_payload_lipidomics(pre = pre, config = config))
+
+    expect_identical(p$payload_source, "lipidomics")
+    expect_true(all(get_canonical_keys() %in% names(p)))
+    expect_null(p$contrasts)
+    expect_null(p$clust_patterns_list)
+    expect_error(init_shiny_payload("lipidomics"), NA)
+})
+
 test_that("contrasts, clust_patterns_list and clust_heatmap_partition_fig are registered and optional", {
     new_keys <- c("contrasts", "clust_patterns_list", "clust_heatmap_partition_fig")
     expect_true(all(new_keys %in% get_canonical_keys()))

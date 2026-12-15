@@ -198,7 +198,9 @@ The single-omics factories define `rna_bundle`, `prot_bundle` and `metab_bundle`
 The Shiny app is **not in this repository**; it reads payloads this pipeline
 writes. The contract is defined in `R/core/07_shiny_contract.R`
 (`init_shiny_payload()`, `assert_shiny_payload_contract()`,
-`build_feature_annot()`) and filled by the per-omics `*_shiny_export.R` files.
+`build_feature_annot()` and the shared builder helpers) and filled by the
+per-omics `*_shiny_export.R` files (RNA-seq, proteomics, metabolomics,
+lipidomics).
 The keys and per-omics differences are documented in
 [docs/SHINY_PAYLOAD_HANDOFF.md](docs/SHINY_PAYLOAD_HANDOFF.md). Changing a payload key or its meaning can break the app, so agree such changes with the app owner first. See the [developer quickstart](docs/developer_quickstart.md).
 
