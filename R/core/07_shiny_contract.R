@@ -2,7 +2,7 @@
 # Shiny Payload Contract — Canonical Schema v2.0
 # ============================================================
 # This file defines the UNIFIED contract for all omics Shiny payloads.
-# All builders (rnaseq, proteomics, metabolomics) MUST return payloads
+# All builders (rnaseq, proteomics, metabolomics, lipidomics) MUST return payloads
 # that conform to this contract.
 #
 # RULES:
@@ -39,7 +39,7 @@ get_payload_key_definitions <- function() {
         payload_source = list(
             type = "character",
             required = TRUE,
-            description = "Omics type identifier ('rnaseq', 'proteomics', 'metabolomics')"
+            description = "Omics type identifier ('rnaseq', 'proteomics', 'metabolomics', 'lipidomics')"
         ),
 
         # --- Metadata ---
@@ -300,14 +300,15 @@ get_optional_keys <- function() {
 #' Creates a payload structure with every canonical key set to NULL.
 #' Use this as the starting point for all omics builders.
 #'
-#' @param source Character. Omics type: "rnaseq", "proteomics", or "metabolomics"
+#' @param source Character. Omics type: "rnaseq", "proteomics", "metabolomics"
+#'   or "lipidomics"
 #' @param version Character. Schema version (default: "2.0")
 #'
 #' @return Named list with all canonical keys initialized
 #' @export
 init_shiny_payload <- function(source, version = "2.0") {
     # Validate source
-    valid_sources <- c("rnaseq", "proteomics", "metabolomics")
+    valid_sources <- c("rnaseq", "proteomics", "metabolomics", "lipidomics")
     if (!source %in% valid_sources) {
         stop("source must be one of: ", paste(valid_sources, collapse = ", "))
     }

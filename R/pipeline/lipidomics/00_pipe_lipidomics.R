@@ -4,7 +4,7 @@
 #   Stage 1: load inputs, normalize, QC diagnostics
 #   Stage 2: DE, clustering, feature selection, lipid class analysis, Excel
 #   Stage 3: enhanced QC; biomarker discovery and pathway analysis (opt-in)
-#   Stage 4: HTML report, pipeline summary
+#   Stage 4: Shiny payload, HTML report, pipeline summary
 
 
 pipe_lipidomics <- function() {
@@ -209,6 +209,30 @@ pipe_lipidomics <- function() {
                 config          = config,
                 out_dir         = lipid_out_dir
             )
+        ),
+
+        # ---- Shiny payload ----
+        # QC views for the app: PCA and sample distances of the analysed
+        # samples, and separately of every sample (QC / pools included).
+        tar_target(
+            lipid_shiny_qc,
+            lipid_shiny_qc_views(lipid_pre, lipid_pre_bio, config)
+        ),
+        tar_target(
+            lipid_shiny_payload,
+            save_shiny_payload_lipidomics(
+                pre            = lipid_pre_bio,
+                de_res         = lipid_de_res,
+                clustering_res = lipid_clustering_obj,
+                class_res      = lipid_class_res,
+                qc_views       = lipid_shiny_qc,
+                final_files    = lipid_final_results,
+                config         = config,
+                out_file       = file.path(lipid_out_dir,
+                                           sprintf("shiny_payload_lipidomics_%s.rds",
+                                                   get_run_name(config)))
+            ),
+            format = "file"
         ),
 
         # ---- standalone QC report (HTML) ----

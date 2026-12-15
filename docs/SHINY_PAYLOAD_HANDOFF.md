@@ -23,17 +23,19 @@ For contributors extending the payload, see the [developer quickstart](developer
 4. `de_final_table` is a clean data.frame in all three omics.
 5. What changed compared with earlier payloads: section 7. What we need from
    you: section 8.
+6. Lipidomics (`payload_source == "lipidomics"`) follows the same contract with
+   its own extension keys; everything specific to it is in section 9.
 
 ## 1. What you receive
 
 Each omics run writes one RDS file next to its other outputs, named
 `shiny_payload_<omics>_<run_name>.rds`, where `<omics>` is `rnaseq`,
-`proteomics` or `metabolomics` and `<run_name>` is the run directory name
+`proteomics`, `metabolomics` or `lipidomics` and `<run_name>` is the run directory name
 without its `Results_` prefix (project name and analysis round):
 
 ```r
 payload <- readRDS("shiny_payload_metabolomics_My_Project_A07.rds")
-payload$payload_source   # "rnaseq" | "proteomics" | "metabolomics"
+payload$payload_source   # "rnaseq" | "proteomics" | "metabolomics" | "lipidomics"
 payload$payload_version  # "2.0"
 ```
 
@@ -258,6 +260,7 @@ As emitted by the builders:
 | RNA-seq | `<contrast>_pass` | `linearFC.<contrast>` |
 | Proteomics | `pass.imputs.<contrast>` (contrast names have spaces removed) | one of `logFC_<c>`, `log2FoldChange_<c>`, `logFC.<c>`, `linearFC.imputs.<c>` |
 | Metabolomics | `pass.<contrast>` | `linearFC.<contrast>` |
+| Lipidomics | `pass.<contrast>` | `linearFC.<contrast>`, plus the exact `log2FC.<contrast>` (section 9) |
 
 All three also have `feature_id` and `pass_any_contrast`. To avoid hard-coding
 these patterns, `de_summary` (contrast, up, down, total) and `contrasts` give the
@@ -469,3 +472,86 @@ Open on the pipeline side (not blocking this handoff):
 - Enrichment for metabolomics and proteomics in the canonical `enrichment` key.
 - Renaming the `include_legacy` switch.
 - Proteomics runs without a contrasts file: passing the generated contrasts to the export (4.3).
+
+## 9. Lipidomics
+
+`payload_source == "lipidomics"`, built by `build_shiny_payload_lipidomics()`
+(`R/domain/lipidomics/15_shiny_export.R`) from objects the pipeline has
+already computed; target `lipid_shiny_payload`. Nothing statistical is
+computed for the payload.
+
+### 9.1 Canonical keys: what is specific
+
+- **Samples.** Matrices, `sample_meta`, the PCA keys and every DE key describe
+  the **analysed (biological) samples** of `lipid_pre_bio`. QC, pool and blank
+  samples are only in `qc_all_samples` (9.2). The app needs no QC rule of its
+  own.
+- **`expr_raw`** is `expr_filt` (filtered, before normalization; may hold NA and
+  0). **`expr_norm`** is `expr_work`: normalized, transformed and scaled as
+  `norm_method` (`"<sample_norm>/<transform>/<scaling>"`) states; with the
+  template, autoscaled per lipid. Any NA of `expr_work` is filled with the
+  lipid's median **for display only**; `analysis_info$display_fill` lists the
+  filled cells. **`expr_long`** is built before the fill and keeps those NA.
+- **`pca_object`, `pca_scores`, `pca_3d`, `samples_hm`** are fitted on the
+  analysed samples. The rows of `pca_object$x` are the rows of `sample_meta`,
+  in the same order. `pca_3d` is NULL below `qc.thresholds.min_samples_for_pca3d`
+  samples (default 10); `samples_hm` (a pheatmap object, Euclidean distances
+  over lipids without NA; draw `$gtable`) is NULL above
+  `qc.thresholds.max_samples_for_heatmaps` (default 120).
+- **`contrasts`**: `Contrast_name` (the label of the DE table and the suffix of
+  the `de_stats` columns, e.g. `B_vs_A`), `Expression` (`"B - A"`), `Factor`
+  (the tested condition column), `Numerator`, `Denominator`. NULL when DE did
+  not run.
+- **`de_stats`**: the DE summary plus annotations. Per contrast `linearFC.`
+  (signed linear fold change, 3 significant digits, as in Excel), `log2FC.`
+  (the same fold change unrounded, from the DE table), `AveExpr.`, `pvalue.`,
+  `padj.` and `pass.` (1 = significant under the run's rule). A lipid not
+  tested in a contrast has NA there.
+- **`de_summary`**: `contrast`, `up`, `down`, `total` and `tested`, the counts
+  of the HTML report (`lipid_de_counts()`).
+- **`de_model`**: the limma fit of the **first contrast only**, its coefficient
+  named by the expression (`"B - A"`), NULL for t-test and Wilcoxon. It is not
+  the source of the DE statistics shown anywhere; use `de_stats`.
+- **`padj_cutoff`** is the p-value cutoff of the run, applied to the adjusted
+  **or raw** p-value as `de_rule$use_adjusted_p` says. `log_fc_cutoff` and
+  `fc_cutoff` (linear, retained) come from the same resolver.
+- **`de_final_table`, `all_final_xlsx`, `de_final_xlsx`, `clust_*`** as in
+  sections 3 and 4.2; the ID column is `feature_id`.
+- `imp_hist_samp`, `samples_hm_w_na`, `enrichment` and `batch_qc` are NULL.
+
+### 9.2 Extension keys
+
+| Key | Content | NULL when |
+|---|---|---|
+| `de_rule` | `p_cutoff`, `use_adjusted_p`, `log2fc_cutoff`, `linear_fc_cutoff`, `label` (the rule as a sentence) | DE did not run |
+| `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `preprocessing` (`sample_norm`, `transform`, `scaling`, `pseudocount`, `na_policy`, `input_already_normalized`, `feature_filter`, `technical_samples`), `display_fill` (data.frame `feature_id`, `sample_id`) | never |
+| `qc_all_samples` | `sample_meta` (every sample, with a logical `analysed`), `pca_object`, `pca_scores`, `pca_3d`, `samples_hm`: a separate fit on every sample, QC and pools included, rows in `sample_meta` order | every sample is biological |
+| `lipid_class` | the class analysis (below) | the class analysis did not run |
+
+`lipid_class` is the result of the class analysis without its file paths:
+`contrasts`, `class_summary`, `abundance`, `correlation`, `saturation`,
+`length`, `per_class` (named by class), `ora`, `ora_figs`, `structure_map`
+(named by contrast), `coverage` (counts, and `per_lipid`: parse outcome and
+class source of every lipid) and, in a paired run, `pairing`. Each analysis
+holds `stats` (`category`, `contrast`, `expression`, `num`, `den`, `log2FC` on
+`log2(total + 1)`, `p_value`, `fdr`), per-sample `long` / `totals`, and
+`figs`: named lists of `list(plot, width, height)` with ggplot objects (`all`,
+plus one per contrast when there are more than two groups). Added for the
+app: `fdr_cutoff` (a class statistic is significant when `fdr < fdr_cutoff`;
+independent of the lipid-level rule), `test_phrase` (the test, for captions)
+and `notes` (the HTML explanation of each section, from the report).
+
+### 9.3 Reading the DE results in the app
+
+- **Significance is the pipeline's.** Colour a volcano or MA point, or count a
+  lipid, by `pass.<contrast> == 1`, its direction by the sign of
+  `linearFC.<contrast>`. Do not recompute it from `padj_cutoff`: the run may
+  gate on raw p, and the flags use `p < cutoff` and `|log2FC| >= cutoff`.
+- **Volcano x** = `log2FC.<contrast>`; **y** = `-log10(pvalue.<contrast>)`
+  (raw p), or `padj.` if labelled so. **MA x** = `2^AveExpr.<contrast>` (mean
+  normalized intensity) only when `analysis_info$ave_expr_is_log2` is TRUE;
+  otherwise `AveExpr` is on another scale and no MA x-axis should claim
+  intensity.
+- **Exploratory cutoffs** that a user moves are not the pipeline's calls. At the
+  run's own rule (`de_rule`), a highlight should equal `pass.<contrast>`.
+
