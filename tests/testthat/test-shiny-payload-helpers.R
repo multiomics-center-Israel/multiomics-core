@@ -145,12 +145,18 @@ test_that("the hierarchical heatmap falls back to plots, and patterns_list follo
     cl <- fx$clustering_res
     cl$plots$hm_hier_de <- cl$objects$hm_hier_de
     cl$objects$hm_hier_de <- NULL
-    cl$objects$patterns <- NULL
+    # The clustering modules keep the key with a NULL value when no pattern ran.
+    cl$objects["patterns"] <- list(NULL)
     keys <- extract_shiny_clustering_keys(cl)
     ref  <- metab_reference(fx, clustering_res = cl)
     for (k in clust_keys) expect_identical(keys[[k]], ref[[k]], info = k)
     expect_identical(keys$clust_heatmap_hier_fig, "gtable-hier")
     expect_null(keys$clust_patterns_list)
+
+    # A missing patterns element is not read from patterns_list.
+    cl$objects$patterns <- NULL
+    expect_null(extract_shiny_clustering_keys(cl)$clust_patterns)
+    expect_null(extract_shiny_clustering_keys(cl)$clust_patterns_list)
 })
 
 test_that("keys assigned with [<- stay present in a payload when NULL", {

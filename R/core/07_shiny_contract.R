@@ -926,14 +926,16 @@ extract_shiny_clustering_keys <- function(clustering_res) {
     out <- stats::setNames(vector("list", length(keys)), keys)
     if (is.null(clustering_res)) return(out)
 
-    src <- clustering_res$objects %||% clustering_res
-    out["clust_partition"] <- list(src$clusters %||% src$New_clusters)
+    # Exact lookups: `$` would let a missing `patterns` partially match
+    # `patterns_list`.
+    src <- clustering_res[["objects"]] %||% clustering_res
+    out["clust_partition"] <- list(src[["clusters"]] %||% src[["New_clusters"]])
     # The pattern list belongs to the patterns: without patterns it stays NULL.
-    if (!is.null(src$patterns)) {
-        out["clust_patterns"]      <- list(src$patterns)
-        out["clust_patterns_list"] <- list(src$patterns_list)
+    if (!is.null(src[["patterns"]])) {
+        out["clust_patterns"]      <- list(src[["patterns"]])
+        out["clust_patterns_list"] <- list(src[["patterns_list"]])
     }
-    out["clust_heatmaps_by_pattern"] <- list(src$heatmaps %||% src$heatmaps_by_pattern)
+    out["clust_heatmaps_by_pattern"] <- list(src[["heatmaps"]] %||% src[["heatmaps_by_pattern"]])
 
     partition <- clustering_res$plots$partition_heatmap
     out["clust_heatmap_partition"]     <- list(partition)
