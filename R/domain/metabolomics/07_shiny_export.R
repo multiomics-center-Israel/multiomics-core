@@ -153,6 +153,10 @@ metab_shiny_mummichog_entry <- function(section) {
 #'   (`metab_mummichog_sections`), the objects the HTML report renders. Becomes
 #'   `payload$mummichog`, one entry per contrast shaped by
 #'   `metab_shiny_mummichog_entry()`; NULL when mummichog did not run.
+#' @param mummichog_files Optional: the paths the mummichog exports target
+#'   wrote (`metab_mummichog_exports`; NULL when mummichog is disabled). The
+#'   all-contrast workbook among them becomes `payload$mummichog_results_xlsx`,
+#'   its exact bytes; NULL when this run wrote no workbook.
 #'
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus omics-specific extension keys (and legacy keys when
@@ -174,7 +178,8 @@ build_shiny_payload_metabolomics <- function(
     xlsx_files = NULL,
     out_dir = NULL,
     mummichog_pathways = NULL,
-    mummichog_sections = NULL
+    mummichog_sections = NULL,
+    mummichog_files = NULL
 ) {
     # ============================================================
     # Initialize canonical payload structure
@@ -391,9 +396,16 @@ build_shiny_payload_metabolomics <- function(
     }
 
     # ============================================================
-    # Embedded xlsx bytes (all_final_xlsx, de_final_xlsx)
+    # Embedded xlsx bytes (all_final_xlsx, de_final_xlsx, mummichog_results_xlsx)
     # ============================================================
     payload <- attach_final_results_xlsx_bytes(payload, xlsx_files)
+
+    # The mummichog workbook exactly as the exports target wrote it (06v). Taken
+    # only from that target's tracked paths, so a workbook a disabled run left
+    # on disk is never embedded. List-style assignment keeps the key when NULL.
+    payload["mummichog_results_xlsx"] <- list(read_xlsx_bytes(
+        mummichog_files, utils::glob2rx(.MMC_WORKBOOK_FILE),
+        "mummichog_results_xlsx"))
 
     # ============================================================
     # CLUSTERING

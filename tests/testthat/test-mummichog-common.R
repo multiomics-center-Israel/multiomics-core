@@ -84,15 +84,15 @@ test_that("pipe_metabolomics adds the mummichog targets only when enabled", {
   off <- pipe_metabolomics(chosen_norm = "pqn", mummichog_enabled = FALSE)
   # enabling adds _pinned_files (the format="file" per-contrast run),
   # _report_pathways, _report_files, _sections and _exports; disabled adds NULL
-  # stubs for _report_pathways, _report_files and _sections, and no exports
-  # target, since there is nothing to export -> net +2
-  expect_equal(length(on) - length(off), 2L)
+  # stubs for _report_pathways, _report_files, _sections and _exports (the
+  # Shiny payload names the exports in both branches) -> net +1
+  expect_equal(length(on) - length(off), 1L)
 
   # the stage lives in analysis_core, so it is also present in multiomics runs
   # (skip_outputs = TRUE)
   mo_on  <- pipe_metabolomics(chosen_norm = "pqn", skip_outputs = TRUE, mummichog_enabled = TRUE)
   mo_off <- pipe_metabolomics(chosen_norm = "pqn", skip_outputs = TRUE, mummichog_enabled = FALSE)
-  expect_equal(length(mo_on) - length(mo_off), 2L)
+  expect_equal(length(mo_on) - length(mo_off), 1L)
 })
 
 test_that("feature ids resolve as feature_id, then Metabolite, then row names", {

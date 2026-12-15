@@ -169,6 +169,42 @@ test_that("mummichog is NULL, with the key present, when it did not run or has n
     expect_null(build_metab_payload(fx)$mummichog)   # argument omitted
 })
 
+# --- mummichog_results_xlsx --------------------------------------------------
+
+test_that("mummichog_results_xlsx is the exports target's workbook, byte for byte", {
+    skip_if_not_installed("openxlsx")
+    fx <- make_metab_export_fixture()
+    tc <- ma_two_contrast_sections()
+    out <- withr::local_tempdir()
+    written <- suppressWarnings(suppressMessages(
+        mod_mummichog_exports(tc$sections, c(tc$a$files, tc$b$files), out)))
+    wb <- file.path(out, "mummichog_pinned", .MMC_WORKBOOK_FILE)
+    expect_true(wb %in% written)
+
+    p <- build_metab_payload(fx, mummichog_files = written)
+    expect_true(is.raw(p$mummichog_results_xlsx))
+    expect_identical(p$mummichog_results_xlsx,
+                     readBin(wb, what = "raw", n = file.info(wb)$size))
+})
+
+test_that("mummichog_results_xlsx is NULL, with the key present, when this run wrote no workbook", {
+    fx <- make_metab_export_fixture()
+    # A workbook an earlier run left on disk, beside a file this run did write.
+    pinned <- file.path(withr::local_tempdir(), "mummichog_pinned")
+    dir.create(pinned)
+    writeBin(as.raw(c(0x50, 0x4b, 0x03, 0x04)), file.path(pinned, .MMC_WORKBOOK_FILE))
+    other <- file.path(pinned, "contrasts.tsv")
+    writeLines("synthetic", other)
+
+    # NULL: mummichog disabled; character(0): no contrast had a result.
+    for (files in list(NULL, character(0), other)) {
+        p <- build_metab_payload(fx, mummichog_files = files)
+        expect_true("mummichog_results_xlsx" %in% names(p))
+        expect_null(p$mummichog_results_xlsx)
+    }
+    expect_null(build_metab_payload(fx)$mummichog_results_xlsx)   # argument omitted
+})
+
 test_that("mummichog sections match build_mummichog_report_sections() output", {
     fx <- make_metab_export_fixture()
     by_contrast <- list(A_vs_B = make_mummichog_pathways())
@@ -739,6 +775,9 @@ test_that("the pipeline hands the payload the report's own mummichog sections", 
 
         expect_true("metab_mummichog_sections" %in% deps, info = enabled)
         expect_false("metab_mummichog_report_pathways" %in% deps, info = enabled)
+        # The workbook comes from the exports' tracked paths (a NULL target
+        # when disabled), never from a path on disk.
+        expect_true("metab_mummichog_exports" %in% deps, info = enabled)
     }
 })
 

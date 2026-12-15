@@ -576,11 +576,12 @@ test_that("the HTML report does not depend on the mummichog exports", {
     expect_true("metab_mummichog_sections" %in% report_deps)
     expect_false("metab_mummichog_exports" %in% report_deps)
 
-    # Nothing at all consumes the exports -- it is a leaf. A consumer would drag
-    # the export writing back into some other target's rebuild.
+    # The Shiny payload is the only consumer: it embeds the all-contrast
+    # workbook from these tracked paths. Any other consumer would drag the
+    # export writing back into its own rebuild.
     consumers <- names(Filter(function(tgt)
         "metab_mummichog_exports" %in% mummi_target_deps(tgt), on))
-    expect_equal(consumers, character(0))
+    expect_equal(consumers, "metab_shiny_payload")
 })
 
 test_that("multiomics mode still builds the mummichog sections and exports", {
@@ -624,13 +625,18 @@ test_that("the mummichog exports are not reachable through the report module", {
     expect_false("mummichog_pathways" %in% report_formals)
 })
 
-test_that("a disabled mummichog config adds no sections or exports targets", {
-    off <- get_target_names(pipe_metabolomics("pqn"))
+test_that("a disabled mummichog config writes no exports", {
+    off <- pipe_metabolomics("pqn")
+    off <- setNames(off, get_target_names(off))
 
-    # The report still needs a stable symbol to depend on in both branches ...
-    expect_true("metab_mummichog_sections" %in% off)
-    # ... but a disabled stage has nothing to write.
-    expect_false("metab_mummichog_exports" %in% off)
+    # The report and the Shiny payload need stable symbols in both branches ...
+    expect_true("metab_mummichog_sections" %in% names(off))
+    expect_true("metab_mummichog_exports" %in% names(off))
+    # ... but a disabled stage has nothing to write: the exports are a plain
+    # NULL, not a file target, so no workbook on disk can reach the payload.
+    exports <- off$metab_mummichog_exports
+    expect_false(identical(exports$settings$format, "file"))
+    expect_length(mummi_target_deps(exports), 0L)
 })
 
 

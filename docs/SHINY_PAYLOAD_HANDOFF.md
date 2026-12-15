@@ -292,6 +292,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | Key | Content | Notes |
 |---|---|---|
 | `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug, summary_table, ora_plot, ora_table, gsea_plot, gsea_table, overview_table, ora_detail_table, input_counts, evidence_pathway_table, evidence_ec_table, evidence_feature_table, evidence_note, evidence_log2fc_note, p_cutoff, gsea_evidence_pathway_table, gsea_evidence_ec_table, gsea_evidence_feature_table, gsea_evidence_note)` | see 5.1 |
+| `mummichog_results_xlsx` | raw or `NULL` | bytes of the all-contrast mummichog workbook; see 5.2 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
@@ -301,8 +302,9 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 
 `rf_*`, `plsda_*`, `enrichment_*`, `missingness`, `sample_map` and the keys in
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
-current setting; the name is historical). `mummichog` and `chosen_norm` are
-always present (possibly `NULL`). `samples_hm_w_qc` does not depend on
+current setting; the name is historical). `mummichog`,
+`mummichog_results_xlsx` and `chosen_norm` are always present (possibly
+`NULL`). `samples_hm_w_qc` does not depend on
 `include_legacy`, but is present only when the corresponding QC heatmap is
 available.
 
@@ -403,6 +405,35 @@ available.
   payload file. If size becomes a concern, a more compact representation
   (data only) is possible; this has not been needed so far.
 
+### 5.2 `mummichog_results_xlsx`
+
+- The exact bytes of `mummichog_pinned/mummichog_results_all_contrasts.xlsx`,
+  the workbook this run's mummichog exports step wrote: every contrast in one
+  file (sheets described in `docs/mummichog.md`). Embedded as written, like
+  `all_final_xlsx`, so the download is the same file as the pipeline output.
+- `NULL` when mummichog was disabled, no contrast had a result, or the workbook
+  was not written. A workbook left on disk by an earlier run is never embedded.
+- Payloads written before this key existed lack it. `payload[["mummichog_results_xlsx"]]`
+  is `NULL` in both cases, so one `is.null()` check covers them.
+- One download button serves all contrasts; show it only when the key is not
+  `NULL`:
+
+  ```r
+  # UI
+  uiOutput("mummichog_xlsx_ui")
+
+  # server
+  output$mummichog_xlsx_ui <- renderUI({
+    req(!is.null(payload[["mummichog_results_xlsx"]]))
+    downloadButton("dl_mummichog_xlsx", "Download mummichog results (all contrasts)")
+  })
+  output$dl_mummichog_xlsx <- downloadHandler(
+    filename    = function() "mummichog_results_all_contrasts.xlsx",
+    content     = function(file) writeBin(payload[["mummichog_results_xlsx"]], file),
+    contentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  )
+  ```
+
 ## 6. Compatibility and legacy keys (metabolomics)
 
 Kept so existing consumers do not break. Not part of the contract; may be removed
@@ -462,7 +493,10 @@ If the app was written against an earlier payload, these are the differences.
 10. **`batch_qc$corrected`** (section 3): corrected `pca_object`, `pca_3d` and
     `expr_norm` for the app's interactive views. Additive; absent from
     `batch_qc` blocks written earlier (read each entry defensively).
-11. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+11. **New metabolomics extension key `mummichog_results_xlsx`** (5.2): the
+    all-contrast mummichog workbook as raw bytes. Absent from older payloads;
+    read it with `[[` and `is.null()`.
+12. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
 
 ## 8. Open items and questions for the app owner
