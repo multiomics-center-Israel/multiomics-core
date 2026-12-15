@@ -739,7 +739,7 @@ test_that("mod_rnaseq_batch_qc_payload returns the report's before/after figures
         mod_rnaseq_batch_qc_payload(pre, corrected, de_res, cfg, qc_pre, qc_post))
 
     expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
-                       "figures"))
+                       "figures", "corrected"))
     expect_identical(bq$method, "limma")
     expect_identical(bq$batch_cols, "Batch")
     expect_identical(bq$group_col, "Condition")
@@ -762,6 +762,32 @@ test_that("mod_rnaseq_batch_qc_payload returns the report's before/after figures
     expect_true(inherits(bq$figures$samples_hm$corrected, "pheatmap"))
     expect_identical(bq$figures$top_de_hm$uncorrected, qc_post$plots$top_de_heatmap)
     expect_true(inherits(bq$figures$top_de_hm$corrected, "pheatmap"))
+
+    # Corrected counterparts of the canonical keys.
+    expect_named(bq$corrected, c("pca_object", "pca_3d", "expr_norm"))
+    expect_identical(bq$corrected$expr_norm, corrected$expr_work)
+    pr <- bq$corrected$pca_object
+    expect_true(inherits(pr, "prcomp"))
+    # The app pairs PCA rows with sample_meta by position, as for the canonical PCA.
+    expect_identical(rownames(pr$x), rownames(qc_pre$norm_log_counts_pca$x))
+    expect_false(isTRUE(all.equal(pr$x, qc_pre$norm_log_counts_pca$x)))
+    # The fixture skips the 3D PCA, so its corrected side is not built either.
+    expect_null(qc_pre$plots$pca_3d)
+    expect_null(bq$corrected$pca_3d)
+    expect_true(validate_batch_qc_payload(bq))
+})
+
+test_that("the corrected 3D PCA is built when its uncorrected side was", {
+    skip_if_not_installed("plotly")
+    pre <- make_bc_pre()
+    cfg <- bc_config()
+    corrected <- compute_rna_batch_correction(pre, cfg)
+    # Any non-NULL uncorrected 3D PCA: only its presence matters here.
+    bq <- suppressMessages(mod_rnaseq_batch_qc_payload(
+        pre, corrected, list(tables = list()), cfg,
+        qc_pre_obj = list(plots = list(pca_3d = "built")), qc_post_obj = list(plots = list())))
+    expect_true(inherits(bq$corrected$pca_3d, "plotly"))
+    expect_true(validate_batch_qc_payload(bq))
 })
 
 test_that("a heatmap pair is NULL when its uncorrected side was not drawn", {
@@ -777,6 +803,10 @@ test_that("a heatmap pair is NULL when its uncorrected side was not drawn", {
     expect_null(bq$figures$samples_hm)
     expect_null(bq$figures$top_de_hm)
     expect_length(bq$figures$pca, 2)
+    # No uncorrected 3D PCA, no corrected one; the 2D PCA and matrix do not depend on it.
+    expect_null(bq$corrected$pca_3d)
+    expect_true(inherits(bq$corrected$pca_object, "prcomp"))
+    expect_identical(bq$corrected$expr_norm, corrected$expr_work)
 })
 
 test_that("the Shiny payload waits for the batch-QC objects", {

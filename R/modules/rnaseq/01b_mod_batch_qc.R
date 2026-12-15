@@ -108,7 +108,16 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
 #'     and so fall under the same sample-count limit;
 #'   * `top_de_hm`: the top-DE heatmap. The uncorrected side is the one
 #'     [mod_rnaseq_qc_post()] built; the corrected side comes from
-#'     [build_rna_top_de_heatmap()] on the corrected analysis matrix.
+#'     [build_rna_top_de_heatmap()] on the corrected analysis matrix;
+#'   * `corrected`: the batch-corrected counterparts of the canonical
+#'     `pca_object`, `pca_3d` and `expr_norm`, so that the app can draw its
+#'     uncorrected views again from corrected values. `pca_object` and
+#'     `pca_3d` come from the calls that built the canonical ones
+#'     ([qc_pca_scatter()], [qc_pca_3d()]), on the corrected QC matrix and
+#'     with the primary colour; `pca_3d` is built only when its uncorrected
+#'     side was, so the sample-count limit of the 3D PCA applies to both.
+#'     `expr_norm` is the corrected analysis matrix, the counterpart of the
+#'     canonical `expr_norm` (`pre$expr_work`).
 #'
 #' The corrected figures are built by the same functions, from the same
 #' inputs, as the PNGs written by [mod_rnaseq_batch_qc()]; that target writes
@@ -157,6 +166,16 @@ mod_rnaseq_batch_qc_payload <- function(pre, batch_corrected, de_res, config,
                                  title_tag = title_tag)
     }
 
+    # The primary colour, as mod_rnaseq_qc_pre() uses for the canonical PCA.
+    primary_cfg <- cfg
+    primary_cfg$effects$color <- rna_qc_color_values(cfg)[1]
+    pca_after <- attr(qc_pca_scatter(batch_corrected$qc_expr, meta, primary_cfg,
+                                     pcs = c(1, 2)), "pca_result")
+    pca_3d_after <- if (!is.null(qc_pre_obj$plots$pca_3d)) {
+        qc_pca_3d(batch_corrected$qc_expr, meta, primary_cfg,
+                  title = sprintf("3D PCA — %s", title_tag))
+    }
+
     new_batch_qc_payload(
         method            = rec$method,
         batch_cols        = batch_cols,
@@ -166,7 +185,9 @@ mod_rnaseq_batch_qc_payload <- function(pre, batch_corrected, de_res, config,
         pca_panels        = pca_panels,
         pca_columns       = rna_batch_pca_panel_columns(cfg, rec$group_col, batch_cols),
         samples_hm        = list(uncorrected = dist_before, corrected = dist_after),
-        top_de_hm         = list(uncorrected = top_before, corrected = top_after)
+        top_de_hm         = list(uncorrected = top_before, corrected = top_after),
+        corrected         = list(pca_object = pca_after, pca_3d = pca_3d_after,
+                                 expr_norm = batch_corrected$expr_work)
     )
 }
 

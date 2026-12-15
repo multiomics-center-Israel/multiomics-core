@@ -163,8 +163,18 @@ and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
 in the report. The uncorrected `samples_hm` is the same figure as the canonical
 `samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
 objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
-`grid`/`gtable` for the heatmaps. The block is validated by
-`validate_batch_qc_payload()`.
+`grid`/`gtable` for the heatmaps.
+
+`corrected` holds the batch-corrected counterparts of three canonical keys, so
+the app can draw its uncorrected views again from corrected values with the
+same code: `pca_object` (prcomp, from the same call as the canonical
+`pca_object`, on the corrected QC matrix), `pca_3d` (plotly; built only when
+the canonical `pca_3d` was, so the sample-count limit applies to both) and
+`expr_norm` (the corrected analysis matrix, counterpart of the canonical
+`expr_norm`). Each entry is `NULL` when it was not built, and `corrected` is
+absent from blocks written before it existed: check each entry on its own.
+The corrected PCA is fitted separately from the uncorrected one, so their axes
+are not comparable. The block is validated by `validate_batch_qc_payload()`.
 
 ```r
 bq <- payload$batch_qc
@@ -177,6 +187,8 @@ if (!is.null(bq)) {
   if (!is.null(hm)) {
     grid::grid.newpage(); grid::grid.draw(hm$corrected$gtable)
   }
+  pr <- bq$corrected$pca_object                   # NULL in older blocks
+  if (!is.null(pr)) summary(pr)
 }
 ```
 
@@ -444,7 +456,10 @@ If the app was written against an earlier payload, these are the differences.
    batch-correction figures as R objects, filled for RNA-seq only for now;
    `NULL` in proteomics and metabolomics, and absent from older payloads (read
    it defensively).
-10. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+10. **`batch_qc$corrected`** (section 3): corrected `pca_object`, `pca_3d` and
+    `expr_norm` for the app's interactive views. Additive; absent from
+    `batch_qc` blocks written earlier (read each entry defensively).
+11. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
 
 ## 8. Open items and questions for the app owner
