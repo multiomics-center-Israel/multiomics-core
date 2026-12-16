@@ -34,9 +34,10 @@
 #'   (\code{enrichment.mummichog.analysis_levels}).
 #' @return list with: \code{expr_raw}, \code{meta}, \code{row_data},
 #'   \code{sample_col}, \code{format}, \code{duplicate_log}, and
-#'   \code{population}: what was parsed, as \code{list(levels, source_files)}
-#'   -- the identification levels present and the level files they came from,
-#'   both \code{NULL} for single-file formats.
+#'   \code{population}: what was parsed, as \code{list(levels, source_files,
+#'   unlevelled_files)} -- the identification levels present, the level files
+#'   they came from, and those of the files whose name carries no level; all
+#'   \code{NULL} for single-file formats.
 #'
 mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
   population <- match.arg(population)
@@ -164,14 +165,16 @@ mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
   # may have created the KEGG column itself. Idempotent on already-clean cells.
   row_data <- clean_kegg_chemspider(row_data)
 
-  # What this population holds, read back from what was parsed rather than
-  # from the config that asked for it.
+  # What this population holds, read back from the files that were parsed
+  # rather than from the config that asked for them. A file without a level in
+  # its name is part of the population too, so it is recorded, not dropped.
   parsed_population <- if (fmt == "multi_level") {
-    parsed_levels <- row_data$identification_level
-    list(levels       = sort(unique(parsed_levels[!is.na(parsed_levels)])),
-         source_files = names(inp_data))
+    file_levels <- parse_identification_level(names(inp_data))
+    list(levels           = sort(unique(file_levels[!is.na(file_levels)])),
+         source_files     = names(inp_data),
+         unlevelled_files = names(inp_data)[is.na(file_levels)])
   } else {
-    list(levels = NULL, source_files = NULL)
+    list(levels = NULL, source_files = NULL, unlevelled_files = NULL)
   }
 
   list(

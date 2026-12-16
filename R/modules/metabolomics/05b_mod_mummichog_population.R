@@ -4,11 +4,13 @@
 #
 # Mummichog matches features by m/z, so it can use features the main analysis
 # leaves out (lower identification levels). When
-# enrichment.mummichog.analysis_levels asks for a different set of levels than
+# enrichment.mummichog.analysis_levels selects other level files than
 # input.analysis_levels, these two wrappers preprocess and test that set on its
 # own, with the same engines and the same settings as the main analysis.
 # Otherwise they hand the main analysis's objects on unchanged, so nothing is
-# computed twice.
+# computed twice. "Other files" is decided on the loaded files
+# (metab_mummichog_selects_other_files()), once, in the first wrapper; the
+# second reads the answer from the object the first returned.
 #
 # Wired into 00_pipe_metabolomics.R as metab_mummichog_pre and
 # metab_mummichog_de_res, the only pre / DE objects the mummichog stage, its
@@ -28,12 +30,13 @@
 #' @param inputs  Loaded inputs (\code{metab_inputs}).
 #' @param config  Full pipeline config.
 #' @param out_dir Metabolomics output directory.
-#' @return \code{pre} itself when mummichog uses the main population;
-#'   otherwise a preprocessing object for mummichog's levels
-#'   (\code{build_metab_pre()}), with \code{info$population} describing them
-#'   and \code{info$main_population} the main analysis's, for the record.
+#' @return \code{pre} itself when mummichog's selection keeps the same level
+#'   files as the main one; otherwise a preprocessing object for mummichog's
+#'   levels (\code{build_metab_pre()}), with \code{info$population} describing
+#'   them and \code{info$main_population} the main analysis's. That second
+#'   field is what marks the object as a population of its own.
 mod_mummichog_population_pre <- function(pre, inputs, config, out_dir) {
-  if (!resolve_metab_analysis_levels(config$modes$metabolomics)$mummichog_differs) {
+  if (!metab_mummichog_selects_other_files(config$modes$metabolomics, inputs$data)) {
     return(pre)
   }
   raw      <- mod_met_raw(inputs, config, population = "mummichog")
@@ -57,7 +60,9 @@ mod_mummichog_population_pre <- function(pre, inputs, config, out_dir) {
     norm_bio_factor     = mod_met_normalize_bio_factor(filtered, config = config)
   )
   out <- build_metab_pre(raw, filtered, logged, corrected)
-  out$info$main_population <- pre$info$population
+  # Always a list, never NULL: its presence is the mark of an own population.
+  out$info$main_population <- pre$info$population %||%
+    list(levels = NULL, source_files = NULL, unlevelled_files = NULL)
   out
 }
 
@@ -74,11 +79,12 @@ mod_mummichog_population_pre <- function(pre, inputs, config, out_dir) {
 #' @param de_res The main analysis's DE results (\code{metab_de_res}).
 #' @param config Full pipeline config.
 #' @param inputs Loaded inputs (\code{metab_inputs}); supplies the contrasts.
-#' @return \code{de_res} itself when mummichog uses the main population;
-#'   otherwise the DE results for mummichog's features.
+#' @return \code{de_res} itself when \code{pre} is the main analysis's object
+#'   (no \code{info$main_population}); otherwise the DE results for
+#'   mummichog's features.
 mod_mummichog_population_de <- function(pre, de_res, config, inputs) {
-  if (!resolve_metab_analysis_levels(config$modes$metabolomics)$mummichog_differs) {
-    return(de_res)
-  }
+  # The answer mod_mummichog_population_pre() gave, read from its result, so
+  # the two targets cannot disagree about whose statistics these are.
+  if (is.null(pre$info$main_population)) return(de_res)
   run_metabolomics_de(pre, config, inputs$contrasts)
 }

@@ -29,18 +29,22 @@ whole file label, so renaming a file renamed its features.
    levels would give: the other files contribute no feature, annotation column
    or sample check.
 3. **A mummichog population of its own is analysed on its own.** When the two
-   selections differ, mummichog's features go through the same filter,
-   transform, normalization, scaling, drift correction and DE engine as the
-   main analysis, with the same settings, estimated on those features alone.
-   When they are the same, the main analysis's objects are passed on and
-   nothing is computed twice.
+   selections keep different level files, mummichog's features go through the
+   same filter, transform, normalization, scaling, drift correction and DE
+   engine as the main analysis, with the same settings, estimated on those
+   features alone. When they keep the same files, the main analysis's objects
+   are passed on and nothing is computed twice. "The same files" is decided on
+   the loaded files (`metab_mummichog_selects_other_files()`), not on how the
+   keys are written: `[1, 2]` and `all` on a folder holding levels 1 and 2 are
+   one population.
 4. **Mummichog reads one pair of objects.** `metab_mummichog_pre` and
    `metab_mummichog_de_res` are the only preprocessing and DE objects the
    stage, its report sections, its evidence and its exports read. The count of
    features passing the overall DE selection, which the report shows so that it
    is not mistaken for the mummichog input, still comes from the main analysis.
 5. **The populations are recorded from what ran.** Each preprocessing object
-   records the levels and files it was built from. Each mummichog run record
+   records the levels and files it was built from, including files that carry
+   no level and are analysed when nothing is selected. Each mummichog run record
    states mummichog's levels, the main analysis's, and whether mummichog's
    statistics are its own; the report, the workbook and the Shiny payload read
    that record.
@@ -91,17 +95,23 @@ whole file label, so renaming a file renamed its features.
   `Level 1 Compounds.xlsx` used to give `identification_level = NA` and IDs
   prefixed `Level 1 Compounds__`. It now gives level 1 and IDs prefixed
   `Level_1__`. The part after `__` is unchanged, so old and new IDs map one to
-  one by replacing the prefix. Files named `Level_<n>` are unaffected.
+  one by replacing the prefix. Files named exactly `Level_<n>`, with no
+  leading zero and nothing after the number, are unaffected. Anything else
+  that carries a level gets the canonical prefix: `Level_01` and a lone
+  `Level_1_pos` both become `Level_1__`.
 - The level selection needs every file to carry a level and every listed level
   to be present; otherwise the run stops when the files are parsed.
-- Selections that differ in the config but resolve to the same files (for
-  example `[1, 2]` and `all` on a folder holding only levels 1 and 2) are
-  computed twice, with identical results.
+- Config validation runs before the files are loaded, so it judges the two
+  selections as written. A mummichog selection written differently from the
+  main one is refused together with `files.de_table` or a disabled DE step
+  even when both would keep the same files; the message says to remove the
+  mummichog key.
 
 ## References
 
 - `R/domain/metabolomics/00_inputs.R`: `parse_identification_level()`,
   `resolve_metab_analysis_levels()`, `select_metab_level_files()`,
+  `metab_mummichog_selects_other_files()`, `metab_population_label()`,
   `merge_level_parsed()`.
 - `R/modules/metabolomics/00_mod_preprocessing.R`: `mod_met_raw()`,
   `build_metab_pre()`.

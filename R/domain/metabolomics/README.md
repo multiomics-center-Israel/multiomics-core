@@ -36,6 +36,8 @@ descriptive part of the file name. Two cases keep the full file label as the
 prefix instead: a file with no level in its name, and files that share a level
 (for example one per polarity), which would otherwise collide.
 
+Files named exactly `Level_<n>` keep the IDs they always had.
+
 Two keys choose which levels are analysed, both read by
 `resolve_metab_analysis_levels()` and nowhere else:
 
@@ -46,14 +48,16 @@ Two keys choose which levels are analysed, both read by
 
 The files are read once (`metab_inputs`); a population is selected as whole
 files before parsing, so the main analysis is exactly what a folder holding
-only its levels would give. When mummichog's selection differs from the main
-one, its features are filtered, normalized and tested on their own, with the
-same functions and settings (`metab_mummichog_pre`, `metab_mummichog_de_res`),
-and the main analysis does not change. When the two selections are the same,
-those targets pass `metab_pre` and `metab_de_res` on and nothing is computed
-twice. A list needs every file to carry a level, and every listed level to be
-present; a mummichog population of its own needs DE computed by the pipeline
-(not `files.de_table`, not `de.skip`). The reasoning is in
+only its levels would give. When mummichog's selection keeps other files than
+the main one, its features are filtered, normalized and tested on their own,
+with the same functions and settings (`metab_mummichog_pre`,
+`metab_mummichog_de_res`), and the main analysis does not change. When the two
+selections keep the same files, however they are written, those targets pass
+`metab_pre` and `metab_de_res` on and nothing is computed twice
+(`metab_mummichog_selects_other_files()`). A list needs every file to carry a
+level, and every listed level to be present; a mummichog selection written
+differently from the main one needs DE computed by the pipeline (not
+`files.de_table`, not `de.skip`). The reasoning is in
 [ADR 0012](../../../docs/adr/0012-metabolomics-feature-populations.md).
 
 ## Preprocessing flow

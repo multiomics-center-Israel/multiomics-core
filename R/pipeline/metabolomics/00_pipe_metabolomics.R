@@ -384,10 +384,10 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   if (isTRUE(mummichog_enabled)) {
     analysis_core <- c(analysis_core, list(
       # The feature population mummichog runs on (05b). With
-      # enrichment.mummichog.analysis_levels asking for other identification
-      # levels than input.analysis_levels, these two preprocess and test that
-      # population on its own, from the inputs loaded once in metab_inputs;
-      # otherwise they are metab_pre and metab_de_res, passed on unchanged.
+      # enrichment.mummichog.analysis_levels keeping other level files than
+      # input.analysis_levels, these two preprocess and test that population
+      # on its own, from the inputs loaded once in metab_inputs; otherwise
+      # they are metab_pre and metab_de_res, passed on unchanged.
       # Every mummichog target below reads these two, never metab_pre or
       # metab_de_res directly, so the stage, its evidence and its exports
       # cannot mix the statistics of two populations.

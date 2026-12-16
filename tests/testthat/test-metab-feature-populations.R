@@ -10,7 +10,8 @@
 #   * the main analysis is exactly what a folder holding only its levels gives,
 #     whatever levels mummichog adds;
 #   * a mummichog population of its own is the same steps run on its features;
-#     the same population passes the main analysis's objects on;
+#     the same population -- the same level files, however the two keys are
+#     written -- passes the main analysis's objects on;
 #   * both populations reach the run record and the input table.
 #
 # All data are synthetic.
@@ -183,7 +184,8 @@ test_that("the level selections resolve with the documented defaults", {
   expect_identical(resolve_metab_analysis_levels(list()),
                    list(main = NULL, mummichog = NULL, mummichog_differs = FALSE))
 
-  for (bad in list("some", c(1, 2.5), 0, -1, list(), c("1", "all"))) {
+  # TRUE is not level 1, and a level beyond the integer range is not "none".
+  for (bad in list("some", c(1, 2.5), 0, -1, list(), c("1", "all"), TRUE, 1e10)) {
     expect_error(lv(main = bad), "input\\$analysis_levels must be", info = deparse(bad))
     expect_error(lv(mummichog = bad),
                  "enrichment\\$mummichog\\$analysis_levels must be", info = deparse(bad))
@@ -255,7 +257,8 @@ test_that("the main analysis is what a folder holding only its levels gives", {
   expect_identical(nrow(selected$expr_raw), sum(.POP_SIZES[1:2]))
   expect_identical(selected, baseline)
   expect_identical(selected$info$population,
-                   list(levels = 1:2, source_files = .POP_LABELS[1:2]))
+                   list(levels = 1:2, source_files = .POP_LABELS[1:2],
+                        unlevelled_files = character(0)))
 
   de_baseline <- suppressMessages(run_metabolomics_de(
     baseline, .pop_config(), two_levels$contrasts))
@@ -274,7 +277,10 @@ test_that("single-file input records no identification levels", {
       config$modes$metabolomics$input <- list(format = "processed_wide")
       config
     }))
-  expect_identical(raw$population, list(levels = NULL, source_files = NULL))
+  expect_identical(raw$population, list(levels = NULL, source_files = NULL,
+                                        unlevelled_files = NULL))
+  expect_true(is.na(metab_population_label(raw$population$levels,
+                                           raw$population$unlevelled_files)))
 })
 
 
@@ -290,7 +296,8 @@ test_that("a mummichog population of its own is the same analysis on its feature
   expect_identical(nrow(own$expr_raw), sum(.POP_SIZES))
   expect_true(all(rownames(main$expr_raw) %in% rownames(own$expr_raw)))
   expect_identical(own$info$population,
-                   list(levels = 1:5, source_files = .POP_LABELS))
+                   list(levels = 1:5, source_files = .POP_LABELS,
+                        unlevelled_files = character(0)))
   expect_identical(own$info$main_population, main$info$population)
 
   # The same engines: it equals the main chain run on every level.
@@ -332,6 +339,33 @@ test_that("the same population passes the main analysis's objects on", {
   }
 })
 
+test_that("two spellings of one selection are one population", {
+  # The keys are written differently, but keep the same level files: nothing
+  # is computed again, and nothing is recorded as a population of its own.
+  inputs <- .pop_inputs()
+  two_levels <- inputs
+  two_levels$data <- inputs$data[1:2]
+  cases <- list(
+    list(inputs = inputs,     config = .pop_config(mummichog = 1:5)),
+    list(inputs = inputs,     config = .pop_config(main = 1:5, mummichog = "all")),
+    list(inputs = two_levels, config = .pop_config(main = c(1, 2), mummichog = "all")))
+  for (case in cases) {
+    metab <- case$config$modes$metabolomics
+    expect_true(resolve_metab_analysis_levels(metab)$mummichog_differs)
+    expect_false(metab_mummichog_selects_other_files(metab, case$inputs$data))
+
+    main <- .pop_main_pre(case$inputs, case$config)
+    de   <- list(marker = "the main DE")
+    mm   <- mod_mummichog_population_pre(main, case$inputs, case$config, tempfile("pop_"))
+    expect_identical(mm, main)
+    expect_identical(mod_mummichog_population_de(mm, de, case$config, case$inputs), de)
+    expect_false(mmc_population_record(mm)$independent)
+  }
+  # Other files: a population of its own.
+  expect_true(metab_mummichog_selects_other_files(
+    .pop_config(main = c(1, 2), mummichog = "all")$modes$metabolomics, inputs$data))
+})
+
 test_that("only the chosen normalization runs for mummichog's population", {
   # pqn_reference: pooled_qc with no QC flag column stops PQN. With median
   # chosen, PQN must not be evaluated at all.
@@ -346,27 +380,36 @@ test_that("only the chosen normalization runs for mummichog's population", {
     mod_mummichog_population_pre(list(), inputs, config, tempfile("pop_"))))
   expect_identical(own$info$normalization$chosen_norm, "median")
   expect_identical(nrow(own$expr_work), sum(.POP_SIZES))
+  # Built without a main object to describe: still marked as its own.
+  expect_true(mmc_population_record(own)$independent)
 })
 
 
 # --- the record -----------------------------------------------------------------------
 
 test_that("the run record names both populations, and the input table reads it", {
+  none <- character(0)
   own  <- list(info = list(
-    population      = list(levels = 1:5, source_files = .POP_LABELS),
-    main_population = list(levels = 1:2, source_files = .POP_LABELS[1:2])))
+    population      = list(levels = 1:5, source_files = .POP_LABELS,
+                           unlevelled_files = none),
+    main_population = list(levels = 1:2, source_files = .POP_LABELS[1:2],
+                           unlevelled_files = none)))
   same <- list(info = list(
-    population = list(levels = 1:2, source_files = .POP_LABELS[1:2])))
+    population = list(levels = 1:2, source_files = .POP_LABELS[1:2],
+                      unlevelled_files = none)))
 
   expect_identical(mmc_population_record(own),
                    list(levels = 1:5, source_files = .POP_LABELS,
-                        main_levels = 1:2, independent = TRUE))
+                        unlevelled_files = none, main_levels = 1:2,
+                        main_unlevelled_files = none, independent = TRUE))
   expect_identical(mmc_population_record(same),
                    list(levels = 1:2, source_files = .POP_LABELS[1:2],
-                        main_levels = 1:2, independent = FALSE))
+                        unlevelled_files = none, main_levels = 1:2,
+                        main_unlevelled_files = none, independent = FALSE))
   # Input without identification levels: nothing to name.
   expect_identical(mmc_population_record(list(row_data = data.frame())),
-                   list(levels = NULL, source_files = NULL, main_levels = NULL,
+                   list(levels = NULL, source_files = NULL, unlevelled_files = NULL,
+                        main_levels = NULL, main_unlevelled_files = NULL,
                         independent = FALSE))
 
   # Through the run record file, as the stage writes and the readers read it.
@@ -395,6 +438,15 @@ test_that("the run record names both populations, and the input table reads it",
   # One level only, which JSON writes as a bare number.
   ic <- input_row(list(info = list(population = list(levels = 3L))))
   expect_identical(ic[[mm]], "3")
+
+  # A file without a level in its name was analysed too, and is named.
+  ic <- input_row(list(info = list(population = list(
+    levels = 1:2, source_files = c("Level_1", "Level_2", "extra"),
+    unlevelled_files = "extra"))))
+  expect_identical(ic[[mm]], "1, 2; files without a level: extra")
+  expect_identical(ic[[main]], "1, 2; files without a level: extra")
+  expect_identical(metab_population_label(integer(0), c("a", "b")),
+                   "files without a level: a, b")
 
   for (ic in list(input_row(list()), mmc_input_counts(data.frame(pathway = "a"), NULL, NULL))) {
     expect_true(is.na(ic[[mm]]))

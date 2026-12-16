@@ -97,7 +97,7 @@ modes:
         analysis_levels: all         # mummichog: every level in data_dir
 ```
 
-When the two selections differ, mummichog's features are filtered, normalized and tested for differential abundance on their own, with the same preprocessing and DE settings as the main analysis. Normalization is estimated on mummichog's features only, so the main analysis is the same whichever levels mummichog adds, and a feature in both analyses can have a different p-value in each. The ORA, the GSEA, the evidence tables and every export use mummichog's population and its statistics throughout. The main DE tables, Excel results and plots are the main analysis's.
+When the two selections keep different level files, mummichog's features are filtered, normalized and tested for differential abundance on their own, with the same preprocessing and DE settings as the main analysis. Normalization is estimated on mummichog's features only, so the main analysis is the same whichever levels mummichog adds, and a feature in both analyses can have a different p-value in each. The ORA, the GSEA, the evidence tables and every export use mummichog's population and its statistics throughout. The main DE tables, Excel results and plots are the main analysis's.
 
 Each contrast's run record (`ma_run_info.json`, `population`) states the levels and level files mummichog ran on, the main analysis's levels, and whether mummichog's statistics are its own. The same three facts are the last columns of the input table in the report, in the workbook's README sheet and in the Shiny payload's `input_counts`. The statistics mummichog used are in each contrast's `ma_input.tsv`.
 

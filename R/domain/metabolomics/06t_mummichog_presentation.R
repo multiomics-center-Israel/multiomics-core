@@ -462,10 +462,7 @@ mmc_input_counts <- function(pathways, de_table, de_res) {
   info <- attr(pathways, "ma_info")
   ct   <- info$counts %||% list()
   pop  <- info$population %||% list()
-  levels_text <- function(x) {
-    x <- unlist(x)
-    if (length(x) == 0L) NA_character_ else paste(x, collapse = ", ")
-  }
+  own_label <- metab_population_label(pop$levels, pop$unlevelled_files)
   num1 <- function(x) if (is.null(x) || length(x) != 1L) NA_real_ else
     suppressWarnings(as.numeric(x))
   at_de <- if (is.data.frame(de_table)) nrow(de_table) else NA_real_
@@ -491,10 +488,11 @@ mmc_input_counts <- function(pathways, de_table, de_res) {
     "Passing overall DE selection (pass_any_contrast; not the Mummichog input)" =
       if (is.data.frame(sdf) && "pass_any_contrast" %in% names(sdf))
         sum(sdf$pass_any_contrast == 1, na.rm = TRUE) else NA_real_,
-    "Mummichog feature population (identification levels)"     = levels_text(pop$levels),
-    "Main analysis feature population (identification levels)" = levels_text(pop$main_levels),
+    "Mummichog feature population (identification levels)"     = own_label,
+    "Main analysis feature population (identification levels)" =
+      metab_population_label(pop$main_levels, pop$main_unlevelled_files),
     "Mummichog statistics computed on" =
-      if (is.na(levels_text(pop$levels))) NA_character_
+      if (is.na(own_label)) NA_character_
       else if (isTRUE(pop$independent)) "Mummichog population (own normalization and DE)"
       else "Main analysis population (its normalization and DE)"
   )

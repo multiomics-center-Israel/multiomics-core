@@ -165,7 +165,9 @@ validate_metabolomics_config <- function(cfg) {
          "With format '", fmt, "', remove them or set them to \"all\".")
   }
   # A mummichog population of its own gets its own normalization and DE, so
-  # the pipeline has to be the one computing DE.
+  # the pipeline has to be the one computing DE. Checked on the selections as
+  # written: the files are not loaded yet, so two spellings of one selection
+  # are refused here too, and the message says how to write it as one.
   if (levels$mummichog_differs && isTRUE(cfg$enrichment$mummichog$enabled)) {
     de_tables <- unlist(cfg$files[["de_table"]])
     if (length(de_tables) > 0 && all(nzchar(de_tables))) {
@@ -482,8 +484,11 @@ parse_identification_level <- function(level_names) {
 #' @param cfg metabolomics mode config.
 #' @return list with \code{main} and \code{mummichog}, each \code{NULL} (every
 #'   loaded file) or a sorted integer vector of levels, and
-#'   \code{mummichog_differs}: TRUE when the two are not the same selection,
-#'   which is when mummichog is normalized and tested on its own features.
+#'   \code{mummichog_differs}: TRUE when the two are not written as the same
+#'   selection. Two selections written differently can still pick the same
+#'   files (\code{[1, 2]} and \code{"all"} on a folder holding levels 1 and 2);
+#'   whether mummichog really has features of its own is decided on the loaded
+#'   files, by \code{metab_mummichog_selects_other_files()}.
 #' @examples
 #' cfg <- list(input = list(analysis_levels = c(1, 2)),
 #'             enrichment = list(mummichog = list(analysis_levels = "all")))
@@ -493,8 +498,11 @@ resolve_metab_analysis_levels <- function(cfg) {
     if (is.null(x)) return(NULL)
     x <- unlist(x)
     if (length(x) == 1L && identical(tolower(as.character(x)), "all")) return(NULL)
-    lv <- suppressWarnings(as.numeric(x))
-    if (length(lv) == 0L || anyNA(lv) || any(lv < 1) || any(lv != round(lv))) {
+    # Numbers or text only: as.numeric(TRUE) is 1, which would read
+    # `analysis_levels: true` as level 1.
+    lv <- if (is.numeric(x) || is.character(x)) suppressWarnings(as.numeric(x))
+    if (length(lv) == 0L || anyNA(lv) || any(lv < 1) || any(lv != round(lv)) ||
+        any(lv > .Machine$integer.max)) {
       stop("metabolomics: ", key, " must be \"all\" or a list of ",
            "identification levels such as [1, 2]; got '",
            paste(as.character(x), collapse = ", "), "'.", call. = FALSE)
@@ -547,6 +555,56 @@ select_metab_level_files <- function(level_data_list, levels) {
          ". Check the list against the file names.", call. = FALSE)
   }
   level_data_list[file_levels %in% levels]
+}
+
+
+#' Whether mummichog's level selection picks other files than the main one
+#'
+#' Decided on the loaded files, not on how the two config keys are written, so
+#' two spellings of the same selection are one population: nothing is computed
+#' twice, and nothing is reported as a population of its own that is not.
+#'
+#' @param cfg metabolomics mode config.
+#' @param level_data_list Named list from \code{read_multi_level_dir()}
+#'   (\code{metab_inputs$data}). Not read when the two selections are written
+#'   the same.
+#' @return TRUE when the mummichog selection keeps a different set of level
+#'   files than the main selection; FALSE when they keep the same files.
+#' @examples
+#' files <- list(Level_1 = list(), Level_2 = list())
+#' cfg <- list(input = list(analysis_levels = c(1, 2)),
+#'             enrichment = list(mummichog = list(analysis_levels = "all")))
+#' metab_mummichog_selects_other_files(cfg, files)   # FALSE: the same two files
+metab_mummichog_selects_other_files <- function(cfg, level_data_list) {
+  levels <- resolve_metab_analysis_levels(cfg)
+  if (!levels$mummichog_differs) return(FALSE)
+  !identical(names(select_metab_level_files(level_data_list, levels$main)),
+             names(select_metab_level_files(level_data_list, levels$mummichog)))
+}
+
+
+#' Describe a feature population by its identification levels
+#'
+#' One wording for the report, the mummichog workbook and the Shiny payload.
+#' Level files without a level in their name are part of a population when no
+#' levels are selected, so they are named rather than left out.
+#'
+#' @param levels Identification levels of the population (may be empty).
+#' @param unlevelled_files Labels of its level files that carry no level.
+#' @return One string such as \code{"1, 2"} or \code{"1, 2; files without a
+#'   level: extra"}; \code{NA} when the population has neither, as for
+#'   single-file input.
+#' @examples
+#' metab_population_label(1:2)
+#' metab_population_label(1:2, "extra")
+metab_population_label <- function(levels, unlevelled_files = NULL) {
+  levels     <- unlist(levels)
+  unlevelled <- unlist(unlevelled_files)
+  parts <- c(
+    if (length(levels) > 0) paste(levels, collapse = ", "),
+    if (length(unlevelled) > 0)
+      paste0("files without a level: ", paste(unlevelled, collapse = ", ")))
+  if (length(parts) == 0) NA_character_ else paste(parts, collapse = "; ")
 }
 
 
