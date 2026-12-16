@@ -18,17 +18,34 @@
 #' @param note          Character; the note under the controls (plain text,
 #'                      escaped), for a report whose live counts are not where
 #'                      the default note says. NULL keeps the default note.
+#' @param p_strict      Logical; TRUE when the pipeline behind the report calls
+#'                      a feature significant at p < cutoff (metabolomics and
+#'                      lipidomics, \code{build_de_summary()}), FALSE when at
+#'                      p <= cutoff. The panel classifies, and labels its rule,
+#'                      with the same comparison so that its default state
+#'                      reproduces the pipeline exactly at the boundary.
 #' @return Raw HTML string (use cat(...) in an asis chunk)
+#' @examples
+#' html <- cutoff_panel_html(default_lfc = log2(1.5), default_p = 0.05,
+#'                           default_ptype = "padj", p_strict = TRUE)
 cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
-                               default_ptype = "padj", note = NULL) {
+                               default_ptype = "padj", note = NULL,
+                               p_strict = FALSE) {
   note_html <- if (is.null(note)) {
     "Note: All primary analyses (DE tables, enrichment, exports) use the cutoffs configured at pipeline run-time. Adjusting the controls here only affects the interactive Volcano / MA plots and the live counts above."
   } else {
     htmltools::htmlEscape(paste(note, collapse = " "))
   }
+  # Rounded values are for the input boxes only. The panel classifies with the
+  # exact cutoffs: a |log2FC| cutoff of log2(1.5) shown as 0.585 would make the
+  # default state drop features between 0.58496 and 0.585 that the pipeline
+  # flagged.
   lfc_r    <- round(default_lfc, 4)
   linfc_r  <- round(2 ^ default_lfc, 4)
   p_r      <- signif(default_p, 4)
+  lfc_js   <- cutoff_js_number(default_lfc)
+  p_js     <- cutoff_js_number(default_p)
+  strict_js <- if (isTRUE(p_strict)) "true" else "false"
   ptype    <- match.arg(default_ptype, c("pval", "padj"))
   pval_checked <- if (ptype == "pval") "checked" else ""
   padj_checked <- if (ptype == "padj") "checked" else ""
@@ -63,6 +80,12 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
 }
 #cutoff-panel .cp-radio-group input[type="radio"] {
   accent-color: #0969da; margin: 0;
+}
+#cutoff-panel .cp-radio-group input[type="radio"]:disabled + span {
+  color: #8c959f; text-decoration: line-through;
+}
+#cutoff-panel .cp-ptype-note {
+  font-size: 12px; color: #9a6700;
 }
 #cutoff-panel input[type="number"] {
   width: 100px; padding: 5px 8px; border: 1px solid #d0d7de; border-radius: 5px;
@@ -100,9 +123,10 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
 <div class="cp-field">
 <label>Significance metric</label>
 <div class="cp-radio-group">
-<label><input type="radio" name="cp-ptype" value="pval" ', pval_checked, '> P-value</label>
-<label><input type="radio" name="cp-ptype" value="padj" ', padj_checked, '> Adjusted P-value</label>
+<label><input type="radio" name="cp-ptype" value="pval" ', pval_checked, '><span>P-value</span></label>
+<label><input type="radio" name="cp-ptype" value="padj" ', padj_checked, '><span>Adjusted P-value</span></label>
 </div>
+<span class="cp-ptype-note" id="cp-ptype-note" hidden>Adjusted p-values are not available for these plots, so that option is disabled.</span>
 </div>
 <div class="cp-field">
 <label>P-value threshold</label>
@@ -131,9 +155,15 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   // --- Registry ---
   window.__cutoffPlots = window.__cutoffPlots || {};
 
-  var DEFAULT_LFC   = ', lfc_r, ';
-  var DEFAULT_PVAL  = ', p_r, ';
+  var DEFAULT_LFC   = ', lfc_js, ';
+  var DEFAULT_PVAL  = ', p_js, ';
   var DEFAULT_PTYPE = "', ptype, '";
+  // What the input boxes show for the defaults; the state keeps the exact values.
+  var DEFAULT_LFC_SHOWN  = ', lfc_r, ';
+  var DEFAULT_PVAL_SHOWN = ', p_r, ';
+  // p < cutoff (true) or p <= cutoff (false): the comparison of the pipeline
+  // behind this report.
+  var P_STRICT      = ', strict_js, ';
   var currentLfc    = DEFAULT_LFC;
   var currentPval   = DEFAULT_PVAL;
   var currentPtype  = DEFAULT_PTYPE;  // "pval" or "padj"
@@ -191,6 +221,35 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
         debouncedUpdate();
       });
     }
+
+    // With no adjusted p-value in any registered plot, offering the option
+    // could only show an empty selection: disable it and say why.
+    if (!adjustedAvailable()) {
+      DEFAULT_PTYPE = "pval";
+      currentPtype  = "pval";
+      for (var k = 0; k < radios.length; k++) {
+        radios[k].checked  = (radios[k].value === "pval");
+        radios[k].disabled = (radios[k].value === "padj");
+      }
+      var ptypeNote = document.getElementById("cp-ptype-note");
+      if (ptypeNote) ptypeNote.hidden = false;
+    }
+  }
+
+  // --- Is any adjusted p-value registered? ---
+  // True when nothing is registered yet, so a report without plots keeps its
+  // controls as they are.
+  function adjustedAvailable() {
+    var anyPlot = false;
+    for (var plotId in window.__cutoffPlots) {
+      anyPlot = true;
+      var adj = window.__cutoffPlots[plotId].data.adjPval;
+      if (!adj) continue;
+      for (var i = 0; i < adj.length; i++) {
+        if (adj[i] !== null) return true;
+      }
+    }
+    return !anyPlot;
   }
 
   function debouncedUpdate() {
@@ -199,18 +258,26 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   }
 
   // --- Get the p-value for a point based on current ptype ---
+  // With the adjusted p-value selected, a point without one has no p-value and
+  // is not significant. The raw p-value is never used in its place: it is
+  // smaller, so it would call features the adjusted rule excludes.
   function getPval(data, idx) {
-    if (currentPtype === "padj" && data.adjPval && data.adjPval[idx] !== null) {
-      return data.adjPval[idx];
+    if (currentPtype === "padj") {
+      return data.adjPval ? data.adjPval[idx] : null;
     }
-    // Fall back to raw pval
     return data.pval[idx];
+  }
+
+  function passesP(pval, pCut) {
+    return P_STRICT ? pval < pCut : pval <= pCut;
   }
 
   // --- Classify a point ---
   // When passFlag is available (imputation-consensus pipelines), a point must
-  // also have passFlag===1 to be called significant.  This keeps the
-  // interactive counts consistent with pipeline results at default thresholds.
+  // also have passFlag===1 to be called significant. The flag is a hard gate at
+  // every setting, so a report sends it only for a criterion the panel cannot
+  // recompute (a vote across imputation runs), never for a flag that is only
+  // the configured cutoffs: that would stop the controls from adding anything.
   //
   // passFlag is undefined only when the pipeline supplied no flag column at all.
   // A null element is NOT the same thing: the pipeline wrote NA there, which
@@ -219,9 +286,10 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   // static table by one.
   function classify(logFC, pval, lfcCut, pCut, passFlag) {
     if (passFlag !== undefined && passFlag !== 1) return "NS";
-    if (pval !== null && !isNaN(pval) && pval <= pCut &&
+    if (pval !== null && pval !== undefined && !isNaN(pval) && passesP(pval, pCut) &&
         Math.abs(logFC) >= lfcCut) {
-      return logFC > 0 ? "Up" : "Down";
+      // An exact zero is "Up", as the pipelines store it (signed linear FC +1).
+      return logFC >= 0 ? "Up" : "Down";
     }
     return "NS";
   }
@@ -386,12 +454,13 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
     var summEl = document.getElementById("cp-global-summary");
     if (summEl) {
       var ptypeLabel = currentPtype === "padj" ? "adj. p" : "p";
+      var pSign = P_STRICT ? " &lt; " : " &le; ";
       summEl.innerHTML =
         "<span class=\\"de-up\\">" + totalUp + " Up</span> &middot; " +
         "<span class=\\"de-down\\">" + totalDown + " Down</span> &middot; " +
         "<span class=\\"de-total\\">" + (totalUp + totalDown) + " Total</span>" +
         " <span style=\\"color:#8b949e;\\">(|log2FC| &ge; " + currentLfc.toFixed(2) +
-        ", " + ptypeLabel + " &le; " + (currentPval < 0.01 ? currentPval.toExponential(2) : currentPval.toFixed(4)) + ")</span>";
+        ", " + ptypeLabel + pSign + (currentPval < 0.01 ? currentPval.toExponential(2) : currentPval.toFixed(4)) + ")</span>";
     }
 
     // Update per-contrast DE summary spans
@@ -417,8 +486,10 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
     currentPval  = DEFAULT_PVAL;
     currentPtype = DEFAULT_PTYPE;
     if (lfcNum) {
-      lfcNum.value  = currentLfc;
-      pvalNum.value = currentPval < 0.01 ? currentPval : currentPval;
+      // Show the rounded defaults; setting .value fires no input event, so the
+      // exact cutoffs above stay in force.
+      lfcNum.value  = DEFAULT_LFC_SHOWN;
+      pvalNum.value = DEFAULT_PVAL_SHOWN;
       syncLinearFromLog();
     }
     // Reset radio buttons
@@ -460,12 +531,14 @@ cutoff_register_plot <- function(plot_id, point_data_df, plot_type = "volcano",
                                   ycap = NULL) {
   df <- point_data_df
 
-  # digits = NA keeps full double precision. jsonlite's default (4 decimals)
-  # decides threshold comparisons by rounding: an adjusted p of 0.05004524
-  # serialised as 0.0500 satisfies "pval <= 0.05" in the browser even though the
-  # pipeline correctly excluded it. Same hazard for logFC against its cutoff.
+  # Every value must parse back to the double the pipeline compared. jsonlite's
+  # default (4 decimals) decides threshold comparisons by rounding: an adjusted
+  # p of 0.05004524 serialised as 0.0500 satisfies "pval <= 0.05" in the
+  # browser even though the pipeline correctly excluded it. Even digits = NA
+  # writes only 15 significant digits, which does not always round-trip, so
+  # the values go through cutoff_js_numbers(). Same hazard for logFC.
   to_json_exact <- function(x) {
-    jsonlite::toJSON(as.numeric(x), auto_unbox = FALSE, na = "null", digits = NA)
+    paste0("[", paste(cutoff_js_numbers(x), collapse = ","), "]")
   }
 
   js_name    <- jsonlite::toJSON(as.character(df$name), auto_unbox = FALSE)
@@ -489,7 +562,8 @@ cutoff_register_plot <- function(plot_id, point_data_df, plot_type = "volcano",
 
   # Optional imputation-consensus pass flag (proteomics: pass.imputs column).
   # When present, the cutoff panel ANDs this flag with the slider thresholds
-  # so that interactive counts stay consistent with pipeline results.
+  # at every setting. Send it only for a criterion the panel cannot recompute;
+  # a flag that is only the configured cutoffs would freeze the plot.
   js_passFlag <- "null"
   if ("passFlag" %in% names(df)) {
     # Convert to 1/0/null for JS
@@ -543,4 +617,98 @@ cutoff_summary_span <- function(contrast_name, n_up, n_down, entity = "features"
            '</span>'),
     htmltools::htmlEscape(contrast_name), n_up, n_down, total, entity
   )
+}
+
+
+#' Write numbers as JavaScript literals that parse back to the same doubles
+#'
+#' Each value gets the fewest significant digits (15 to 17) that round-trip,
+#' so 0.05 stays "0.05" while log2(1.5) keeps every digit a comparison in the
+#' browser needs. jsonlite's \code{digits = NA} writes 15 digits, which does not
+#' always round-trip. Missing and non-finite values are written as
+#' \code{null}.
+#'
+#' @param x Numeric vector.
+#' @return Character vector the length of \code{x}.
+#' @examples
+#' cutoff_js_numbers(c(0.05, log2(1.5), NA))  # "0.05", every digit log2(1.5) needs, "null"
+cutoff_js_numbers <- function(x) {
+  x <- as.numeric(x)
+  out <- rep("null", length(x))
+  todo <- is.finite(x)
+  for (digits in 15:17) {
+    if (!any(todo)) break
+    s <- sprintf(paste0("%.", digits, "g"), x[todo])
+    exact <- as.numeric(s) == x[todo]
+    if (digits == 17L) exact[] <- TRUE
+    out[todo][exact] <- s[exact]
+    todo[todo] <- !exact
+  }
+  out
+}
+
+
+#' Write one number as a JavaScript literal that parses back to the same double
+#'
+#' @param x A single finite number.
+#' @return Character scalar (see \code{cutoff_js_numbers()}).
+#' @examples
+#' cutoff_js_number(0.05)       # "0.05"
+#' cutoff_js_number(log2(1.5))  # all the digits of log2(1.5)
+cutoff_js_number <- function(x) {
+  x <- as.numeric(x)
+  if (length(x) != 1L || !is.finite(x)) {
+    stop("cutoff_js_number(): expected one finite number, got ",
+         paste(format(x), collapse = ", "), ".", call. = FALSE)
+  }
+  cutoff_js_numbers(x)
+}
+
+
+#' Point data for a cutoff-panel registration, from one exact DE table
+#'
+#' The panel classifies points in the browser, so it must be given the
+#' statistics the pipeline flagged features with. This reads them from a
+#' per-contrast DE table as the DE engines return it (\code{feature_id},
+#' \code{logFC}, \code{P.Value}, optionally \code{adj.P.Val} and
+#' \code{AveExpr}) and never from a summary table, where the fold change is
+#' kept only as a linear fold change rounded to 3 significant digits.
+#'
+#' @param de_table    Per-contrast DE table with at least \code{feature_id},
+#'   \code{logFC} and \code{P.Value}.
+#' @param labels      Character vector of point labels, one per row of
+#'   \code{de_table} (e.g. resolved metabolite names). Defaults to the
+#'   feature IDs.
+#' @param include_avg Logical; TRUE adds \code{avgExpr} from \code{AveExpr}
+#'   (NA when the table has none), for an MA-plot registration.
+#' @return data.frame(name, logFC, pval[, adjPval][, avgExpr]) in the row order
+#'   of \code{de_table}, ready for \code{cutoff_register_plot()}. \code{adjPval}
+#'   is present only when the table has \code{adj.P.Val}; without it the panel
+#'   disables its adjusted-p option instead of falling back to raw p-values.
+#' @examples
+#' tbl <- data.frame(feature_id = c("F1", "F2"), logFC = c(0.5849, -2),
+#'                   P.Value = c(0.001, 0.02), adj.P.Val = c(0.01, 0.04))
+#' cutoff_points_from_de_table(tbl, labels = c("Metabolite A", "Metabolite B"))
+cutoff_points_from_de_table <- function(de_table, labels = NULL, include_avg = FALSE) {
+  needed <- c("feature_id", "logFC", "P.Value")
+  missing_cols <- setdiff(needed, colnames(de_table))
+  if (length(missing_cols) > 0) {
+    stop("cutoff_points_from_de_table(): the DE table has no column ",
+         paste(missing_cols, collapse = ", "), ". Pass a per-contrast table from ",
+         "de_res$de_tables, not the wide summary.", call. = FALSE)
+  }
+  if (is.null(labels)) labels <- de_table$feature_id
+  if (length(labels) != nrow(de_table)) {
+    stop("cutoff_points_from_de_table(): ", length(labels), " labels for ",
+         nrow(de_table), " DE table rows.", call. = FALSE)
+  }
+  out <- data.frame(name  = as.character(labels),
+                    logFC = as.numeric(de_table$logFC),
+                    pval  = as.numeric(de_table$P.Value),
+                    stringsAsFactors = FALSE)
+  if ("adj.P.Val" %in% colnames(de_table)) out$adjPval <- as.numeric(de_table$adj.P.Val)
+  if (isTRUE(include_avg)) {
+    out$avgExpr <- if ("AveExpr" %in% colnames(de_table)) as.numeric(de_table$AveExpr) else NA_real_
+  }
+  out
 }

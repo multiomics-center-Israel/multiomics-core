@@ -118,10 +118,7 @@ lipid_de_direction <- function(summary_df, contrast) {
         stop("lipidomics DE: the DE summary has no column ", paste(missing_cols, collapse = ", "),
              " for contrast '", contrast, "'.", call. = FALSE)
     }
-    pass <- summary_df[[pass_col]]
-    fc   <- summary_df[[fc_col]]
-    flagged <- !is.na(pass) & pass == 1 & !is.na(fc)
-    ifelse(flagged & fc > 0, "Up", ifelse(flagged & fc < 0, "Down", "NS"))
+    de_direction_from_pass(summary_df[[pass_col]], summary_df[[fc_col]])
 }
 
 

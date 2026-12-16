@@ -894,17 +894,20 @@ if (!is.null(qc_enhanced)) {
 
 ```{r cutoff-panel, results='asis'}
 if (exists("cutoff_panel_html")) {
-    # The panel opens on the rule the run was configured with.
+    # The panel opens on the rule the run was configured with and recomputes
+    # calls from the exact DE statistics with the rule of build_de_summary():
+    # p strictly below the cutoff.
     # The note names what the controls reach in this report: the Executive
     # Summary is static and registers no count with the panel.
     cat(cutoff_panel_html(
       de_thr$log2fc_cutoff, de_thr$p_cutoff,
       default_ptype = if (de_thr$use_adjusted_p) "padj" else "pval",
+      p_strict = TRUE,
       note = paste(
         "Note: the Executive Summary, the result tables, the Excel files and every other section",
         "use the significance rule configured for the run. Adjusting the controls here only",
         "affects the interactive Volcano / MA plots of this section and the count shown beside",
-        "the Reset button. A lipid the pipeline did not flag stays unflagged here.")))
+        "the Reset button.")))
 }
 ```
 
@@ -985,6 +988,8 @@ if (!is.null(de_contrasts)) {
     # ctr_tbl has the rows of summary_df, in its order.
     ctr_tbl$Direction <- lipid_de_direction(de_res$summary_df, ctr_label)
     ctr_tbl$Direction <- factor(ctr_tbl$Direction, levels = c("NS", "Down", "Up"))
+    # Exact statistics of this contrast for the interactive cutoff panel.
+    de_tbl_exact <- de_res$de_tables[[ctr_label]]
     ctr_tbl$neglog10_pval <- pmin(-log10(pmax(
       ifelse(is.na(ctr_tbl$P.Value), 1, ctr_tbl$P.Value), 1e-300
     )), 50)
@@ -1076,21 +1081,16 @@ if (!is.null(de_contrasts)) {
       vol_plotly$elementId <- paste0("volcano_plot_", vol_cid)
       print(htmltools::tagList(vol_plotly))
 
-      # Register volcano plot for cutoff panel
-      if (exists("cutoff_register_plot")) {
-        vol_reg_df <- data.frame(
-          name = as.character(ctr_tbl$Name),
-          logFC = ctr_tbl$logFC,
-          pval = ctr_tbl$P.Value,
-          adjPval = ctr_tbl$adj.P.Val,
-          stringsAsFactors = FALSE
-        )
-        pass_col_l <- paste0("pass.", ctr_label)
-        if (!is.null(de_res$summary_df) && pass_col_l %in% names(de_res$summary_df)) {
-          pf <- as.numeric(de_res$summary_df[[pass_col_l]])
-          pf_aligned <- pf[match(ctr_tbl$feature_id, de_res$summary_df$feature_id)]
-          vol_reg_df$passFlag <- ifelse(is.na(pf_aligned), 0, pf_aligned)
-        }
+      # Register volcano plot for cutoff panel, from the exact DE table and
+      # without a passFlag: pass.<contrast> is only the configured cutoffs,
+      # which the panel recomputes, and as a gate it would stop the controls
+      # from adding any lipid. No exact table, no registration: the plot then
+      # keeps the pipeline's colours.
+      if (exists("cutoff_register_plot") && !is.null(de_tbl_exact)) {
+        vol_reg_df <- cutoff_points_from_de_table(
+          de_tbl_exact,
+          vapply(as.character(de_tbl_exact$feature_id), resolve_name, character(1),
+                 USE.NAMES = FALSE))
         cat(cutoff_register_plot(
           paste0("volcano_plot_", vol_cid),
           vol_reg_df, "volcano", "Lipid", ctr
@@ -1273,22 +1273,13 @@ if (!is.null(de_contrasts)) {
         ma_plotly$elementId <- paste0("ma_plot_", ma_cid)
         print(htmltools::tagList(ma_plotly))
 
-        # Register MA plot for cutoff panel
-        if (exists("cutoff_register_plot")) {
-          ma_reg_df <- data.frame(
-            name = as.character(ctr_tbl$Name),
-            logFC = ctr_tbl$logFC,
-            pval = ctr_tbl$P.Value,
-            avgExpr = ctr_tbl$AveExpr,
-            adjPval = ctr_tbl$adj.P.Val,
-            stringsAsFactors = FALSE
-          )
-          pass_col_l <- paste0("pass.", ctr_label)
-          if (!is.null(de_res$summary_df) && pass_col_l %in% names(de_res$summary_df)) {
-            pf <- as.numeric(de_res$summary_df[[pass_col_l]])
-            pf_aligned <- pf[match(ctr_tbl$feature_id, de_res$summary_df$feature_id)]
-            ma_reg_df$passFlag <- ifelse(is.na(pf_aligned), 0, pf_aligned)
-          }
+        # Register MA plot for cutoff panel: same rule as the volcano.
+        if (exists("cutoff_register_plot") && !is.null(de_tbl_exact)) {
+          ma_reg_df <- cutoff_points_from_de_table(
+            de_tbl_exact,
+            vapply(as.character(de_tbl_exact$feature_id), resolve_name, character(1),
+                   USE.NAMES = FALSE),
+            include_avg = TRUE)
           cat(cutoff_register_plot(
             paste0("ma_plot_", ma_cid),
             ma_reg_df, "ma", "Lipid", ctr

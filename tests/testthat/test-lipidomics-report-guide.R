@@ -85,6 +85,12 @@ test_that("the differential-analysis box states the rule it is given", {
   bare <- lipid_report_explanation("de_overview")
   expect_match(bare, "stated in Methods", fixed = TRUE)
   expect_no_match(bare, "is flagged when", fixed = TRUE)
+
+  # The cutoff panel recomputes calls (#521): it can add lipids, it opens on
+  # the pipeline's calls, and it reaches nothing but its own plots and count.
+  expect_no_match(bare, "cannot extend|stays unflagged|narrow the flagged")
+  expect_match(bare, "can add or remove lipids there, for exploration only", fixed = TRUE)
+  expect_match(bare, "after Reset, it shows the lipids the pipeline flagged", fixed = TRUE)
 })
 
 test_that("boxes state the scale an analysis is computed on", {
