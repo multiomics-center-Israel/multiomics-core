@@ -757,7 +757,9 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
   for (title in lipid_nomenclature_guide_tabs()) {
     expect_match(html_flat, title, fixed = TRUE, info = title)
   }
-  expect_match(html_flat, "Names and categories are those of the pipeline's class dictionary",
+  # pandoc renders the note's apostrophe as a typographic one, as it did when
+  # the note was markdown: match text without it.
+  expect_match(html_flat, "class dictionary, which also names the classes in the result tables",
                fixed = TRUE)
   expect_match(html_flat, sprintf(
     "of %s analysed lipid features, %s carry one of %d classes of this glossary",
