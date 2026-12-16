@@ -226,3 +226,124 @@ test_that("each QC view keeps PCA rows in sample_meta order; all samples flag th
     expect_identical(rownames(p$pca_object$x), rownames(p$sample_meta))
     expect_identical(p$qc_all_samples, s)
 })
+
+
+# --- lipid_nomenclature: guide and glossary -------------------------------------
+
+# The report's glossary chunk as it stood before lipid_dataset_glossary() took
+# it over (main at 4f58926): the reference the shared helper must reproduce.
+.report_glossary_reference <- function(pre) {
+    has_class <- !is.null(pre$row_data) &&
+        all(c("feature_id", "lipid_class") %in% colnames(pre$row_data))
+    if (!has_class) return(list(glossary = lipid_class_glossary(), counts = NULL))
+    gl <- lipid_class_glossary_counts(
+        pre$row_data[as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work), ,
+                     drop = FALSE])
+    tbl <- gl$glossary
+    n_present <- sum(tbl$n_lipids > 0)
+    tbl <- tbl[order(-tbl$n_lipids), , drop = FALSE]
+    list(glossary = tbl, counts = gl, n_present = n_present)
+}
+
+.glossary_fixture <- function() {
+    ids <- c("F1", "F2", "F3", "F4", "F5", "F6", "F7")
+    pre <- list(expr_work = matrix(1, 6, 2, dimnames = list(ids[1:6], c("S1", "S2"))),
+                row_data  = data.frame(
+                    feature_id  = ids,
+                    # F7 is annotated but not analysed: it must not be counted.
+                    lipid_class = c("PC", "PC", "Unknown", "XYZ", NA, "", "TG"),
+                    stringsAsFactors = FALSE))
+    pre
+}
+
+test_that("the guide holds every section, in the report's order and titles", {
+    block <- lipid_shiny_nomenclature_block(.glossary_fixture())
+    keys  <- c("intro", "symbols", "backbones", "ether", "sphingoid", "head_groups", "syntax")
+    expect_identical(names(block$guide), keys)
+    for (k in keys) expect_identical(block$guide[[k]], lipid_nomenclature_guide(k), info = k)
+    expect_identical(block$guide_titles, lipid_nomenclature_guide_tabs())
+    expect_identical(names(block$guide_titles), keys[-1])
+    expect_identical(block$glossary_note, lipid_class_glossary_note())
+})
+
+test_that("the guide carries its illustrations, self-contained", {
+    g <- lipid_shiny_nomenclature_block(.glossary_fixture())$guide
+    expect_true(grepl(lipid_svg_symbol_legend(), g[["symbols"]], fixed = TRUE))
+    expect_true(grepl(lipid_svg_backbone_gallery(), g[["backbones"]], fixed = TRUE))
+    expect_true(grepl(lipid_svg_ether_types(), g[["ether"]], fixed = TRUE))
+    expect_true(grepl(lipid_svg_sphingoid_bases(), g[["sphingoid"]], fixed = TRUE))
+    html <- paste(g, collapse = " ")
+    expect_identical(lengths(regmatches(html, gregexpr("<svg", html, fixed = TRUE))),
+                     lengths(regmatches(html, gregexpr("</svg>", html, fixed = TRUE))))
+    # Nothing to fetch and nothing that points into the report or the disk.
+    expect_no_match(html, "(src|href)\\s*=", perl = TRUE)
+    expect_no_match(html, "url\\(|file:|\\.png|\\.svg[\"']|<img", perl = TRUE)
+    # Neutral wording: the text is shared by the report and the app.
+    expect_no_match(paste(html, lipid_class_glossary_note()), "this report|the report",
+                    ignore.case = TRUE)
+})
+
+test_that("glossary counts and order are the report's, unmatched classes kept", {
+    pre   <- .glossary_fixture()
+    block <- lipid_shiny_nomenclature_block(pre)
+    ref   <- .report_glossary_reference(pre)
+    expected <- ref$glossary
+    rownames(expected) <- NULL
+    expect_identical(block$glossary, expected)
+    cov <- block$coverage
+    expect_identical(cov$n_features, ref$counts$n_features)
+    expect_identical(cov$n_matched, ref$counts$n_matched)
+    expect_identical(cov$n_unmatched, ref$counts$n_unmatched)
+    expect_identical(cov$n_classes_present, ref$n_present)
+    expect_identical(cov$unmatched, ref$counts$unmatched)
+
+    # Six analysed features; F7 is not one of them.
+    expect_identical(cov$n_features, 6L)
+    expect_identical(cov$n_matched + cov$n_unmatched, cov$n_features)
+    expect_identical(block$glossary$n_lipids[block$glossary$lipid_class == "PC"], 2L)
+    expect_identical(block$glossary$n_lipids[block$glossary$lipid_class == "TG"], 0L)
+    # Classes as annotated, never reassigned; a missing class is "(no class)".
+    expect_identical(cov$unmatched$lipid_class, sort(c("(no class)", "Unknown", "XYZ")))
+    expect_identical(cov$unmatched$n_lipids[cov$unmatched$lipid_class == "(no class)"], 2L)
+    # Classes of the dataset first.
+    expect_identical(block$glossary$lipid_class[1], "PC")
+})
+
+test_that("without a lipid class annotation the glossary has no counts, as in the report", {
+    pre <- .glossary_fixture()
+    pre$row_data$lipid_class <- NULL
+    block <- lipid_shiny_nomenclature_block(pre)
+    expect_null(block$coverage)
+    expect_identical(block$glossary, lipid_class_glossary())
+    expect_false("n_lipids" %in% names(block$glossary))
+    expect_identical(block$glossary, .report_glossary_reference(pre)$glossary)
+    expect_identical(length(block$guide), 7L)
+})
+
+test_that("the nomenclature is in the payload whichever analyses ran", {
+    fx <- .shiny_lipid_fixture()
+    p  <- quiet(build_shiny_payload_lipidomics(pre = fx$pre, de_res = NULL, config = fx$config))
+    expect_true("lipid_nomenclature" %in% names(p))
+    expect_null(p$lipid_class)
+    expect_null(p$de_stats)
+    expect_identical(p$lipid_nomenclature, lipid_shiny_nomenclature_block(fx$pre))
+    expect_identical(p$lipid_nomenclature$coverage$n_features, nrow(fx$pre$expr_work))
+    expect_error(assert_shiny_payload_contract(p, strict = TRUE, context = "lipidomics"), NA)
+})
+
+test_that("adding the nomenclature changes no other key of the payload", {
+    fx <- .shiny_lipid_fixture()
+    with_block <- .build(fx)
+    env  <- environment(build_shiny_payload_lipidomics)
+    orig <- get("lipid_shiny_nomenclature_block", envir = env)
+    assign("lipid_shiny_nomenclature_block", function(pre) NULL, envir = env)
+    withr::defer(assign("lipid_shiny_nomenclature_block", orig, envir = env))
+    without <- .build(fx)
+
+    expect_identical(names(with_block), names(without))
+    for (k in setdiff(names(without), c("payload_created_at", "lipid_nomenclature"))) {
+        expect_identical(with_block[[k]], without[[k]], info = k)
+    }
+    expect_null(without$lipid_nomenclature)
+    expect_false(is.null(with_block$lipid_nomenclature))
+})

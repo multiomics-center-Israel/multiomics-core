@@ -1,7 +1,7 @@
 # R/domain/lipidomics/13_nomenclature_guide.R
 #
-# Text of the report's Lipid Nomenclature Guide: how lipid names are built and
-# what the report does with them. The seventh tab, the class glossary, is
+# Text of the Lipid Nomenclature Guide, shown by the HTML report and the Shiny
+# app: how lipid names are built and what the pipeline does with them. The seventh tab, the class glossary, is
 # data: see 14_class_glossary.R.
 #
 # The guide states chemistry and nomenclature, which hold for any sample. It
@@ -94,7 +94,7 @@ lipid_guide_banner <- function() {
           "Used by every analysis; each chain is read separately."),
         c("<b><i>sn</i>-position level</b>: the chains and the position of each",
           "PC(16:0/18:1)", "PC 16:0/18:1",
-          "Read exactly like the &quot;_&quot; form: no analysis in this report uses the position. A &quot;/&quot; carried over from an identification export is not, by itself, evidence that positions were determined."),
+          "Read exactly like the &quot;_&quot; form: no analysis of this pipeline uses the position. A &quot;/&quot; carried over from an identification export is not, by itself, evidence that positions were determined."),
         c("One chain per molecule",
           "LPC(16:0), ChE(18:1)", "LPC 16:0, CE 18:1",
           "The single C:DB is the chain itself, not a sum (lyso lipids, FA, CAR, CE, MG, ...)."),
@@ -119,17 +119,37 @@ lipid_guide_banner <- function() {
           "The sterol is identified and is not counted as a fatty chain."),
         c("Free cholesterol",
           "Ch", "ST 27:1;O",
-          "<b>Caution:</b> ST is a sterol in LIPID MAPS shorthand and sulfatide in LipidSearch. The report shows the class as annotated."))
+          "<b>Caution:</b> ST is a sterol in LIPID MAPS shorthand and sulfatide in LipidSearch. The class is shown as annotated."))
     paste0(
         "<p>LIPID MAPS shorthand states how much of a structure was actually determined. The same lipid ",
         "can be reported at three levels, and the level decides which analyses can use it. Names in the ",
         "<i>LipidSearch style</i> column are shown for comparison; the chain-level analyses read names ",
         "written as a class, a space, then the chains.</p>",
         .guide_table(c("What the name states", "LipidSearch style", "LIPID MAPS shorthand",
-                       "How this report reads it"), rows, max_width = "1100px"),
+                       "How this pipeline reads it"), rows, max_width = "1100px"),
         "<p>A name that is not in this form, or in which one part is not a chain, is not split into ",
-        "chains at all. The chain coverage table in <i>Lipid Class Analysis</i> counts how many names ",
+        "chains at all. The chain coverage table of the lipid class analysis counts how many names ",
         "of the dataset fell into each case.</p>")
+}
+
+
+#' The tabs of the Lipid Nomenclature Guide and their titles
+#'
+#' The order and titles both the HTML report and the Shiny payload use. The
+#' lead paragraph ("intro") sits above the tabs and has no title; the class
+#' glossary follows them (\code{lipid_dataset_glossary()}).
+#'
+#' @return Named character vector: tab key (as \code{lipid_nomenclature_guide()}
+#'   takes it) -> title.
+#' @examples
+#' lipid_nomenclature_guide_tabs()
+lipid_nomenclature_guide_tabs <- function() {
+    c(symbols     = "Symbols",
+      backbones   = "Backbone structures",
+      ether       = "Ether vs plasmalogen",
+      sphingoid   = "Sphingoid bases (m/d/t)",
+      head_groups = "Head groups",
+      syntax      = "Annotation syntax")
 }
 
 
@@ -145,7 +165,7 @@ lipid_nomenclature_guide <- function(tab) {
     switch(tab,
         intro = paste0(
             "<p>How lipid names are built, the abbreviations used by <b>LIPID MAPS shorthand</b> ",
-            "(the names in this report) and by <b>LipidSearch</b>, and the lipid classes of this ",
+            "(the names used in these results) and by <b>LipidSearch</b>, and the lipid classes of this ",
             "dataset. Nomenclature follows Liebisch <i>et al.</i>, <i>J Lipid Res</i> 2013;54:1523-1530 ",
             "and Liebisch <i>et al.</i>, <i>J Lipid Res</i> 2020;61:1539-1555.</p>"),
         symbols = paste0(
@@ -173,8 +193,8 @@ lipid_nomenclature_guide <- function(tab) {
             "their mass is identical. Telling them apart rests on fragmentation or on the rules of ",
             "the identification software. LIPID MAPS shorthand reserves P- for a demonstrated vinyl ",
             "ether bond.</p>",
-            "<p><b>In this report</b> the chain type is read from the O- or P- prefix as the ",
-            "annotation wrote it; the report does not verify the assignment. The lipid class is the ",
+            "<p><b>In this pipeline</b> the chain type is read from the O- or P- prefix as the ",
+            "annotation wrote it; the pipeline does not verify the assignment. The lipid class is the ",
             "first token of the name, so PC O-16:0/18:1 is class PC and PE P-18:0/22:6 is class PE.</p>"),
         sphingoid = paste0(
             lipid_svg_sphingoid_bases(), lipid_sketch_caption(),
@@ -190,7 +210,7 @@ lipid_nomenclature_guide <- function(tab) {
             "double bond; 18:0;O2 is sphinganine (the dihydro form, as in dihydroceramides).</li>",
             "<li><b>t, ;O3: three hydroxyls.</b> For example phytosphingosine (t18:0), with an ",
             "additional hydroxyl at C4.</li></ul>",
-            "<p><b>In this report</b> m, d and t are read as ;O1, ;O2 and ;O3. In a sphingolipid ",
+            "<p><b>In this pipeline</b> m, d and t are read as ;O1, ;O2 and ;O3. In a sphingolipid ",
             "name the first chain, written with ;O, is the sphingoid base: it is identified, and it ",
             "is not counted as a fatty chain in the chain-level analyses.</p>"),
         head_groups = .guide_head_groups(),

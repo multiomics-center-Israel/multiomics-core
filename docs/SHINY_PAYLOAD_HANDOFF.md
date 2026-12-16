@@ -576,6 +576,7 @@ computed for the payload.
 | `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `preprocessing` (`sample_norm`, `transform`, `scaling`, `pseudocount`, `na_policy`, `input_already_normalized`, `feature_filter`, `technical_samples`), `display_fill` (data.frame `feature_id`, `sample_id`) | never |
 | `qc_all_samples` | `sample_meta` (every sample, with a logical `analysed`), `pca_object`, `pca_scores`, `pca_3d`, `samples_hm`: a separate fit on every sample, QC and pools included, rows in `sample_meta` order | every sample is biological |
 | `lipid_class` | the class analysis (below) | the class analysis did not run |
+| `lipid_nomenclature` | the Lipid Nomenclature Guide and the lipid class glossary (9.4) | never |
 
 `lipid_class` is the result of the class analysis without its file paths:
 `contrasts`, `class_summary`, `abundance`, `correlation`, `saturation`,
@@ -603,4 +604,59 @@ and `notes` (the HTML explanation of each section, from the report).
   intensity.
 - **Exploratory cutoffs** that a user moves are not the pipeline's calls. At the
   run's own rule (`de_rule`), a highlight should equal `pass.<contrast>`.
+
+### 9.4 `lipid_nomenclature`: the Lipid Nomenclature Guide and class glossary
+
+The guide and glossary of the HTML report, from the same functions
+(`R/domain/lipidomics/13_nomenclature_guide.R`, `14_class_glossary.R`), so the
+report and the app show one text. Built from the preprocessed data only: it
+is present whether or not DE, clustering or the class analysis ran.
+
+```r
+payload$lipid_nomenclature
+#   $guide          named character, HTML: intro, symbols, backbones, ether,
+#                   sphingoid, head_groups, syntax (this order)
+#   $guide_titles   named character: tab key -> title, for the six tabs after
+#                   "intro" (e.g. syntax = "Annotation syntax")
+#   $glossary       data.frame, one row per class: lipid_class, full_name,
+#                   category, lipidsearch, standing, note, in_dictionary
+#                   (logical), and n_lipids (integer) when counts are available;
+#                   classes of the dataset first (n_lipids descending), then
+#                   glossary order
+#   $glossary_note  HTML: how to read the glossary table
+#   $coverage       NULL without a lipid class annotation; otherwise
+#                   list(n_features, n_matched, n_unmatched, n_classes_present,
+#                        unmatched = data.frame(lipid_class, n_lipids))
+```
+
+- **Counted population:** the analysed lipid features, the rows of
+  `expr_norm` (the working matrix), tallied on their canonical `lipid_class`
+  and matched to a glossary row by the exact class token. Nothing is
+  reassigned: `n_matched + n_unmatched == n_features`. A class the glossary
+  has no row for (including `Unknown`) is listed in `coverage$unmatched` as
+  annotated; a missing or empty class is counted as `"(no class)"`.
+- `n_lipids` is 0 for a glossary class the dataset does not hold.
+  `n_classes_present` is the number of glossary classes with at least one
+  lipid.
+- `in_dictionary` FALSE: the class is described by the glossary only; result
+  tables give its full name as "Unknown". `standing` is "verified",
+  "alias of <token>", "specific or legacy name", "unresolved", or "" (not
+  reviewed); `note` says why.
+- **Rendering.**
+  - `guide` and `glossary_note` are static HTML written by the pipeline. The
+    sketches are inline `<svg>`. They load nothing (no image file, link or
+    external style) and use Bootstrap table classes and inline styles only.
+    Render them with `shiny::HTML()`. Show `guide[["intro"]]` above the tabs
+    and one tab per `guide_titles` entry, in order, followed by a
+    "Lipid classes" tab.
+  - Render `glossary` as a table, for example `DT::datatable(escape = TRUE)`,
+    the default, as in the report. Its cells are plain text, and class tokens
+    come from the data.
+  - When `coverage` is not NULL, add the `n_lipids` column and a line such as
+    "of `n_features` analysed lipid features, `n_matched` carry one of
+    `n_classes_present` classes of this glossary and `n_unmatched` carry a
+    class it has no entry for". Then list `coverage$unmatched` as
+    "Classes of this dataset without a glossary entry".
+- The text is worded for both the report and the app. "This pipeline" refers
+  to how the analysis reads a lipid name.
 

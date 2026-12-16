@@ -1,6 +1,7 @@
 # R/domain/lipidomics/14_class_glossary.R
 #
-# The lipid class glossary of the report's Lipid Nomenclature Guide.
+# The lipid class glossary of the Lipid Nomenclature Guide (HTML report and
+# Shiny payload).
 #
 # The glossary describes; it does not annotate. lipid_class_dictionary() stays
 # the one place a class name and category are defined: every class it knows is
@@ -66,8 +67,8 @@
 .glossary_notes <- c(
     ST = paste(
         "LIPID MAPS shorthand: a sterol (ST 27:1;O is free cholesterol). LipidSearch",
-        "uses ST for sulfatide and Ch for free cholesterol. The report shows the class",
-        "as it was annotated and does not reinterpret it."),
+        "uses ST for sulfatide and Ch for free cholesterol. The class is shown as it",
+        "was annotated and is not reinterpreted."),
     SHexCer = "LipidSearch abbreviates sulfatide as ST, which is a sterol in LIPID MAPS shorthand.",
     SPB = "Free sphingoid bases, e.g. SPB 18:1;O2 (sphingosine).",
     SPBP = "The class name does not assume the position of the phosphate.",
@@ -225,4 +226,67 @@ lipid_class_glossary_counts <- function(annotation, glossary = lipid_class_gloss
          n_features  = length(cls),
          n_matched   = sum(glossary$n_lipids),
          n_unmatched = sum(unmatched$n_lipids))
+}
+
+
+#' How to read the lipid class glossary
+#'
+#' The paragraph above the glossary table, shared by the HTML report and the
+#' Shiny payload.
+#'
+#' @return HTML string (one paragraph).
+#' @examples
+#' lipid_class_glossary_note()
+lipid_class_glossary_note <- function() {
+    paste0(
+        "<p>Lipid classes with their LIPID MAPS shorthand token, full name, category and the ",
+        "abbreviation LipidSearch uses. Names and categories are those of the pipeline's class ",
+        "dictionary, which also names the classes in the result tables. A class marked <i>no</i> ",
+        "under <i>In class dictionary</i> is described here only: the result tables give its full ",
+        "name as <i>Unknown</i>. <i>Standing</i> says what is known about a token: <i>verified</i> ",
+        "(the note names the source), <i>alias of</i> another token, a <i>specific or legacy ",
+        "name</i>, or <i>unresolved</i>; empty means the token was not reviewed. No feature is ",
+        "moved to another class on the strength of it. Use the search box to find an ",
+        "abbreviation.</p>")
+}
+
+
+#' The lipid class glossary of an analysed dataset
+#'
+#' The glossary as the HTML report and the Shiny payload show it. The features
+#' counted are the analysed ones, the rows of \code{pre$expr_work}, tallied by
+#' \code{lipid_class_glossary_counts()} on their canonical \code{lipid_class};
+#' classes the dataset holds come first.
+#'
+#' @param pre Preprocessed lipidomics object (\code{lipid_pre_bio}) with
+#'   \code{row_data} and \code{expr_work}.
+#' @param glossary The glossary to count into.
+#' @return list(glossary, coverage). Without a \code{lipid_class} (or
+#'   \code{feature_id}) column in \code{row_data}: the glossary without counts,
+#'   in its own order, and \code{coverage = NULL}. Otherwise \code{glossary}
+#'   gains an integer \code{n_lipids} column and is ordered by it, largest
+#'   first (ties keep the glossary order), and \code{coverage} is
+#'   list(n_features, n_matched, n_unmatched, n_classes_present, unmatched),
+#'   \code{unmatched} a data.frame(lipid_class, n_lipids) of the classes as
+#'   annotated that have no glossary row ("(no class)" for a missing one).
+#' @examples
+#' pre <- list(expr_work = matrix(1, 2, 1, dimnames = list(c("F1", "F2"), "S1")),
+#'             row_data = data.frame(feature_id = c("F1", "F2"),
+#'                                   lipid_class = c("PC", "Unknown")))
+#' lipid_dataset_glossary(pre)$coverage$unmatched
+lipid_dataset_glossary <- function(pre, glossary = lipid_class_glossary()) {
+    rd <- pre$row_data
+    if (is.null(rd) || !all(c("feature_id", "lipid_class") %in% colnames(rd))) {
+        return(list(glossary = glossary, coverage = NULL))
+    }
+    analysed <- as.character(rd$feature_id) %in% rownames(pre$expr_work)
+    counts <- lipid_class_glossary_counts(rd[analysed, , drop = FALSE], glossary)
+    tbl <- counts$glossary[order(-counts$glossary$n_lipids), , drop = FALSE]
+    rownames(tbl) <- NULL
+    list(glossary = tbl,
+         coverage = list(n_features        = counts$n_features,
+                         n_matched         = counts$n_matched,
+                         n_unmatched       = counts$n_unmatched,
+                         n_classes_present = sum(tbl$n_lipids > 0),
+                         unmatched         = counts$unmatched))
 }

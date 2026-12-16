@@ -161,7 +161,8 @@ embed_png <- function(files, pattern, fig_width = "100%") {
 # rendered in a child of the environment that holds the pipeline, so they are
 # looked up there, and a report rendered without them stops here and says so.
 .lip_report_fns <- c("report_info_panel", "lipid_report_explanation", "lipid_guide_banner",
-                     "lipid_nomenclature_guide", "lipid_class_glossary_counts",
+                     "lipid_nomenclature_guide", "lipid_nomenclature_guide_tabs",
+                     "lipid_dataset_glossary", "lipid_class_glossary_note",
                      "lipid_de_thresholds", "lipid_de_rule_label", "lipid_de_counts",
                      "lipid_de_direction", "lipid_de_heatmap_features", "lipid_de_test_name",
                      "lipid_class_test_phrase")
@@ -2498,15 +2499,11 @@ if (!is.null(pathway_res$plots$enzyme_network)) {
 ```{r nomenclature-guide, results='asis'}
 # Text and sketches: lipid_nomenclature_guide(). The section title gives the
 # anchor the banner and the boxes link to.
+# Tabs and titles: lipid_nomenclature_guide_tabs(), shared with the Shiny payload.
 cat(lipid_nomenclature_guide("intro"), "\n\n")
-.guide_tabs <- c("Symbols"                = "symbols",
-                 "Backbone structures"    = "backbones",
-                 "Ether vs plasmalogen"   = "ether",
-                 "Sphingoid bases (m/d/t)" = "sphingoid",
-                 "Head groups"            = "head_groups",
-                 "Annotation syntax"      = "syntax")
+.guide_tabs <- lipid_nomenclature_guide_tabs()
 for (.tab in names(.guide_tabs)) {
-  cat(sprintf("\n## %s\n\n", .tab), lipid_nomenclature_guide(.guide_tabs[[.tab]]), "\n\n")
+  cat(sprintf("\n## %s\n\n", .guide_tabs[[.tab]]), lipid_nomenclature_guide(.tab), "\n\n")
 }
 ```
 
@@ -2514,28 +2511,22 @@ for (.tab in names(.guide_tabs)) {
 
 ```{r nomenclature-glossary, results='asis'}
 # The glossary describes classes; it does not annotate. Counts are a tally of
-# the canonical lipid_class of the analysed features, the one the class
-# analysis and the Excel export read, matched by the exact class token.
-.gl_has_class <- !is.null(pre$row_data) &&
-  all(c("feature_id", "lipid_class") %in% colnames(pre$row_data))
-# The analysed features: the rows of the working matrix, the population the
-# Executive Summary counts.
-.gl <- if (.gl_has_class) {
-  lipid_class_glossary_counts(
-    pre$row_data[as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work), , drop = FALSE])
-} else NULL
-.gl_tbl <- if (.gl_has_class) .gl$glossary else lipid_class_glossary()
+# the canonical lipid_class of the analysed features (the rows of the working
+# matrix), matched by the exact class token: lipid_dataset_glossary(), shared
+# with the Shiny payload, which also orders the classes of the dataset first.
+.gl <- lipid_dataset_glossary(pre)
+.gl_tbl <- .gl$glossary
+.gl_cov <- .gl$coverage
+.gl_has_class <- !is.null(.gl_cov)
 
-cat("Lipid classes with their LIPID MAPS shorthand token, full name, category and the abbreviation LipidSearch uses. Names and categories are those of the pipeline's class dictionary, which also names the classes in the result tables. A class marked *no* under *In class dictionary* is described here only: the result tables give its full name as *Unknown*. *Standing* says what is known about a token: *verified* (the note names the source), *alias of* another token, a *specific or legacy name*, or *unresolved*; empty means the token was not reviewed. No feature is moved to another class on the strength of it. Use the search box to find an abbreviation.\n\n")
+cat(lipid_class_glossary_note(), "\n\n")
 
 if (.gl_has_class) {
   cat(sprintf(paste0(
     "**In this dataset:** of %s analysed lipid features, %s carry one of %d classes of this glossary ",
     "and %s carry a class it has no entry for.\n\n"),
-    format(.gl$n_features, big.mark = ","), format(.gl$n_matched, big.mark = ","),
-    sum(.gl_tbl$n_lipids > 0), format(.gl$n_unmatched, big.mark = ",")))
-  # Classes of this dataset first.
-  .gl_tbl <- .gl_tbl[order(-.gl_tbl$n_lipids), , drop = FALSE]
+    format(.gl_cov$n_features, big.mark = ","), format(.gl_cov$n_matched, big.mark = ","),
+    .gl_cov$n_classes_present, format(.gl_cov$n_unmatched, big.mark = ",")))
 } else {
   cat("*Dataset counts are not shown: the feature annotations of this run have no lipid class column.*\n\n")
 }
@@ -2561,9 +2552,9 @@ if (.gl_has_class) .gl_dt <- DT::formatRound(.gl_dt, "Lipids in this dataset", d
 print(htmltools::tagList(.gl_dt))
 cat("\n\n")
 
-if (.gl_has_class && nrow(.gl$unmatched) > 0) {
+if (.gl_has_class && nrow(.gl_cov$unmatched) > 0) {
   cat("**Classes of this dataset without a glossary entry.** They are listed exactly as annotated; the glossary does not assign them to another class. *Unknown* is the class of a feature whose name gave none.\n\n")
-  print(knitr::kable(.gl$unmatched, col.names = c("Class as annotated", "Lipids"), row.names = FALSE))
+  print(knitr::kable(.gl_cov$unmatched, col.names = c("Class as annotated", "Lipids"), row.names = FALSE))
   cat("\n\n")
 }
 ```
