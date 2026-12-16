@@ -148,11 +148,17 @@ test_that("a missing adjusted p-value is never replaced by the raw one", {
     expect_false(grepl("data.adjPval[idx] !== null) {", panel, fixed = TRUE))
 })
 
-test_that("the adjusted option is disabled, and says so, when no plot has adjusted p-values", {
+test_that("without adjusted p-values the option is disabled unless it is the configured rule", {
     panel <- cutoff_panel_html()
     expect_true(grepl('id="cp-ptype-note" hidden>', panel, fixed = TRUE))
     expect_true(grepl("if (!adjustedAvailable()) {", panel, fixed = TRUE))
+    expect_true(grepl('if (DEFAULT_PTYPE === "pval") {', panel, fixed = TRUE))
     expect_true(grepl('radios[k].disabled = (radios[k].value === "padj");', panel, fixed = TRUE))
+    # The configured rule is never swapped for raw p: Reset must show the
+    # pipeline's result, which on adjusted p without adjusted values is none.
+    expect_false(grepl('DEFAULT_PTYPE = "pval"', panel, fixed = TRUE))
+    expect_false(grepl('currentPtype  = "pval"', panel, fixed = TRUE))
+    expect_true(grepl("no feature is significant", panel, fixed = TRUE))
 })
 
 test_that("serialised statistics parse back to the exact doubles", {

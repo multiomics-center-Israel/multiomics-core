@@ -222,16 +222,22 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
       });
     }
 
-    // With no adjusted p-value in any registered plot, offering the option
-    // could only show an empty selection: disable it and say why.
+    // No adjusted p-value in any registered plot (no column, or one that is
+    // all missing): on the adjusted rule nothing can be significant. Where
+    // that is not the configured rule, disable the option. Where it is, keep
+    // it, so that the default state and Reset still show the result of the
+    // pipeline, in which no feature passed; raw p is then only ever picked by
+    // the reader, never a silent substitute. Say which, either way.
     if (!adjustedAvailable()) {
-      DEFAULT_PTYPE = "pval";
-      currentPtype  = "pval";
-      for (var k = 0; k < radios.length; k++) {
-        radios[k].checked  = (radios[k].value === "pval");
-        radios[k].disabled = (radios[k].value === "padj");
-      }
       var ptypeNote = document.getElementById("cp-ptype-note");
+      if (DEFAULT_PTYPE === "pval") {
+        for (var k = 0; k < radios.length; k++) {
+          radios[k].disabled = (radios[k].value === "padj");
+        }
+      } else if (ptypeNote) {
+        ptypeNote.textContent = "No adjusted p-values are available for these plots: on the " +
+          "adjusted p-value, the rule this run was configured with, no feature is significant.";
+      }
       if (ptypeNote) ptypeNote.hidden = false;
     }
   }
@@ -683,8 +689,9 @@ cutoff_js_number <- function(x) {
 #'   (NA when the table has none), for an MA-plot registration.
 #' @return data.frame(name, logFC, pval[, adjPval][, avgExpr]) in the row order
 #'   of \code{de_table}, ready for \code{cutoff_register_plot()}. \code{adjPval}
-#'   is present only when the table has \code{adj.P.Val}; without it the panel
-#'   disables its adjusted-p option instead of falling back to raw p-values.
+#'   is present only when the table has \code{adj.P.Val}. The panel never
+#'   falls back to raw p-values for a missing adjusted one; with no adjusted
+#'   p-value at all it disables that option, unless it is the configured rule.
 #' @examples
 #' tbl <- data.frame(feature_id = c("F1", "F2"), logFC = c(0.5849, -2),
 #'                   P.Value = c(0.001, 0.02), adj.P.Val = c(0.01, 0.04))

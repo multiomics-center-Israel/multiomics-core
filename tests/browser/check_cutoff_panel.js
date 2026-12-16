@@ -209,10 +209,37 @@ async function open(browser, file) {
     });
     await gate.close();
 
-    // ---- no adjusted p-values ----------------------------------------------
+    // ---- adjusted-p run, adjusted column all missing ------------------------
+    const padjna = await open(browser, "adjusted_all_missing.html");
+    const fxNa = await padjna.evaluate(() => window.__fixture);
+    await check("an adjusted-p run with no adjusted values keeps its rule: Reset shows none", async () => {
+      const state = await padjna.evaluate(() => {
+        const padj = document.querySelector("input[name='cp-ptype'][value='padj']");
+        const note = document.getElementById("cp-ptype-note");
+        return { disabled: padj.disabled, padjChecked: padj.checked,
+                 noteShown: !note.hidden, note: note.textContent };
+      });
+      assert.strictEqual(state.disabled, false);
+      assert.strictEqual(state.padjChecked, true);
+      assert.strictEqual(state.noteShown, true);
+      assert.match(state.note, /no feature is significant/);
+      await reset(padjna);
+      assertCalls(await calls(padjna, "volcano_plot_padjna"), fxNa.expected_adj, "volcano, Reset");
+      assert.ok(Object.values(fxNa.expected_adj).every((d) => d === "NS"), "pipeline flags none");
+      assert.match(await summary(padjna), /^0 Up · 0 Down · 0 Total/);
+      // Raw p only when the reader picks it.
+      await setType(padjna, "pval");
+      assertCalls(await calls(padjna, "volcano_plot_padjna"), fxNa.expected_raw, "volcano, raw p");
+      await reset(padjna);
+      assert.ok(await padjna.isChecked("input[name='cp-ptype'][value='padj']"));
+      assert.deepStrictEqual(padjna.__errors, []);
+    });
+    await padjna.close();
+
+    // ---- no adjusted p-values, raw-p run ------------------------------------
     const noadj = await open(browser, "no_adjusted.html");
     const fxNoadj = await noadj.evaluate(() => window.__fixture);
-    await check("without adjusted p-values the adjusted option is disabled and explained", async () => {
+    await check("a raw-p run without adjusted p-values disables the adjusted option", async () => {
       const state = await noadj.evaluate(() => {
         const padj = document.querySelector("input[name='cp-ptype'][value='padj']");
         const pval = document.querySelector("input[name='cp-ptype'][value='pval']");

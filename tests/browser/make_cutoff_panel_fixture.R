@@ -123,10 +123,10 @@ write_page(
     sep = "\n"),
   list(note = "consensus gate"))
 
-# 4. No adjusted p-values at all: the adjusted option must be disabled.
+# 4. No adjusted p-values and a raw-p run: the adjusted option is disabled.
 write_page(
   "no_adjusted.html",
-  cutoff_panel_html(LFC_CUT, P_CUT, default_ptype = "padj", note = note, p_strict = TRUE),
+  cutoff_panel_html(LFC_CUT, P_CUT, default_ptype = "pval", note = note, p_strict = TRUE),
   paste(
     "<div id=\"volcano_plot_noadj\" class=\"js-plotly-plot\"></div>",
     cutoff_register_plot("volcano_plot_noadj",
@@ -134,5 +134,25 @@ write_page(
                          "volcano", "Metabolite", "A_vs_B"),
     sep = "\n"),
   list(expected_raw = pipeline_calls(FALSE)))
+
+# 5. An adjusted-p run on an imported table whose adjusted column is all
+#    missing (load_precomputed_metabolomics_de() keeps such a column). The
+#    pipeline flags nothing; the panel must open on, and Reset to, that result.
+all_missing <- de_table
+all_missing$adj.P.Val <- NA_real_
+sdf_missing <- build_de_summary(list(A_vs_B = all_missing), P_CUT, LFC_CUT,
+                                use_adjusted_pval = TRUE)
+write_page(
+  "adjusted_all_missing.html",
+  cutoff_panel_html(LFC_CUT, P_CUT, default_ptype = "padj", note = note, p_strict = TRUE),
+  paste(
+    "<div id=\"volcano_plot_padjna\" class=\"js-plotly-plot\"></div>",
+    cutoff_register_plot("volcano_plot_padjna", cutoff_points_from_de_table(all_missing),
+                         "volcano", "Metabolite", "A_vs_B"),
+    sep = "\n"),
+  list(expected_adj = stats::setNames(
+         as.list(de_direction_from_pass(sdf_missing$pass.A_vs_B, sdf_missing$linearFC.A_vs_B)),
+         sdf_missing$feature_id),
+       expected_raw = pipeline_calls(FALSE)))
 
 message("Wrote the cutoff-panel fixture to ", normalizePath(out_dir))
