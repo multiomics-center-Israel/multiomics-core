@@ -21,12 +21,26 @@
 #' Dispatches to the appropriate format parser, applies optional sample filter
 #' (QC/blank exclusion), and aligns metadata to the expression matrix.
 #'
+#' For \code{multi_level} input, only the level files of the requested feature
+#' population are parsed (\code{resolve_metab_analysis_levels()},
+#' \code{select_metab_level_files()}). The files were all read once, by
+#' \code{load_metabolomics_inputs()}; the selection happens here, on the loaded
+#' tables.
+#'
 #' @param inp    Pre-loaded inputs list from \code{load_metabolomics_inputs()}.
 #' @param config Full pipeline config list.
+#' @param population Which feature population to parse: \code{"main"}
+#'   (\code{input.analysis_levels}, the default) or \code{"mummichog"}
+#'   (\code{enrichment.mummichog.analysis_levels}).
 #' @return list with: \code{expr_raw}, \code{meta}, \code{row_data},
-#'   \code{sample_col}, \code{format}.
+#'   \code{sample_col}, \code{format}, \code{duplicate_log}, and
+#'   \code{population}: what was parsed, as \code{list(levels, source_files,
+#'   unlevelled_files)} -- the identification levels present, the level files
+#'   they came from, and those of the files whose name carries no level; all
+#'   \code{NULL} for single-file formats.
 #'
-mod_met_raw <- function(inp, config) {
+mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
+  population <- match.arg(population)
   cfg        <- config$modes$metabolomics
   fmt        <- inp$format %||% cfg$input$format %||% "cd_raw"
   sample_col <- cfg$effects$samples %||% "sample_id"
@@ -44,6 +58,10 @@ mod_met_raw <- function(inp, config) {
   # parse_processed_wide matches them against metadata IDs -> rename BEFORE
   # parsing.  For multi_level we rename each level's data_df individually.
   inp_data <- inp$data
+  if (fmt == "multi_level") {
+    inp_data <- select_metab_level_files(
+      inp_data, resolve_metab_analysis_levels(cfg)[[population]])
+  }
   if (!is.null(inp$sample_map) && level_format == "processed_wide") {
     if (is.null(map_from) || is.null(map_to))
       stop("mod_met_raw: id_columns$map_from and id_columns$map_to are required ",
@@ -147,13 +165,96 @@ mod_met_raw <- function(inp, config) {
   # may have created the KEGG column itself. Idempotent on already-clean cells.
   row_data <- clean_kegg_chemspider(row_data)
 
+  # What this population holds, read back from the files that were parsed
+  # rather than from the config that asked for them. A file without a level in
+  # its name is part of the population too, so it is recorded, not dropped.
+  parsed_population <- if (fmt == "multi_level") {
+    file_levels <- parse_identification_level(names(inp_data))
+    list(levels           = sort(unique(file_levels[!is.na(file_levels)])),
+         source_files     = names(inp_data),
+         unlevelled_files = names(inp_data)[is.na(file_levels)])
+  } else {
+    list(levels = NULL, source_files = NULL, unlevelled_files = NULL)
+  }
+
   list(
     expr_raw      = expr_raw,
     meta          = meta,
     row_data      = row_data,
     sample_col    = sample_col,
     format        = fmt,
-    duplicate_log = parsed$duplicate_log
+    duplicate_log = parsed$duplicate_log,
+    population    = parsed_population
+  )
+}
+
+
+# ==============================================================================
+# build_metab_pre -- assemble the preprocessing contract from the met_* stages
+# ==============================================================================
+
+#' Assemble the metabolomics preprocessing object
+#'
+#' The adapter from the met_* stages to the \code{pre} contract that DE,
+#' enrichment, the report and the exports read. One builder for both feature
+#' populations, so the main analysis (\code{metab_pre}) and a mummichog
+#' population of its own (\code{mod_mummichog_population_pre()}) are put
+#' together the same way.
+#'
+#' @param raw       List from \code{mod_met_raw()}.
+#' @param filtered  List from \code{mod_met_filtered()}.
+#' @param logged    List from \code{mod_met_log()}.
+#' @param corrected List from \code{mod_met_corrected()}.
+#' @param missingness Optional list with \code{stats_df} and
+#'   \code{samp_miss_df} (the \code{met_missingness_stats} target), recorded
+#'   as \code{info$missingness}.
+#' @param norm_comparison_file Optional path of the normalization comparison
+#'   table, recorded as \code{info$norm_comparison_file}.
+#' @return list with \code{expr_raw}, \code{expr_filt}, \code{expr_log},
+#'   \code{expr_work}, \code{expr_unscaled}, \code{meta}, \code{row_data},
+#'   \code{info} and \code{normalization_eval}. \code{info$population} is
+#'   \code{raw$population}: the identification levels and level files this
+#'   object was built from.
+build_metab_pre <- function(raw, filtered, logged, corrected,
+                            missingness = NULL, norm_comparison_file = NULL) {
+  info <- list(
+    mode            = "metabolomics",
+    n_features_raw  = nrow(raw$expr_raw),
+    n_features_filt = nrow(filtered$mat),
+    n_samples       = ncol(corrected$mat),
+    missingness     = if (!is.null(missingness)) list(
+      per_sample  = stats::setNames(
+        missingness$samp_miss_df$pct_missing,
+        missingness$samp_miss_df[[raw$sample_col]]
+      ),
+      per_feature = stats::setNames(
+        missingness$stats_df$pct_missing,
+        missingness$stats_df$feature_id
+      )
+    ),
+    normalization   = corrected$info$normalization,
+    norm_comparison_file = norm_comparison_file,
+    drift           = corrected$info[c("drift_applied", "drift_info")],
+    population      = raw$population
+  )
+  # sample_filter.exclude_after_norm removes the QC samples after
+  # normalization and drift correction. The earlier matrices drop the
+  # same samples, so every matrix in pre matches pre$meta; the QC
+  # diagnostics get those samples through qc_view instead.
+  late_removed <- setdiff(colnames(corrected$with_qc$mat),
+                          colnames(corrected$mat))
+  analysed <- function(m) m[, !colnames(m) %in% late_removed, drop = FALSE]
+  list(
+    expr_raw         = analysed(raw$expr_raw),
+    expr_filt        = analysed(filtered$mat),
+    expr_log         = analysed(logged$mat),
+    expr_work        = corrected$mat,
+    # Normalized, transformed, not feature-scaled: the DE matrix (#287).
+    expr_unscaled    = corrected$mat_unscaled,
+    meta             = corrected$meta,
+    row_data         = corrected$row_data,
+    info             = info,
+    normalization_eval = NULL
   )
 }
 

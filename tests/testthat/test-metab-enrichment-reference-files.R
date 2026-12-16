@@ -217,11 +217,15 @@ test_that("the mummichog sections depend on both fingerprints, the mummichog run
 
     sec <- by_name$metab_mummichog_sections
     expect_true(all(refs %in% ref_target_deps(sec)))
-    # It still calls what it called before, on the same inputs.
+    # It still calls what it called before. Its preprocessing and DE inputs
+    # are the mummichog population's (metab_mummichog_pre / _de_res); the main
+    # DE result stays an input for the overall-selection count.
     expect_true("mod_mummichog_sections" %in% all.names(ref_target_command(sec)))
     expect_true(all(c("metab_mummichog_report_pathways", "metab_mummichog_report_files",
-                      "metab_pre", "metab_de_res", "metab_enrichment_res") %in%
+                      "metab_mummichog_pre", "metab_mummichog_de_res",
+                      "metab_de_res", "metab_enrichment_res") %in%
                         ref_target_deps(sec)))
+    expect_false("metab_pre" %in% ref_target_deps(sec))
 
     # The run and the targets that only pass its files on read neither
     # file, so a changed library must not reach them directly.
@@ -231,12 +235,18 @@ test_that("the mummichog sections depend on both fingerprints, the mummichog run
                      info = sprintf("%s depends on a reference fingerprint", nm))
     }
 
-    # With mummichog enabled the readers are exactly these three.
+    # With mummichog enabled the readers are exactly these four.
+    # metab_mummichog_pre parses the level files itself when mummichog has a
+    # population of its own, so it reads the mapping file as met_raw does --
+    # and only that file.
     readers <- names(by_name)[vapply(by_name, function(t) {
         any(refs %in% ref_target_deps(t))
     }, logical(1))]
     expect_setequal(readers, c("met_raw", "metab_enrichment_res",
-                               "metab_mummichog_sections"))
+                               "metab_mummichog_pre", "metab_mummichog_sections"))
+    pop_deps <- ref_target_deps(by_name$metab_mummichog_pre)
+    expect_true("metab_kegg_mapping_ref" %in% pop_deps)
+    expect_false("metab_enrichment_gmt_ref" %in% pop_deps)
 
     # Under multi-omics the sections are still built, and still tracked.
     core <- pipe_metabolomics("pqn", skip_outputs = TRUE, mummichog_enabled = TRUE,

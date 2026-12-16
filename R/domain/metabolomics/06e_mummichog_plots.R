@@ -257,9 +257,10 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
 #' @param row_data Feature annotations (`pre$row_data`), normalised to the
 #'   generic contract for the agreement comparison. Omit it and every feature
 #'   reads "Not assessed".
-#' @param de_res DE result list (`metab_de_res`). Supplies the log2FC of the
-#'   evidence's features and the input counts. Omit it and those are empty, with
-#'   the reason in `evidence_log2fc_note`.
+#' @param de_res DE result list for the features mummichog ran on
+#'   (`metab_mummichog_de_res`). Supplies the log2FC of the evidence's features
+#'   and the size of each contrast's DE table. Omit it and those are empty,
+#'   with the reason in `evidence_log2fc_note`.
 #' @param model  Metabolic model index from `mmc_load_model_pathways()`; when
 #'   `NULL` it is resolved from `config` once for all contrasts. Without a
 #'   readable model there is no evidence to build.
@@ -267,6 +268,10 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
 #'   (`mod_metabolomics_enrichment()`), read by the Summary to say whether a
 #'   mummichog pathway is also supported there. Omit it and every comparable
 #'   pathway reads "Not tested".
+#' @param main_de_res The main analysis's DE result list (`metab_de_res`), for
+#'   the input counts' overall DE selection (`pass_any_contrast`), which
+#'   belongs to the main analysis even when mummichog has features of its own.
+#'   Defaults to `de_res`: one population, one DE result.
 #' @return A named list keyed by contrast, each `list(title, subtitle, plot,
 #'   table, gsea, gsea_plot, evidence, summary, slug, ...)`. `summary` is the
 #'   table from `build_mummichog_summary()`. `slug` is a filesystem-safe,
@@ -296,7 +301,8 @@ mummichog_report_titles <- function(config, de_res = NULL, contrast = NULL) {
 build_mummichog_report_sections <- function(pathways_by_contrast, config,
                                             files = NULL, row_data = NULL,
                                             de_res = NULL, model = NULL,
-                                            enrichment_res = NULL) {
+                                            enrichment_res = NULL,
+                                            main_de_res = de_res) {
   if (is.null(pathways_by_contrast)) return(list())
   # Tolerate a bare single tibble (name it "contrast").
   if (is.data.frame(pathways_by_contrast)) {
@@ -404,7 +410,7 @@ build_mummichog_report_sections <- function(pathways_by_contrast, config,
                                      model),
                                  overview = overview,
                                  ora_detail = build_mummichog_ora_detail(pw, tbl),
-                                 input_counts = mmc_input_counts(pw, de_tbl, de_res),
+                                 input_counts = mmc_input_counts(pw, de_tbl, main_de_res),
                                  p_cutoff = p_cut,
                                  de_contrast = contrast,
                                  ma_info = attr(pw, "ma_info"))

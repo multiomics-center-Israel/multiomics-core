@@ -345,6 +345,39 @@ test_that("the matched-feature table carries feature ids and polarity", {
   expect_true(any(both))
 })
 
+test_that("the run record names the feature populations the stage was given", {
+  ref <- ma_int_ref()
+  si <- ma_stage_inputs(ref$inputs)
+  record <- function(pre) {
+    files <- suppressWarnings(mod_mummichog_metaboanalyst(
+      pre, si$de_res, ma_cfg(ionization_mode = "mixed", model_json = si$model),
+      tempfile("ma_pop_")))
+    pw <- read_mummichog_pathways_by_contrast(files)[["HL_vs_LL"]]
+    list(population = attr(pw, "ma_info")$population,
+         input = mmc_input_counts(pw, si$de_res$de_tables$HL_vs_LL, si$de_res))
+  }
+  mm_col <- "Mummichog feature population (identification levels)"
+
+  # A population of its own: its levels, the main analysis's, and that the
+  # statistics are mummichog's own.
+  own <- si$pre
+  own$info <- list(
+    population      = list(levels = 1:5, source_files = sprintf("Level_%d", 1:5)),
+    main_population = list(levels = 1:2, source_files = sprintf("Level_%d", 1:2)))
+  r <- record(own)
+  expect_identical(r$population$levels, 1:5)
+  expect_identical(r$population$main_levels, 1:2)
+  expect_true(r$population$independent)
+  expect_identical(r$population$source_files, sprintf("Level_%d", 1:5))
+  expect_identical(r$input[[mm_col]], "1, 2, 3, 4, 5")
+
+  # Input without identification levels: the record says nothing about them.
+  r <- record(si$pre)
+  expect_null(r$population$levels)
+  expect_false(r$population$independent)
+  expect_true(is.na(r$input[[mm_col]]))
+})
+
 # ---- failures: GSEA is optional, a failed contrast leaves nothing stale ---------
 
 test_that("a GSEA failure keeps the contrast's ORA and records why", {

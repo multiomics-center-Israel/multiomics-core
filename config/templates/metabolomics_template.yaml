@@ -40,6 +40,12 @@ modes:
       level_format: "processed_wide"
       level_pattern: "\\.xlsx$"
 
+      # For multi_level only: the identification levels the main analysis uses.
+      # The level is the number after "Level" in each file name ("Level_1.xlsx",
+      # "Level 1 Compounds.xlsx"). Absent, null or "all": every file in data_dir.
+      # Mummichog can use other levels: enrichment.mummichog.analysis_levels.
+      # analysis_levels: [1, 2]
+
       # Excel sheet name (optional)
       sheet: null
 
@@ -380,6 +386,14 @@ modes:
         n_permutations: 100
         tolerance_ppm: 10
         ionization_mode: positive      # positive | negative | mixed
+
+        # For multi_level input: the identification levels mummichog runs on.
+        # Absent or null: the main analysis's features and its DE statistics
+        # (input.analysis_levels). "all" or a list such as [1, 2, 3, 4, 5]: when
+        # that is not the main analysis's selection, these features are
+        # filtered, normalized and tested on their own, with the same settings,
+        # and the main analysis is unaffected.
+        # analysis_levels: all
 
         # REQUIREMENTS. If one is missing the stage stops:
         #   * a metabolic model: model_ref or model_json (at the end of this block);

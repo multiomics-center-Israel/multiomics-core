@@ -71,7 +71,7 @@ Processed-wide intensity table (excerpt):
 
 The example metadata uses `sample_id` and `condition`. Set `effects.samples`, `effects.color`, `de.condition_column`, `clustering.group_col` and other metadata-dependent keys as appropriate. The contrast Factor must match the actual group column.
 
-Set `input.format` (`processed_wide`, `cd_raw` or `multi_level`), `files.data` (or `data_dir` for multi-level), metadata, contrasts and `id_columns` to match the data. The pipeline generates internal feature IDs; check that original IDs are preserved. Use explicit QC/blank flags where appropriate, not biological group labels as a substitute. Review unmatched sample warnings, particularly for Compound Discoverer input.
+Set `input.format` (`processed_wide`, `cd_raw` or `multi_level`), `files.data` (or `data_dir` for multi-level), metadata, contrasts and `id_columns` to match the data. For multi-level input, name each file with its identification level (`Level_1.xlsx`, `Level 1 Compounds.xlsx`); `input.analysis_levels` then selects the levels to analyse (see the [metabolomics domain guide](../R/domain/metabolomics/README.md#identification-levels-and-feature-populations-multi_level)). The pipeline generates internal feature IDs; check that original IDs are preserved. Use explicit QC/blank flags where appropriate, not biological group labels as a substitute. Review unmatched sample warnings, particularly for Compound Discoverer input.
 
 The template defaults to normalization review (`preprocessing.chosen_norm: null`). Inspect QC, choose a justified normalization method and set `chosen_norm` before rerunning for DE and downstream analysis. See the [metabolomics domain guide](../R/domain/metabolomics/README.md).
 

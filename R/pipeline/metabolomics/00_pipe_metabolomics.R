@@ -23,14 +23,22 @@
 #                    └────┴──── [chosen_norm] ──→ met_corrected
 #                                                      └─ metab_pre (adapter)
 #
+# ── Feature populations ──────────────────────────────────────────────────────
+#
+# The level files are read once (metab_inputs). The chain above is the main
+# analysis, on input.analysis_levels. Mummichog reads metab_mummichog_pre and
+# metab_mummichog_de_res: the main objects passed on, or -- when
+# enrichment.mummichog.analysis_levels names other levels -- the same steps
+# run on mummichog's own features (05b, docs/adr/0012).
+#
 # ── Reference files ──────────────────────────────────────────────────────────
 #
 # `reference_files` carries the fingerprints (md5 by path) of the GMT libraries
 # and the HMDB -> KEGG table, taken while the plan is defined
 # (metab_reference_fingerprints(), called from _targets.R). They become two
 # targets, so that a changed or newly present file reruns what reads it:
-#   metab_kegg_mapping_ref    -> met_raw, metab_enrichment_res,
-#                                metab_mummichog_sections
+#   metab_kegg_mapping_ref    -> met_raw, metab_mummichog_pre,
+#                                metab_enrichment_res, metab_mummichog_sections
 #   metab_enrichment_gmt_ref  -> metab_enrichment_res, metab_mummichog_sections
 # The mummichog report sections are listed because they read both files
 # themselves, to compare mummichog pathways with the identified-metabolite
@@ -317,49 +325,14 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     # metab_pre ADAPTER — bridges met_* targets → existing contract
     tar_target(
       metab_pre,
-      {
-        pre_cfg  <- config$modes$metabolomics$preprocessing %||% list()
-        miss_stats <- met_missingness_stats$stats_df
-        miss_samp  <- met_missingness_stats$samp_miss_df
-        info <- list(
-          mode            = "metabolomics",
-          n_features_raw  = nrow(met_raw$expr_raw),
-          n_features_filt = nrow(met_filtered$mat),
-          n_samples       = ncol(met_corrected$mat),
-          missingness     = list(
-            per_sample  = stats::setNames(
-              miss_samp$pct_missing,
-              miss_samp[[met_raw$sample_col]]
-            ),
-            per_feature = stats::setNames(
-              miss_stats$pct_missing,
-              miss_stats$feature_id
-            )
-          ),
-          normalization   = met_corrected$info$normalization,
-          norm_comparison_file = met_norm_comparison,
-          drift           = met_corrected$info[c("drift_applied", "drift_info")]
-        )
-        # sample_filter.exclude_after_norm removes the QC samples after
-        # normalization and drift correction. The earlier matrices drop the
-        # same samples, so every matrix in pre matches pre$meta; the QC
-        # diagnostics get those samples through qc_view instead.
-        late_removed <- setdiff(colnames(met_corrected$with_qc$mat),
-                                colnames(met_corrected$mat))
-        analysed <- function(m) m[, !colnames(m) %in% late_removed, drop = FALSE]
-        list(
-          expr_raw         = analysed(met_raw$expr_raw),
-          expr_filt        = analysed(met_filtered$mat),
-          expr_log         = analysed(met_log$mat),
-          expr_work        = met_corrected$mat,
-          # Normalized, transformed, not feature-scaled: the DE matrix (#287).
-          expr_unscaled    = met_corrected$mat_unscaled,
-          meta             = met_corrected$meta,
-          row_data         = met_corrected$row_data,
-          info             = info,
-          normalization_eval = NULL
-        )
-      }
+      build_metab_pre(
+        raw                  = met_raw,
+        filtered             = met_filtered,
+        logged               = met_log,
+        corrected            = met_corrected,
+        missingness          = met_missingness_stats,
+        norm_comparison_file = met_norm_comparison
+      )
     ),
     tar_target(
       metab_de_res,
@@ -410,6 +383,40 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   # stage rather than with the HTML report that happens to display them.
   if (isTRUE(mummichog_enabled)) {
     analysis_core <- c(analysis_core, list(
+      # The feature population mummichog runs on (05b). With
+      # enrichment.mummichog.analysis_levels keeping other level files than
+      # input.analysis_levels, these two preprocess and test that population
+      # on its own, from the inputs loaded once in metab_inputs; otherwise
+      # they are metab_pre and metab_de_res, passed on unchanged.
+      # Every mummichog target below reads these two, never metab_pre or
+      # metab_de_res directly, so the stage, its evidence and its exports
+      # cannot mix the statistics of two populations.
+      #
+      # The mapping fingerprint is named because this target parses the level
+      # files itself (mod_met_raw(), which fills row_data$KEGG from that file):
+      # a mapping change that only touches features outside the main analysis
+      # leaves metab_pre as it was, and would not reach this target through it.
+      tar_target(
+        metab_mummichog_pre,
+        {
+          metab_kegg_mapping_ref
+          mod_mummichog_population_pre(
+            pre     = metab_pre,
+            inputs  = metab_inputs,
+            config  = config,
+            out_dir = metab_out_dir
+          )
+        }
+      ),
+      tar_target(
+        metab_mummichog_de_res,
+        mod_mummichog_population_de(
+          pre    = metab_mummichog_pre,
+          de_res = metab_de_res,
+          config = config,
+          inputs = metab_inputs
+        )
+      ),
       # Per-contrast run as ONE format = "file" target: the stage runs every
       # contrast (into mummichog_pinned/<contrast>/metaboanalyst/) and returns
       # the flat list of every produced file. Keeping the side-effecting run as
@@ -418,8 +425,8 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       tar_target(
         metab_mummichog_pinned_files,
         mod_mummichog_metaboanalyst(
-          pre     = metab_pre,
-          de_res  = metab_de_res,
+          pre     = metab_mummichog_pre,
+          de_res  = metab_mummichog_de_res,
           config  = config,
           out_dir = metab_out_dir
         ),
@@ -468,10 +475,13 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           mod_mummichog_sections(
             pathways = metab_mummichog_report_pathways,
             files    = metab_mummichog_report_files,
-            pre      = metab_pre,
-            de_res   = metab_de_res,
+            pre      = metab_mummichog_pre,
+            de_res   = metab_mummichog_de_res,
             config   = config,
-            enrichment_res = metab_enrichment_res
+            enrichment_res = metab_enrichment_res,
+            # The main analysis's DE, for the one count that describes it
+            # (the overall DE selection, which is not the mummichog input).
+            main_de_res    = metab_de_res
           )
         },
         memory = "transient"

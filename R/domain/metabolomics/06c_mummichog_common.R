@@ -239,3 +239,32 @@ group_mummichog_files_by_contrast <- function(files) {
   }
   out
 }
+
+
+#' The feature populations behind a mummichog run, for its run record
+#'
+#' Read from the preprocessing object the stage was given, so the record states
+#' what was analysed and not what the config asked for. The levels are those of
+#' `multi_level` input; other formats carry none.
+#'
+#' @param pre Preprocessing object the stage runs on (`metab_mummichog_pre`).
+#' @return `list(levels, source_files, unlevelled_files, main_levels,
+#'   main_unlevelled_files, independent)`: the identification levels and level
+#'   files mummichog's features come from (and which of those files carry no
+#'   level), the same two for the main analysis, and whether mummichog was
+#'   normalized and tested on a population of its own (TRUE) or uses the main
+#'   analysis's results (FALSE).
+#' @examples
+#' mmc_population_record(list(info = list(population = list(levels = 1:2))))
+mmc_population_record <- function(pre) {
+  own  <- pre$info$population
+  main <- pre$info$main_population
+  # Without a population of its own, mummichog's features are the main ones.
+  shown_main <- if (is.null(main)) own else main
+  list(levels                = own$levels,
+       source_files          = own$source_files,
+       unlevelled_files      = own$unlevelled_files,
+       main_levels           = shown_main$levels,
+       main_unlevelled_files = shown_main$unlevelled_files,
+       independent           = !is.null(main))
+}

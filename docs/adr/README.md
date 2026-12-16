@@ -17,6 +17,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0009](0009-proteomics-local-kegg-through-shared-annotation-loader.md) | Proteomics reads KEGG from local annotation tables through the loader RNA uses; its statistical engine, GO and Reactome sources are unchanged | Accepted (implementation tracked in #543) |
 | [0010](0010-lipidomics-paired-differential-analysis.md) | Lipidomics paired differential analysis is an explicit opt-in with fixed subject effects; fold changes are within-subject and PERMANOVA is not run | Accepted (decision 9 amended by 0011) |
 | [0011](0011-lipidomics-paired-class-analysis.md) | The lipid class analysis of a paired study tests its totals with the paired engine of `de.method`, under the same pairing keys | Accepted |
+| [0012](0012-metabolomics-feature-populations.md) | The main metabolomics analysis and mummichog can run on different identification levels; a mummichog population of its own is normalized and tested on its own | Accepted |
 
 ## Format
 
