@@ -743,6 +743,26 @@ test_that("the lipidomics plan runs end to end and recovers the injected signal"
   expect_identical(lc$fdr_cutoff, lipid_class_fdr_cutoff())
   expect_true(all(c("class_abundance", "class_ora", "structure_map") %in% names(lc$notes)))
   expect_true("class_source" %in% names(lc$coverage$per_lipid))
+
+  # Nomenclature: the report and the payload come from the same functions.
+  nm <- p$lipid_nomenclature
+  expect_identical(nm, lipid_shiny_nomenclature_block(env$lipid_pre_bio))
+  rd  <- env$lipid_pre_bio$row_data
+  tally <- lipid_class_glossary_counts(
+    rd[as.character(rd$feature_id) %in% rownames(env$lipid_pre_bio$expr_work), , drop = FALSE])
+  expect_identical(nm$coverage$n_features, nrow(env$lipid_pre_bio$expr_work))
+  expect_identical(nm$coverage$n_matched, tally$n_matched)
+  expect_identical(nm$coverage$unmatched, tally$unmatched)
+  html_flat <- gsub("[[:space:]]+", " ", html)
+  for (title in lipid_nomenclature_guide_tabs()) {
+    expect_match(html_flat, title, fixed = TRUE, info = title)
+  }
+  expect_match(html_flat, "Names and categories are those of the pipeline's class dictionary",
+               fixed = TRUE)
+  expect_match(html_flat, sprintf(
+    "of %s analysed lipid features, %s carry one of %d classes of this glossary",
+    format(nm$coverage$n_features, big.mark = ","), format(nm$coverage$n_matched, big.mark = ","),
+    nm$coverage$n_classes_present), fixed = TRUE)
 })
 
 

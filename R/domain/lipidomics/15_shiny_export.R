@@ -2,11 +2,12 @@
 #
 # Shiny payload of the lipidomics mode: the canonical contract of
 # R/core/07_shiny_contract.R, filled from objects the pipeline has already
-# computed, plus four extension keys:
-#   de_rule         - the significance rule of the run
-#   analysis_info   - which test ran, pairing, preprocessing, display fill
-#   qc_all_samples  - PCA and sample distances with QC / pool samples
-#   lipid_class     - the class and chain analysis, tables and figures
+# computed, plus five extension keys:
+#   de_rule            - the significance rule of the run
+#   analysis_info      - which test ran, pairing, preprocessing, display fill
+#   qc_all_samples     - PCA and sample distances with QC / pool samples
+#   lipid_class        - the class and chain analysis, tables and figures
+#   lipid_nomenclature - the Lipid Nomenclature Guide and the class glossary
 #
 # No statistic is computed here. The only computation is the display-only
 # fill of expr_norm, which is recorded. The QC views (PCA and sample
@@ -85,14 +86,40 @@ lipid_shiny_class_block <- function(class_res) {
 }
 
 
+#' The \code{lipid_nomenclature} extension key
+#'
+#' The Lipid Nomenclature Guide and the lipid class glossary, from the same
+#' functions the HTML report renders them with. Needs only the preprocessed
+#' data, so it is there whichever analyses ran.
+#'
+#' @param pre \code{lipid_pre_bio}.
+#' @return list(guide, guide_titles, glossary, glossary_note, coverage):
+#'   \code{guide} a named character vector of HTML ("intro", then the tabs in
+#'   order), \code{guide_titles} the tab titles (\code{lipid_nomenclature_guide_tabs()}),
+#'   \code{glossary_note} HTML; \code{glossary} and \code{coverage} from
+#'   \code{lipid_dataset_glossary()} (\code{coverage} NULL without a lipid class
+#'   annotation).
+lipid_shiny_nomenclature_block <- function(pre) {
+    titles <- lipid_nomenclature_guide_tabs()
+    keys   <- c("intro", names(titles))
+    gl     <- lipid_dataset_glossary(pre)
+    list(guide         = vapply(keys, lipid_nomenclature_guide, character(1)),
+         guide_titles  = titles,
+         glossary      = gl$glossary,
+         glossary_note = lipid_class_glossary_note(),
+         coverage      = gl$coverage)
+}
+
+
 # ---- the payload ------------------------------------------------------------
 
 #' Build the lipidomics Shiny payload
 #'
 #' Every canonical key of \code{get_payload_key_definitions()} is present
 #' (NULL where it does not apply), plus the extension keys \code{fc_cutoff},
-#' \code{de_rule}, \code{analysis_info}, \code{qc_all_samples} and
-#' \code{lipid_class}. Matrices, metadata and DE keys describe the analysed
+#' \code{de_rule}, \code{analysis_info}, \code{qc_all_samples},
+#' \code{lipid_class} and \code{lipid_nomenclature}. Matrices, metadata and DE
+#' keys describe the analysed
 #' (biological) samples of \code{lipid_pre_bio}.
 #'
 #' @param pre            \code{lipid_pre_bio}.
@@ -219,6 +246,7 @@ build_shiny_payload_lipidomics <- function(pre, de_res = NULL, clustering_res = 
     )
     payload["qc_all_samples"] <- list(qc_views$all_samples)
     payload["lipid_class"]    <- list(lipid_shiny_class_block(class_res))
+    payload["lipid_nomenclature"] <- list(lipid_shiny_nomenclature_block(pre))
 
     assert_shiny_payload_contract(payload, strict = FALSE, context = "lipidomics")
     payload
