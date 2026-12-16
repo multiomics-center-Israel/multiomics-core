@@ -571,10 +571,12 @@ test_that("mod_mummichog_sections forwards row_data and the whole DE result", {
   orig   <- get("build_mummichog_report_sections", envir = target)
   assign("build_mummichog_report_sections",
          function(pathways_by_contrast, config, files = NULL, row_data = NULL,
-                  de_res = NULL, model = NULL, enrichment_res = NULL) {
+                  de_res = NULL, model = NULL, enrichment_res = NULL,
+                  main_de_res = de_res) {
            seen <<- list(pathways = pathways_by_contrast, config = config,
                          files = files, row_data = row_data, de_res = de_res,
-                         enrichment_res = enrichment_res)
+                         enrichment_res = enrichment_res,
+                         main_de_res = main_de_res)
            list()
          }, envir = target)
   withr::defer(assign("build_mummichog_report_sections", orig, envir = target))
@@ -598,4 +600,16 @@ test_that("mod_mummichog_sections forwards row_data and the whole DE result", {
   # The WHOLE de_res, not just its tables: the input counts read
   # de_res$summary_df (pass_any_contrast) beside the contrast's own table.
   expect_identical(seen$de_res, de_res)
+  # One population: the main DE result is that same result.
+  expect_identical(seen$main_de_res, de_res)
+
+  # A mummichog population of its own: its DE result ranks and annotates,
+  # the main analysis's supplies the overall-selection count.
+  main_de <- list(method = "wilcoxon",
+                  summary_df = data.frame(feature_id = "f1", pass_any_contrast = 1))
+  mod_mummichog_sections(pathways = pw, files = "a.tsv", pre = pre,
+                         de_res = de_res, config = list(cfg = TRUE),
+                         enrichment_res = enr, main_de_res = main_de)
+  expect_identical(seen$de_res, de_res)
+  expect_identical(seen$main_de_res, main_de)
 })
