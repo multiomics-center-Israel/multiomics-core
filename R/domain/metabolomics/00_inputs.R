@@ -8,6 +8,10 @@
 #                         each file is parsed with a shared per-file format
 #                         (cfg$input[["level_format"]]: "cd_raw" | "processed_wide")
 #                         and merged into a single expr_raw / row_data contract.
+#                         input.analysis_levels and
+#                         enrichment.mummichog.analysis_levels choose which
+#                         identification levels the main analysis and
+#                         mummichog use (resolve_metab_analysis_levels()).
 #
 # Reuses: resolve_raw_path, read_table_auto, check_has_cols, check_all_in,
 #         coerce_df_to_numeric_matrix, assert_numeric_matrix, assert_meta_contract
@@ -149,6 +153,34 @@ validate_metabolomics_config <- function(cfg) {
   } else {
     if (!has_data)
       stop("metabolomics: files$data is required")
+  }
+
+  # The feature populations (stops here on a value that is not a level list).
+  levels <- resolve_metab_analysis_levels(cfg)
+  if (fmt != "multi_level" &&
+      (!is.null(levels$main) || !is.null(levels$mummichog))) {
+    stop("metabolomics: input$analysis_levels and ",
+         "enrichment$mummichog$analysis_levels select identification levels, ",
+         "which only input$format = 'multi_level' has (one file per level). ",
+         "With format '", fmt, "', remove them or set them to \"all\".")
+  }
+  # A mummichog population of its own gets its own normalization and DE, so
+  # the pipeline has to be the one computing DE.
+  if (levels$mummichog_differs && isTRUE(cfg$enrichment$mummichog$enabled)) {
+    de_tables <- unlist(cfg$files[["de_table"]])
+    if (length(de_tables) > 0 && all(nzchar(de_tables))) {
+      stop("metabolomics: enrichment$mummichog$analysis_levels differs from ",
+           "input$analysis_levels, so mummichog needs differential abundance ",
+           "computed on its own features, but files$de_table supplies ",
+           "pre-computed DE tables. Remove enrichment$mummichog$analysis_levels ",
+           "(mummichog then uses the main analysis), or remove files$de_table.")
+    }
+    if (isTRUE(cfg$de$skip) || identical(cfg$de$enabled, FALSE)) {
+      stop("metabolomics: enrichment$mummichog$analysis_levels differs from ",
+           "input$analysis_levels, so mummichog needs differential abundance ",
+           "computed on its own features, but DE is switched off (de$skip / ",
+           "de$enabled). Enable DE, or disable mummichog.")
+    }
   }
   
   # If sample_map is provided, map_from and map_to must also be set
@@ -409,6 +441,115 @@ parse_processed_wide <- function(data_df, cfg, meta) {
 
 # ---- multi_level helpers ----------------------------------------------------
 
+#' Read the identification level from a level file's name
+#'
+#' The level is the number after the word "level", wherever it stands in the
+#' name and however it is separated: \code{"Level_1"}, \code{"Level 1
+#' Compounds"}, \code{"level-2 putative"} and \code{"Batch3 Level 4"} give 1,
+#' 1, 2 and 4. "level" must start a word, so \code{"sublevel2"} has no level.
+#'
+#' @param level_names Character vector of file labels (file names without the
+#'   extension), as \code{read_multi_level_dir()} names its result.
+#' @return Integer vector, one per name; \code{NA} where the name has no level.
+#' @examples
+#' parse_identification_level(c("Level_1", "Level 2 Compounds", "notes"))
+parse_identification_level <- function(level_names) {
+  level_names <- as.character(level_names)
+  hits <- regmatches(level_names,
+                     regexec("(?:^|[^[:alpha:]])level[ _-]*([0-9]+)",
+                             level_names, ignore.case = TRUE, perl = TRUE))
+  vapply(hits, function(h) if (length(h) >= 2L) as.integer(h[2]) else NA_integer_,
+         integer(1))
+}
+
+
+#' Identification levels of the main-analysis and mummichog feature populations
+#'
+#' The one reader of \code{input.analysis_levels} and
+#' \code{enrichment.mummichog.analysis_levels}; everything that needs to know
+#' which features an analysis uses, or whether mummichog has features of its
+#' own, asks here.
+#'
+#' \itemize{
+#'   \item \code{input.analysis_levels} absent, \code{null} or \code{"all"}:
+#'         the main analysis uses every loaded file (the behaviour before the
+#'         key existed). A list such as \code{[1, 2]} keeps those levels.
+#'   \item \code{enrichment.mummichog.analysis_levels} absent or \code{null}:
+#'         mummichog uses the main analysis's features and results.
+#'         \code{"all"} is every loaded file; a list is those levels.
+#' }
+#'
+#' @param cfg metabolomics mode config.
+#' @return list with \code{main} and \code{mummichog}, each \code{NULL} (every
+#'   loaded file) or a sorted integer vector of levels, and
+#'   \code{mummichog_differs}: TRUE when the two are not the same selection,
+#'   which is when mummichog is normalized and tested on its own features.
+#' @examples
+#' cfg <- list(input = list(analysis_levels = c(1, 2)),
+#'             enrichment = list(mummichog = list(analysis_levels = "all")))
+#' resolve_metab_analysis_levels(cfg)$mummichog_differs   # TRUE
+resolve_metab_analysis_levels <- function(cfg) {
+  read_levels <- function(x, key) {
+    if (is.null(x)) return(NULL)
+    x <- unlist(x)
+    if (length(x) == 1L && identical(tolower(as.character(x)), "all")) return(NULL)
+    lv <- suppressWarnings(as.numeric(x))
+    if (length(lv) == 0L || anyNA(lv) || any(lv < 1) || any(lv != round(lv))) {
+      stop("metabolomics: ", key, " must be \"all\" or a list of ",
+           "identification levels such as [1, 2]; got '",
+           paste(as.character(x), collapse = ", "), "'.", call. = FALSE)
+    }
+    sort(unique(as.integer(lv)))
+  }
+  input_cfg <- cfg$input
+  mummi_cfg <- cfg$enrichment$mummichog
+  main <- read_levels(if (is.list(input_cfg)) input_cfg[["analysis_levels"]],
+                      "input$analysis_levels")
+  mummi_raw <- if (is.list(mummi_cfg)) mummi_cfg[["analysis_levels"]]
+  mummichog <- if (is.null(mummi_raw)) main else
+    read_levels(mummi_raw, "enrichment$mummichog$analysis_levels")
+  list(main = main, mummichog = mummichog,
+       mummichog_differs = !identical(main, mummichog))
+}
+
+
+#' Keep the level files of the requested identification levels
+#'
+#' Selecting whole files, before they are parsed and merged, makes the selected
+#' population exactly what a directory holding only those files would give:
+#' the files left out contribute no feature, annotation column or sample check.
+#'
+#' @param level_data_list Named list from \code{read_multi_level_dir()}.
+#' @param levels Integer vector of levels to keep, or \code{NULL} for every
+#'   file (\code{resolve_metab_analysis_levels()}).
+#' @return \code{level_data_list}, restricted to the files of those levels, in
+#'   the same order.
+#' @examples
+#' files <- list("Level 1 Compounds" = list(), "Level_2" = list())
+#' names(select_metab_level_files(files, 2L))   # "Level_2"
+select_metab_level_files <- function(level_data_list, levels) {
+  if (is.null(levels)) return(level_data_list)
+  file_levels <- parse_identification_level(names(level_data_list))
+  if (anyNA(file_levels)) {
+    stop("metabolomics: analysis_levels selects files by identification ",
+         "level, but these files have no level in their name: ",
+         paste0("'", names(level_data_list)[is.na(file_levels)], "'",
+                collapse = ", "),
+         ". Name each file with its level (for example 'Level 1 Compounds'), ",
+         "move the others out of files$data_dir, or set analysis_levels to ",
+         "\"all\".", call. = FALSE)
+  }
+  absent <- setdiff(levels, file_levels)
+  if (length(absent) > 0) {
+    stop("metabolomics: analysis_levels asks for identification level(s) ",
+         paste(absent, collapse = ", "), ", but files$data_dir holds level(s) ",
+         paste(sort(unique(file_levels)), collapse = ", "),
+         ". Check the list against the file names.", call. = FALSE)
+  }
+  level_data_list[file_levels %in% levels]
+}
+
+
 #' Enumerate and read all level files from a directory
 #'
 #' Files are sorted alphanumerically so Level_1 < Level_2 < Level_10.
@@ -495,10 +636,16 @@ parse_multi_level <- function(level_data_list, cfg, meta) {
 #'
 #' Data-contract guarantees:
 #' \enumerate{
-#'   \item \code{expr_raw} rows are prefixed with \code{"<Level>__"} to ensure
-#'         cross-level uniqueness.  IDs are in \code{RT[rt]_MZ[mz]} format using
-#'         the raw (unrounded) coordinates from \code{build_feature_ids()};
-#'         no rounding is applied here.
+#'   \item \code{expr_raw} rows are prefixed with \code{"<prefix>__"} to ensure
+#'         cross-level uniqueness. The prefix is the canonical
+#'         \code{"Level_<n>"} whenever the file name carries an identification
+#'         level (\code{parse_identification_level()}) that no other file
+#'         shares, so the ID does not depend on the descriptive part of the
+#'         file name: \code{"Level_1.xlsx"} and \code{"Level 1 Compounds.xlsx"}
+#'         both give \code{"Level_1__..."}. A file without a level in its name,
+#'         or one of several files of the same level, keeps its full file label
+#'         as the prefix, which stays unique. The part after the prefix is the
+#'         per-file ID from \code{build_feature_ids()}, unchanged.
 #'   \item \code{row_data} column order is always:
 #'         \code{c("feature_id", "Source_File", "feature_id_orig", <remaining annotation cols>)}.
 #'         Remaining columns are the deterministic union of annotation columns
@@ -535,14 +682,23 @@ merge_level_parsed <- function(parsed_levels, level_names) {
   expr_list <- vector("list", length(parsed_levels))
   rd_list   <- vector("list", length(parsed_levels))
   sm_list   <- vector("list", length(parsed_levels))
-  
+
+  # Canonical ID prefix: "Level_<n>" when exactly one file carries level n, so
+  # the ID is the same whatever else the file is called. Otherwise the file
+  # label, as before: two files of one level (say, one per polarity) would
+  # collide under a shared prefix, and a file without a level has no other.
+  file_levels  <- parse_identification_level(level_names)
+  shared_level <- file_levels %in% file_levels[duplicated(file_levels)]
+  id_prefix    <- ifelse(is.na(file_levels) | shared_level,
+                         level_names, paste0("Level_", file_levels))
+
   for (i in seq_along(parsed_levels)) {
     p  <- parsed_levels[[i]]
     lv <- level_names[i]
     
     expr_mat <- p$expr_raw[, ref_ids, drop = FALSE]
     
-    prefixed_ids <- paste0(lv, "__", rownames(expr_mat))
+    prefixed_ids <- paste0(id_prefix[i], "__", rownames(expr_mat))
     rownames(expr_mat) <- prefixed_ids
     expr_list[[i]] <- expr_mat
     
@@ -552,28 +708,7 @@ merge_level_parsed <- function(parsed_levels, level_names) {
     rd$feature_id <- prefixed_ids
     rd$feature_id_orig <- prefixed_ids
     rd$Source_File <- lv
-    rd$identification_level <- suppressWarnings(
-      as.integer(sub("^Level_(\\d+)$", "\\1", lv, perl = TRUE))
-    )
-    
-    # ── Expression matrix ────────────────────────────────────────────────
-    # Reorder columns to canonical ref_ids order; prefix rownames with the
-    # level label to guarantee cross-level uniqueness after rbind.
-    # expr_mat                <- p$expr_raw[, ref_ids, drop = FALSE]
-    # rownames(expr_mat)      <- paste0(lv, "__", rownames(expr_mat))
-    # expr_list[[i]]          <- expr_mat
-    # 
-    # # ── row_data ─────────────────────────────────────────────────────────
-    # rd <- p$row_data
-    # 
-    # rd$feature_id <- paste0(lv, "__", rd$feature_id)
-    # rd$feature_id_orig <- rd$feature_id
-    # 
-    # rd$feature_id <- paste0(lv, "__", rd$feature_id)
-    # rd$Source_File <- lv
-    # rd$identification_level <- suppressWarnings(
-    #   as.integer(sub("^Level_(\\d+)$", "\\1", lv, perl = TRUE))
-    # )
+    rd$identification_level <- file_levels[i]
     
     # Fill annotation columns absent in this level
     for (col in setdiff(final_col_order, colnames(rd))) {

@@ -29,9 +29,12 @@
 #' (`ma_failed.json`); if every contrast fails the stage stops. A GSEA failure
 #' only warns: the contrast's ORA is still written.
 #'
-#' @param pre     Preprocessing results; uses `pre$row_data`.
-#' @param de_res  DE results; each table in `de_res$de_tables` (or
-#'   `summary_df`, or a bare data frame) needs `feature_id`, `P.Value`, `logFC`.
+#' @param pre     Preprocessing results of mummichog's feature population
+#'   (`metab_mummichog_pre`); uses `pre$row_data`, and `pre$info` for the
+#'   population written to each run record.
+#' @param de_res  DE results for the same features (`metab_mummichog_de_res`);
+#'   each table in `de_res$de_tables` (or `summary_df`, or a bare data frame)
+#'   needs `feature_id`, `P.Value`, `logFC`.
 #' @param config  Full pipeline config.
 #' @param out_dir Metabolomics output directory.
 #' @return Character vector of every file written, for a `format = "file"`
@@ -162,7 +165,9 @@ mod_mummichog_metaboanalyst <- function(pre, de_res, config, out_dir) {
     force_primary_ion = force_primary_ion, rt_frac = rt_frac,
     min_pathway_size = min_lib),
     model = list(id = lib$model$id, version = lib$model$version,
-                 sha256 = .mmc_sha256_file(network)))
+                 sha256 = .mmc_sha256_file(network)),
+    # Which features these results are about, and whose statistics they use.
+    population = mmc_population_record(pre))
 
   # -- per contrast ---------------------------------------------------------------
   mummi_dir <- file.path(out_dir, "mummichog_pinned")

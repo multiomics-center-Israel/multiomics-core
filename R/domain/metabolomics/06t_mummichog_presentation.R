@@ -445,15 +445,27 @@ build_mummichog_ora_detail <- function(pathways, ora_table) {
 #' (`pass_any_contrast`), which is reported so that it is not mistaken for the
 #' mummichog input. A count the run record does not hold is NA.
 #'
+#' The last three columns say which features the run was about, from the run
+#' record's `population`: mummichog's identification levels, the main
+#' analysis's, and whether mummichog's statistics were computed on its own
+#' population or are the main analysis's. NA for a run record without one, and
+#' for input that has no identification levels.
+#'
 #' @param pathways The contrast's pathway table (carries `attr(, "ma_info")`).
-#' @param de_table The contrast's DE table, or NULL.
-#' @param de_res   The DE results (for `summary_df$pass_any_contrast`), or NULL.
+#' @param de_table The contrast's DE table, the one mummichog used, or NULL.
+#' @param de_res   The main analysis's DE results (for
+#'   `summary_df$pass_any_contrast`), or NULL.
 #' @return A one-row data.frame.
 #' @examples
 #' mmc_input_counts(NULL, NULL, NULL)
 mmc_input_counts <- function(pathways, de_table, de_res) {
   info <- attr(pathways, "ma_info")
   ct   <- info$counts %||% list()
+  pop  <- info$population %||% list()
+  levels_text <- function(x) {
+    x <- unlist(x)
+    if (length(x) == 0L) NA_character_ else paste(x, collapse = ", ")
+  }
   num1 <- function(x) if (is.null(x) || length(x) != 1L) NA_real_ else
     suppressWarnings(as.numeric(x))
   at_de <- if (is.data.frame(de_table)) nrow(de_table) else NA_real_
@@ -478,6 +490,12 @@ mmc_input_counts <- function(pathways, de_table, de_res) {
     "Features in DE results (all contrasts)"      = if (is.data.frame(sdf)) nrow(sdf) else NA_real_,
     "Passing overall DE selection (pass_any_contrast; not the Mummichog input)" =
       if (is.data.frame(sdf) && "pass_any_contrast" %in% names(sdf))
-        sum(sdf$pass_any_contrast == 1, na.rm = TRUE) else NA_real_
+        sum(sdf$pass_any_contrast == 1, na.rm = TRUE) else NA_real_,
+    "Mummichog feature population (identification levels)"     = levels_text(pop$levels),
+    "Main analysis feature population (identification levels)" = levels_text(pop$main_levels),
+    "Mummichog statistics computed on" =
+      if (is.na(levels_text(pop$levels))) NA_character_
+      else if (isTRUE(pop$independent)) "Mummichog population (own normalization and DE)"
+      else "Main analysis population (its normalization and DE)"
   )
 }

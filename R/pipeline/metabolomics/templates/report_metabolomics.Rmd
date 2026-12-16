@@ -663,6 +663,12 @@ cat('</tr></thead><tbody>\n')
     k, v))
 
 .tm_row("Analysis steps performed", .tm_steps_str)
+# The identification levels this analysis was run on (multi_level input only),
+# as recorded when the level files were parsed.
+.tm_levels <- unlist(pre$info$population$levels)
+if (length(.tm_levels) > 0) {
+    .tm_row("Identification levels analysed", paste(.tm_levels, collapse = ", "))
+}
 .tm_row("Metabolites before filtering", .tm_fmt_n(.tm_n_before))
 .tm_row("Metabolites after filtering",  .tm_fmt_n(.tm_n_after))
 if (!is.na(.tm_n_before) && !is.na(.tm_n_after) && .tm_n_before > 0) {
@@ -2529,6 +2535,20 @@ ma_cut <- ma_p$p_cutoff %||% p_cut
 cat("**Mummichog pathway analysis (MetaboAnalyst-compatible engine).** For each contrast, Mummichog asks whether metabolic pathways hold more LC–MS signal than expected **without requiring identified metabolites**: features are matched by m/z to candidate compounds of the metabolic model, grouped into **EmpiricalCompounds (ECs)**, and pathways are tested on those ECs. Its results are pathway-level **hypotheses**, and its candidate compounds are putative matches, not identifications. It complements, and does not replace, enrichment based on identified metabolites.\n\n", sep = "")
 cat("**Read the results with these in mind:**\n\n")
 cat(sprintf("- **What enters:** every feature that reached DE for the contrast — not only the features passing the overall DE selection (`pass_any_contrast`). A feature counts as significant at **raw DE p ≤ %s**, not at adjusted DE significance.\n", ma_cut))
+# Which features the run was about, from its run record (ma_run_info.json).
+# Input without identification levels records none, and gets no bullet.
+ma_pop <- ma1$population %||% list()
+ma_pop_levels <- function(x) paste(unlist(x), collapse = ", ")
+ma_pop_own <- isTRUE(ma_pop$independent)
+if (length(unlist(ma_pop$levels)) > 0) {
+  if (ma_pop_own) {
+    cat(sprintf("- **Feature population:** Mummichog ran on the features of identification level(s) **%s**, which is not the main analysis's population (level(s) %s). These features were filtered, normalized and tested for differential abundance on their own, with the same preprocessing and DE settings as the main analysis. The p-values and fold changes in this section are therefore this population's, and can differ from those in the main differential-abundance tables even for a feature both analyses include.\n",
+                ma_pop_levels(ma_pop$levels), ma_pop_levels(ma_pop$main_levels)))
+  } else {
+    cat(sprintf("- **Feature population:** Mummichog ran on the main analysis's features (identification level(s) %s) and uses its differential-abundance statistics.\n",
+                ma_pop_levels(ma_pop$levels)))
+  }
+}
 cat(sprintf("- **ORA** gives Fisher's exact test (FET) raw p and its **Holm** adjustment; Holm is applied over the pathways in the ORA table only (those with at least one significant EC), not every pathway tested. **GSEA** gives a raw p and a **Benjamini–Hochberg FDR**. *Nominal* (raw p < %s) marks a hypothesis, not a result that survives multiple testing.\n", p_cut))
 cat("- **Counts are not additive:** one EC is not one metabolite, and the same EC and feature can support several pathways and contrasts.\n\n")
 
@@ -2549,8 +2569,10 @@ if (length(inputs) > 0) {
   n_all  <- inputs[[1]][["Features in DE results (all contrasts)"]]
   n_pass <- inputs[[1]][["Passing overall DE selection (pass_any_contrast; not the Mummichog input)"]]
   if (!is.na(n_all) && !is.na(n_pass)) {
-    cat(sprintf("\n\n%s features are in the DE results; %s of them pass the overall DE selection in at least one contrast (`pass_any_contrast`). **That subset is not the Mummichog input**: it selects features for other outputs, such as clustering and the filtered DE workbook.\n\n",
-                format(n_all, big.mark = ","), format(n_pass, big.mark = ",")))
+    cat(sprintf("\n\n%s features are in the %s; %s of them pass the overall DE selection in at least one contrast (`pass_any_contrast`). **That subset is not the Mummichog input**: it selects features for other outputs, such as clustering and the filtered DE workbook.\n\n",
+                format(n_all, big.mark = ","),
+                if (ma_pop_own) "main analysis's DE results" else "DE results",
+                format(n_pass, big.mark = ",")))
   }
 }
 

@@ -23,6 +23,39 @@ Inputs are set by `modes.metabolomics.input.format`: `cd_raw` (default),
 `processed_wide` or `multi_level`. Alternatively, DE can be loaded from
 pre-computed per-contrast tables (`files.de_table`) instead of being computed.
 
+### Identification levels and feature populations (`multi_level`)
+
+`multi_level` reads one table per identification level from `files.data_dir`.
+The level is the number after "Level" in the file name, however the rest of
+the name reads: `Level_1.xlsx` and `Level 1 Compounds.xlsx` are both level 1
+(`parse_identification_level()`). It becomes `row_data$identification_level`,
+and the file label is kept in `Source_File`.
+
+Feature IDs are `Level_<n>__<per-file id>`, so they do not depend on the
+descriptive part of the file name. Two cases keep the full file label as the
+prefix instead: a file with no level in its name, and files that share a level
+(for example one per polarity), which would otherwise collide.
+
+Two keys choose which levels are analysed, both read by
+`resolve_metab_analysis_levels()` and nowhere else:
+
+| Key | Absent or `null` | `all` | A list, e.g. `[1, 2]` |
+|---|---|---|---|
+| `input.analysis_levels` (main analysis) | every file in `data_dir` | every file | those levels |
+| `enrichment.mummichog.analysis_levels` | the main analysis's features and DE results | every file | those levels |
+
+The files are read once (`metab_inputs`); a population is selected as whole
+files before parsing, so the main analysis is exactly what a folder holding
+only its levels would give. When mummichog's selection differs from the main
+one, its features are filtered, normalized and tested on their own, with the
+same functions and settings (`metab_mummichog_pre`, `metab_mummichog_de_res`),
+and the main analysis does not change. When the two selections are the same,
+those targets pass `metab_pre` and `metab_de_res` on and nothing is computed
+twice. A list needs every file to carry a level, and every listed level to be
+present; a mummichog population of its own needs DE computed by the pipeline
+(not `files.de_table`, not `de.skip`). The reasoning is in
+[ADR 0012](../../../docs/adr/0012-metabolomics-feature-populations.md).
+
 ## Preprocessing flow
 
 ```
@@ -99,6 +132,7 @@ the template comments show how to write the keys.
 | `metab_de_res` | `mod_metabolomics_de()` | `03_differential.R`: `run_metabolomics_de()` (`de.method`: `limma`, `t_test` (Welch), `t_test_equal`, `wilcoxon`), `load_precomputed_metabolomics_de()`, `build_de_summary()` |
 | `metab_feature_sel_res` | `mod_metabolomics_feature_selection()` | `04_feature_selection.R` (random forest, PLS-DA) |
 | `metab_enrichment_res` | `mod_metabolomics_enrichment()` | `06_enrichment.R`: QEA, ssGSEA, ORA, GSEA |
+| `metab_mummichog_pre`, `metab_mummichog_de_res` | `mod_mummichog_population_pre()`, `mod_mummichog_population_de()` (only when mummichog is enabled) | `05b_mod_mummichog_population.R`: the preprocessing and DE objects every mummichog target reads. The main analysis's, or the same steps run on mummichog's own identification levels (see above) |
 | `metab_mummichog_pinned_files` | `mod_mummichog_metaboanalyst()` (only when mummichog is enabled) | the MetaboAnalyst-compatible engine `06j`–`06o_mummichog_ma_*.R`; shared helpers `06c_mummichog_common.R`, model selection `06d`, GSEA methods `06g`, feature polarity `06i` |
 | `metab_mummichog_sections` | `mod_mummichog_sections()` | `06e_mummichog_plots.R`: `build_mummichog_report_sections()` (ORA plot + table, GSEA, evidence, Summary); ORA evidence from `06s_mummichog_ma_evidence.R` and GSEA Evidence from `06w_mummichog_ma_gsea_evidence.R`, with the shared parts in `06f_mummichog_evidence.R`; report-facing overview, detailed ORA table and input counts from `06t_mummichog_presentation.R` (beside the Shiny-facing Summary, never instead of it) |
 | `metab_mummichog_exports` | `mod_mummichog_exports()` | `06e_mummichog_plots.R`: `save_mummichog_exports()`, `clear_orphan_mummichog_gsea_exports()`; the all-contrast workbook from `06v_mummichog_workbook.R`, with the across-contrast view from `06u_mummichog_across.R` |
@@ -119,7 +153,7 @@ tracked by `{targets}`:
 | Config key | Read by | Target that carries its fingerprint |
 |---|---|---|
 | `enrichment.gmt_file` (one or a list) | `metab_enrichment_res`, `metab_mummichog_sections` | `metab_enrichment_gmt_ref` |
-| `enrichment.mapping_file` (HMDB → KEGG) | `met_raw`, `metab_enrichment_res`, `metab_mummichog_sections` | `metab_kegg_mapping_ref` |
+| `enrichment.mapping_file` (HMDB → KEGG) | `met_raw`, `metab_mummichog_pre`, `metab_enrichment_res`, `metab_mummichog_sections` | `metab_kegg_mapping_ref` |
 
 The fingerprint is the md5 of each existing file, taken each time the plan is
 defined and written into the target's command
