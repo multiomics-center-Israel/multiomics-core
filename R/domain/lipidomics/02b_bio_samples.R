@@ -33,6 +33,49 @@ lipid_is_biological <- function(meta, cfg) {
 }
 
 
+#' Which lipidomics samples are pooled QC
+#'
+#' The samples the pool CV QC is computed on. A sample is a pool when its ID
+#' starts with "Pool" (case-insensitive), the naming convention of the raw
+#' instrument export. With \code{files$sample_map} set, the IDs are the mapped
+#' ones and need not keep that prefix ("11.Pool1"), so a sample is also a pool
+#' when \code{lipid_is_biological()} marks it as technical and something names
+#' it a pool: "pool" in its ID, or in its condition or \code{qc$qc_flag_column}
+#' value. Other QC samples (a reference material, a QC flagged by
+#' \code{is_QC} alone) and blanks are not pools.
+#' Without a sample map the name rule alone applies, as before. The
+#' \code{exclude_pools} sample filter still uses the name rule only.
+#'
+#' @param sample_ids Character vector of sample IDs.
+#' @param meta       Sample metadata, one row per \code{sample_ids}, in their
+#'   order.
+#' @param cfg        The \code{modes$lipidomics} config block.
+#' @return Logical vector, one per sample: TRUE = pooled QC.
+#' @examples
+#' meta <- data.frame(sample_id = c("A_1", "11.Pool1", "12.Ref", "Blank_1"),
+#'                    condition = c("A", "Pool", "QC", "Blank"))
+#' cfg  <- list(files = list(sample_map = "map.csv"),
+#'              effects = list(samples = "sample_id", color = "condition"))
+#' lipid_is_pool(meta$sample_id, meta, cfg)   # FALSE TRUE FALSE FALSE
+lipid_is_pool <- function(sample_ids, meta, cfg) {
+    is_pool <- grepl("^Pool", sample_ids, ignore.case = TRUE)
+    if (!nzchar(cfg$files[["sample_map"]] %||% "")) return(is_pool)
+
+    blank_re  <- "(^|_)(blank|blanks)($|_)"
+    cond_col  <- cfg$de$condition_column %||% cfg$effects$color %||% "sample_type"
+    says_pool <- grepl("pool", sample_ids, ignore.case = TRUE)
+    is_blank  <- rep(FALSE, length(sample_ids))
+    for (col in intersect(c(cond_col, cfg$qc$qc_flag_column), colnames(meta))) {
+        vals <- trimws(as.character(meta[[col]]))
+        says_pool <- says_pool | grepl("pool", vals, ignore.case = TRUE)
+        is_blank  <- is_blank  | grepl(blank_re, vals, ignore.case = TRUE)
+    }
+    if ("is_blank" %in% colnames(meta)) is_blank <- is_blank | isTRUE_vec(meta[["is_blank"]])
+
+    is_pool | (!lipid_is_biological(meta, cfg) & says_pool & !is_blank)
+}
+
+
 #' Restrict a lipidomics pre object to its biological samples
 #'
 #' Every sample-indexed matrix and \code{meta} keep the biological samples

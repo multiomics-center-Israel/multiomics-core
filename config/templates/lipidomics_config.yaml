@@ -46,7 +46,11 @@ modes:
       # exclude_samples), the "Pool..." / QC / blank rules, DE pairing and all
       # outputs -- uses the mapped IDs. A column the map does not list keeps
       # its name; a map that matches no column, or that gives two columns the
-      # same name, stops the run.
+      # same name, stops the run. Mapped IDs need not keep the "Pool" prefix
+      # ("11.Pool1"): with a map, the pool CV also takes every QC sample
+      # (is_QC TRUE, or a qc / pool condition value) that has "pool" in its ID
+      # or its condition value. Other QC samples and blanks are not pools.
+      # exclude_pools and exclude_patterns still match names only.
       # sample_map: "lipidomics/sample_map.csv"
 
     # ---- Feature ID construction ----

@@ -218,9 +218,8 @@ test_that("the annotation columns change no number", {
 #
 # The data file names its samples by instrument run; the map renames them to
 # the metadata's sample IDs. The pools get run names that do not start with
-# "Pool", so the name-based pool capture (pool_matrix) can only find them by
-# their mapped IDs. The map lists one sample that is not in the data, in its
-# own order.
+# "Pool", so pool capture (pool_matrix) cannot rely on the raw names. The map
+# lists one sample that is not in the data, in its own order.
 #
 # What these protect: a mapped table gives exactly the run of the same table
 # written with the mapped IDs -- matrices, metadata, pools, the biological view,
@@ -263,7 +262,7 @@ test_that("a sample map renames the samples before metadata alignment and change
   expect_equal(mapped$pre$meta, ref$pre$meta)
   expect_equal(mapped$pre_bio$meta, ref$pre_bio$meta)
   expect_equal(mapped$pre$row_data, ref$pre$row_data)
-  # The pool CV matrix is captured by name, so only from the mapped IDs.
+  # The pool CV matrix holds the pools under their mapped IDs.
   expect_identical(colnames(mapped$pre$pool_matrix), c("Pool_1", "Pool_2"))
   expect_equal(mapped$pre$pool_matrix, ref$pre$pool_matrix)
   expect_identical(mapped$pre_bio$info$technical_samples, c("Pool_1", "Pool_2"))
@@ -343,6 +342,13 @@ test_that("QC samples mapped to IDs not starting with Pool are set aside by thei
                      rep(c(TRUE, FALSE), c(8, 2)))
     expect_identical(s$pre_bio$info$technical_samples, qc_ids)
     expect_identical(colnames(s$pre_bio$expr_work), .std_samples[1:8])
+    # Pool capture keeps the pools under their mapped IDs: the pool CV is that
+    # of the run with "Pool_*" IDs.
+    expect_identical(colnames(s$pre$pool_matrix), qc_ids)
+    expect_equal(unname(s$pre$pool_matrix), unname(ref$pre$pool_matrix))
+    expect_false(is.null(compute_pool_cv(s$pre$pool_matrix)))
+    expect_equal(compute_pool_cv(s$pre$pool_matrix)$per_feature,
+                 compute_pool_cv(ref$pre$pool_matrix)$per_feature)
     expect_equal(s$pre_bio$meta[, c("sample_id", "condition")],
                  ref$pre_bio$meta[, c("sample_id", "condition")])
     # The biological analysis is that of the run with "Pool_*" IDs.
@@ -351,6 +357,51 @@ test_that("QC samples mapped to IDs not starting with Pool are set aside by thei
     }
     expect_equal(s$pre_bio$row_data, ref$pre_bio$row_data)
   }
+})
+
+test_that("lipid_is_pool: name rule without a sample map, pooled QC only with one", {
+  meta <- data.frame(
+    sample_id = c("A_1", "Pool_1", "11.Pool1", "15.Pool5", "12.QC2", "13.Ref",
+                  "Blank_1", "14.PoolBlk", "Liverpool_1"),
+    condition = c("A", "Pool", "Pool", "Reference", "QC", "Reference",
+                  "Blank", "Reference", "A"),
+    is_QC     = c(FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE),
+    is_blank  = c(FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, TRUE, TRUE, FALSE),
+    stringsAsFactors = FALSE)
+  cfg <- list(effects = list(samples = "sample_id", color = "condition"))
+
+  # Without a sample map: only IDs starting with "Pool", as before.
+  expect_identical(lipid_is_pool(meta$sample_id, meta, cfg),
+                   c(FALSE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE))
+
+  # With one: technical samples named a pool by their ID or condition. Not a
+  # QC sample without "pool" (12.QC2, 13.Ref), not a blank, not a biological
+  # sample whose ID happens to contain "pool".
+  cfg$files$sample_map <- "lipidomics/sample_map.csv"
+  expect_identical(lipid_is_pool(meta$sample_id, meta, cfg),
+                   c(FALSE, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE))
+
+  # The same read from qc$qc_flag_column, with a condition that says nothing.
+  meta2 <- data.frame(
+    sample_id = c("A_1", "S2", "S3", "S4", "S5", "S6"),
+    condition = "A",
+    kind      = c("bio", "pool", "pooled_qc", "qc", "blank", "pool_blank"),
+    stringsAsFactors = FALSE)
+  cfg$qc$qc_flag_column <- "kind"
+  expect_identical(lipid_is_pool(meta2$sample_id, meta2, cfg),
+                   c(FALSE, TRUE, TRUE, FALSE, FALSE, FALSE))
+})
+
+test_that("without a sample map pool capture is unchanged", {
+  s <- .std_run()
+  expect_identical(colnames(s$pre$pool_matrix), c("Pool_1", "Pool_2"))
+  expect_equal(s$pre$pool_matrix, s$pre$expr_raw[, c("Pool_1", "Pool_2")])
+
+  # A QC sample flagged in the metadata but not named "Pool..." is not a pool.
+  meta <- utils::read.csv(.std_fixture("metadata.csv"), stringsAsFactors = FALSE)
+  meta$is_QC <- meta$sample_id == "A_1"
+  flagged <- .std_run(meta_df = meta)
+  expect_identical(colnames(flagged$pre$pool_matrix), c("Pool_1", "Pool_2"))
 })
 
 test_that("metadata built from a group row takes the mapped sample IDs", {
