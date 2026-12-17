@@ -83,6 +83,38 @@ build_de_summary_counts_generic <- function(de_stats,
 }
 
 
+#' Direction of each feature from the pipeline's pass flag: "Up", "Down" or "NS"
+#'
+#' The row-level counterpart of \code{build_de_summary_counts_generic()}: a
+#' feature has a direction only when the pipeline flagged it (\code{pass == 1});
+#' the direction is then the sign of its signed fold change. Nothing is
+#' compared against a cutoff here, so a report's Direction column and the
+#' pipeline's counts cannot disagree.
+#'
+#' Pass the signed fold change the pipeline stored (e.g. the signed
+#' \code{linearFC.<contrast>} of the metabolomics/lipidomics summary, whose
+#' magnitude is never below 1, so rounding cannot change its sign), not a log
+#' fold change rebuilt from it.
+#'
+#' @param pass Pass flags, one per feature: 1 (or TRUE) = flagged; 0, FALSE
+#'   or NA = not flagged.
+#' @param fc   Signed fold change, one per feature; only its sign is read.
+#' @return Character vector the length of \code{pass}.
+#' @examples
+#' de_direction_from_pass(pass = c(1, 1, 0, NA), fc = c(2, -3, 4, 4))
+#' # "Up" "Down" "NS" "NS"
+de_direction_from_pass <- function(pass, fc) {
+    if (is.null(pass) || is.null(fc) || length(pass) != length(fc)) {
+        stop("de_direction_from_pass(): needs one pass flag and one fold change per ",
+             "feature (got ", length(pass), " flags and ", length(fc), " fold changes). ",
+             "Is the contrast's pass.<contrast> or fold-change column missing from the ",
+             "DE summary?", call. = FALSE)
+    }
+    flagged <- !is.na(pass) & pass == 1 & !is.na(fc)
+    ifelse(flagged & fc > 0, "Up", ifelse(flagged & fc < 0, "Down", "NS"))
+}
+
+
 #' Merge row_data annotation columns into a DE statistics data.frame
 #'
 #' Left-joins annotation columns from \code{row_data} onto \code{de_stats} by

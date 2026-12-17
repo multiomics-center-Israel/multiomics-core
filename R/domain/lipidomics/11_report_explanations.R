@@ -172,9 +172,10 @@ lipid_report_explanation <- function(key, ctx = list()) {
         "first group of the contrast) and NS for every other lipid.</p></div></div>",
         lipid_sketch_caption_volcano(),
         "<p><b>Cutoff panel</b> (top of this section): it recolours the interactive plots and updates ",
-        "the counts in your browser. It changes nothing else: the tables, the Excel files and every ",
-        "other section keep the configured result. A lipid the pipeline did not flag stays unflagged ",
-        "in the panel, so the panel can narrow the flagged set and cannot extend it.</p>",
+        "the count beside its Reset button, in your browser. At its default settings, and after ",
+        "Reset, it shows the lipids the pipeline flagged; other p-value types or cutoffs can add or ",
+        "remove lipids there, for exploration only. It changes nothing else: the tables, the Excel ",
+        "files and every other section keep the configured result.</p>",
         "<p>", .guide_link, "</p>"),
     de_explorer = paste0(
         "<p>Type one or more lipid names to see their values in every sample: the box is the ",

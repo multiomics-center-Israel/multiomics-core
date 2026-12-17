@@ -155,6 +155,7 @@ Metabolomics specifics that are easy to get wrong:
 | `install.bat` | Windows installer |
 | `wizard.html`, `launch_wizard.*`, `configure_wizard.*` | **Removed** wizard page and its Windows launchers; kept only to show the deprecation notice to old bookmarks and shortcuts |
 | `tests/testthat/` | Unit tests. The end-to-end `test-e2e-*.R` files are opt-in (`RUN_E2E_OMICS=1`). CI: `.github/workflows/ci.yml` |
+| `tests/browser/` | Local-only headless-browser check of the interactive cutoff panel: `make_cutoff_panel_fixture.R` writes synthetic pages, `check_cutoff_panel.js` drives them with Playwright. Not run in CI and not in `renv.lock`; usage in the script headers |
 
 ---
 

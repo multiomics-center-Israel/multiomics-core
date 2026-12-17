@@ -318,3 +318,31 @@ test_that("rnaseq wrapper: non-exact FC column name yields NA up/down (no grep f
 test_that("rnaseq wrapper: NULL input returns NULL", {
     expect_null(build_de_summary_counts_rnaseq(NULL, contrasts = "A_vs_B"))
 })
+
+
+# ---- de_direction_from_pass() -------------------------------------------------
+
+test_that("direction: flagged features take the sign of the fold change", {
+    expect_identical(de_direction_from_pass(c(1, 1, 1L, TRUE), c(2, -3, 1, -1)),
+                     c("Up", "Down", "Up", "Down"))
+})
+
+test_that("direction: unflagged or incomplete features are NS", {
+    expect_identical(de_direction_from_pass(c(0, NA, 1, FALSE), c(2, 2, NA, -2)),
+                     rep("NS", 4))
+})
+
+test_that("direction agrees with the generic counter on the same columns", {
+    de_stats <- data.frame(pass.A_vs_B = c(1, 1, 0, NA, 1),
+                           linearFC.A_vs_B = c(2, -4, 3, 5, -1.5))
+    dir <- de_direction_from_pass(de_stats$pass.A_vs_B, de_stats$linearFC.A_vs_B)
+    counts <- build_de_summary_counts_metabolomics(de_stats, "A_vs_B")
+    expect_identical(as.integer(counts$up), sum(dir == "Up"))
+    expect_identical(as.integer(counts$down), sum(dir == "Down"))
+    expect_identical(as.integer(counts$total), sum(dir != "NS"))
+})
+
+test_that("direction: a missing column is an error, not a silently empty result", {
+    expect_error(de_direction_from_pass(NULL, c(1, 2)), "one pass flag and one fold change")
+    expect_error(de_direction_from_pass(c(1, 0), 2), "2 flags and 1 fold changes")
+})
