@@ -237,25 +237,14 @@ mod_proteomics_qc_pre <- function(pre, config, out_dir) {
     hm_ann <- proteomics_heatmap_annotation(pre$meta, cfg, colnames(pre$expr_imp_single))
 
     # ---------- Sample distance ----------
-    annot <- if (is.null(hm_ann)) {
-        data.frame(
-            Condition = pre$meta[[cfg$effects$color]],
-            row.names = pre$meta[[cfg$effects$samples]]
-        )
-    } else {
-        hm_ann$annot
-    }
-
     f_dist <- file.path(out_qc, "sample_distance_heatmap.png")
-    ph <- plot_sample_distance_heatmap(pre$expr_imp_single, annotation_col = annot,
-                                       annotation_colors = hm_ann$colors)
+    ph <- build_proteomics_dist_heatmap(pre$expr_imp_single, pre$meta, cfg, hm_ann = hm_ann)
     written <- save_heatmap_to_file(ph, f_dist, width = 1600, height = 1200, res = 150)
     files <- c(files, written)
     plots$dist_heatmap <- ph
 
     f_dist_na <- file.path(out_qc, "sample_distance_heatmap_NA.png")
-    ph_na <- plot_sample_distance_heatmap(pre$expr_raw, annotation_col = annot,
-                                          annotation_colors = hm_ann$colors)
+    ph_na <- build_proteomics_dist_heatmap(pre$expr_raw, pre$meta, cfg, hm_ann = hm_ann)
     written_na <- save_heatmap_to_file(ph_na, f_dist_na, width = 1600, height = 1200, res = 150)
     files <- c(files, written_na)
     plots$dist_heatmap_na <- ph_na
