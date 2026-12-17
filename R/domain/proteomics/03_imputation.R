@@ -1,9 +1,11 @@
 #' Number of imputation runs the proteomics DE step fits
 #'
-#' One when \code{multi_imputation} is FALSE, otherwise \code{no_repetitions}.
-#' With one run, \code{pass.imputs.<contrast>} is that run's p-value and fold
-#' change cut-off and nothing more, so a reader can recompute it; with several
-#' it also carries the vote across runs.
+#' One when \code{multi_imputation} is FALSE, otherwise \code{no_repetitions}:
+#' the number of matrices \code{make_imputations_proteomics()} draws (a test
+#' pins that the two agree). With one run, \code{pass.imputs.<contrast>} is
+#' that run's p-value and fold change cut-off and nothing more, so a reader can
+#' recompute it; with several it also carries the vote across runs. The
+#' proteomics report uses it to decide whether the cutoff panel is gated.
 #'
 #' @param imp_cfg The \code{modes$proteomics$imputation} config branch.
 #' @return A single integer, at least 1.
@@ -271,13 +273,15 @@ make_imputations_proteomics <- function(expr_mat, cfg, verbose = FALSE) {
     imp_cfg <- cfg$modes$proteomics$imputation
     method <- imp_cfg$method %||% "perseus_like"
     if (method == "perseus") method <- "perseus_like"
-    n_imputations <- proteomics_imputation_runs(imp_cfg)
+    multi_imp <- imp_cfg$multi_imputation %||% TRUE
+    n_imputations <- as.integer(imp_cfg$no_repetitions)
     # Defaulted like every other params$seed reader in the repo. Without it a
     # config that omits params.seed reaches set.seed(integer(0)), which errors.
     seed_base <- as.integer(cfg$params$seed %||% 1L)
 
-    if (isFALSE(imp_cfg$multi_imputation %||% TRUE) && isTRUE(verbose)) {
-        message("Single imputation mode (multi_imputation: false)")
+    if (isFALSE(multi_imp)) {
+        n_imputations <- 1L
+        if (isTRUE(verbose)) message("Single imputation mode (multi_imputation: false)")
     }
 
     stopifnot(is.matrix(expr_mat))
