@@ -218,8 +218,9 @@ test_that("the annotation columns change no number", {
 #
 # The data file names its samples by instrument run; the map renames them to
 # the metadata's sample IDs. The pools get run names that do not start with
-# "Pool", so the pool / QC rules can only find them by their mapped IDs. The map
-# lists one sample that is not in the data, in its own order.
+# "Pool", so the name-based pool capture (pool_matrix) can only find them by
+# their mapped IDs. The map lists one sample that is not in the data, in its
+# own order.
 #
 # What these protect: a mapped table gives exactly the run of the same table
 # written with the mapped IDs -- matrices, metadata, pools, the biological view,
@@ -262,7 +263,7 @@ test_that("a sample map renames the samples before metadata alignment and change
   expect_equal(mapped$pre$meta, ref$pre$meta)
   expect_equal(mapped$pre_bio$meta, ref$pre_bio$meta)
   expect_equal(mapped$pre$row_data, ref$pre$row_data)
-  # Pools are found by their mapped IDs, for the pool CV and the QC-only view.
+  # The pool CV matrix is captured by name, so only from the mapped IDs.
   expect_identical(colnames(mapped$pre$pool_matrix), c("Pool_1", "Pool_2"))
   expect_equal(mapped$pre$pool_matrix, ref$pre$pool_matrix)
   expect_identical(mapped$pre_bio$info$technical_samples, c("Pool_1", "Pool_2"))
