@@ -320,6 +320,39 @@ test_that("without a sample map the data columns are read as they are", {
                    colnames(.std_raw()))
 })
 
+test_that("QC samples mapped to IDs not starting with Pool are set aside by their metadata", {
+  # Mapped QC IDs like "11.Pool1": the sample-ID rule (^qc / ^pool) does not
+  # see them, so the metadata alone must classify them -- by a QC condition
+  # value, or by an is_QC flag with a condition that carries no QC token.
+  qc_ids  <- c("11.Pool1", "12.Pool2")
+  map     <- .std_sample_map()
+  map$SampleID[match(c("Pool_1", "Pool_2"), map$SampleID)] <- qc_ids
+  ref     <- .std_run(.std_raw())
+  ref_meta <- utils::read.csv(.std_fixture("metadata.csv"), stringsAsFactors = FALSE)
+
+  by_condition <- ref_meta
+  by_condition$sample_id[match(c("Pool_1", "Pool_2"), ref_meta$sample_id)] <- qc_ids
+  by_flag <- by_condition
+  by_flag$is_QC <- by_flag$condition == "Pool"
+  by_flag$condition[by_flag$is_QC] <- "Reference"
+
+  for (meta_df in list(by_condition, by_flag)) {
+    s <- .std_run(.std_raw_by_run(), sample_map = map, meta_df = meta_df)
+    expect_identical(colnames(s$pre$expr_raw), c(.std_samples[1:8], qc_ids))
+    expect_identical(lipid_is_biological(s$pre$meta, s$config$modes$lipidomics),
+                     rep(c(TRUE, FALSE), c(8, 2)))
+    expect_identical(s$pre_bio$info$technical_samples, qc_ids)
+    expect_identical(colnames(s$pre_bio$expr_work), .std_samples[1:8])
+    expect_equal(s$pre_bio$meta[, c("sample_id", "condition")],
+                 ref$pre_bio$meta[, c("sample_id", "condition")])
+    # The biological analysis is that of the run with "Pool_*" IDs.
+    for (m in c("expr_filt", "expr_norm_lin", "expr_log", "expr_work")) {
+      expect_equal(s$pre_bio[[m]], ref$pre_bio[[m]], info = m)
+    }
+    expect_equal(s$pre_bio$row_data, ref$pre_bio$row_data)
+  }
+})
+
 test_that("metadata built from a group row takes the mapped sample IDs", {
   dir <- withr::local_tempdir()
   dir.create(file.path(dir, "lipidomics"))
