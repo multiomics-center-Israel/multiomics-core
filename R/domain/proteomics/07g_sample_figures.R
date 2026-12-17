@@ -156,3 +156,46 @@ proteomics_heatmap_annotation <- function(meta, p_cfg, sample_ids) {
     annot <- annotation_for_pheatmap(annot, p_cfg)
     list(annot = annot, colors = build_sample_annotation_colors(annot))
 }
+
+#' Sample distance heatmap of one proteomics QC matrix
+#'
+#' Annotated as every proteomics sample distance heatmap is: with the
+#' resolver's annotation ([proteomics_heatmap_annotation()]) when
+#' \code{effects$heatmap_annotations} is set, otherwise with the condition
+#' column alone. Used by [mod_proteomics_qc_pre()], which writes it, and by
+#' [mod_proteomics_batch_qc_payload()], which builds the uncorrected
+#' counterpart for the Shiny payload, so both sides of that pair share their
+#' annotation and settings.
+#'
+#' @param expr_mat Numeric matrix (features x samples).
+#' @param meta Sample metadata.
+#' @param p_cfg The \code{modes$proteomics} config branch.
+#' @param hm_ann Output of [proteomics_heatmap_annotation()]; resolved for the
+#'   samples of \code{expr_mat} by default. A caller that already resolved it
+#'   for its heatmaps passes that one, so all of them carry the same bars.
+#' @param title_tag Text that marks the plot (e.g. "uncorrected"), or NULL
+#'   (default) for the established title.
+#' @return A pheatmap object.
+build_proteomics_dist_heatmap <- function(expr_mat, meta, p_cfg,
+                                          hm_ann = proteomics_heatmap_annotation(
+                                              meta, p_cfg, colnames(expr_mat)),
+                                          title_tag = NULL) {
+    annot <- if (is.null(hm_ann)) {
+        data.frame(
+            Condition = meta[[p_cfg$effects$color]],
+            row.names = meta[[p_cfg$effects$samples]]
+        )
+    } else {
+        hm_ann$annot
+    }
+    dist_method <- "euclidean"
+    plot_sample_distance_heatmap(
+        expr_mat,
+        dist_method       = dist_method,
+        annotation_col    = annot,
+        annotation_colors = hm_ann$colors,
+        main = if (!is.null(title_tag)) {
+            sprintf("Sample distance heatmap (%s) — %s", dist_method, title_tag)
+        }
+    )
+}

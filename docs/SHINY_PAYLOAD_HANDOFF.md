@@ -141,13 +141,17 @@ is worth testing that they print in the app's environment (see section 8).
 `gene_index`; expression, `de_stats` and `feature_annot` are not duplicated in it.
 The block is validated by `validate_enrichment_payload()`.
 
-### Batch-correction QC (RNA-seq only for now)
+### Batch-correction QC (RNA-seq and proteomics)
 
-`batch_qc` holds the before/after batch-correction figures of the HTML report's
-"Batch Correction (exploratory)" section, as R objects. **For now it is filled
-for RNA-seq only**, when a correction actually ran (`modes.rna.batch_correction`);
-it is `NULL` in RNA-seq runs without a correction, and `NULL` in proteomics and
-metabolomics whatever ran there. `method`, `batch_cols` (character vector) and
+`batch_qc` holds before/after batch-correction figures as R objects. It is
+filled for **RNA-seq and proteomics**, when a correction actually ran; it is
+`NULL` in runs without a correction, and `NULL` in metabolomics and lipidomics
+whatever ran there. The two omics fill it from opposite sides, and
+`qc_keys_corrected` says which: read it before using the block. RNA-seq is
+described first; proteomics follows below.
+
+**RNA-seq** (`modes.rna.batch_correction`): the figures of the HTML report's
+"Batch Correction (exploratory)" section. `method`, `batch_cols` (character vector) and
 `group_col` describe the correction that ran, from its runtime record.
 `qc_keys_corrected` says whether this payload's `expr_norm`, `pca_*` and
 `samples_hm` hold corrected values; it is `FALSE` in RNA-seq, where every other
@@ -176,7 +180,40 @@ the canonical `pca_3d` was, so the sample-count limit applies to both) and
 `expr_norm`). Each entry is `NULL` when it was not built, and `corrected` is
 absent from blocks written before it existed: check each entry on its own.
 The corrected PCA is fitted separately from the uncorrected one, so their axes
-are not comparable. The block is validated by `validate_batch_qc_payload()`.
+are not comparable.
+
+**Proteomics** (`modes.proteomics.batch_correction`): here the correction
+replaces the QC matrix, so the canonical `expr_norm`, `pca_object`,
+`pca_scores`, `pca_3d` and `samples_hm` already hold **corrected** values (see
+4.1) and `qc_keys_corrected` is `TRUE`. Those keys are unchanged, and the block
+adds the uncorrected side:
+
+- `figures$pca`: the four plots of the report's before/after panel
+  (`PCA_batch_before_after.png`), as two entries: the condition column
+  (`effects.color`), then the batch column. `label` is the column name. Both
+  sides of an entry use the same samples and proteins, and are fitted
+  separately.
+- `figures$samples_hm`: `corrected` is the same object as the canonical
+  `samples_hm`; `uncorrected` is drawn by the same code on the uncorrected
+  matrix. `NULL` unless both exist.
+- `figures$top_de_hm`: always `NULL`. Proteomics draws one top-DE heatmap per
+  contrast and size, not a single figure to pair.
+- `uncorrected`: `pca_object` (prcomp), `pca_3d` (plotly; only when the
+  canonical `pca_3d` was built) and `expr_norm` (the single imputation draw the
+  correction was fitted on, before it). This entry exists only in proteomics.
+  `corrected` is present with its three entries `NULL`: the corrected side is
+  the canonical keys, and is not stored twice.
+- `method` is `"combat"` or `"probatch"`, from the runtime record; `batch_cols`
+  is the batch column. `group_col` is always `NA`: the proteomics correction
+  does not record a group it kept (proBatch keeps none).
+- `de`: for a model the pipeline fitted, `fitted` is `TRUE`, `input` is
+  `"uncorrected"` (or `"corrected"` under `de_mode: legacy_corrected`) and
+  `batch_covariate` says whether limma had batch in its design. For
+  pre-computed DE tables it is `fitted = FALSE`, `input = NA`,
+  `batch_covariate = NA`, as in RNA-seq: the run's config does not describe
+  how external statistics were computed.
+
+The block is validated by `validate_batch_qc_payload()`.
 
 ```r
 bq <- payload$batch_qc
@@ -191,6 +228,11 @@ if (!is.null(bq)) {
   }
   pr <- bq$corrected$pca_object                   # NULL in older blocks
   if (!is.null(pr)) summary(pr)
+
+  # The side the canonical keys do not hold: `corrected` in RNA-seq,
+  # `uncorrected` in proteomics.
+  other <- if (isTRUE(bq$qc_keys_corrected)) bq$uncorrected else bq$corrected
+  if (!is.null(other$expr_norm)) dim(other$expr_norm)
 }
 ```
 
@@ -487,16 +529,22 @@ If the app was written against an earlier payload, these are the differences.
    the tab was renamed. Payloads written earlier lack the four fields; read
    them defensively.
 9. **New optional canonical key `batch_qc`** (section 3): before/after
-   batch-correction figures as R objects, filled for RNA-seq only for now;
-   `NULL` in proteomics and metabolomics, and absent from older payloads (read
-   it defensively).
+   batch-correction figures as R objects, filled for RNA-seq at first
+   (proteomics: item 12); `NULL` in metabolomics, and absent from older
+   payloads (read it defensively).
 10. **`batch_qc$corrected`** (section 3): corrected `pca_object`, `pca_3d` and
     `expr_norm` for the app's interactive views. Additive; absent from
     `batch_qc` blocks written earlier (read each entry defensively).
 11. **New metabolomics extension key `mummichog_results_xlsx`** (5.2): the
     all-contrast mummichog workbook as raw bytes. Absent from older payloads;
     read it with `[[` and `is.null()`.
-12. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+12. **`batch_qc` in proteomics** (section 3): filled when a proteomics batch
+    correction ran, with `qc_keys_corrected = TRUE` and a new entry
+    `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`). Additive: the
+    canonical proteomics keys are unchanged, RNA-seq blocks have no
+    `uncorrected` entry, and proteomics payloads written earlier have
+    `batch_qc` `NULL`.
+13. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
 
 ## 8. Open items and questions for the app owner

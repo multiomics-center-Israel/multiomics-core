@@ -342,6 +342,48 @@ test_that("validate_batch_qc_payload checks each corrected entry on its own", {
     expect_true(validate_batch_qc_payload(with_corrected(corr)))
 })
 
+test_that("new_batch_qc_payload adds `uncorrected` only when it is given", {
+    skip_if_not_installed("ggplot2")
+    # RNA-seq: the canonical keys are the uncorrected side, so no such entry.
+    expect_false("uncorrected" %in% names(valid_bq()))
+
+    # Proteomics: the canonical keys are corrected; the block adds the other side.
+    unc <- bq_corrected()
+    bq <- new_batch_qc_payload("combat", "Batch", NA_character_, TRUE, bq_de(),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
+                               uncorrected = unc)
+    expect_identical(bq$uncorrected, unc)
+    expect_true(all(vapply(bq$corrected, is.null, logical(1))))
+    expect_true(validate_batch_qc_payload(bq))
+
+    # Checked like `corrected`, under its own name.
+    bq$uncorrected$expr_norm[1, 1] <- NA
+    expect_error(validate_batch_qc_payload(bq), "\\$uncorrected\\$expr_norm")
+    bq$uncorrected <- "raw"
+    expect_error(validate_batch_qc_payload(bq), "\\$uncorrected must be")
+})
+
+test_that("the proteomics builder stores the batch_qc block it is given", {
+    skip_if_not_installed("ggplot2")
+    bq <- new_batch_qc_payload("combat", "Batch", NA_character_, TRUE, bq_de(),
+                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
+                               uncorrected = bq_corrected())
+    samples <- paste0("s", 1:4)
+    mat <- matrix(as.numeric(1:24), nrow = 6, dimnames = list(paste0("f", 1:6), samples))
+    pre <- list(expr_filt = mat, expr_imp_single = mat,
+                meta = data.frame(sample_id = samples, grp = c("A", "A", "B", "B"),
+                                  row.names = samples, stringsAsFactors = FALSE),
+                row_data = data.frame(protein_id = rownames(mat), stringsAsFactors = FALSE))
+    config <- list(modes = list(proteomics = list(
+        effects = list(color = list("grp")),
+        id_columns = list(protein_id = "protein_id"))))
+    p <- quiet(build_shiny_payload_proteomics(
+        pre = pre, inputs = list(contrasts = NULL), config = config, batch_qc = bq))
+    expect_identical(p$batch_qc, bq)
+    # The canonical matrix is untouched by the block.
+    expect_identical(p$expr_norm, mat)
+})
+
 test_that("validate_batch_qc_payload names the field that is wrong", {
     skip_if_not_installed("ggplot2")
     no_figures <- valid_bq()

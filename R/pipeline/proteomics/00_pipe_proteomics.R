@@ -142,6 +142,20 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
       
+      # ---- Before/after batch-correction figures as R objects for the Shiny
+      #      payload (NULL unless a correction ran). prot_batch_pca_file writes
+      #      a file only, so its plots cannot be read from it. ----
+      tar_target(
+        prot_batch_qc_obj,
+        mod_proteomics_batch_qc_payload(
+          pre_raw    = prot_pre_raw,
+          pre        = prot_pre,
+          de_res     = prot_de_res,
+          config     = config,
+          qc_pre_obj = prot_qc_pre_obj
+        )
+      ),
+
       # ---- unified exports (TSV, Excel, Shiny payload) ----
       tar_target(
         prot_exports,
@@ -152,7 +166,8 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           config         = config,
           qc_pre_obj     = prot_qc_pre_obj,
           clustering_res = prot_clustering_obj,
-          out_dir        = prot_out_dir
+          out_dir        = prot_out_dir,
+          batch_qc       = prot_batch_qc_obj
         )
       ),
       
