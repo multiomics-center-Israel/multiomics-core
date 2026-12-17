@@ -262,6 +262,10 @@ get_payload_key_definitions <- function() {
                 "(qc_keys_corrected TRUE: proteomics), uncorrected holds the",
                 "same three entries for the uncorrected side, and the entries",
                 "of corrected are NULL.",
+                "RNA-seq only: clust_keys_corrected says whether the clust_*",
+                "keys and de_final_table's order/zscore columns come from",
+                "corrected$expr_norm (TRUE) or expr_norm (FALSE); absent in",
+                "proteomics and in older blocks.",
                 "Filled for RNA-seq and proteomics when a correction",
                 "ran; NULL otherwise, and NULL in metabolomics",
                 "for now. See new_batch_qc_payload() and",
@@ -599,11 +603,18 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
 #'   (`qc_keys_corrected = TRUE`, as in proteomics); or `NULL` (default) where
 #'   the canonical keys are the uncorrected side. The side the canonical keys
 #'   already hold is not repeated here.
+#' @param clust_keys_corrected Logical: were this payload's clustering keys
+#'   (`clust_*`, and the `order` and `<sample>.zscore` columns of
+#'   `de_final_table`) computed on the batch-corrected analysis matrix? Give it
+#'   only where the clustering can be either side (RNA-seq); `NULL` (default)
+#'   leaves the field out, as in proteomics, where the clustering follows
+#'   `qc_keys_corrected`.
 #' @return A list: `method`, `batch_cols`, `group_col`, `qc_keys_corrected`,
 #'   `de`, `figures` (`pca`: a list of `list(column, label, uncorrected,
 #'   corrected)`; `samples_hm`, `top_de_hm`: a pair or `NULL`) and
 #'   `corrected` (`pca_object`, `pca_3d`, `expr_norm`, each possibly `NULL`);
-#'   plus `uncorrected`, with the same three names, only when it was given.
+#'   plus `uncorrected`, with the same three names, and
+#'   `clust_keys_corrected`, each only when it was given.
 #' @examples
 #' p <- ggplot2::ggplot(data.frame(x = 1:2, y = 1:2), ggplot2::aes(x, y))
 #' bq <- new_batch_qc_payload(
@@ -617,7 +628,8 @@ assert_de_stats <- function(de_stats, context = "de_stats") {
 new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_corrected, de,
                                  pca_panels, pca_columns,
                                  samples_hm = NULL, top_de_hm = NULL,
-                                 corrected = NULL, uncorrected = NULL) {
+                                 corrected = NULL, uncorrected = NULL,
+                                 clust_keys_corrected = NULL) {
     if (length(pca_panels) != 2 * nrow(pca_columns)) {
         stop("[batch_qc] Expected two PCA plots (uncorrected, corrected) per colour column: ",
              nrow(pca_columns), " column(s) but ", length(pca_panels), " plot(s). ",
@@ -662,6 +674,11 @@ new_batch_qc_payload <- function(method, batch_cols, group_col, qc_keys_correcte
     # Only where it was given: a block whose canonical keys are the
     # uncorrected side keeps the shape it has always had.
     if (!is.null(uncorrected)) block$uncorrected <- counterparts(uncorrected)
+    # Likewise: blocks of an omics whose clustering cannot differ from
+    # qc_keys_corrected keep their shape.
+    if (!is.null(clust_keys_corrected)) {
+        block$clust_keys_corrected <- isTRUE(clust_keys_corrected)
+    }
     block
 }
 
@@ -727,6 +744,10 @@ validate_batch_qc_payload <- function(batch_qc, strict = TRUE, context = "payloa
     }
     if ("qc_keys_corrected" %in% present && !is_flag(batch_qc$qc_keys_corrected)) {
         signal("$qc_keys_corrected must be TRUE or FALSE")
+    }
+    # Optional: absent in proteomics and in RNA-seq blocks written before it.
+    if (!is.null(batch_qc$clust_keys_corrected) && !is_flag(batch_qc$clust_keys_corrected)) {
+        signal("$clust_keys_corrected must be TRUE, FALSE or absent")
     }
 
     if ("de" %in% present) {

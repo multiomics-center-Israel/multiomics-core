@@ -739,11 +739,13 @@ test_that("mod_rnaseq_batch_qc_payload returns the report's before/after figures
         mod_rnaseq_batch_qc_payload(pre, corrected, de_res, cfg, qc_pre, qc_post))
 
     expect_named(bq, c("method", "batch_cols", "group_col", "qc_keys_corrected", "de",
-                       "figures", "corrected"))
+                       "figures", "corrected", "clust_keys_corrected"))
     expect_identical(bq$method, "limma")
     expect_identical(bq$batch_cols, "Batch")
     expect_identical(bq$group_col, "Condition")
     expect_false(bq$qc_keys_corrected)
+    # The clustering keys come from the clustering of the uncorrected matrix.
+    expect_false(bq$clust_keys_corrected)
     expect_identical(bq$de, list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE))
 
     # One pair per row of the report panel, with the panel's labels.

@@ -117,7 +117,9 @@ mod_rnaseq_batch_qc <- function(pre, batch_corrected, de_res, config, out_dir) {
 #'     with the primary colour; `pca_3d` is built only when its uncorrected
 #'     side was, so the sample-count limit of the 3D PCA applies to both.
 #'     `expr_norm` is the corrected analysis matrix, the counterpart of the
-#'     canonical `expr_norm` (`pre$expr_work`).
+#'     canonical `expr_norm` (`pre$expr_work`);
+#'   * `clust_keys_corrected`: `FALSE`, as the payload's clustering keys come
+#'     from the clustering of the uncorrected matrix.
 #'
 #' The corrected figures are built by the same functions, from the same
 #' inputs, as the PNGs written by [mod_rnaseq_batch_qc()]; that target writes
@@ -187,7 +189,9 @@ mod_rnaseq_batch_qc_payload <- function(pre, batch_corrected, de_res, config,
         samples_hm        = list(uncorrected = dist_before, corrected = dist_after),
         top_de_hm         = list(uncorrected = top_before, corrected = top_after),
         corrected         = list(pca_object = pca_after, pca_3d = pca_3d_after,
-                                 expr_norm = batch_corrected$expr_work)
+                                 expr_norm = batch_corrected$expr_work),
+        # rna_clustering_obj, behind every clust_* key, is clustered on rna_pre.
+        clust_keys_corrected = FALSE
     )
 }
 
