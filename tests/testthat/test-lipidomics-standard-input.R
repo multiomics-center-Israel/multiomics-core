@@ -404,6 +404,57 @@ test_that("without a sample map pool capture is unchanged", {
   expect_identical(colnames(flagged$pre$pool_matrix), c("Pool_1", "Pool_2"))
 })
 
+test_that("LipidSearch keeps mapped pools for the pool CV when exclude_patterns drops them", {
+  # Pools mapped to "11.Pool1" / "12.Pool2" and an exclude_patterns entry that
+  # removes them from the analysis: the parser's pool snapshot, taken before
+  # the exclusion, must still hold them. Synthetic values.
+  .lipidsearch_run <- function(sample_names, sample_map = NULL) {
+    dir <- withr::local_tempdir(.local_envir = parent.frame())
+    dir.create(file.path(dir, "lipidomics"))
+    data_df <- data.frame(Molecule = c("PC 34:1", "PE 36:2", "TG 52:3"),
+                          ClassKey = c("PC", "PE", "TG"), check.names = FALSE)
+    vals <- matrix(seq(10, by = 3, length.out = 3 * length(sample_names)), nrow = 3,
+                   dimnames = list(NULL, sample_names))
+    utils::write.csv(cbind(data_df, vals), file.path(dir, "lipidomics", "data.csv"),
+                     row.names = FALSE)
+    utils::write.csv(data.frame(sample_id = c("A_1", "A_2", "B_1", "B_2", "11.Pool1", "12.Pool2"),
+                                condition = c("A", "A", "B", "B", "Reference", "Reference"),
+                                is_QC     = rep(c(FALSE, TRUE), c(4, 2))),
+                     file.path(dir, "lipidomics", "metadata.csv"), row.names = FALSE)
+    files <- list(data = "lipidomics/data.csv", metadata = "lipidomics/metadata.csv")
+    id_columns <- list()
+    if (!is.null(sample_map)) {
+      utils::write.csv(sample_map, file.path(dir, "lipidomics", "sample_map.csv"),
+                       row.names = FALSE)
+      files$sample_map <- "lipidomics/sample_map.csv"
+      id_columns <- list(map_from = "origin_id", map_to = "SampleID")
+    }
+    config <- list(project = list(dir = dir, name = "lipidsearch_pools", analysis_round = "T01"),
+                   paths = list(raw = ".", out = "outputs"),
+                   modes = list(lipidomics = list(
+                     input = list(format = "lipidsearch"), files = files,
+                     id_columns = id_columns,
+                     sample_filter = list(enabled = FALSE, exclude_patterns = list("pool")),
+                     effects = list(samples = "sample_id", color = "condition"))))
+    inputs <- suppressMessages(load_lipidomics_inputs(config))
+    parse_lipidsearch(inputs$data, config$modes$lipidomics, inputs$metadata)
+  }
+
+  runs <- sprintf("run_%02d", 1:6)
+  mapped <- .lipidsearch_run(runs, data.frame(
+    origin_id = runs, SampleID = c("A_1", "A_2", "B_1", "B_2", "11.Pool1", "12.Pool2")))
+  expect_identical(colnames(mapped$expr_raw), c("A_1", "A_2", "B_1", "B_2"))
+  expect_identical(colnames(mapped$pool_matrix), c("11.Pool1", "12.Pool2"))
+  expect_false(is.null(compute_pool_cv(mapped$pool_matrix)))
+
+  # Without a sample map the snapshot is the "Pool..." name rule, as before:
+  # the pools are not in the metadata under these names, and are still kept.
+  unmapped <- .lipidsearch_run(c("A_1", "A_2", "B_1", "B_2", "Pool_1", "Pool_2"))
+  expect_identical(colnames(unmapped$expr_raw), c("A_1", "A_2", "B_1", "B_2"))
+  expect_identical(colnames(unmapped$pool_matrix), c("Pool_1", "Pool_2"))
+  expect_equal(unname(unmapped$pool_matrix), unname(mapped$pool_matrix))
+})
+
 test_that("metadata built from a group row takes the mapped sample IDs", {
   dir <- withr::local_tempdir()
   dir.create(file.path(dir, "lipidomics"))

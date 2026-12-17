@@ -244,11 +244,21 @@ parse_lipidsearch <- function(data_df, cfg, meta = NULL) {
     }
 
     # Snapshot pool columns BEFORE exclude_patterns strips them. Captured for
-    # downstream pool-CV QC; matches `^Pool` (case-insensitive) on column
-    # names regardless of whether sample_filter$exclude_patterns also drops
-    # them.
-    pool_col_names <- sample_cols[grepl("^Pool", sample_cols,
-                                          ignore.case = TRUE)]
+    # downstream pool-CV QC regardless of whether
+    # sample_filter$exclude_patterns also drops them. The pools are the
+    # columns lipid_is_pool() names: `^Pool` (case-insensitive) on column
+    # names, and with a sample map also the pooled QC the metadata identifies,
+    # whose mapped IDs need not start with "Pool". A column the metadata
+    # lacks is judged by its name only.
+    is_pool_col <- grepl("^Pool", sample_cols, ignore.case = TRUE)
+    meta_sample_col <- cfg$effects$samples %||% "sample_id"
+    if (!is.null(meta) && meta_sample_col %in% colnames(meta)) {
+        col_meta <- meta[match(sample_cols, as.character(meta[[meta_sample_col]])), ,
+                         drop = FALSE]
+        col_meta[[meta_sample_col]] <- sample_cols
+        is_pool_col <- lipid_is_pool(sample_cols, col_meta, cfg)
+    }
+    pool_col_names <- sample_cols[is_pool_col]
 
     # Optionally filter to specific samples via metadata or config
     exclude_patterns <- cfg$sample_filter$exclude_patterns %||% NULL
