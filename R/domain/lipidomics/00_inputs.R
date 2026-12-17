@@ -7,7 +7,8 @@
 #   - "processed_wide"  : Already-processed wide table (clean sample columns)
 #
 # Reuses: resolve_raw_path, read_table_auto, check_has_cols,
-#         coerce_df_to_numeric_matrix, assert_numeric_matrix, assert_meta_contract
+#         coerce_df_to_numeric_matrix, assert_numeric_matrix, assert_meta_contract,
+#         apply_sample_map_to_colnames, .load_optional_sample_map (metabolomics)
 
 
 # ---- public entry point -----------------------------------------------------
@@ -15,7 +16,8 @@
 #' Load lipidomics inputs from config
 #'
 #' @param config Full pipeline config (list).
-#' @return list with: data (raw data.frame), metadata (data.frame or NULL),
+#' @return list with: data (raw data.frame, its sample columns renamed by
+#'         files$sample_map when one is set), metadata (data.frame or NULL),
 #'         format
 load_lipidomics_inputs <- function(config) {
     cfg <- config$modes$lipidomics
@@ -28,6 +30,14 @@ load_lipidomics_inputs <- function(config) {
     if (!file.exists(abs_data)) stop("Lipidomics data file not found: ", abs_data)
 
     data_df <- read_lipid_file(abs_data, sheet = cfg$input$sheet)
+
+    # Optional sample map: renamed here, before any parser, so the parsers'
+    # metadata matching, the group-row metadata, the pool / QC / blank rules
+    # and every output see the mapped sample IDs only.
+    sample_map <- .load_optional_sample_map(config, files)
+    if (!is.null(sample_map)) {
+        data_df <- apply_lipid_sample_map(data_df, sample_map, cfg$id_columns)
+    }
 
     # Optional metadata
     meta <- NULL
@@ -74,6 +84,54 @@ load_lipidomics_inputs <- function(config) {
 }
 
 
+#' Rename the sample columns of a lipidomics data table through a sample map
+#'
+#' The table holds annotation columns next to the samples, and which is which
+#' is decided later, by the format's parser. So only the columns the map lists
+#' in its \code{map_from} column are renamed, by
+#' \code{apply_sample_map_to_colnames()}; the annotation columns are left alone
+#' rather than reported as unmatched samples.
+#'
+#' @param data_df    Raw data.frame from \code{read_lipid_file()}.
+#' @param sample_map data.frame with the \code{map_from} and \code{map_to}
+#'   columns.
+#' @param id_cfg     The \code{id_columns} config block (\code{map_from},
+#'   \code{map_to}).
+#' @return \code{data_df} with its mapped columns renamed.
+apply_lipid_sample_map <- function(data_df, sample_map, id_cfg) {
+    map_from <- id_cfg$map_from
+    map_to   <- id_cfg$map_to
+    if (is.null(map_from) || is.null(map_to)) {
+        stop("lipidomics: id_columns$map_from and id_columns$map_to are required ",
+             "when files$sample_map is set", call. = FALSE)
+    }
+    check_has_cols(sample_map, c(map_from, map_to), df_name = "sample_map")
+
+    is_mapped <- colnames(data_df) %in% as.character(sample_map[[map_from]])
+    if (!any(is_mapped)) {
+        stop("lipidomics: no column of the data table is listed in sample_map$",
+             map_from, ". Check that id_columns$map_from names the column of ",
+             "raw sample names (as written in the data file's header), and ",
+             "map_to the column of sample IDs used in the metadata.", call. = FALSE)
+    }
+
+    renamed <- apply_sample_map_to_colnames(data_df[, is_mapped, drop = FALSE],
+                                            sample_map, map_from, map_to)
+    colnames(data_df)[is_mapped] <- colnames(renamed)
+
+    dup <- unique(colnames(data_df)[duplicated(colnames(data_df))])
+    if (length(dup) > 0) {
+        stop("lipidomics: after applying the sample map, these column names occur ",
+             "more than once: ", paste(head(dup, 10), collapse = ", "),
+             ". Each raw sample must map to its own sample ID, distinct from ",
+             "the annotation column names.", call. = FALSE)
+    }
+    message(sprintf("lipidomics: sample map renamed %d data column(s).",
+                    sum(is_mapped)))
+    data_df
+}
+
+
 #' Validate lipidomics config (called by validate_config dispatch)
 validate_lipidomics_config <- function(cfg) {
     assert_one_of(cfg$input$format, "input$format",
@@ -81,6 +139,13 @@ validate_lipidomics_config <- function(cfg) {
 
     if (is.null(cfg$files$data) || !nzchar(cfg$files$data)) {
         stop("lipidomics: files$data is required")
+    }
+
+    # If sample_map is provided, map_from and map_to must also be set
+    if (!is.null(cfg$files[["sample_map"]]) && nzchar(cfg$files[["sample_map"]] %||% "")) {
+        if (is.null(cfg$id_columns$map_from) || is.null(cfg$id_columns$map_to))
+            stop("lipidomics: id_columns$map_from and id_columns$map_to are required ",
+                 "when files$sample_map is set")
     }
 
     norm <- cfg$normalization
