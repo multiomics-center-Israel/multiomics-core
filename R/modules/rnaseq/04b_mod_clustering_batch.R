@@ -37,7 +37,8 @@ mod_rnaseq_clustering_batch_corr <- function(pre, batch_corrected, de_res,
     datasets_dir <- create_legacy_output_dirs(out_dir, create = TRUE)$datasets
     comparison_file <- file.path(datasets_dir, "clustering_batch_comparison.tsv")
     record_file <- file.path(datasets_dir, "clustering_batch_correction.tsv")
-    remove_rna_batch_clustering_outputs(out_dir, c(comparison_file, record_file))
+    remove_rna_clustering_outputs(file.path(out_dir, "Uncorrected_comparison"),
+                                  c(comparison_file, record_file))
 
     cl <- config$modes$rna$clustering
     if (!isTRUE(batch_corrected$ran) || is.null(cl) || isFALSE(cl$enabled)) {
@@ -86,37 +87,6 @@ mod_rnaseq_clustering_batch_corr <- function(pre, batch_corrected, de_res,
     }
     finish("completed", NA_character_, clustering = uncorrected_res,
            comparison = comparison, files = files)
-}
-
-#' Remove what an earlier comparison clustering left behind
-#'
-#' Removes the files inside this module's own `Uncorrected_comparison`
-#' directory and the given files, then the directories that this leaves
-#' empty. An emptied `Partition_clustering_<k>_clusters` directory of an
-#' earlier run with another `k` would otherwise stay next to the new one.
-#' Nothing outside that directory is touched, and a directory that still
-#' holds a file is kept.
-#'
-#' @param out_dir RNA output directory.
-#' @param files Further files of this module to remove (its tables).
-#' @return `invisible(NULL)`.
-remove_rna_batch_clustering_outputs <- function(out_dir, files = character(0)) {
-    own_root <- file.path(out_dir, "Uncorrected_comparison")
-    own_roots <- own_root[dir.exists(own_root)]
-    stale <- c(list.files(own_roots, recursive = TRUE, full.names = TRUE, all.files = TRUE),
-               files)
-    stale <- stale[file.exists(stale) & !dir.exists(stale)]
-    if (length(stale) > 0) file.remove(stale)
-
-    # Deepest first, so a parent emptied by its children goes too.
-    dirs <- c(list.dirs(own_roots, recursive = TRUE, full.names = TRUE))
-    dirs <- unique(dirs[order(nchar(dirs), decreasing = TRUE)])
-    for (d in dirs) {
-        if (length(list.files(d, all.files = TRUE, no.. = TRUE)) == 0) {
-            unlink(d, recursive = TRUE)
-        }
-    }
-    invisible(NULL)
 }
 
 #' Put two cluster assignments of the same genes side by side

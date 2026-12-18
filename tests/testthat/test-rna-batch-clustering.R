@@ -269,7 +269,7 @@ test_that("the directory of an earlier K does not survive or stand in for the ne
     file.create(file.path(old_k, "partition_clusters.tsv"))
 
     # Cleanup: the old K's files and its directory go.
-    remove_rna_batch_clustering_outputs(out_dir)
+    remove_rna_clustering_outputs(file.path(out_dir, "Uncorrected_comparison"))
     expect_false(dir.exists(old_k))
     expect_false(dir.exists(file.path(out_dir, "Uncorrected_comparison")))
 
@@ -285,7 +285,7 @@ test_that("the directory of an earlier K does not survive or stand in for the ne
     foreign <- file.path(out_dir, "Clustering", "Partition_clustering")
     dir.create(foreign, recursive = TRUE)
     file.create(file.path(foreign, "kept.txt"))
-    remove_rna_batch_clustering_outputs(out_dir)
+    remove_rna_clustering_outputs(file.path(out_dir, "Uncorrected_comparison"))
     expect_true(file.exists(file.path(foreign, "kept.txt")))
     expect_false(dir.exists(root))
 })

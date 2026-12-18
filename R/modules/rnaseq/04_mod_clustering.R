@@ -38,15 +38,14 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir, title_tag = NULL
     return(list(plots = plots, files = written, excel_order = NULL, objects = objects))
   }
 
-  # Clear the previous run's hierarchical heatmap before any path that can skip
-  # rewriting it -- the early returns below (too few features, no summary, fewer
-  # than two DE features) and a run where the hierarchical step is off.
-  # Otherwise a rerun into the same output directory leaves the old image, which
-  # the report shows when show_in_report is on. Same guard as in
-  # mod_proteomics_clustering(); the hierarchical step recreates the file
-  # whenever it actually runs.
-  f_hier_hm <- file.path(out_dir, "Clustering", "Hierarchical", "Hierarchical_DE_heatmap.png")
-  if (file.exists(f_hier_hm)) file.remove(f_hier_hm)
+  # Clear the previous run's outputs before any path that can skip rewriting
+  # them -- the early returns below (too few features, no summary, fewer than
+  # two DE features), a step that is off, a binary pattern that no longer has
+  # two genes, a partition with another k. Otherwise a rerun into the same
+  # output directory leaves old figures that the report shows next to the new
+  # ones, e.g. uncorrected figures under a batch-corrected heading. Only this
+  # module writes under Clustering/; each step recreates its files when it runs.
+  remove_rna_clustering_outputs(file.path(out_dir, "Clustering"))
 
   if (is.null(cfg$effects$samples)) {
     stop("[rnaseq clustering] effects$samples is missing in config.")
@@ -173,4 +172,34 @@ get_rna_de_features <- function(summary_df) {
   }
   
   character(0)
+}
+
+#' Remove what an earlier RNA clustering run left in its directory
+#'
+#' Removes every file under `root` and the given files, then the directories
+#' that this leaves empty, deepest first. Nothing outside `root` is touched
+#' except `files`, and a directory that still holds a file is kept. Used for
+#' the canonical `Clustering/` directory ([mod_rnaseq_clustering()]) and the
+#' comparison's `Uncorrected_comparison/` ([mod_rnaseq_clustering_batch_corr()]),
+#' each written by one module only.
+#'
+#' @param root Directory a single clustering run writes into; nothing happens
+#'   when it does not exist.
+#' @param files Further files of the caller to remove (its tables).
+#' @return `invisible(NULL)`.
+remove_rna_clustering_outputs <- function(root, files = character(0)) {
+    roots <- root[dir.exists(root)]
+    stale <- c(list.files(roots, recursive = TRUE, full.names = TRUE, all.files = TRUE),
+               files)
+    stale <- stale[file.exists(stale) & !dir.exists(stale)]
+    if (length(stale) > 0) file.remove(stale)
+
+    dirs <- list.dirs(roots, recursive = TRUE, full.names = TRUE)
+    dirs <- unique(dirs[order(nchar(dirs), decreasing = TRUE)])
+    for (d in dirs) {
+        if (length(list.files(d, all.files = TRUE, no.. = TRUE)) == 0) {
+            unlink(d, recursive = TRUE)
+        }
+    }
+    invisible(NULL)
 }
