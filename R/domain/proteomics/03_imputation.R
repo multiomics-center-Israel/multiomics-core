@@ -1,3 +1,28 @@
+#' Number of imputation runs the proteomics DE step fits
+#'
+#' One when \code{multi_imputation} is FALSE, otherwise \code{no_repetitions}:
+#' the number of matrices \code{make_imputations_proteomics()} draws (a test
+#' pins that the two agree). With one run, \code{pass.imputs.<contrast>} is
+#' that run's p-value and fold change cut-off and nothing more, so a reader can
+#' recompute it; with several it also carries the vote across runs. The
+#' proteomics report uses it to decide whether the cutoff panel is gated.
+#'
+#' @param imp_cfg The \code{modes$proteomics$imputation} config branch.
+#' @return A single integer, at least 1.
+#' @examples
+#' proteomics_imputation_runs(list(multi_imputation = FALSE, no_repetitions = 10))  # 1
+proteomics_imputation_runs <- function(imp_cfg) {
+    if (isFALSE(imp_cfg$multi_imputation %||% TRUE)) return(1L)
+    n <- as.integer(imp_cfg$no_repetitions %||% NA_integer_)
+    if (length(n) != 1L || is.na(n) || n < 1L) {
+        stop("imputation$no_repetitions must be a whole number >= 1 when multi_imputation ",
+             "is on (got ", format(imp_cfg$no_repetitions), ").\n",
+             "  Set it in modes$proteomics$imputation, or set multi_imputation: false.",
+             call. = FALSE)
+    }
+    n
+}
+
 #' Dispatch imputation based on config method
 #'
 #' Routes to the correct imputation function based on cfg$imputation$method.
