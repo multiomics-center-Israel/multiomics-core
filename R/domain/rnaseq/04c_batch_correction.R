@@ -13,8 +13,12 @@
 #'   * The biological group the DE compares is kept through the design of both
 #'     backends ([correct_batch_limma()], [correct_batch_combat()]).
 #'
-#' The corrected values are for exploratory display and clustering. They do not
-#' show that the variation that remains is biological.
+#' When the correction also protects the clustering group, the corrected values
+#' are canonical for display and clustering (`canonical`, see
+#' [resolve_rna_batch_canonical()]): [select_rna_canonical()] then hands a copy
+#' of `pre` with the corrected analysis matrix ([rna_corrected_pre()]) to the
+#' clustering and the Shiny payload, and the corrected QC objects to the
+#' payload. They do not show that the variation that remains is biological.
 #'
 #' What ran is recorded by [compute_rna_batch_correction()] and written to
 #' `Datasets/batch_correction.tsv` by [write_rna_batch_correction()], so text
@@ -112,8 +116,9 @@ resolve_rna_de_factor_col <- function(rna_cfg, contrasts_df = NULL) {
 #'   when the column is absent.
 #' @param group_col The group column to keep ([resolve_rna_de_factor_col()]).
 #' @param batch_cols One or two batch column names.
-#' @return A list with `group` (factor) and `batch` (a list of one or two
-#'   factors), each in the order of `sample_ids`.
+#' @return A list with `group` (factor), `batch` (a list of one or two
+#'   factors), each in the order of `sample_ids`, and `rows` (the metadata row
+#'   of each sample).
 prepare_rna_batch_correction <- function(meta, sample_ids, sample_col, group_col,
                                          batch_cols) {
     missing_cols <- setdiff(c(batch_cols, group_col), colnames(meta))
@@ -176,7 +181,7 @@ prepare_rna_batch_correction <- function(meta, sample_ids, sample_col, group_col
         batch2    = if (length(batch) == 2) batch[[2]]
     )
 
-    list(group = group, batch = batch)
+    list(group = group, batch = batch, rows = rows)
 }
 
 #' Features that are constant within a batch
@@ -280,10 +285,13 @@ rna_batch_corr_file_name <- function(method, input_matrix) {
 #' @param pre List returned by `preprocess_rna()`.
 #' @param config Full config list.
 #' @return A list with `ran` (logical). When `ran` is `TRUE` also `expr_work`
-#'   and `qc_expr` (corrected matrices) and `record` (a one-row data.frame:
-#'   `method`, `batch_cols` (`;`-separated), `group_col`, `mean_only`, `seed`,
-#'   `input_matrix`, `qc_matrix`, `n_samples`, `n_features`,
-#'   `n_features_unadjusted`, `n_features_unadjusted_qc`, `output_file`).
+#'   and `qc_expr` (corrected matrices, on the scale of the matrices they
+#'   correct), `canonical` ([resolve_rna_batch_canonical()]) and `record` (a
+#'   one-row data.frame: `method`, `batch_cols` (`;`-separated), `group_col`,
+#'   `mean_only`, `seed`, `input_matrix`, `qc_matrix`, `n_samples`,
+#'   `n_features`, `n_features_unadjusted`, `n_features_unadjusted_qc`,
+#'   `output_file`, `clustering_group_col`, `clustering_relation`,
+#'   `canonical`).
 compute_rna_batch_correction <- function(pre, config) {
     cfg <- config$modes$rna
     bc <- get_rna_batch_correction_config(cfg)
@@ -322,10 +330,21 @@ compute_rna_batch_correction <- function(pre, config) {
             work$n_unadjusted, qc$n_unadjusted), call. = FALSE)
     }
 
+    decision <- resolve_rna_batch_canonical(cfg, pre$meta, design, group_col, bc$batch_cols)
+    if (!decision$canonical) {
+        warning(sprintf(paste0(
+            "[batch_correction] The batch-corrected values are not used as the canonical ",
+            "expression and are not clustered: %s. Clustering, the Excel clustering ",
+            "columns and the app keep the uncorrected values."),
+            rna_batch_relation_reason(decision$relation, group_col, decision$clustering_col)),
+            call. = FALSE)
+    }
+
     list(
         ran       = TRUE,
         expr_work = work$expr,
         qc_expr   = qc$expr,
+        canonical = decision$canonical,
         record    = data.frame(
             method                   = bc$method,
             batch_cols               = paste(bc$batch_cols, collapse = ";"),
@@ -339,6 +358,9 @@ compute_rna_batch_correction <- function(pre, config) {
             n_features_unadjusted    = work$n_unadjusted,
             n_features_unadjusted_qc = qc$n_unadjusted,
             output_file              = rna_batch_corr_file_name(bc$method, input_matrix),
+            clustering_group_col     = decision$clustering_col,
+            clustering_relation      = decision$relation,
+            canonical                = decision$canonical,
             stringsAsFactors = FALSE
         )
     )
@@ -417,9 +439,20 @@ rna_batch_correction_sentence <- function(record_tbl) {
             format(n_unadjusted, big.mark = ",")))
     }
 
-    paste(sentence, paste0(
-        "The corrected values were used only for the outputs labelled batch-corrected; ",
-        "differential expression and every other result used the uncorrected data. ",
+    use <- if (isTRUE(as.logical(rec$canonical))) {
+        paste0(
+            "The corrected values replaced the uncorrected ones for the clustering, the ",
+            "clustering columns and z-scores of the Excel tables and the cluster-based ",
+            "enrichment, where these were run, and for the expression and sample-structure ",
+            "views of the interactive app. Differential expression, the normalized counts and ",
+            "group means of the Excel tables, gene set enrichment (GSEA) and the QC figures ",
+            "outside the batch-correction section used the uncorrected data. ")
+    } else {
+        paste0(
+            "The corrected values were used only for the outputs labelled batch-corrected; ",
+            "differential expression and every other result used the uncorrected data. ")
+    }
+    paste(sentence, paste0(use,
         "Batch and group can be separated only as far as the experimental design allows, ",
         "and the corrected values do not show that the remaining variation is biological."))
 }
@@ -445,14 +478,13 @@ rna_batch_correction_sentence <- function(record_tbl) {
 #'     as preserved: its signal was not explicitly protected and may be altered
 #'     by the correction, also when it is balanced across batches.
 #'
-#' The first two and the last allow the corrected clustering to run; the last
-#' one with a warning.
+#' Only the first two protect the clustering group.
 #'
 #' @param kept Kept-group labels per sample.
 #' @param clustering Clustering-group labels per sample.
 #' @param batch List of one or two vectors of batch labels per sample.
 #' @param kept_col,clustering_col,batch_cols The column names behind them.
-#' @return A list with `relation` (one of the values above) and `proceed`
+#' @return A list with `relation` (one of the values above) and `protected`
 #'   (logical).
 #' @examples
 #' classify_rna_clustering_group(
@@ -463,7 +495,7 @@ classify_rna_clustering_group <- function(kept, clustering, batch, kept_col,
                                           clustering_col, batch_cols) {
     result <- function(relation) {
         list(relation = relation,
-             proceed = relation %in% c("same", "determined_by_kept_group", "not_protected"))
+             protected = relation %in% c("same", "determined_by_kept_group"))
     }
     if (clustering_col %in% batch_cols) return(result("batch_column"))
     if (identical(clustering_col, kept_col)) return(result("same"))
@@ -493,11 +525,103 @@ classify_rna_clustering_group <- function(kept, clustering, batch, kept_col,
     result(if (identifiable) "not_protected" else "confounded_with_batch")
 }
 
-#' Record of the clustering of the batch-corrected matrix
+#' Are the batch-corrected values canonical for this run?
+#'
+#' The one decision behind every canonical-or-not choice of a run with a
+#' correction: the expression and QC objects of the Shiny payload, the
+#' clustering, the Excel clustering columns and the cluster-based enrichment.
+#' With clustering enabled, the corrected values are canonical only when the
+#' correction protects the clustering group ([classify_rna_clustering_group()]).
+#' With clustering disabled no group is clustered, so a correction that ran is
+#' canonical.
+#'
+#' @param cfg The `config$modes$rna` list.
+#' @param meta Sample metadata.
+#' @param design Output of [prepare_rna_batch_correction()].
+#' @param kept_col The group column the correction kept.
+#' @param batch_cols The batch column(s) corrected for.
+#' @return A list with `canonical` (logical), `clustering_col` and `relation`
+#'   (both `NA` when clustering is disabled).
+resolve_rna_batch_canonical <- function(cfg, meta, design, kept_col, batch_cols) {
+    cl <- cfg$clustering
+    # The same test mod_rnaseq_clustering() applies.
+    if (is.null(cl) || isFALSE(cl$enabled)) {
+        return(list(canonical = TRUE, clustering_col = NA_character_,
+                    relation = NA_character_))
+    }
+    clustering_col <- get_clustering_group_col(cfg, meta)
+    rel <- classify_rna_clustering_group(
+        kept           = design$group,
+        clustering     = meta[[clustering_col]][design$rows],
+        batch          = design$batch,
+        kept_col       = kept_col,
+        clustering_col = clustering_col,
+        batch_cols     = batch_cols
+    )
+    list(canonical = rel$protected, clustering_col = clustering_col, relation = rel$relation)
+}
+
+#' Pick the canonical one of an uncorrected and a batch-corrected result
+#'
+#' The only place a consumer's input is switched to corrected values; it reads
+#' `canonical` from the correction that ran, not the config.
+#'
+#' @param uncorrected The result built from the uncorrected values.
+#' @param corrected Its counterpart built from the corrected values, or `NULL`.
+#' @param batch_corrected Output of [compute_rna_batch_correction()].
+#' @return `corrected` when the corrected values are canonical, otherwise
+#'   `uncorrected`, unchanged.
+#' @examples
+#' select_rna_canonical("u", "c", list(ran = FALSE))  # "u"
+select_rna_canonical <- function(uncorrected, corrected, batch_corrected) {
+    if (isTRUE(batch_corrected$canonical)) corrected else uncorrected
+}
+
+#' A copy of `pre` with the batch-corrected analysis matrix
+#'
+#' Only `expr_work` is replaced, keeping its `method` attribute: the corrected
+#' matrix is on the scale of the matrix it corrects. `expr_filt` (the counts
+#' that gate binary patterns), `de_input`, `info` and the metadata are those of
+#' `pre`. Never DE input, and not a QC input either: [rna_qc_expr()] rebuilds
+#' the TMM log-CPM QC matrix from the counts, so the corrected QC matrix is
+#' `batch_corrected$qc_expr`.
+#'
+#' @param pre List returned by `preprocess_rna()`.
+#' @param batch_corrected Output of [compute_rna_batch_correction()].
+#' @return The copy, or `NULL` when no correction ran.
+rna_corrected_pre <- function(pre, batch_corrected) {
+    if (!isTRUE(batch_corrected$ran)) return(NULL)
+    corrected <- batch_corrected$expr_work
+    attr(corrected, "method") <- attr(pre$expr_work, "method")
+    pre$expr_work <- corrected
+    pre
+}
+
+#' Title tag of the RNA-seq clustering plots and report headings
+#'
+#' From the record of what ran, so a title says which values a plot shows.
+#'
+#' @param record The `batch_correction.tsv` table
+#'   ([compute_rna_batch_correction()]), or `NULL` when no correction ran.
+#' @param comparison `TRUE` for the clustering of the uncorrected values kept
+#'   for comparison.
+#' @return `NULL` without a correction (standard titles), else
+#'   `"Uncorrected (comparison)"`, `"Batch-corrected"` or `"Uncorrected"`.
+#' @examples
+#' rna_clustering_title_tag(NULL)                        # NULL
+#' rna_clustering_title_tag(data.frame(canonical = TRUE)) # "Batch-corrected"
+rna_clustering_title_tag <- function(record, comparison = FALSE) {
+    if (is.null(record) || nrow(record) == 0) return(NULL)
+    if (isTRUE(comparison)) return("Uncorrected (comparison)")
+    if (isTRUE(as.logical(record$canonical[1]))) "Batch-corrected" else "Uncorrected"
+}
+
+#' Record of the clustering of the uncorrected values kept for comparison
 #'
 #' @param status `"completed"` or `"skipped"`.
-#' @param reason Short code for a skip (`"batch_column"`,
-#'   `"confounded_with_batch"`, `"no_output"`), or `NA` when completed.
+#' @param reason Why the corrected values were not clustered
+#'   (`"batch_column"`, `"confounded_with_batch"`, `"not_protected"`), or why
+#'   the comparison has no output (`"no_output"`); `NA` when completed.
 #' @param method Correction method that ran.
 #' @param kept_col The group column the correction kept.
 #' @param clustering_col `clustering$group_col`.
@@ -505,7 +629,7 @@ classify_rna_clustering_group <- function(kept, clustering, batch, kept_col,
 #' @param batch_cols Batch column(s) that were corrected for.
 #' @return A one-row data.frame: `status`, `reason`, `method`,
 #'   `kept_group_col`, `clustering_group_col`, `relation`, `batch_cols`
-#'   (`;`-separated), `output_dir`.
+#'   (`;`-separated), `output_dir` (of the comparison clustering).
 rna_batch_clustering_record <- function(status, reason, method, kept_col, clustering_col,
                                         relation, batch_cols) {
     data.frame(
@@ -516,64 +640,65 @@ rna_batch_clustering_record <- function(status, reason, method, kept_col, cluste
         clustering_group_col = clustering_col,
         relation             = relation,
         batch_cols           = paste(batch_cols, collapse = ";"),
-        output_dir           = file.path(sprintf("Batch_corrected_%s", method), "Clustering"),
+        output_dir           = file.path("Uncorrected_comparison", "Clustering"),
         stringsAsFactors = FALSE
     )
 }
 
-#' Reader-facing note on the clustering of the batch-corrected matrix
+#' Why a clustering group is not protected by the correction
 #'
-#' Says why it was skipped, or, when it ran on a clustering group that the
-#' correction did not protect, what that means. Used for the run log and the
-#' report, from the record of what happened.
+#' @param relation A `relation` of [classify_rna_clustering_group()].
+#' @param kept_col The group column the correction kept.
+#' @param clustering_col `clustering$group_col`.
+#' @return A clause, without a final full stop.
+#' @examples
+#' rna_batch_relation_reason("batch_column", "Condition", "Batch")
+rna_batch_relation_reason <- function(relation, kept_col, clustering_col) {
+    switch(as.character(relation),
+        batch_column = sprintf(paste0(
+            "the clustering group column '%s' is a batch column that the correction ",
+            "removed, so clustering the corrected values by it would not be meaningful"),
+            clustering_col),
+        confounded_with_batch = sprintf(paste0(
+            "within the groups of '%s' (the column the correction kept), the clustering ",
+            "group column '%s' cannot be told apart from batch, so the correction may ",
+            "have removed its signal"), kept_col, clustering_col),
+        not_protected = sprintf(paste0(
+            "the clustering group column '%s' is not the column the correction kept ('%s') ",
+            "and is not determined by it; it was not part of the correction's model, so its ",
+            "signal was not explicitly protected and may be altered by the correction, also ",
+            "where it is balanced across batches"), clustering_col, kept_col),
+        "of a condition recorded as unknown"
+    )
+}
+
+#' Reader-facing note on the batch correction and the clustering
+#'
+#' Says why the corrected values were not clustered, or why the uncorrected
+#' comparison has no output. Used for the run log and the report, from the
+#' record of what happened.
 #'
 #' @param record The `clustering_batch_correction.tsv` table
 #'   ([rna_batch_clustering_record()]), or `NULL`.
-#' @return A sentence or two, or `NULL` when there is nothing to say.
+#' @return A sentence, or `NULL` when there is nothing to say.
 #' @examples
 #' rna_batch_clustering_note(rna_batch_clustering_record(
 #'     "skipped", "batch_column", "limma", "Condition", "Batch", "batch_column", "Batch"))
 rna_batch_clustering_note <- function(record) {
     if (is.null(record) || nrow(record) == 0) return(NULL)
     rec <- record[1, , drop = FALSE]
-    clustering_col <- rec$clustering_group_col
-    kept_col <- rec$kept_group_col
+    if (!identical(as.character(rec$status), "skipped")) return(NULL)
 
-    if (identical(as.character(rec$status), "skipped")) {
-        why <- switch(as.character(rec$reason),
-            batch_column = sprintf(paste0(
-                "the clustering group column '%s' is a batch column that the correction ",
-                "removed, so clustering the corrected values by it would not be meaningful"),
-                clustering_col),
-            confounded_with_batch = sprintf(paste0(
-                "within the groups of '%s' (the column the correction kept), the clustering ",
-                "group column '%s' cannot be told apart from batch, so the correction may ",
-                "have removed its signal"), kept_col, clustering_col),
-            no_output = paste0(
-                "the clustering produced no output for the corrected values (for example, ",
-                "too few differentially expressed genes)"),
-            "of a condition recorded as unknown"
-        )
-        return(sprintf(paste0(
-            "The clustering of the batch-corrected values was skipped: %s. The clustering ",
-            "of the uncorrected values is not affected."), why))
+    if (identical(as.character(rec$reason), "no_output")) {
+        return(paste0(
+            "The clustering is based on the batch-corrected values. The clustering of the ",
+            "uncorrected values, kept for comparison, produced no output (for example, too ",
+            "few differentially expressed genes)."))
     }
-
-    if (identical(as.character(rec$relation), "not_protected")) {
-        note <- sprintf(paste0(
-            "The clustering groups genes by '%s', which is not the column the correction ",
-            "kept ('%s') and is not determined by it. It can be told apart from batch in ",
-            "this design, but it was not part of the correction's model: its signal was not ",
-            "explicitly protected and may be altered by the correction, also where it is ",
-            "balanced across batches."), clustering_col, kept_col)
-        if (identical(as.character(rec$method), "combat")) {
-            note <- paste(note, paste0(
-                "ComBat also adjusts each batch's spread, which can reduce that signal ",
-                "further."))
-        }
-        return(paste(note, "Read the batch-corrected clusters against the uncorrected ones."))
-    }
-    NULL
+    sprintf(paste0(
+        "The clustering is based on the uncorrected values, and the batch-corrected values ",
+        "were not clustered: %s."),
+        rna_batch_relation_reason(rec$reason, rec$kept_group_col, rec$clustering_group_col))
 }
 
 #' Partition-clustering directory that holds this run's heatmap
@@ -590,20 +715,23 @@ rna_partition_heatmap_dir <- function(clustering_root) {
     if (length(dirs) == 0) NA_character_ else sort(dirs)[1]
 }
 
-#' What the report shows for the clustering of the batch-corrected matrix
+#' What the report shows next to the canonical clustering
 #'
-#' Built from the record and the files on disk, independently of whether the
-#' uncorrected clustering produced figures.
+#' The clustering of the uncorrected values kept for comparison, or the note
+#' that says why the corrected values were not clustered. Built from the record
+#' and the files on disk.
 #'
 #' @param record The `clustering_batch_correction.tsv` table, or `NULL` when
-#'   no batch-corrected clustering was attempted.
+#'   no correction ran (or clustering is disabled).
 #' @param rna_dir The RNA output directory.
 #' @return A list with `show` (logical: the report has something to say),
 #'   `status`, `method`, `note` ([rna_batch_clustering_note()]),
-#'   `partition_heatmap` (path or `NA`) and `binary_heatmaps` (paths).
+#'   `hierarchical_heatmap`, `partition_heatmap` (paths or `NA`) and
+#'   `binary_heatmaps` (paths).
 rna_batch_clustering_view <- function(record, rna_dir) {
     empty <- list(show = FALSE, status = NA_character_, method = NA_character_, note = NULL,
-                  partition_heatmap = NA_character_, binary_heatmaps = character(0))
+                  hierarchical_heatmap = NA_character_, partition_heatmap = NA_character_,
+                  binary_heatmaps = character(0))
     if (is.null(record) || nrow(record) == 0) return(empty)
 
     status <- as.character(record$status[1])
@@ -613,6 +741,8 @@ rna_batch_clustering_view <- function(record, rna_dir) {
     view$note <- rna_batch_clustering_note(record)
     if (identical(status, "completed")) {
         root <- file.path(rna_dir, as.character(record$output_dir[1]))
+        hier <- file.path(root, "Hierarchical", "Hierarchical_DE_heatmap.png")
+        if (file.exists(hier)) view$hierarchical_heatmap <- hier
         part_dir <- rna_partition_heatmap_dir(root)
         if (!is.na(part_dir)) {
             view$partition_heatmap <- file.path(part_dir, "Partition_clustering_heatmap.png")
@@ -620,7 +750,7 @@ rna_batch_clustering_view <- function(record, rna_dir) {
         view$binary_heatmaps <- list.files(file.path(root, "Binary_patterns"),
                                            pattern = "^Heatmap_[01]+\\.png$", full.names = TRUE)
     }
-    view$show <- identical(status, "skipped") || !is.na(view$partition_heatmap) ||
-        length(view$binary_heatmaps) > 0
+    view$show <- !is.null(view$note) || !is.na(view$hierarchical_heatmap) ||
+        !is.na(view$partition_heatmap) || length(view$binary_heatmaps) > 0
     view
 }

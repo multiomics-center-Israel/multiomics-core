@@ -131,10 +131,30 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
       ),
       # Batch-corrected copies of the display matrices (modes.rna.batch_correction).
       # A target of its own: rna_pre is not modified and stays the DE input, and
-      # with the block absent or disabled this is list(ran = FALSE).
+      # with the block absent or disabled this is list(ran = FALSE). It also
+      # decides, once, whether the corrected values are canonical
+      # (resolve_rna_batch_canonical()); select_rna_canonical() applies that
+      # decision and nothing else re-derives it.
       tar_target(
         rna_batch_corrected,
         compute_rna_batch_correction(rna_pre, config)
+      ),
+      # The pre that the clustering and the Shiny payload use: rna_pre with the
+      # corrected analysis matrix when the corrected values are canonical, else
+      # rna_pre itself (same value, so nothing downstream rebuilds). Never DE,
+      # Excel or GSEA input: those keep rna_pre.
+      tar_target(
+        rna_pre_canonical,
+        select_rna_canonical(rna_pre, rna_corrected_pre(rna_pre, rna_batch_corrected),
+                             rna_batch_corrected)
+      ),
+      # PCA, 3D PCA and sample distance heatmap of the corrected QC matrix, as
+      # R objects (NULL when no correction ran): the canonical QC objects of the
+      # payload when the corrected values are canonical, otherwise the
+      # corrected side of batch_qc. Built once for both.
+      tar_target(
+        rna_qc_corrected_obj,
+        mod_rnaseq_qc_corrected(rna_pre, rna_batch_corrected, config, rna_qc_pre_obj)
       ),
       # Corrected matrix + the record of what ran. Also runs when nothing was
       # corrected, to remove both from a reused output directory; it then
@@ -168,23 +188,27 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         },
         format = "file"
       ),
-      # Clustering (run before outputs to provide excel_order)
+      # The canonical clustering (run before outputs to provide excel_order):
+      # on the batch-corrected values when they are canonical, behind the
+      # Excel order, the cluster-based ORA and the Shiny payload. Its titles
+      # say which values were clustered, from the record of what ran.
       tar_target(
         rna_clustering_obj,
         mod_rnaseq_clustering(
-          pre = rna_pre,
+          pre = rna_pre_canonical,
           de_res = rna_de_res,
           config = config,
-          out_dir = rna_out_dir
+          out_dir = rna_out_dir,
+          title_tag = rna_clustering_title_tag(rna_batch_corrected$record)
         )
       ),
-      # The same clustering on the batch-corrected matrix, kept next to the
-      # original for comparison. rna_clustering_obj above stays the one behind
-      # the Excel order, the cluster-based ORA and the Shiny payload, and is not
-      # changed. This target tracks the files it writes (figures, comparison
-      # table, record of what happened), so a deleted one is written again;
-      # nothing downstream reads an R object from it, the report reads the
-      # files. It returns character(0) when nothing was attempted.
+      # When the corrected values are canonical, the same clustering on the
+      # uncorrected matrix, kept for comparison (Uncorrected_comparison/);
+      # otherwise only the record of why the corrected values were not
+      # clustered. This target tracks the files it writes (figures, comparison
+      # table, record), so a deleted one is written again; nothing downstream
+      # reads an R object from it, the report reads the files. It returns
+      # character(0) when nothing was attempted.
       tar_target(
         rna_clustering_batch_corr_files,
         mod_rnaseq_clustering_batch_corr(
@@ -272,7 +296,8 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
           outputs_legacy = rna_outputs_legacy,
           pathway_res    = rna_pathway_res,
           execution_info = execution_info_files,
-          qc_pre_obj     = rna_qc_pre_obj
+          qc_pre_obj     = rna_qc_pre_obj,
+          batch_record   = rna_batch_corrected$record
         )
         # deliberately not format = "file": the module returns character(0) if
         # it cannot assemble a sheet, and a convenience artifact must not be
@@ -288,29 +313,35 @@ pipe_rnaseq <- function(skip_outputs = FALSE) {
         )
       ),
       # Before/after batch-correction figures as R objects for the Shiny payload
-      # (NULL when no correction ran). Built by the functions that draw the
-      # report's figures; rna_batch_qc_files writes files only, so its objects
-      # cannot be read from it.
+      # (NULL when no correction ran), with the side the canonical keys do not
+      # hold (qc_keys_corrected). Built by the functions that draw the report's
+      # figures; rna_batch_qc_files writes files only, so its objects cannot be
+      # read from it.
       tar_target(
         rna_batch_qc_obj,
         mod_rnaseq_batch_qc_payload(
-          pre             = rna_pre,
-          batch_corrected = rna_batch_corrected,
-          de_res          = rna_de_res,
-          config          = config,
-          qc_pre_obj      = rna_qc_pre_obj,
-          qc_post_obj     = rna_qc_post_obj
+          pre              = rna_pre,
+          batch_corrected  = rna_batch_corrected,
+          de_res           = rna_de_res,
+          config           = config,
+          qc_pre_obj       = rna_qc_pre_obj,
+          qc_post_obj      = rna_qc_post_obj,
+          qc_corrected_obj = rna_qc_corrected_obj
         )
       ),
       # Shiny payload export (canonical v2.0 with legacy aliases)
       tar_target(
         rna_shiny_payload,
         save_shiny_payload_rnaseq(
-          pre = rna_pre,
+          # Canonical: corrected expr_norm / de_expr_norm / expr_long, PCA and
+          # sample distances when the corrected values are canonical. The final
+          # table's .norm and Mean columns come from expr_filt and DE, not these.
+          pre = rna_pre_canonical,
           de_res = rna_de_res,
           inputs = rna_inputs,
           config = config,
-          pca_res = rna_qc_pre_obj,
+          pca_res = select_rna_canonical(rna_qc_pre_obj, rna_qc_corrected_obj,
+                                         rna_batch_corrected),
           clustering_res = rna_clustering_obj,
           annot = rna_annot,                    # Optional: gene annotation
           trinotate_main = rna_trinotate_main,  # Optional: Trinotate annotation

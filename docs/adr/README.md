@@ -18,7 +18,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0010](0010-lipidomics-paired-differential-analysis.md) | Lipidomics paired differential analysis is an explicit opt-in with fixed subject effects; fold changes are within-subject and PERMANOVA is not run | Accepted (decision 9 amended by 0011) |
 | [0011](0011-lipidomics-paired-class-analysis.md) | The lipid class analysis of a paired study tests its totals with the paired engine of `de.method`, under the same pairing keys | Accepted |
 | [0012](0012-metabolomics-feature-populations.md) | The main metabolomics analysis and mummichog can run on different identification levels; a mummichog population of its own is normalized and tested on its own | Accepted |
-| [0013](0013-rnaseq-canonical-clustering-follows-batch-correction.md) | RNA-seq clustering is canonical on the batch-corrected matrix when the correction protects the clustering group; one selector feeds every consumer | Accepted (payload field first; promotion after the app reads it) |
+| [0013](0013-rnaseq-canonical-clustering-follows-batch-correction.md) | RNA-seq display values and clustering are batch-corrected when the correction protects the clustering group, signalled by `qc_keys_corrected` as in proteomics | Accepted |
 
 ## Format
 

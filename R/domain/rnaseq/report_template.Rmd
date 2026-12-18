@@ -1041,7 +1041,12 @@ bc_pair_tab <- function(heading, base, legend) {
 ```{r batch-correction-qc, eval=bc_show, results='asis'}
 cat("## Batch Correction (exploratory) {.tabset}\n\n")
 cat(bc_text, "\n\n")
-cat("Each figure is shown before and after the correction. Every other figure, table and statistic in this report uses the uncorrected data.\n\n")
+cat("Each figure is shown before and after the correction. ",
+    if (isTRUE(as.logical(bc_record$canonical[1]))) {
+        "The other QC figures, the fact sheet, the differential expression and the gene set enrichment describe the uncorrected data; the Clustering section, its Excel columns and the cluster-based enrichment use the batch-corrected values.\n\n"
+    } else {
+        "Every other figure, table and statistic in this report uses the uncorrected data.\n\n"
+    }, sep = "")
 
 bc_panel <- file.path(diag_dir, "PCA_batch_before_after.png")
 if (file.exists(bc_panel)) {
@@ -2673,19 +2678,30 @@ clustering_enabled_rna <- isTRUE(rna_cfg$clustering$enabled)
 has_part_rna   <- !is.na(part_hm_rna) && file.exists(part_hm_rna)
 has_binary_rna <- length(binary_pngs_rna) > 0
 
-# The clustering of the batch-corrected matrix is discovered on its own, from
+# Which values the clustering above is based on, from the record of the
+# correction that ran (bc_record, batch-correction-setup): NULL without one.
+clust_tag_rna <- rna_clustering_title_tag(bc_record)
+clust_heading_rna <- function(standard, name) {
+  if (is.null(clust_tag_rna)) standard else tag_plot_title(name, clust_tag_rna)
+}
+
+# The clustering of the uncorrected values kept for comparison, or the note on
+# why the corrected values were not clustered, is discovered on its own, from
 # the record mod_rnaseq_clustering_batch_corr() wrote and the files next to it,
-# so it is shown (or its skip is reported) whether or not the uncorrected
-# clustering produced figures.
+# so it is shown whether or not the canonical clustering produced figures.
 .bc_clust_file <- file.path(datasets_dir, "clustering_batch_correction.tsv")
 bc_clust_record <- if (file.exists(.bc_clust_file)) {
   read.delim(.bc_clust_file, stringsAsFactors = FALSE)
 } else NULL
 bc_clust <- rna_batch_clustering_view(bc_clust_record, rna_dir)
-bc_clust_show_rna <- clustering_enabled_rna && isTRUE(bc_clust$show)
+bc_clust_note_rna <- if (clustering_enabled_rna) bc_clust$note
+bc_clust_show_rna <- clustering_enabled_rna && isTRUE(bc_clust$show) &&
+  identical(bc_clust$status, "completed")
+bc_hier_rna <- has_hier_rna && !is.na(bc_clust$hierarchical_heatmap)
 
 clustering_show_rna <- clustering_enabled_rna &&
-  (has_hier_rna || has_part_rna || has_binary_rna || bc_clust_show_rna)
+  (has_hier_rna || has_part_rna || has_binary_rna || bc_clust_show_rna ||
+     !is.null(bc_clust_note_rna))
 ```
 
 ```{r clustering-header-rna, eval=clustering_show_rna, results='asis'}
@@ -2694,22 +2710,28 @@ cat("Clustering was performed on the differentially expressed genes. Each method
 if (has_hier_rna) cat("- **Hierarchical** — bottom-up tree built from gene-by-gene distances; reveals nested groupings.\n")
 cat("- **Partition** — splits genes into clusters with similar expression trajectories across groups.\n")
 cat("- **Binary patterns** — assigns each gene to an on/off (1/0) pattern across groups based on correlation.\n\n")
+if (identical(clust_tag_rna, "Batch-corrected")) {
+  cat("The clusters are based on the batch-corrected expression values, and so are the cluster-based enrichment and, in the DE Excel tables, the clustering columns (order, cluster IDs, binary patterns) and the `<sample>.zscore` columns. ",
+      "The `<sample>.norm` and `Mean.*` columns of those tables are DESeq2-normalized counts, not batch-corrected, and so are not the values the z-scores were computed from. ",
+      "The genes are the same differentially expressed genes, from the uncorrected differential expression.\n\n", sep = "")
+}
+if (!is.null(bc_clust_note_rna)) cat("**Note.** ", bc_clust_note_rna, "\n\n", sep = "")
 ```
 
 ```{r clustering-hier-rna, eval=clustering_show_rna && has_hier_rna, results='asis'}
-cat("## Hierarchical\n\n")
+cat(sprintf("## %s\n\n", clust_heading_rna("Hierarchical", "Hierarchical Clustering")))
 cat(sprintf("![Hierarchical clustering heatmap](%s){width=100%%}\n\n", hier_hm_rna))
 figure_legend("Hierarchical clustering heatmap of differentially expressed genes (rows z-scored). Row dendrogram reflects gene similarity; samples are annotated by experimental group.")
 ```
 
 ```{r clustering-partition-rna, eval=clustering_show_rna && has_part_rna, results='asis'}
-cat("## Partition {.tabset}\n\n")
+cat(sprintf("## %s {.tabset}\n\n", clust_heading_rna("Partition", "Partition Clustering")))
 cat("### Heatmap\n\n")
 cat(sprintf("![Partition clustering heatmap](%s){width=100%%}\n\n", part_hm_rna))
 figure_legend("Partition clustering heatmap. Rows are grouped by cluster (gaps separate clusters); within-cluster ordering follows the feature similarity.")
 
 if (length(part_profile_pngs_rna) > 0) {
-  cat("\n### Cluster Profiles {.tabset}\n\n")
+  cat(sprintf("\n### %s {.tabset}\n\n", clust_heading_rna("Cluster Profiles", "Cluster Profiles")))
   for (pf in part_profile_pngs_rna) {
     k <- sub(".*cluster([0-9]+)\\.png$", "\\1", basename(pf))
     cat(sprintf("\n#### Cluster %s\n\n", k))
@@ -2721,7 +2743,7 @@ if (length(part_profile_pngs_rna) > 0) {
 ```
 
 ```{r clustering-binary-rna, eval=clustering_show_rna && has_binary_rna, results='asis'}
-cat("## Binary Patterns {.tabset}\n\n")
+cat(sprintf("## %s {.tabset}\n\n", clust_heading_rna("Binary Patterns", "Binary Patterns")))
 for (bf in binary_pngs_rna) {
   pat <- sub("^Heatmap_([01]+)\\.png$", "\\1", basename(bf))
   cat(sprintf("\n### Pattern %s\n\n", pat))
@@ -2733,47 +2755,45 @@ for (bf in binary_pngs_rna) {
 
 ```{r clustering-batch-corrected-rna, eval=bc_clust_show_rna, results='asis'}
 # Built from clustering_batch_correction.tsv (bc_clust, see the discovery
-# chunk): what ran or why it was skipped, not what the config asked for.
-bc_method <- bc_clust$method
-bc_part_hm <- bc_clust$partition_heatmap
-bc_binary <- bc_clust$binary_heatmaps
+# chunk): the clustering of the uncorrected values, run only when the
+# batch-corrected values are canonical.
+cmp_tag <- rna_clustering_title_tag(bc_record, comparison = TRUE)
 bc_cmp_file <- file.path(datasets_dir, "clustering_batch_comparison.tsv")
 
-cat(sprintf("## Batch-corrected (%s) {.tabset}\n\n", bc_method))
-if (identical(bc_clust$status, "skipped")) {
-  cat(bc_clust$note, "\n\n")
-} else {
-  cat("The same differentially expressed genes were clustered again on the batch-corrected expression values, with the same settings. ",
-      "This view is exploratory. The Excel gene order, the cluster-based enrichment and the interactive app use the clusters of the uncorrected data. ",
-      "Cluster numbers are assigned separately in each run, so equal numbers do not mean the same cluster.\n\n", sep = "")
-  if (!is.null(bc_clust$note)) cat("**Note.** ", bc_clust$note, "\n\n", sep = "")
+cat(sprintf("## %s {.tabset}\n\n", cmp_tag))
+cat("The same differentially expressed genes clustered on the uncorrected expression values, with the same settings, for comparison with the batch-corrected clustering above. ",
+    "Cluster numbers are assigned separately in each run, so equal numbers do not mean the same cluster.\n\n", sep = "")
 
-  if (!is.na(bc_part_hm)) {
-    cat("### Partition heatmap\n\n")
-    cat(sprintf("![Partition clustering heatmap, batch-corrected](%s){width=100%%}\n\n", bc_part_hm))
-    figure_legend(sprintf("Partition clustering heatmap of the batch-corrected (%s) expression values.", bc_method))
+if (bc_hier_rna) {
+  cat(sprintf("### %s\n\n", tag_plot_title("Hierarchical Clustering", cmp_tag)))
+  cat(sprintf("![Hierarchical clustering heatmap, uncorrected](%s){width=100%%}\n\n", bc_clust$hierarchical_heatmap))
+  figure_legend("Hierarchical clustering heatmap of the uncorrected expression values (rows z-scored).")
+}
+if (!is.na(bc_clust$partition_heatmap)) {
+  cat(sprintf("### %s\n\n", tag_plot_title("Partition Clustering", cmp_tag)))
+  cat(sprintf("![Partition clustering heatmap, uncorrected](%s){width=100%%}\n\n", bc_clust$partition_heatmap))
+  figure_legend("Partition clustering heatmap of the uncorrected expression values.")
+}
+if (length(bc_clust$binary_heatmaps) > 0) {
+  cat(sprintf("\n### %s {.tabset}\n\n", tag_plot_title("Binary Patterns", cmp_tag)))
+  for (bf in bc_clust$binary_heatmaps) {
+    pat <- sub("^Heatmap_([01]+)\\.png$", "\\1", basename(bf))
+    cat(sprintf("\n#### Pattern %s\n\n", pat))
+    cat(sprintf("![Binary pattern %s, uncorrected](%s){width=100%%}\n\n", pat, bf))
   }
-  if (length(bc_binary) > 0) {
-    cat("\n### Binary patterns {.tabset}\n\n")
-    for (bf in bc_binary) {
-      pat <- sub("^Heatmap_([01]+)\\.png$", "\\1", basename(bf))
-      cat(sprintf("\n#### Pattern %s\n\n", pat))
-      cat(sprintf("![Binary pattern %s, batch-corrected](%s){width=100%%}\n\n", pat, bf))
-    }
-  }
-  if (file.exists(bc_cmp_file)) {
-    bc_cmp <- read.delim(bc_cmp_file, stringsAsFactors = FALSE)
-    cat("\n### Comparison\n\n")
-    cat("Number of genes by their cluster in the uncorrected data (rows) and in the batch-corrected data (columns). ",
-        "Genes that stay together fall in one cell of a row; a row spread over several columns is a cluster that the correction split. ",
-        "The per-gene table is `Datasets/clustering_batch_comparison.tsv`.\n\n", sep = "")
-    bc_tab <- table(Uncorrected = bc_cmp$cluster_uncorrected,
-                    `Batch-corrected` = bc_cmp$cluster_batch_corrected, useNA = "ifany")
-    bc_tab_df <- as.data.frame.matrix(bc_tab)
-    bc_tab_df <- cbind(`Uncorrected (rows) / batch-corrected (columns)` = rownames(bc_tab_df), bc_tab_df)
-    print(knitr::kable(bc_tab_df, row.names = FALSE))
-    cat("\n\n")
-  }
+}
+if (file.exists(bc_cmp_file)) {
+  bc_cmp <- read.delim(bc_cmp_file, stringsAsFactors = FALSE)
+  cat("\n### Comparison\n\n")
+  cat("Number of genes by their cluster in the uncorrected data (rows) and in the batch-corrected data (columns). ",
+      "Genes that stay together fall in one cell of a row; a row spread over several columns is a cluster that the correction split. ",
+      "The per-gene table is `Datasets/clustering_batch_comparison.tsv`.\n\n", sep = "")
+  bc_tab <- table(Uncorrected = bc_cmp$cluster_uncorrected,
+                  `Batch-corrected` = bc_cmp$cluster_batch_corrected, useNA = "ifany")
+  bc_tab_df <- as.data.frame.matrix(bc_tab)
+  bc_tab_df <- cbind(`Uncorrected (rows) / batch-corrected (columns)` = rownames(bc_tab_df), bc_tab_df)
+  print(knitr::kable(bc_tab_df, row.names = FALSE))
+  cat("\n\n")
 }
 ```
 
@@ -3420,7 +3440,10 @@ files_tbl <- data.frame(
   ),
   Description = c(
     "Excel workbook with all genes and DE statistics (p < 0.05)",
-    "Excel workbook with DE genes only (p < 0.05)",
+    paste0("Excel workbook with DE genes only (p < 0.05)",
+           if (isTRUE(as.logical(bc_record$canonical[1]))) {
+               "; its clustering and `.zscore` columns come from the batch-corrected values, its `.norm` and `Mean.*` columns are DESeq2-normalized counts"
+           }),
     "Full results table (TSV) — all genes with fold changes, p-values, and pass flags",
     "DESeq2 summary for significant genes",
     "DE gene counts per contrast (up/down/total)",

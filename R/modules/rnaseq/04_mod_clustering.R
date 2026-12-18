@@ -8,9 +8,12 @@
 #' @param de_res DE results list (will build summary_df from this)
 #' @param config full YAML config list
 #' @param out_dir output run directory
+#' @param title_tag Text appended to every clustering plot title, saying which
+#'   expression values were clustered ([rna_clustering_title_tag()]); `NULL`
+#'   (default, no batch correction) keeps the standard titles.
 #'
 #' @return list(plots, files, excel_order, objects)
-mod_rnaseq_clustering <- function(pre, de_res, config, out_dir) {
+mod_rnaseq_clustering <- function(pre, de_res, config, out_dir, title_tag = NULL) {
   stopifnot(is.character(out_dir), length(out_dir) == 1)
   
   assert_pre_contract(pre, stage = "rna")
@@ -100,7 +103,8 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir) {
   if (isTRUE(flags$hierarchical)) {
     h <- .run_hierarchical_step(expr_mat, pre$meta, de_features, cfg,
                                 annot_col, annot_context,
-                                file.path(clustering_dir, "Hierarchical"))
+                                file.path(clustering_dir, "Hierarchical"),
+                                title_tag = title_tag)
     written                <- c(written, h$files)
     plots$p_cluster_hier   <- h$plot
     if (!is.null(h$table_df)) plots$cl_tbl <- h$table_df
@@ -111,7 +115,8 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir) {
   
   if (isTRUE(flags$partition)) {
     p <- .run_partition_step(expr_mat, pre$meta, de_features, cfg, annot_col,
-                             file.path(clustering_dir, "Partition_clustering"))
+                             file.path(clustering_dir, "Partition_clustering"),
+                             title_tag = title_tag)
     written                  <- c(written, p$files)
     plots                    <- c(plots, p$plots)
     plots$pt_tbl             <- p$table_df
@@ -133,7 +138,8 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir) {
       summary_df      = summary_df,
       cfg             = cfg,
       annot_context   = annot_context,
-      out_dir         = file.path(clustering_dir, "Binary_patterns")
+      out_dir         = file.path(clustering_dir, "Binary_patterns"),
+      title_tag       = title_tag
     )
     written                       <- c(written, b$files)
     objects$patterns              <- b$patterns

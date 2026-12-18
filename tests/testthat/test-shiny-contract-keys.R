@@ -311,23 +311,6 @@ test_that("a batch_qc block written before `corrected` existed stays valid", {
     expect_true(validate_batch_qc_payload(old))
 })
 
-test_that("clust_keys_corrected is in a batch_qc block only when it is given", {
-    skip_if_not_installed("ggplot2")
-    # Not given (proteomics): the block keeps the shape it has always had.
-    expect_false("clust_keys_corrected" %in% names(valid_bq()))
-
-    bq <- new_batch_qc_payload("limma", "Batch", "Condition", FALSE, bq_de(),
-                               list(bq_plot("u"), bq_plot("c")), bq_columns()[2, ],
-                               clust_keys_corrected = TRUE)
-    expect_identical(bq$clust_keys_corrected, TRUE)
-    expect_true(validate_batch_qc_payload(bq))
-
-    bq$clust_keys_corrected <- NA
-    expect_error(validate_batch_qc_payload(bq), "\\$clust_keys_corrected must be")
-    bq$clust_keys_corrected <- "yes"
-    expect_error(validate_batch_qc_payload(bq), "\\$clust_keys_corrected must be")
-})
-
 test_that("validate_batch_qc_payload checks each corrected entry on its own", {
     skip_if_not_installed("ggplot2")
     with_corrected <- function(corr) {

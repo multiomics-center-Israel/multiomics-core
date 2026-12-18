@@ -153,9 +153,27 @@ described first; proteomics follows below.
 **RNA-seq** (`modes.rna.batch_correction`): the figures of the HTML report's
 "Batch Correction (exploratory)" section. `method`, `batch_cols` (character vector) and
 `group_col` describe the correction that ran, from its runtime record.
-`qc_keys_corrected` says whether this payload's `expr_norm`, `pca_*` and
-`samples_hm` hold corrected values; it is `FALSE` in RNA-seq, where every other
-key is uncorrected and the corrected values appear only in `batch_qc`. `de`
+`qc_keys_corrected` says whether this payload's canonical keys hold corrected
+values. In RNA-seq it can be either (ADR 0013):
+
+- `TRUE` when the correction ran and protects the clustering group (the
+  clustering group is the group the correction kept, or determined by it), or
+  ran with clustering disabled. Then, as in proteomics, `expr_norm`,
+  `de_expr_norm`, `expr_long`, `pca_object`, `pca_scores`, `pca_3d`,
+  `samples_hm` and every `clust_*` key hold **corrected** values, and so do the
+  `order` and `<sample>.zscore` columns of `de_final_table`. The uncorrected
+  side is in `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`), and
+  the entries of `batch_qc$corrected` are `NULL`: no matrix is stored twice.
+- `FALSE` when the correction ran but does not protect the clustering group.
+  Every canonical key is uncorrected, as in a run without a correction, the
+  corrected values were not clustered, and the corrected side is in
+  `batch_qc$corrected` (below).
+
+Whichever it is, `expr_raw` and the `<sample>.norm` and `Mean.*` columns of
+`de_final_table` are uncorrected (filtered and DESeq2-normalized counts), and
+the DE statistics never see corrected values. With `qc_keys_corrected` `TRUE`,
+the `.zscore` columns therefore do not derive from the `.norm` columns next to
+them; they are the z-scores of `expr_norm`. `de`
 says how the differential analysis treated batch: `fitted` (`FALSE` for
 pre-computed DE tables), `input` (`"uncorrected"`: the corrected values never
 enter the RNA-seq DE) and `batch_covariate` (batch in the DE model, via
@@ -166,36 +184,25 @@ axes are not comparable, and they are a different PCA from `pca_object` (other
 genes, other variance percentages). `figures$samples_hm` (sample distances)
 and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
 (`uncorrected`, `corrected`); a pair is `NULL` unless both sides were drawn, as
-in the report. The uncorrected `samples_hm` is the same figure as the canonical
-`samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
+in the report. The side the canonical keys hold is the same figure as the
+canonical `samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
 objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
 `grid`/`gtable` for the heatmaps.
 
-`corrected` holds the batch-corrected counterparts of three canonical keys, so
-the app can draw its uncorrected views again from corrected values with the
-same code: `pca_object` (prcomp, from the same call as the canonical
-`pca_object`, on the corrected QC matrix), `pca_3d` (plotly; built only when
-the canonical `pca_3d` was, so the sample-count limit applies to both) and
-`expr_norm` (the corrected analysis matrix, counterpart of the canonical
-`expr_norm`). Each entry is `NULL` when it was not built, and `corrected` is
-absent from blocks written before it existed: check each entry on its own.
-The corrected PCA is fitted separately from the uncorrected one, so their axes
-are not comparable.
-
-`clust_keys_corrected` (RNA-seq only) says which matrix the clustering keys
-were computed on: `clust_partition`, `clust_patterns`, `clust_patterns_list`,
-the `clust_heatmap*` objects, and the `order` and `<sample>.zscore` columns of
-`de_final_table`. `FALSE`: the uncorrected matrix, the canonical `expr_norm`.
-`TRUE`: the batch-corrected matrix, `batch_qc$corrected$expr_norm`. Any view
-that combines cluster assignments with expression values (cluster heatmaps,
-expression profiles, z-scores computed in the app) must then take its values
-from that same matrix, or the clusters and the values shown with them
-disagree. The `<sample>.norm` and `Mean.*` columns are not clustering keys:
-they are the DESeq2-normalized counts and stay uncorrected either way. The
-field is absent when `batch_qc` is `NULL` (no correction ran; the clustering is
-uncorrected), in proteomics, and in blocks written before it existed; treat
-absent as `FALSE`. The pipeline writes `FALSE` for now; it becomes `TRUE` only
-when the clustering of the corrected matrix is the canonical one (ADR 0013).
+`corrected` (with `qc_keys_corrected` `FALSE`) holds the batch-corrected
+counterparts of three canonical keys, so the app can draw its views again from
+corrected values with the same code: `pca_object` (prcomp, from the same call
+as the canonical `pca_object`, on the corrected QC matrix), `pca_3d` (plotly;
+built only when the canonical `pca_3d` was, so the sample-count limit applies
+to both) and `expr_norm` (the corrected analysis matrix, counterpart of the
+canonical `expr_norm`). With `qc_keys_corrected` `TRUE`, `uncorrected` holds the
+same three entries for the uncorrected side and `corrected` has them `NULL`.
+Each matrix is on the scale of the canonical `expr_norm` it stands for (the
+corrected analysis matrix corrects `expr_norm`, the corrected PCA the QC
+matrix of the canonical PCA). Each entry is `NULL` when it was not built, and
+`corrected` is absent from blocks written before it existed: check each entry
+on its own. The corrected PCA is fitted separately from the uncorrected one,
+so their axes are not comparable.
 
 **Proteomics** (`modes.proteomics.batch_correction`): here the correction
 replaces the QC matrix, so the canonical `expr_norm`, `pca_object`,
@@ -215,8 +222,7 @@ adds the uncorrected side:
   contrast and size, not a single figure to pair.
 - `uncorrected`: `pca_object` (prcomp), `pca_3d` (plotly; only when the
   canonical `pca_3d` was built) and `expr_norm` (the single imputation draw the
-  correction was fitted on, before it). This entry exists only in proteomics.
-  `corrected` is present with its three entries `NULL`: the corrected side is
+  correction was fitted on, before it). `corrected` is present with its three entries `NULL`: the corrected side is
   the canonical keys, and is not stored twice.
 - `method` is `"combat"` or `"probatch"`, from the runtime record; `batch_cols`
   is the batch column. `group_col` is always `NA`: the proteomics correction
@@ -244,21 +250,41 @@ if (!is.null(bq)) {
   pr <- bq$corrected$pca_object                   # NULL in older blocks
   if (!is.null(pr)) summary(pr)
 
-  # RNA-seq: the matrix the clustering keys belong to (absent = FALSE).
-  clust_expr <- if (isTRUE(bq$clust_keys_corrected)) bq$corrected$expr_norm else payload$expr_norm
-
-  # The side the canonical keys do not hold: `corrected` in RNA-seq,
-  # `uncorrected` in proteomics.
+  # The side the canonical keys do not hold: `uncorrected` in proteomics and
+  # in RNA-seq with qc_keys_corrected TRUE, `corrected` otherwise.
   other <- if (isTRUE(bq$qc_keys_corrected)) bq$uncorrected else bq$corrected
   if (!is.null(other$expr_norm)) dim(other$expr_norm)
+
+  # Label each side by what it holds, not by its position.
+  canonical_label <- if (isTRUE(bq$qc_keys_corrected)) "Batch-corrected" else "Uncorrected"
+  other_label     <- if (isTRUE(bq$qc_keys_corrected)) "Uncorrected" else "Batch-corrected"
 }
 ```
+
+**What the app needs to change (RNA-seq).** Nothing in its clustering views:
+cluster heatmaps and profiles are drawn from `de_expr_norm` and the `clust_*`
+keys, which are always on the same matrix. Only the before/after views that
+pair a canonical key with its `batch_qc` counterpart:
+
+1. **Before/after PCA and Sample Distance Heatmap.** Take the other side from
+   `bq$uncorrected` when `bq$qc_keys_corrected` is `TRUE`, else from
+   `bq$corrected`, as in the snippet above (proteomics already needs this).
+   Do not assume the canonical `pca_object` / `samples_hm` are uncorrected in
+   RNA-seq.
+2. **Titles.** Label the canonical views "Batch-corrected" when
+   `qc_keys_corrected` is `TRUE` (and the other side "Uncorrected"), as the
+   report does. Without `batch_qc`, keep the current titles.
+
+Payloads without `batch_qc`, or with `qc_keys_corrected` `FALSE`, read as
+before.
 
 ## 4. Where the omics differ
 
 ### 4.1 What `expr_norm` is
 
-- **RNA-seq:** the normalized working matrix (`pre$expr_work`).
+- **RNA-seq:** the normalized working matrix (`pre$expr_work`), or its
+  batch-corrected copy when `batch_qc$qc_keys_corrected` is `TRUE` (section 3).
+  `expr_raw` is uncorrected either way.
 - **Proteomics:** a single imputation draw (`pre$expr_imp_single`), seeded so it
   is reproducible. The QC/PCA objects and the clustering objects in the payload
   are based on this matrix. The differential-abundance statistics are **not**
@@ -559,14 +585,16 @@ If the app was written against an earlier payload, these are the differences.
 12. **`batch_qc` in proteomics** (section 3): filled when a proteomics batch
     correction ran, with `qc_keys_corrected = TRUE` and a new entry
     `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`). Additive: the
-    canonical proteomics keys are unchanged, RNA-seq blocks have no
-    `uncorrected` entry, and proteomics payloads written earlier have
+    canonical proteomics keys are unchanged, RNA-seq blocks had no
+    `uncorrected` entry (until item 14), and proteomics payloads written earlier have
     `batch_qc` `NULL`.
 13. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
-14. **`batch_qc$clust_keys_corrected`** (RNA-seq, section 3): which matrix
-    the clustering keys come from. Additive and always `FALSE` for now; absent
-    in proteomics and in older blocks (treat absent as `FALSE`).
+14. **RNA-seq `qc_keys_corrected` can be `TRUE`** (section 3): when the batch
+    correction protects the clustering group, the canonical expression, PCA,
+    sample-distance and clustering keys are batch-corrected, and
+    `batch_qc$uncorrected` holds the uncorrected side, as in proteomics. No key
+    or field was added; payloads without a correction are unchanged.
 
 ## 8. Open items and questions for the app owner
 
@@ -584,11 +612,6 @@ Not verified against the app:
 4. **Empty results:** `de_sig_stats` is `NULL` for proteomics but a zero-row
    data.frame for RNA-seq and metabolomics when nothing passes. Which should the
    app expect? (To be aligned once known.)
-5. **RNA-seq clustering on batch-corrected values** (`batch_qc$clust_keys_corrected`,
-   section 3): which app views redraw clusters, cluster heatmaps, expression
-   profiles or z-scores from `expr_norm` / `de_expr_norm`? Each needs to read
-   `batch_qc$corrected$expr_norm` when the field is `TRUE`. The pipeline will
-   not set it to `TRUE` until the app does this.
 
 Open on the pipeline side (not blocking this handoff):
 
