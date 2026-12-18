@@ -29,6 +29,10 @@ pipe_lipidomics <- function() {
                 if (!is.null(cfg$files$metadata) && nzchar(cfg$files$metadata)) {
                     paths <- c(paths, resolve_raw_path(config, cfg$files$metadata))
                 }
+                sm_path <- cfg$files[["sample_map"]]
+                if (!is.null(sm_path) && nzchar(sm_path)) {
+                    paths <- c(paths, resolve_raw_path(config, sm_path))
+                }
                 paths
             },
             format = "file"
