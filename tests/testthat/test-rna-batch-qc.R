@@ -775,8 +775,9 @@ test_that("the canonical pre swaps only the analysis matrix", {
     pre <- make_bc_pre()
     corrected <- compute_rna_batch_correction(pre, bc_config())
     canonical <- select_rna_canonical(pre, rna_corrected_pre(pre, corrected), corrected)
-    expect_equal(unclass(canonical$expr_work), unclass(corrected$expr_work),
-                 ignore_attr = TRUE)
+    # The corrected values and their dimnames; only the attributes differ.
+    expect_identical(dimnames(canonical$expr_work), dimnames(corrected$expr_work))
+    expect_equal(as.vector(canonical$expr_work), as.vector(corrected$expr_work))
     # Same scale label as the matrix it corrects.
     expect_identical(attr(canonical$expr_work, "method"), attr(pre$expr_work, "method"))
     for (k in setdiff(names(pre), "expr_work")) {
