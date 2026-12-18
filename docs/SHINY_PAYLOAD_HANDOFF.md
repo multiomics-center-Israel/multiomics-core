@@ -161,7 +161,8 @@ values. In RNA-seq it can be either (ADR 0013):
   ran with clustering disabled. Then, as in proteomics, `expr_norm`,
   `de_expr_norm`, `expr_long`, `pca_object`, `pca_scores`, `pca_3d`,
   `samples_hm` and every `clust_*` key hold **corrected** values, and so do the
-  `order` and `<sample>.zscore` columns of `de_final_table`. The uncorrected
+  `order` and `<sample>.zscore` columns of `de_final_table` (present only when
+  the hierarchical clustering ran, see 4.2). The uncorrected
   side is in `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`), and
   the entries of `batch_qc$corrected` are `NULL`: no matrix is stored twice.
 - `FALSE` when the correction ran but does not protect the clustering group.

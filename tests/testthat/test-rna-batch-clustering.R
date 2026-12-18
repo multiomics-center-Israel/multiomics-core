@@ -336,6 +336,10 @@ test_that("the report view of the comparison does not depend on the canonical cl
                           fixed = TRUE)))
     expect_true(any(grepl('clust_heading_rna("Hierarchical", "Hierarchical Clustering")', src,
                           fixed = TRUE)))
+    # Only the hierarchical step gives the Excel its clustering and z-score
+    # columns, so the text claims corrected Excel z-scores only when it ran.
+    expect_match(discover, "hier_ran_rna <- file.exists(hier_hm_rna)", fixed = TRUE)
+    expect_equal(sum(grepl("hier_ran_rna", src, fixed = TRUE)), 3L)
 })
 
 # --- Target tracking ----------------------------------------------------------

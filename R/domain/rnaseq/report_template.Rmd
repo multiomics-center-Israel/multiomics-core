@@ -2651,6 +2651,10 @@ clustering_root_rna <- file.path(rna_dir, "Clustering")
 hier_cfg_rna <- rna_cfg$clustering$steps$hierarchical
 hier_hm_rna <- file.path(clustering_root_rna, "Hierarchical", "Hierarchical_DE_heatmap.png")
 has_hier_rna <- isTRUE(hier_cfg_rna$show_in_report) && isTRUE(hier_cfg_rna$enabled %||% TRUE) && file.exists(hier_hm_rna)
+# Whether this run's hierarchical step ran (the module clears Clustering/ first):
+# only that step gives the DE Excel tables their order, cluster and z-score
+# columns; without it the .zscore columns are computed from the filtered counts.
+hier_ran_rna <- file.exists(hier_hm_rna)
 part_root_rna  <- file.path(clustering_root_rna, "Partition_clustering")
 binary_dir_rna <- file.path(clustering_root_rna, "Binary_patterns")
 
@@ -2711,8 +2715,12 @@ if (has_hier_rna) cat("- **Hierarchical** — bottom-up tree built from gene-by-
 cat("- **Partition** — splits genes into clusters with similar expression trajectories across groups.\n")
 cat("- **Binary patterns** — assigns each gene to an on/off (1/0) pattern across groups based on correlation.\n\n")
 if (identical(clust_tag_rna, "Batch-corrected")) {
-  cat("The clusters are based on the batch-corrected expression values, and so are the cluster-based enrichment and, in the DE Excel tables, the clustering columns (order, cluster IDs, binary patterns) and the `<sample>.zscore` columns. ",
-      "The `<sample>.norm` and `Mean.*` columns of those tables are DESeq2-normalized counts, not batch-corrected, and so are not the values the z-scores were computed from. ",
+  cat("The clusters are based on the batch-corrected expression values, and so is the cluster-based enrichment. ",
+      if (hier_ran_rna) {
+          paste0("In the DE Excel tables, the clustering columns (order, cluster IDs, binary patterns) and the `<sample>.zscore` columns also come from the batch-corrected values, while the `<sample>.norm` and `Mean.*` columns are DESeq2-normalized counts, not batch-corrected, and so are not the values the z-scores were computed from. ")
+      } else {
+          paste0("Hierarchical clustering did not run, so the DE Excel tables have no clustering columns, and their `<sample>.zscore` columns are computed from the filtered counts, not from the clustered values. ")
+      },
       "The genes are the same differentially expressed genes, from the uncorrected differential expression.\n\n", sep = "")
 }
 if (!is.null(bc_clust_note_rna)) cat("**Note.** ", bc_clust_note_rna, "\n\n", sep = "")
@@ -3441,7 +3449,7 @@ files_tbl <- data.frame(
   Description = c(
     "Excel workbook with all genes and DE statistics (p < 0.05)",
     paste0("Excel workbook with DE genes only (p < 0.05)",
-           if (isTRUE(as.logical(bc_record$canonical[1]))) {
+           if (isTRUE(as.logical(bc_record$canonical[1])) && hier_ran_rna) {
                "; its clustering and `.zscore` columns come from the batch-corrected values, its `.norm` and `Mean.*` columns are DESeq2-normalized counts"
            }),
     "Full results table (TSV) — all genes with fold changes, p-values, and pass flags",

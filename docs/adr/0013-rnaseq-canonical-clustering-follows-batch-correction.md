@@ -34,8 +34,9 @@ the correction kept.
    switched to corrected values. It picks `rna_pre_canonical` (`rna_pre` with
    the corrected analysis matrix) and the corrected QC objects
    (`rna_qc_corrected_obj`, built from the corrected QC matrix). The canonical
-   clustering runs on `rna_pre_canonical`, so the Excel clustering columns and
-   z-scores, the cluster-based ORA and the payload's `clust_*` keys follow it.
+   clustering runs on `rna_pre_canonical`, so the cluster-based ORA, the
+   payload's `clust_*` keys and, where the hierarchical step gives the Excel its
+   clustering order, the Excel clustering and z-score columns follow it.
 3. **Follow proteomics in the payload.** When canonical, the payload's
    `expr_norm`, `de_expr_norm`, `expr_long`, `pca_*`, `samples_hm` and
    `clust_*` are corrected, `batch_qc$qc_keys_corrected` is `TRUE`, and the
@@ -79,11 +80,14 @@ the correction kept.
 ## Consequences
 
 - For runs whose correction protects the clustering group, clustering-derived
-  results change: cluster numbers, Excel order and z-scores, cluster ORA (and
+  results change: cluster numbers, Excel order and z-scores (where the
+  hierarchical step ran), cluster ORA (and
   the omics bundle's cluster ORA, through `pathway_res`), and the payload's
   expression and PCA keys.
 - In the Excel, `.zscore` columns no longer derive from the `.norm` columns
-  next to them in those runs; the report says so.
+  next to them in those runs; the report says so. Without the hierarchical
+  step the Excel has no clustering columns and its `.zscore` columns are
+  computed from the filtered counts, as before this decision.
 - The app's before/after PCA and sample-distance views must pick the other side
   by `qc_keys_corrected` and title the sides accordingly.
 - Proteomics and the other omics are not affected.

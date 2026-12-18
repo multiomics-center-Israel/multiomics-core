@@ -441,10 +441,11 @@ rna_batch_correction_sentence <- function(record_tbl) {
 
     use <- if (isTRUE(as.logical(rec$canonical))) {
         paste0(
-            "The corrected values replaced the uncorrected ones for the clustering, the ",
-            "clustering columns and z-scores of the Excel tables and the cluster-based ",
-            "enrichment, where these were run, and for the expression and sample-structure ",
-            "views of the interactive app. Differential expression, the normalized counts and ",
+            "The corrected values replaced the uncorrected ones for the clustering and the ",
+            "cluster-based enrichment, where these were run, for the order, cluster and ",
+            "z-score columns of the Excel tables where the hierarchical clustering produced ",
+            "them, and for the expression and sample-structure views of the interactive app. ",
+            "Differential expression, the normalized counts and ",
             "group means of the Excel tables, gene set enrichment (GSEA) and the QC figures ",
             "outside the batch-correction section used the uncorrected data. ")
     } else {
