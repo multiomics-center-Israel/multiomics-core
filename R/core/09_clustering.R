@@ -34,6 +34,7 @@
 #' @param counts_cutoff_high Minimum count for "1" positions (overrides config)
 #' @param counts_cutoff_low Maximum count for "0" positions; NULL disables (overrides config)
 #' @param feature_term Noun used in pattern-plot titles ("genes" by default; pass "features" for non-transcriptomic omics such as metabolomics)
+#' @param title_tag Optional text appended to each pattern-plot title ([tag_plot_title()]); NULL keeps the titles.
 #' @return List with files (paths), plots (ggplot objects), best (pattern assignments)
 run_binary_patterns <- function(expr_mat_corr,
                                 expr_mat_counts = NULL,
@@ -46,7 +47,8 @@ run_binary_patterns <- function(expr_mat_corr,
                                 counts_cutoff_high = 0,
                                 counts_cutoff_low = NULL,
                                 annot_context = NULL,
-                                feature_term = "genes") {
+                                feature_term = "genes",
+                                title_tag = NULL) {
   stopifnot(is.matrix(expr_mat_corr) || is.data.frame(expr_mat_corr))
   expr_mat_corr <- as.matrix(expr_mat_corr)
   stopifnot(is.data.frame(meta))
@@ -231,7 +233,8 @@ run_binary_patterns <- function(expr_mat_corr,
       annotation_row_builder = TRUE,
       annotation_row_context = annot_context,
       out_file = f_hm,
-      title = sprintf("Pattern %s (%d %s)", pat, length(feats_pat), feature_term),
+      title = tag_plot_title(sprintf("Pattern %s (%d %s)", pat, length(feats_pat), feature_term),
+                             title_tag),
       cluster_cols = FALSE
     )
     
@@ -1065,9 +1068,11 @@ write_clustering_legacy_profiles <- function(expr_mat, meta, clusters, cfg, out_
 #' @param clusters Named integer vector (feature IDs -> cluster numbers)
 #' @param cfg Mode config list
 #' @param out_dir Output directory
+#' @param title_tag Optional text appended to each profile title ([tag_plot_title()])
 #' @return list(files = character vector of written paths, plots = named list of ggplots)
 #' @export
-save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir) {
+save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir,
+                                         title_tag = NULL) {
   requireNamespace("gridExtra", quietly = TRUE)
   
   group_col  <- get_clustering_group_col(cfg, meta)
@@ -1091,7 +1096,8 @@ save_cluster_profile_outputs <- function(expr_mat, meta, clusters, cfg, out_dir)
   
   color_label <- if (!is.null(color_col)) color_col else NULL
   plot_list <- build_cluster_profile_plots(long_df, x_label = x_axis_col,
-                                           color_label = color_label)
+                                           color_label = color_label,
+                                           title_tag = title_tag)
   if (length(plot_list) == 0) return(list(files = character(0), plots = list()))
   
   written <- character(0)
@@ -1288,9 +1294,12 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
 #' @param annot_context list passed to wrap_clustering_heatmap as
 #'   \code{annotation_row_context}.
 #' @param out_dir destination directory for this step's outputs.
+#' @param title_tag Optional text appended to the heatmap title
+#'   ([tag_plot_title()]), e.g. which expression values it shows.
 #' @return list(files, plot, payload, clusters, excel_order, table_df)
 .run_hierarchical_step <- function(expr_mat, meta, de_features, cfg,
-                                   annot_col, annot_context, out_dir) {
+                                   annot_col, annot_context, out_dir,
+                                   title_tag = NULL) {
   ensure_dir(out_dir)
   hcfg <- cfg$clustering$steps$hierarchical %||% list()
   
@@ -1342,7 +1351,8 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     # same default wrap_clustering_heatmap() would build, unless it chose
     # another annotation on purpose (proteomics effects$heatmap_annotations).
     annotation_col         = annot_col,
-    title = sprintf("Hierarchical Clustering (%d DE features)", length(de_features))
+    title = tag_plot_title(
+      sprintf("Hierarchical Clustering (%d DE features)", length(de_features)), title_tag)
   )
   written <- f_hm
   
@@ -1391,9 +1401,11 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
 #' @param cfg mode config.
 #' @param annot_col column annotation data.frame.
 #' @param out_dir parent directory (e.g. \code{<clustering>/Partition_clustering}).
+#' @param title_tag Optional text appended to every plot title of the step
+#'   ([tag_plot_title()]).
 #' @return list(files, plots, table_df, clusters, k)
 .run_partition_step <- function(expr_mat, meta, de_features, cfg,
-                                annot_col, out_dir) {
+                                annot_col, out_dir, title_tag = NULL) {
   ensure_dir(out_dir)
   
   part_res <- perform_partition_clustering_effects(
@@ -1432,7 +1444,8 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     expr_mat       = mat_ord,
     annotation_col = annot_col,
     annotation_row = annot_row,
-    title          = sprintf("Partition clustering (k=%d)", part_res$k),
+    title          = tag_plot_title(sprintf("Partition clustering (k=%d)", part_res$k),
+                                    title_tag),
     scale_rows     = TRUE,
     cluster_rows   = FALSE,
     cluster_cols   = FALSE,
@@ -1449,17 +1462,19 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     expr_mat       = expr_mat,
     clusters       = part_res$clusters,
     annotation_col = annot_col,
-    out_dir        = part_dir
+    out_dir        = part_dir,
+    title_tag      = title_tag
   )
   written <- c(written, per_clust_hm_files)
   
   # (3) per-cluster profile PNGs + multi-panel grid PDF
   prof_out <- save_cluster_profile_outputs(
-    expr_mat = expr_mat,
-    meta     = meta,
-    clusters = part_res$clusters,
-    cfg      = cfg,
-    out_dir  = part_dir
+    expr_mat  = expr_mat,
+    meta      = meta,
+    clusters  = part_res$clusters,
+    cfg       = cfg,
+    out_dir   = part_dir,
+    title_tag = title_tag
   )
   written <- c(written, prof_out$files)
   plots$cluster_profiles <- prof_out$plots
@@ -1498,11 +1513,12 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
 #' @param annot_context list of summary_df + cutoffs + id_col for row annotations.
 #' @param out_dir destination directory for binary-pattern outputs.
 #' @param feature_term Noun used in pattern-plot titles ("genes" by default; pass "features" for non-transcriptomic omics).
+#' @param title_tag Optional text appended to the pattern-plot titles ([tag_plot_title()]).
 #' @return list(files, plots, patterns, patterns_list, binary_best)
 .run_binary_patterns_step <- function(expr_mat_corr, expr_mat_counts, meta,
                                       de_features, summary_df, cfg,
                                       annot_context, out_dir,
-                                      feature_term = "genes") {
+                                      feature_term = "genes", title_tag = NULL) {
   ensure_dir(out_dir)
   bcfg <- cfg$clustering$steps$binary_patterns %||% list()
   
@@ -1518,7 +1534,8 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     counts_cutoff_high = bcfg$counts_cutoff_high %||% bcfg$counts_cutoff %||% 0,
     counts_cutoff_low  = bcfg$counts_cutoff_low %||% NULL,
     annot_context      = annot_context,
-    feature_term       = feature_term
+    feature_term       = feature_term,
+    title_tag          = title_tag
   )
   
   list(

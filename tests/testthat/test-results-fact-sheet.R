@@ -185,6 +185,16 @@ test_that("F3 PCA and correlation rows are recomputed, and say so", {
     expect_true(any(s$claim == "mean correlation within group and between groups"))
 })
 
+test_that("F3 with a batch correction, the structure rows say they are uncorrected", {
+    root <- write_run(file.path(withr::local_tempdir(), "rna"), "contrast")
+    s <- build_rnaseq_fact_sheet(root, fixture_config(),
+                                 pre = list(meta = fixture_meta()),
+                                 inputs = list(contrasts = fixture_contrasts()),
+                                 batch_record = data.frame(method = "limma"))
+    pc <- s[s$claim == "variance explained by PC1 and PC2", ]
+    expect_match(pc$source_file, "rna_norm_TMMlogCPM\\.tsv, uncorrected for batch \\(recomputed\\)")
+})
+
 test_that("F3 the collection label drops the contrast prefix", {
     root <- file.path(withr::local_tempdir(), "rna")
     write_run(root, "contrast")

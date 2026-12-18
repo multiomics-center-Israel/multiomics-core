@@ -169,8 +169,12 @@ modes:
       # Applied to a continuous log-scale matrix (VST, logCPM, or
       # log-scale preprocessed input), never to raw counts.
       # The corrected matrix is kept separately and is never DE input.
-      # Corrected values are for exploratory display and clustering;
-      # they do not show that the remaining variation is biological.
+      # When the correction protects clustering.group_col (it is the
+      # group the correction keeps, or determined by it), or clustering
+      # is off, the corrected values are used for the clustering and the
+      # app's expression and PCA views; otherwise they are only shown
+      # next to the uncorrected ones (see docs/adr/0013). They do not
+      # show that the remaining variation is biological.
       #
       # Metadata column(s) holding the batch label.
       #   limma:  1 or 2 columns
