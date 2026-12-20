@@ -3172,7 +3172,9 @@ if (norm_method != "N/A") {
 }
 
 # The test that ran: for a paired run its paired name (de_test_name()).
-de_method_text <- if (de_paired) de_test_name(de_method, paired = TRUE) else de_method
+de_method_text <- if (de_paired) {
+  de_test_name(de_method, paired = TRUE, model = de_res$pairing$model)
+} else de_method
 cat(sprintf(
   "Differential expression analysis was performed using %s%s. ", de_method_text,
   de_design_suffix
@@ -3239,12 +3241,20 @@ de_method_s <- de_method
 
 test_desc <- if (de_paired) {
   .pc <- de_res$pairing$per_contrast
+  .rho <- de_res$pairing$correlation
   paste0(
     switch(tolower(de_method_s),
-      "limma"    = "Moderated t-tests were performed using the *limma* R/Bioconductor package with the subject as a fixed effect (model ~ condition + subject), so each metabolite is compared within subjects. Each contrast's log2 fold change is the model coefficient, the estimate its p-value tests.",
+      "limma"    = if (identical(de_res$pairing$model, "duplicate_correlation")) paste0(
+        "Moderated t-tests were performed using the *limma* R/Bioconductor package with the subject as a random block (model ~ condition, fitted with a within-subject correlation estimated by duplicateCorrelation). Each contrast's log2 fold change is the model coefficient, the estimate its p-value tests.",
+        if (!is.null(.rho)) sprintf(
+          " The consensus within-subject correlation was %.2f over %d subjects; per-metabolite estimates ranged from %.2f to %.2f (10th to 90th percentile), %.0f%% of them below zero. One shared correlation is applied to every metabolite, so a metabolite whose own correlation is lower than the consensus gets a standard error that is too small, and one whose correlation is higher gets one that is too large.",
+          .rho$consensus, as.integer(.rho$n_blocks), .rho$feature_quantiles[["q10"]],
+          .rho$feature_quantiles[["q90"]], 100 * .rho$frac_negative) else "")
+      else "Moderated t-tests were performed using the *limma* R/Bioconductor package with the subject as a fixed effect (model ~ condition + subject), so each metabolite is compared within subjects. Each contrast's log2 fold change is the model coefficient, the estimate its p-value tests.",
       "t_test"   = "Paired t-tests were performed for each metabolite on the within-subject differences. Each contrast's log2 fold change is the mean within-subject difference of the tested values (normalized intensities on the log2(x + pseudocount) scale), over the subjects with a value in both groups; a metabolite with only one such subject has a fold change but no p-value.",
       "wilcoxon" = "Wilcoxon signed-rank tests were performed for each metabolite on the within-subject differences. Each contrast's log2 fold change is the mean within-subject difference of the tested values (normalized intensities on the log2(x + pseudocount) scale), over the subjects with a value in both groups; a metabolite with only one such subject has a fold change but no p-value.",
-      sprintf("Differential expression was assessed using %s.", de_test_name(de_method_s, paired = TRUE))),
+      sprintf("Differential expression was assessed using %s.",
+              de_test_name(de_method_s, paired = TRUE, model = de_res$pairing$model))),
     sprintf(" Samples were paired by the subject in the metadata column '%s'", de_res$pairing$column),
     if (!is.null(.pc) && nrow(.pc) > 0) {
       paste0("; subjects measured in both groups of each contrast: ",

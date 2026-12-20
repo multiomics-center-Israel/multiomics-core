@@ -85,9 +85,36 @@ log10 or glog10.
 - An unpaired run is unchanged. The payload gains an `analysis_info` key on
   every run (`paired: false` when unpaired).
 
+## Amendment: subject as a random block (`de.pairing_model`)
+
+Paired limma can also treat the subject as a random block:
+`de.pairing_model: "duplicate_correlation"` fits `~ condition` with one
+within-subject correlation estimated by `limma::duplicateCorrelation()`
+(`fit_dupcor_limma_contrasts()`, `03e_differential_dupcor.R`). The default,
+`"fixed_effect"`, is the model of decision 1 and is unchanged.
+
+- Only limma has the choice; the paired tests and an unpaired run stop on
+  `"duplicate_correlation"`.
+- Each contrast is read as a coefficient, as for the fixed effect, so features
+  with missing values are tested exactly.
+- The run records the consensus correlation and the spread of the
+  per-feature estimates (`de_res$pairing$correlation`), and the report states
+  both with the assumption they rest on: one correlation for every feature,
+  treated as known.
+- Lipidomics is not changed: `run_paired_de()` defaults to the fixed effect.
+
+Why an option and not a replacement: with complete pairs the two models give
+the same fold change and differ only in the variance. The random block gains
+residual degrees of freedom (no parameter per subject) and uses subjects seen
+in one group only; the fixed effect makes no assumption about how similar
+features are. Which fits a study depends on its design and on how uniform the
+within-subject correlation is, so the analyst chooses, and the report says
+which ran.
+
 ## References
 
 - ADR 0010 (lipidomics paired DE), ADR 0012 (feature populations).
 - PRs #535, #545 (engines, lipidomics), #560 (mummichog populations), #567
   (shared pairing helpers).
-- `R/domain/metabolomics/03d_de_pairing.R`, `R/domain/metabolomics/03_differential.R`.
+- `R/domain/metabolomics/03d_de_pairing.R`, `R/domain/metabolomics/03_differential.R`,
+  `R/domain/metabolomics/03e_differential_dupcor.R`.
