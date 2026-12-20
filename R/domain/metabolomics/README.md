@@ -147,7 +147,8 @@ the template comments show how to write the keys.
 Paired engines live beside `03_differential.R` and are not called by the metabolomics plan:
 `03c_differential_paired.R` (`de_paired_t_test()`, `de_paired_wilcoxon()`) and
 `03b_differential_blocked.R` (`fit_blocked_limma_contrasts()`, limma with the subject as a
-fixed effect). Lipidomics uses them when `de.paired` is set (ADR 0010).
+fixed effect). Lipidomics uses them when `de.paired` is set (ADR 0010), through the shared
+pairing rules and dispatch in `03d_de_pairing.R` (`de_pairing()`, `run_paired_de()`).
 
 ## Enrichment reference files
 

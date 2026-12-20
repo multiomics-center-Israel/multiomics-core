@@ -1,7 +1,8 @@
 # tests/testthat/test-de-paired-engines.R
 #
 # Paired tests and blocked limma for the shared DE engines
-# (R/domain/metabolomics/03c_differential_paired.R, 03b_differential_blocked.R).
+# (R/domain/metabolomics/03c_differential_paired.R, 03b_differential_blocked.R)
+# and the shared pairing rules and dispatch (03d_de_pairing.R).
 # All data is synthetic and seeded.
 #
 # The reference for every number is computed independently of the engine:
@@ -420,4 +421,67 @@ test_that("blocked limma refuses designs that cannot estimate the contrasts", {
   expect_error(fit(missing_id), "have no subject ID")
   expect_error(fit(fx$block, "D - A"), "must compare two of the groups present")
   expect_error(fit(fx$block, c("B - A", "C - A"), "only_one"), "one name per contrast")
+})
+
+
+# ---- shared pairing rules and dispatch (03d_de_pairing.R) -------------------
+
+test_that("run_paired_de keys every result by the caller's own contrast names", {
+  fx <- paired_fixture(groups = c("A", "B", "C"))
+  contrasts <- c("B - A", "C - A")
+  labels    <- c("week4_vs_baseline", "week8_vs_baseline")
+
+  for (method in c("t_test", "wilcoxon", "limma")) {
+    res <- run_paired_de(fx$mat, fx$condition, fx$block, contrasts, labels, method)
+    expect_identical(names(res$de_tables), labels)
+    expect_identical(res$per_contrast$contrast, labels)
+    expect_identical(res$per_contrast$subjects_in_both, c(6L, 6L))
+    expect_identical(res$per_contrast$features_tested,
+                     unname(vapply(res$de_tables, function(t) sum(!is.na(t$P.Value)),
+                                   integer(1))))
+  }
+
+  # The dispatch adds nothing to the engine's numbers.
+  res <- run_paired_de(fx$mat, fx$condition, fx$block, contrasts, labels, "t_test")
+  expect_equal(res$de_tables$week8_vs_baseline,
+               de_paired_t_test(fx$mat, fx$condition, "C - A", fx$block))
+  expect_null(res$de_model)
+  lim <- run_paired_de(fx$mat, fx$condition, fx$block, contrasts, labels, "limma")
+  expect_equal(lim$de_tables,
+               fit_blocked_limma_contrasts(fx$mat, fx$condition, fx$block,
+                                           contrasts, labels)$de_tables)
+})
+
+test_that("run_paired_de refuses contrast names that do not match the contrasts", {
+  fx <- paired_fixture()
+  expect_error(run_paired_de(fx$mat, fx$condition, fx$block, "B - A",
+                             c("one", "two"), "t_test"),
+               "one name per contrast")
+})
+
+test_that("the lipidomics wrappers return what the shared helpers return", {
+  fx <- paired_fixture(groups = c("A", "B", "C"))
+  contrasts <- c("B - A", "C - A")
+  labels <- vapply(contrasts, make_contrast_label, character(1), USE.NAMES = FALSE)
+  for (method in c("t_test", "limma")) {
+    expect_equal(run_lipid_paired_de(fx$mat, fx$condition, fx$block, contrasts, method),
+                 run_paired_de(fx$mat, fx$condition, fx$block, contrasts, labels, method))
+  }
+  cfg <- list(de = list(method = "wilcoxon", paired = TRUE, pairing_col = "subject"))
+  expect_identical(lipid_de_pairing(cfg, "none"), de_pairing(cfg$de, "none", "x", "y"))
+  expect_identical(lipid_de_test_name("t_test", TRUE), de_test_name("t_test", TRUE))
+})
+
+test_that("de_pairing names the mode and its transform key when it stops", {
+  rule <- function(...) de_pairing(list(...), "log10", "metabolomics", "preprocessing$transform")
+  expect_null(rule(method = "limma"))
+  expect_null(rule(paired = FALSE, pairing_col = "Pair_no"))
+  expect_identical(rule(method = "t_test", paired = TRUE, pairing_col = "Pair_no"),
+                   list(column = "Pair_no", method = "t_test"))
+  expect_error(rule(method = "limma", paired = TRUE, pairing_col = "Pair_no"),
+               "^metabolomics DE: paired limma needs preprocessing\\$transform 'log2'")
+  expect_error(rule(method = "t_test_equal", paired = TRUE, pairing_col = "Pair_no"),
+               "^metabolomics DE: .*no paired form")
+  expect_error(rule(paired = TRUE), "^metabolomics DE: .*pairing_col must name")
+  expect_error(rule(paired = "yes"), "^metabolomics DE: de\\$paired must be true or false")
 })
