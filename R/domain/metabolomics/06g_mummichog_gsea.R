@@ -331,6 +331,10 @@
 #   wilcoxon                   wilcox.test()$statistic   UNSIGNED rank-sum W
 #   precomputed                dropped by the loader     (not available)
 #
+# A paired run (de$paired, 03d_de_pairing.R) keeps the method names: paired
+# limma and the paired t-test store a signed t, the signed-rank test an
+# UNSIGNED V, so the same rule holds.
+#
 # One column name, different quantities. A signed ranking is the whole premise
 # of GSEA, so the column may only be used when the method that produced it is
 # known to put a signed score there. W is non-negative and scales with group
@@ -417,7 +421,8 @@ mmc_gsea_rank_metric <- function(de_table, de_method = NULL) {
     metric <- "logFC"
     label  <- if (!is.na(method) && method %in% .MMC_GSEA_UNSIGNED_STAT_METHODS) {
       sprintf(paste0("log2 fold change (DE method '%s' reports an unsigned ",
-                     "rank-sum statistic, which cannot order a signed ranking)"),
+                     "Wilcoxon statistic, rank-sum W or, paired, signed-rank V, ",
+                     "which cannot order a signed ranking)"),
               method)
     } else if (signed_stat) {
       sprintf("log2 fold change (DE method '%s' left no usable t statistic)",

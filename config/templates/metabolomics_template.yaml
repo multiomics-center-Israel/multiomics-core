@@ -301,6 +301,18 @@ modes:
       # This does not affect enrichment: ORA has its own choice,
       # enrichment.pvalue_column, which defaults to the RAW p-value.
       use_adjusted_pval: true
+      # Paired design (the same subjects measured in more than one group).
+      # Off unless paired is true; never inferred from a column name.
+      #   limma    -> subject as a fixed effect;  t_test -> paired t-test;
+      #   wilcoxon -> signed-rank test;  t_test_equal has no paired form and stops.
+      # Every paired method needs preprocessing.transform "log2" (the default),
+      # and pre-computed files.de_table cannot be paired.
+      # pairing_col: metadata column with the subject of every biological sample
+      # (QC samples need none). Fold changes are then within-subject log2 fold
+      # changes of the tested values. Only DE is paired; PCA, clustering,
+      # RF, PLS-DA, QEA and ssGSEA treat samples as independent.
+      paired: false
+      pairing_col: null
 
     # ---- Clustering ----
     clustering:

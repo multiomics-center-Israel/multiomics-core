@@ -798,3 +798,30 @@ test_that("the payload's cutoff fields follow de_fc_cutoff(), with the same keys
     expect_identical(both$fc_cutoff, 2)
     expect_identical(names(both), names(lin))
 })
+
+test_that("analysis_info states the test that ran and its pairing, read from the DE result", {
+    fx <- make_metab_export_fixture()
+    fx$de_res$method   <- "t_test"
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_filt")
+    p <- build_metab_payload(fx)
+    expect_identical(p$analysis_info$de_method, "t_test")
+    expect_identical(p$analysis_info$de_test, "Welch's t-test")
+    expect_identical(p$analysis_info$fold_change_from, "expr_filt")
+    expect_false(p$analysis_info$paired)
+    expect_null(p$analysis_info$pairing_column)
+    expect_null(p$analysis_info$pairing_per_contrast)
+
+    per_contrast <- data.frame(contrast = "A_vs_B", subjects_in_both = 3L,
+                               features_tested = 5L, stringsAsFactors = FALSE)
+    fx$de_res$paired   <- TRUE
+    fx$de_res$pairing  <- list(column = "Pair_no", per_contrast = per_contrast)
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")
+    p <- build_metab_payload(fx)
+    expect_identical(p$analysis_info$de_test, "the paired t-test")
+    expect_true(p$analysis_info$paired)
+    expect_identical(p$analysis_info$pairing_column, "Pair_no")
+    expect_identical(p$analysis_info$pairing_per_contrast, per_contrast)
+    expect_identical(p$analysis_info$fold_change_from, "expr_unscaled")
+    # A paired run hands on no model; nothing stands in for one.
+    expect_null(p$de_model)
+})

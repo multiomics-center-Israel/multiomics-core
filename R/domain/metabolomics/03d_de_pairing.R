@@ -172,3 +172,59 @@ run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_
     rownames(per_contrast) <- NULL
     list(de_tables = de_tables, de_model = de_model, per_contrast = per_contrast)
 }
+
+
+# ---- metabolomics -----------------------------------------------------------
+
+#' Resolve and check the pairing a metabolomics run asks for
+#'
+#' The one reading of the metabolomics pairing config: config validation,
+#' \code{mod_metabolomics_de()} and \code{run_metabolomics_de()} (main analysis
+#' and mummichog's own feature population) all ask here. Adds to the shared
+#' rules of \code{de_pairing()}:
+#' \itemize{
+#'   \item pre-computed DE tables (\code{files$de_table}) cannot be paired:
+#'     this run did not compute them, so it cannot say how they were tested;
+#'   \item every paired method needs \code{preprocessing$transform: "log2"},
+#'     not only limma. Metabolomics has no normalized linear-scale matrix, so
+#'     the fold change of a paired test is the mean within-pair difference of
+#'     the tested (normalized, log2) matrix, which is a log2 fold change only
+#'     on log2 data.
+#' }
+#'
+#' The transform is the configured one, read with the default the
+#' preprocessing uses (\code{"log2"}). Requiring it to be \code{"log2"} is
+#' sufficient on every path: the normalizations that ignore the setting
+#' (\code{tss}, \code{pqn}, \code{eigenms}, \code{eigenms_forced},
+#' \code{bio_factor}) always apply log2 themselves.
+#'
+#' @param cfg       The \code{modes$metabolomics} config block.
+#' @param transform The configured transform (\code{preprocessing$transform},
+#'   or \code{pre$info$normalization$transform}, which records it).
+#' @return NULL for an unpaired run, otherwise list(column, method).
+#' @examples
+#' metab_de_pairing(list(de = list(method = "wilcoxon", paired = TRUE,
+#'                                 pairing_col = "Pair_no")), "log2")
+metab_de_pairing <- function(cfg, transform) {
+    if (!de_is_paired(cfg$de, "metabolomics")) return(NULL)
+
+    de_files <- unlist(cfg$files[["de_table"]])
+    if (length(de_files) > 0 && all(nzchar(de_files))) {
+        stop("metabolomics DE: de$paired is true, but files$de_table supplies ",
+             "pre-computed DE tables. This run did not compute them, so it cannot ",
+             "pair them or say how they were tested. Remove files$de_table to let ",
+             "the pipeline run the paired analysis, or set de$paired to false.",
+             call. = FALSE)
+    }
+
+    transform <- tolower(transform %||% "log2")
+    pairing <- de_pairing(cfg$de, transform, "metabolomics", "preprocessing$transform")
+    if (!identical(transform, "log2")) {
+        stop("metabolomics DE: a paired '", pairing$method, "' needs ",
+             "preprocessing$transform 'log2' (it is '", transform, "'). Its fold ",
+             "change is the mean within-pair difference of the tested matrix, which ",
+             "is a log2 fold change only on log2 data. Set the transform to 'log2', ",
+             "or set de$paired to false.", call. = FALSE)
+    }
+    pairing
+}

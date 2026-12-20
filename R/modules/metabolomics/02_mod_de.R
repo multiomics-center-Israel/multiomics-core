@@ -33,6 +33,8 @@ mod_metabolomics_de <- function(pre, config, inputs, out_dir) {
     out_ds <- dirs$datasets
 
     # ---- Run DE or load pre-computed ----
+    # Stops on a paired run with pre-computed tables, which cannot be paired.
+    metab_de_pairing(cfg, pre$info$normalization$transform)
     de_table_files <- cfg$files$de_table
     has_precomputed <- !is.null(de_table_files) && length(de_table_files) > 0 &&
                        all(nzchar(unlist(de_table_files)))

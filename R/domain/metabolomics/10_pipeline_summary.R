@@ -179,7 +179,9 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
             sample_norm  = metab_cfg$preprocessing$chosen_norm %||% norm_cfg$sample_norm %||% "pqn",
             transform    = norm_cfg$transform %||% "log2",
             scaling      = norm_cfg$scaling %||% "none",
-            de_method    = metab_cfg$de$method %||% "limma",
+            # Paired as the run recorded it, not as the config asked.
+            de_method    = paste0(metab_cfg$de$method %||% "limma",
+                                  if (isTRUE(de_res$paired)) ", paired" else ""),
             p_cutoff     = metab_cfg$de$p_cutoff %||% 0.05,
             fc_cutoff    = fc_cut$linear_fc_cutoff
         ),

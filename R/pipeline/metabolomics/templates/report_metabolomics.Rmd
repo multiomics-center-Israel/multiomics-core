@@ -498,6 +498,10 @@ if (!is.null(pre$info$normalization)) {
 }
 
 de_method <- if (!is.null(de_res$method)) de_res$method else "N/A"
+# Whether DE was paired, as run_metabolomics_de() recorded it, not as the
+# config asked. An unpaired run gets an empty suffix and reads as before.
+de_paired <- isTRUE(de_res$paired)
+de_design_suffix <- if (de_paired) sprintf(", paired by '%s'", de_res$pairing$column) else ""
 
 # DE contrasts
 # Source of truth is names(de_res$de_tables): these labels are what the DE
@@ -667,7 +671,8 @@ if (!is.na(.tm_n_before) && !is.na(.tm_n_after) && .tm_n_before > 0) {
 }
 .tm_row("DE method",
         sprintf("%s (p &le; %s, |linear FC| &ge; %s)",
-                toupper(metab_cfg$de$method %||% "limma"),
+                paste0(toupper(metab_cfg$de$method %||% "limma"),
+                       htmltools::htmlEscape(de_design_suffix)),
                 signif(metab_cfg$de$p_cutoff %||% 0.05, 3),
                 fc_cut_metab$linear_fc_cutoff))
 cat('</tbody></table>\n')
@@ -726,7 +731,7 @@ settings <- data.frame(
   ),
   Value = c(
     norm_method,
-    de_method,
+    paste0(de_method, de_design_suffix),
     as.character(metab_cfg$de$p_cutoff %||% 0.05),
     as.character(fc_cut_metab$linear_fc_cutoff),
     if (!is.null(rf_res)) "Enabled" else "Disabled",
@@ -1558,10 +1563,11 @@ if (!is.null(de_contrasts)) {
     # Pre-computed DE tables were not computed here, so this matrix is not
     # known to be the one behind them.
     .de_precomputed <- identical(tolower(de_method), "precomputed")
-    # Only limma reads every column off this matrix. The t-test and Wilcoxon
-    # methods test it, but take logFC and AveExpr from group means of the
-    # filtered pre-normalization intensities when run_metabolomics_de() has them.
-    .de_all_from_matrix <- identical(tolower(de_method), "limma")
+    # Only limma and the paired methods read every column off this matrix.
+    # The unpaired t-test and Wilcoxon methods test it, but take logFC and
+    # AveExpr from group means of the filtered pre-normalization intensities
+    # when run_metabolomics_de() has them.
+    .de_all_from_matrix <- identical(tolower(de_method), "limma") || de_paired
     cat("<p style='font-size: 0.9em; color: #555; margin-bottom: 8px;'><em>",
         if (is.null(de_tbl_expr)) {
           "Full DE results. Expression values are not shown for this run. "
@@ -3165,8 +3171,11 @@ if (norm_method != "N/A") {
   cat(sprintf("Data were normalized using %s. ", norm_method))
 }
 
+# The test that ran: for a paired run its paired name (de_test_name()).
+de_method_text <- if (de_paired) de_test_name(de_method, paired = TRUE) else de_method
 cat(sprintf(
-  "Differential expression analysis was performed using %s. ", de_method
+  "Differential expression analysis was performed using %s%s. ", de_method_text,
+  de_design_suffix
 ))
 
 cat(sprintf(
@@ -3215,7 +3224,7 @@ cat("<div style='background-color: #f5f5f5; padding: 15px; border-radius: 5px; f
 cat(sprintf(
   "Metabolomics analysis was performed using the multiomics-core pipeline (v1.0). %sDifferential expression was assessed with %s (%s <= %.2f, |FC| >= %.1f). A total of %s metabolites were quantified, with %s differentially expressed.",
   if (norm_method != "N/A") sprintf("Data were normalized using %s. ", norm_method) else "",
-  de_method, p_label_m, padj_cut_m, lfc_cut_m,
+  paste0(de_method_text, de_design_suffix), p_label_m, padj_cut_m, lfc_cut_m,
   format(as.numeric(n_metab), big.mark = ","),
   format(as.numeric(n_de_m), big.mark = ",")
 ))
@@ -3228,7 +3237,22 @@ cat("\n</div>\n")
 ```{r methods-stats, results='asis'}
 de_method_s <- de_method
 
-test_desc <- switch(tolower(de_method_s),
+test_desc <- if (de_paired) {
+  .pc <- de_res$pairing$per_contrast
+  paste0(
+    switch(tolower(de_method_s),
+      "limma"    = "Moderated t-tests were performed using the *limma* R/Bioconductor package with the subject as a fixed effect (model ~ condition + subject), so each metabolite is compared within subjects. Each contrast's log2 fold change is the model coefficient, the estimate its p-value tests.",
+      "t_test"   = "Paired t-tests were performed for each metabolite on the within-subject differences. Each contrast's log2 fold change is the mean within-subject difference of the tested values (normalized intensities on the log2(x + pseudocount) scale), over the subjects with a value in both groups; a metabolite with only one such subject has a fold change but no p-value.",
+      "wilcoxon" = "Wilcoxon signed-rank tests were performed for each metabolite on the within-subject differences. Each contrast's log2 fold change is the mean within-subject difference of the tested values (normalized intensities on the log2(x + pseudocount) scale), over the subjects with a value in both groups; a metabolite with only one such subject has a fold change but no p-value.",
+      sprintf("Differential expression was assessed using %s.", de_test_name(de_method_s, paired = TRUE))),
+    sprintf(" Samples were paired by the subject in the metadata column '%s'", de_res$pairing$column),
+    if (!is.null(.pc) && nrow(.pc) > 0) {
+      paste0("; subjects measured in both groups of each contrast: ",
+             paste(sprintf("%s, %d", .pc$contrast, .pc$subjects_in_both), collapse = "; "))
+    } else "",
+    ". Only the differential analysis is paired. Where they were run, the analyses that read its results (ORA, GSEA, mummichog) inherit the paired statistics; the analyses of the expression matrix itself (PCA, clustering, Random Forest, PLS-DA, QEA, ssGSEA) treat the samples as independent."
+  )
+} else switch(tolower(de_method_s),
   "t_test"       = "Welch's t-tests (unequal variance) were performed for each metabolite.",
   "t_test_equal" = "Student's t-tests (equal variance assumed, MetaboAnalyst convention) were performed for each metabolite.",
   "wilcoxon"     = "Wilcoxon rank-sum tests were used as a non-parametric alternative for differential expression testing.",

@@ -19,6 +19,7 @@ things work. Guidance on when to write one is in [CLAUDE.md](../../CLAUDE.md#arc
 | [0011](0011-lipidomics-paired-class-analysis.md) | The lipid class analysis of a paired study tests its totals with the paired engine of `de.method`, under the same pairing keys | Accepted |
 | [0012](0012-metabolomics-feature-populations.md) | The main metabolomics analysis and mummichog can run on different identification levels; a mummichog population of its own is normalized and tested on its own | Accepted |
 | [0013](0013-rnaseq-canonical-clustering-follows-batch-correction.md) | RNA-seq display values and clustering are batch-corrected when the correction protects the clustering group, signalled by `qc_keys_corrected` as in proteomics | Accepted |
+| [0014](0014-metabolomics-paired-differential-analysis.md) | Metabolomics paired differential analysis follows ADR 0010; every paired method needs log2, fold changes come from the tested matrix, and a paired run has no `de_model` | Accepted (decision 6 awaits the Shiny owner) |
 
 ## Format
 

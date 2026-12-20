@@ -381,6 +381,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug, summary_table, ora_plot, ora_table, gsea_plot, gsea_table, overview_table, ora_detail_table, input_counts, evidence_pathway_table, evidence_ec_table, evidence_feature_table, evidence_note, evidence_log2fc_note, p_cutoff, gsea_evidence_pathway_table, gsea_evidence_ec_table, gsea_evidence_feature_table, gsea_evidence_note)` | see 5.1 |
 | `mummichog_results_xlsx` | raw or `NULL` | bytes of the all-contrast mummichog workbook; see 5.2 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
+| `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast` | field names as in lipidomics (9.2), a subset of them; see below |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
 | `plsda_vip_df`, `plsda_explained_variance` | PLS-DA VIP table and explained variance | |
@@ -390,8 +391,19 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 `rf_*`, `plsda_*`, `enrichment_*`, `missingness`, `sample_map` and the keys in
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
 current setting; the name is historical). `mummichog`,
-`mummichog_results_xlsx` and `chosen_norm` are always present (possibly
-`NULL`). `samples_hm_w_qc` does not depend on
+`mummichog_results_xlsx`, `chosen_norm` and `analysis_info` are always present
+(possibly `NULL`).
+
+`analysis_info` describes the DE run as it was recorded, not as configured.
+`fold_change_from` names the matrix the fold changes came from (`expr_unscaled`,
+or `expr_filt` for the unpaired t-test and Wilcoxon). `paired` is `TRUE` for a
+paired run (`de.paired`, ADR 0014), with `pairing_column` and
+`pairing_per_contrast` (data.frame `contrast`, `subjects_in_both`,
+`features_tested`); both are `NULL` otherwise, and every field but `paired` is
+`NULL` when DE did not run. **A paired run has `de_model` `NULL`:** the paired
+limma fit is one model per contrast, without coefficients named by contrast,
+so none is handed on (open item 5 in section 8). Read the statistics from
+`de_stats` as for t-test and Wilcoxon runs. `samples_hm_w_qc` does not depend on
 `include_legacy`, but is present only when the corresponding QC heatmap is
 available.
 
@@ -596,6 +608,9 @@ If the app was written against an earlier payload, these are the differences.
     sample-distance and clustering keys are batch-corrected, and
     `batch_qc$uncorrected` holds the uncorrected side, as in proteomics. No key
     or field was added; payloads without a correction are unchanged.
+15. **New metabolomics extension key `analysis_info`** (section 5): the test
+    that ran and, for a paired run, its pairing. Additive. In a paired run
+    `de_model` is `NULL`, also for limma; unpaired runs are unchanged.
 
 ## 8. Open items and questions for the app owner
 
@@ -613,6 +628,9 @@ Not verified against the app:
 4. **Empty results:** `de_sig_stats` is `NULL` for proteomics but a zero-row
    data.frame for RNA-seq and metabolomics when nothing passes. Which should the
    app expect? (To be aligned once known.)
+5. **`de_model` of a paired metabolomics run** is `NULL` (section 5). Does the
+   app need a model there, for example for its volcano and MA plots, or can it
+   read `de_stats` when `analysis_info$paired` is `TRUE`?
 
 Open on the pipeline side (not blocking this handoff):
 

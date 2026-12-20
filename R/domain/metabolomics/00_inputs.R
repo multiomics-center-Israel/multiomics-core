@@ -247,6 +247,10 @@ validate_metabolomics_config <- function(cfg) {
                          allow_null = TRUE)
     }
   }
+
+  # Paired differential analysis: column, method, transform and the
+  # pre-computed tables rule. Same default transform as the preprocessing.
+  metab_de_pairing(cfg, cfg$preprocessing$transform %||% "log2")
   invisible(TRUE)
 }
 
