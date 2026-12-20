@@ -358,7 +358,7 @@ As emitted by the builders:
 |---|---|---|
 | RNA-seq | `<contrast>_pass` | `linearFC.<contrast>` |
 | Proteomics | `pass.imputs.<contrast>` (contrast names have spaces removed) | one of `logFC_<c>`, `log2FoldChange_<c>`, `logFC.<c>`, `linearFC.imputs.<c>` |
-| Metabolomics | `pass.<contrast>` | `linearFC.<contrast>` |
+| Metabolomics | `pass.<contrast>` | `linearFC.<contrast>`, plus the exact `log2FC.<contrast>` (section 5) |
 | Lipidomics | `pass.<contrast>` | `linearFC.<contrast>`, plus the exact `log2FC.<contrast>` (section 9) |
 
 All three also have `feature_id` and `pass_any_contrast`. To avoid hard-coding
@@ -381,7 +381,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug, summary_table, ora_plot, ora_table, gsea_plot, gsea_table, overview_table, ora_detail_table, input_counts, evidence_pathway_table, evidence_ec_table, evidence_feature_table, evidence_note, evidence_log2fc_note, p_cutoff, gsea_evidence_pathway_table, gsea_evidence_ec_table, gsea_evidence_feature_table, gsea_evidence_note)` | see 5.1 |
 | `mummichog_results_xlsx` | raw or `NULL` | bytes of the all-contrast mummichog workbook; see 5.2 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
-| `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast` | field names as in lipidomics (9.2), a subset of them; see below |
+| `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `ave_expr_description` | field names as in lipidomics (9.2), a subset of them, plus `ave_expr_description`; see below |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
 | `plsda_vip_df`, `plsda_explained_variance` | PLS-DA VIP table and explained variance | |
@@ -392,7 +392,8 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
 current setting; the name is historical). `mummichog`,
 `mummichog_results_xlsx`, `chosen_norm` and `analysis_info` are always present
-(possibly `NULL`).
+(possibly `NULL`). `samples_hm_w_qc` does not depend on `include_legacy`, but
+is present only when the corresponding QC heatmap is available.
 
 `analysis_info` describes the DE run as it was recorded, not as configured.
 `fold_change_from` names the matrix the fold changes came from (`expr_unscaled`,
@@ -403,9 +404,92 @@ paired run (`de.paired`, ADR 0014), with `pairing_column` and
 `NULL` when DE did not run. **A paired run has `de_model` `NULL`:** the paired
 limma fit is one model per contrast, without coefficients named by contrast,
 so none is handed on (open item 5 in section 8). Read the statistics from
-`de_stats` as for t-test and Wilcoxon runs. `samples_hm_w_qc` does not depend on
-`include_legacy`, but is present only when the corresponding QC heatmap is
-available.
+`de_stats` as for t-test and Wilcoxon runs.
+
+**`de_stats` is the authoritative source of the final DE statistics** in every
+metabolomics run, and the only one in paired runs. In a paired limma run the
+pipeline does two things after fitting that no exported fit could carry: a
+feature whose own observed samples cannot estimate the contrast, or leave it no
+residual degrees of freedom, is not tested (NA for `log2FC.`, `pvalue.` and
+`padj.`), and `padj.` is then the Benjamini-Hochberg adjustment over the
+features that were tested. `topTable()` on the raw per-contrast fit would give
+numbers for those features and a different `adj.P.Val` for every feature. The
+paired t-test and Wilcoxon likewise leave a feature untested with fewer than
+two complete pairs. Read `de_stats`; do not refit.
+
+**Per-contrast statistics in metabolomics `de_stats`.** For each contrast:
+`log2FC.<contrast>` (the exact, unrounded log2 fold change of the DE table, the
+value `pass.<contrast>` was tested against), `linearFC.<contrast>` (the same,
+signed linear and rounded to 3 significant digits, as in Excel), `AveExpr.`,
+`pvalue.`, `padj.` and `pass.` (1 = significant under the run's rule; read
+significance from it, not from cutoffs). These are the columns a
+pipeline-backed volcano or MA plot needs; `log2FC.` is the volcano's x. A
+feature not tested in a contrast has NA there.
+
+**What `AveExpr.<contrast>` is** depends on the test (`analysis_info`:
+`de_method`, `paired`, `fold_change_from`):
+
+| Run | `AveExpr` | Samples averaged | Scale |
+|---|---|---|---|
+| limma, unpaired or paired | mean of the tested values | **every** biological sample of the fit, all groups, not only the contrast's two, so it is the same in every contrast; missing values left out | the tested matrix: normalized, transformed, not feature-scaled |
+| unpaired t-test / Wilcoxon, `fold_change_from = "expr_filt"` | `log2((mean_A + mean_B) / 2)`: each group's arithmetic mean, the two given equal weight | the contrast's two groups; missing values left out; a mean <= 0 is set to `1e-10` | **filtered intensities before this pipeline's normalization and transform**, no pseudocount |
+| unpaired t-test / Wilcoxon, any other `fold_change_from` | mean of the tested values | the contrast's two groups, pooled | the tested matrix |
+| paired t-test / Wilcoxon | mean of the tested values | the subjects with a value in both groups of the contrast | the tested matrix (log2, see ADR 0014) |
+| pre-computed tables | NA | | |
+
+When the tested matrix is log2, it holds `log2(x + pseudocount)`, where `x` is
+the TSS-, PQN-, EigenMS- or biological-factor-normalized intensity
+(`preprocessing.pseudocount`, default 1). Median normalization is the
+exception: it shifts each sample's `log2(raw + pseudocount)` by that sample's
+median, after the log. Either way, a mean of those values is **not** the log
+of a mean intensity: `2^AveExpr` is a geometric mean, of
+`x + pseudocount` (or, for median normalization, of the per-sample rescaled
+`raw + pseudocount`), and it includes the pseudocount. Only the `expr_filt`
+row is the log of arithmetic means, and of intensities that are not
+normalized.
+
+`ave_expr_is_log2` says whether `AveExpr` is on the log2 scale:
+- `TRUE`: confirmed log2. A paired run (it requires `preprocessing.transform:
+  "log2"`), `fold_change_from = "expr_filt"`, or AveExpr from the tested matrix
+  with the configured transform `"log2"`, the default (every normalization is
+  then log2).
+- `NA`: unknown. AveExpr from the tested matrix with another configured
+  transform. Some normalizations apply log2 whatever the setting, and the
+  payload records the configured transform, not the applied one (issue #569),
+  so the scale cannot be confirmed either way. Do not label the MA axis as an
+  intensity.
+- `FALSE`: confirmed not log2. Not produced until the applied transform is
+  recorded (#569).
+- `NULL`: not applicable (DE did not run, or pre-computed tables).
+
+`ave_expr_description` is the same information as one sentence (what was
+averaged, over which samples, on which scale), written by the pipeline for an
+MA axis label or tooltip; `NULL` when `ave_expr_is_log2` is `NULL`. An
+example, for limma on log2 data: "Mean over every biological sample in the
+fit (all groups, so the same value in every contrast), missing values left
+out, of log2(intensity + pseudocount) after sample normalization, not
+feature-scaled; 2^AveExpr is a geometric mean and includes the pseudocount."
+
+**Pipeline-based volcano and MA plots for metabolomics.** Everything is in the
+payload; nothing needs refitting:
+- contrasts: `contrasts$Contrast_name`, the suffix of the `de_stats` columns;
+- volcano: x = `log2FC.<contrast>`, y = `-log10(pvalue.<contrast>)` (or
+  `padj.` if labelled so), significance and colour from `pass.<contrast> == 1`
+  (not from `padj_cutoff`, which may apply to the raw or the adjusted p-value),
+  direction from the sign of `linearFC.<contrast>` (the pipeline's convention:
+  a log2 fold change of exactly 0 is stored as +1, "Up");
+- MA: y = `log2FC.<contrast>`, x = `AveExpr.<contrast>` **only when
+  `analysis_info$ave_expr_is_log2` is `TRUE`**; with `NA` or `NULL` there is no
+  intensity axis to claim. Label the axis from `ave_expr_description`; do not
+  assume `2^AveExpr` is an arithmetic mean of normalized intensities;
+- this works for every method, paired or not, and for runs whose `de_model` is
+  `NULL` (t-test, Wilcoxon, paired). Pre-computed tables have no `AveExpr`.
+
+Unlike lipidomics (9.2), whose `ave_expr_is_log2` is `TRUE`/`FALSE` and whose
+`fold_change_from` values name a method (`limma_model`, `expr_norm_lin`, ...),
+metabolomics `fold_change_from` names a matrix, and its paired tests average
+log2 values rather than linear intensities. A check written for the lipidomics
+values does not apply to metabolomics as it stands.
 
 ### 5.1 `mummichog`
 
@@ -611,6 +695,10 @@ If the app was written against an earlier payload, these are the differences.
 15. **New metabolomics extension key `analysis_info`** (section 5): the test
     that ran and, for a paired run, its pairing. Additive. In a paired run
     `de_model` is `NULL`, also for limma; unpaired runs are unchanged.
+16. **Metabolomics `de_stats` gains `log2FC.<contrast>`** (the exact log2 fold
+    change; section 5) **and `analysis_info` gains `ave_expr_is_log2`**
+    (`TRUE` / `NA` / `NULL`) **and `ave_expr_description`**. Additive; no existing column or field changes,
+    and the Excel, TSV and DE results are unchanged.
 
 ## 8. Open items and questions for the app owner
 
@@ -628,9 +716,14 @@ Not verified against the app:
 4. **Empty results:** `de_sig_stats` is `NULL` for proteomics but a zero-row
    data.frame for RNA-seq and metabolomics when nothing passes. Which should the
    app expect? (To be aligned once known.)
-5. **`de_model` of a paired metabolomics run** is `NULL` (section 5). Does the
-   app need a model there, for example for its volcano and MA plots, or can it
-   read `de_stats` when `analysis_info$paired` is `TRUE`?
+5. **`de_model` of a paired metabolomics run** is `NULL` (section 5), and stays
+   so: no single limma object reproduces the paired results exactly (one fit
+   per contrast, and the untested features and the BH adjustment are applied
+   after fitting). The proposal is that the app reads metabolomics volcano and
+   MA plots from `de_stats` (section 5, "Pipeline-based volcano and MA plots"),
+   as it does for lipidomics. The MA check written for lipidomics does not
+   apply as it is: metabolomics `fold_change_from` names a matrix, and the
+   AveExpr scale is in `ave_expr_is_log2` and `ave_expr_description`.
 
 Open on the pipeline side (not blocking this handoff):
 

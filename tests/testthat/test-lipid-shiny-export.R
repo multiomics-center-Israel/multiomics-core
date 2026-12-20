@@ -69,6 +69,34 @@ test_that("de_stats carries the exact log2 fold change of each contrast, matched
     expect_identical(sign(sdf[["linearFC.B_vs_A"]]), sign(sdf[["log2FC.B_vs_A"]]))
 })
 
+test_that("de_stats is unchanged by the shared exact-log2FC helper", {
+    # The loop lipid_shiny_de_stats() ran before it delegated to
+    # add_exact_log2fc(), kept here as the reference.
+    previous <- function(de_res) {
+        sdf <- de_res$summary_df
+        ids <- as.character(sdf$feature_id)
+        for (label in names(de_res$de_tables)) {
+            tbl <- de_res$de_tables[[label]]
+            sdf[[paste0("log2FC.", label)]] <- tbl$logFC[match(ids, as.character(tbl$feature_id))]
+        }
+        sdf
+    }
+    fx <- .shiny_lipid_fixture()
+    expect_identical(lipid_shiny_de_stats(fx$de_res), previous(fx$de_res))
+
+    # Two contrasts, one of them missing a lipid, in another row order.
+    two <- fx$de_res
+    second <- two$de_tables$B_vs_A[c(3, 1, 2), ]
+    second$logFC <- c(-0.5, 0.25, 2)
+    two$de_tables$C_vs_A <- second
+    expect_identical(lipid_shiny_de_stats(two), previous(two))
+    # The payload's de_stats, as the previous code built it.
+    expect_identical(.build(fx)$de_stats,
+                     quiet(annotate_de_stats(previous(fx$de_res), fx$pre$row_data,
+                                             id_col_de = "feature_id",
+                                             id_col_row = "feature_id")))
+})
+
 test_that("cutoffs and the significance rule follow lipid_de_thresholds()", {
     fx <- .shiny_lipid_fixture(de_cfg = list(p_cutoff = 0.01, logfc_cutoff = 1,
                                              use_adjusted_pval = FALSE))

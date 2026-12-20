@@ -435,6 +435,104 @@ metab_de_matrix_name <- function(pre) {
 }
 
 
+#' Whether a metabolomics DE result's AveExpr is on the log2 scale
+#'
+#' What \code{AveExpr.<contrast>} is, as recorded by the run, so that an MA
+#' plot can tell whether \code{2^AveExpr} is an intensity at all. The answer
+#' is read from the DE result and the recorded transform; nothing is
+#' recomputed.
+#'
+#' \itemize{
+#'   \item \code{TRUE}, confirmed log2:
+#'     \itemize{
+#'       \item a paired run: \code{metab_de_pairing()} requires the configured
+#'         transform to be log2, so the tested matrix is log2;
+#'       \item fold changes from \code{expr_filt} (unpaired t-test and
+#'         Wilcoxon): AveExpr is \code{log2} of the average of the two group
+#'         means, taken by the DE code itself;
+#'       \item AveExpr from the tested matrix with the configured transform
+#'         \code{"log2"} (the preprocessing default): every normalization then
+#'         yields \code{log2(x + pseudocount)}.
+#'     }
+#'   \item \code{NA}, unknown: AveExpr from the tested matrix with another
+#'     configured transform. Some normalizations (\code{tss}, \code{pqn},
+#'     \code{eigenms}, \code{eigenms_forced}, \code{bio_factor}) apply log2
+#'     whatever the setting, and \code{pre$info} records the configured
+#'     transform, not the applied one (issue #569), so the scale cannot be
+#'     confirmed either way. Never \code{FALSE} for a matrix that may be log2.
+#'   \item \code{NULL}, not applicable: DE did not run, or the tables were
+#'     pre-computed (no \code{de_input}; their AveExpr is NA).
+#' }
+#' \code{FALSE} (confirmed non-log2) is not returned until the applied
+#' transform is recorded (#569).
+#'
+#' @param de_res DE result (\code{run_metabolomics_de()} or the pre-computed
+#'   loader), or NULL.
+#' @param pre    Metabolomics preprocessing list; its
+#'   \code{info$normalization$transform} is read.
+#' @return TRUE, NA or NULL, as above.
+#' @examples
+#' metab_ave_expr_is_log2(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "limma",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")),
+#'   list(info = list(normalization = list(transform = "log10"))))
+metab_ave_expr_is_log2 <- function(de_res, pre) {
+    if (is.null(de_res) || is.null(de_res$summary_df) || is.null(de_res$de_input)) {
+        return(NULL)
+    }
+    transform <- tolower(pre$info$normalization$transform %||% "log2")
+    if (isTRUE(de_res$paired) ||
+        identical(de_res$de_input$fold_change_from, "expr_filt") ||
+        identical(transform, "log2")) {
+        return(TRUE)
+    }
+    NA
+}
+
+
+#' What a metabolomics DE result's AveExpr is, in words
+#'
+#' The reader-facing counterpart of \code{metab_ave_expr_is_log2()}: one
+#' sentence naming what was averaged, over which samples, on which scale, so
+#' that an MA plot can label its axis without rebuilding the rule. Read from
+#' the DE result and the recorded transform; nothing is recomputed.
+#'
+#' @inheritParams metab_ave_expr_is_log2
+#' @return Character scalar, or NULL when DE did not run or the tables were
+#'   pre-computed.
+#' @examples
+#' metab_ave_expr_description(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "t_test",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_filt")),
+#'   list(info = list(normalization = list(transform = "log2"))))
+metab_ave_expr_description <- function(de_res, pre) {
+    is_log2 <- metab_ave_expr_is_log2(de_res, pre)
+    if (is.null(is_log2)) return(NULL)
+    if (identical(de_res$de_input$fold_change_from, "expr_filt")) {
+        return(paste0(
+            "log2 of the average of the two group means of the filtered intensities ",
+            "(arithmetic means, the two groups weighted equally, missing values left out), ",
+            "before this pipeline's normalization and transform and without a pseudocount."))
+    }
+    scale <- if (isTRUE(is_log2)) {
+        paste0("log2(intensity + pseudocount) after sample normalization, not feature-scaled; ",
+               "2^AveExpr is a geometric mean and includes the pseudocount")
+    } else {
+        paste0("the tested values after sample normalization and the configured transform ('",
+               tolower(pre$info$normalization$transform %||% "log2"),
+               "'), not feature-scaled; whether they are log2 is not recorded (issue #569)")
+    }
+    samples <- if (identical(tolower(de_res$method %||% ""), "limma")) {
+        "every biological sample in the fit (all groups, so the same value in every contrast)"
+    } else if (isTRUE(de_res$paired)) {
+        "the subjects with a value in both groups of the contrast"
+    } else {
+        "the samples of the contrast's two groups"
+    }
+    paste0("Mean over ", samples, ", missing values left out, of ", scale, ".")
+}
+
+
 #' Run metabolomics differential analysis
 #'
 #' @param pre    List from preprocess_metabolomics() (pre contract).

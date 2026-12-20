@@ -22,19 +22,14 @@
 #' \code{summary_df} stores the fold change as a signed linear value rounded to
 #' three significant digits. The payload adds \code{log2FC.<contrast>}, the
 #' unrounded log2 fold change that DE table holds, from which that linear
-#' value was derived. Nothing is recomputed.
+#' value was derived. Nothing is recomputed (\code{add_exact_log2fc()}, shared
+#' with the metabolomics payload).
 #'
 #' @param de_res DE result of \code{mod_lipidomics_de()}.
 #' @return \code{de_res$summary_df} with one \code{log2FC.<contrast>} column
 #'   per DE table, matched by \code{feature_id}.
 lipid_shiny_de_stats <- function(de_res) {
-    sdf <- de_res$summary_df
-    ids <- as.character(sdf$feature_id)
-    for (label in names(de_res$de_tables)) {
-        tbl <- de_res$de_tables[[label]]
-        sdf[[paste0("log2FC.", label)]] <- tbl$logFC[match(ids, as.character(tbl$feature_id))]
-    }
-    sdf
+    add_exact_log2fc(de_res$summary_df, de_res$de_tables)
 }
 
 

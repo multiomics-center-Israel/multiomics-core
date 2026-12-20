@@ -346,3 +346,30 @@ test_that("direction: a missing column is an error, not a silently empty result"
     expect_error(de_direction_from_pass(NULL, c(1, 2)), "one pass flag and one fold change")
     expect_error(de_direction_from_pass(c(1, 0), 2), "2 flags and 1 fold changes")
 })
+
+
+# ---- add_exact_log2fc() ------------------------------------------------------
+
+test_that("add_exact_log2fc() appends each table's unrounded logFC, matched by feature", {
+  sdf <- data.frame(feature_id = c("F1", "F2", "F3"),
+                    linearFC.B_vs_A = c(1, -1, 2), stringsAsFactors = FALSE)
+  tables <- list(
+    B_vs_A      = data.frame(feature_id = c("F3", "F1", "F2"),
+                             logFC = c(1.0000004, 0.0031, -0.0042)),
+    late.vs.mid = data.frame(feature_id = c("F2", "F1"), logFC = c(0.5, -0.25))
+  )
+  out <- add_exact_log2fc(sdf, tables)
+
+  expect_identical(colnames(out), c(colnames(sdf), "log2FC.B_vs_A", "log2FC.late.vs.mid"))
+  expect_identical(out$log2FC.B_vs_A, c(0.0031, -0.0042, 1.0000004))
+  # A feature absent from a table is NA there.
+  expect_identical(out$log2FC.late.vs.mid, c(-0.25, 0.5, NA))
+  # The input columns are untouched.
+  expect_identical(out[colnames(sdf)], sdf)
+  # Small fold changes keep their sign, which the rounded linear value loses.
+  expect_identical(sign(out$log2FC.B_vs_A[1:2]), c(1, -1))
+})
+
+test_that("add_exact_log2fc() returns NULL for no summary", {
+  expect_null(add_exact_log2fc(NULL, list(B_vs_A = data.frame(feature_id = "F1", logFC = 1))))
+})
