@@ -248,6 +248,8 @@ build_metab_pre <- function(raw, filtered, logged, corrected,
     expr_raw         = analysed(raw$expr_raw),
     expr_filt        = analysed(filtered$mat),
     expr_log         = analysed(logged$mat),
+    # Transform applied to expr_log, as mod_met_log() resolved it (#454).
+    expr_log_transform = logged$transform,
     expr_work        = corrected$mat,
     # Normalized, transformed, not feature-scaled: the DE matrix (#287).
     expr_unscaled    = corrected$mat_unscaled,
@@ -387,7 +389,9 @@ mod_met_filtered <- function(raw, config) {
 #'
 #' @param filtered List returned by \code{mod_met_filtered()}.
 #' @param config  Full pipeline config list.
-#' @return list with: \code{mat}, \code{meta}, \code{row_data}.
+#' @return list with: \code{mat}, \code{meta}, \code{row_data}, and
+#'   \code{transform}, the method applied (resolved here once, so the report
+#'   names what ran instead of re-reading the config).
 #'
 mod_met_log <- function(filtered, config) {
   norm_cfg    <- config$modes$metabolomics$preprocessing %||% list()
@@ -398,9 +402,10 @@ mod_met_log <- function(filtered, config) {
                              pseudocount = pseudocount)
   
   list(
-    mat      = mat_log,
-    meta     = filtered$meta,
-    row_data = filtered$row_data
+    mat       = mat_log,
+    meta      = filtered$meta,
+    row_data  = filtered$row_data,
+    transform = method
   )
 }
 
