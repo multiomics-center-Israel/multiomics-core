@@ -173,7 +173,7 @@ mod_lipidomics_class_analysis <- function(pre, de_res = NULL, config, out_dir) {
             long, stats, paste0("Lipid Class Abundance", suffix), y_class,
             x_is_category = FALSE, cat_levels = rownames(abundance$totals),
             colors = colors, facet_ncol = if (nzchar(suffix)) 6 else 5,
-            x_lab = "Experimental Group"),
+            x_lab = "Experimental Group", points = TRUE),
         size          = c(14, 2.6 * ceiling(n_class / 5) + 1),
         size_contrast = c(14, 2.4 * ceiling(n_class / 6) + 1))
     totals_df <- data.frame(lipid_class = rownames(abundance$totals), abundance$totals,
