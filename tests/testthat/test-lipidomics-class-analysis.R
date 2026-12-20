@@ -726,7 +726,10 @@ test_that("a class without a defined correlation is set aside, the rest still cl
   res <- suppressWarnings(lipid_class_correlation(totals))
 
   # Nothing is invented: the matrix keeps its NA, and so do the cells drawn.
-  expect_equal(res$cor, suppressWarnings(stats::cor(t(log2(totals + 1)))))
+  # Same `use` as the function: with the default ("everything") stats::cor()
+  # puts 1 on the diagonal of a constant class, pairwise leaves it NA.
+  expect_equal(res$cor, suppressWarnings(stats::cor(t(log2(totals + 1)),
+                                                    use = "pairwise.complete.obs")))
   expect_true(all(is.na(res$cor["C2", ])))
   d <- res$plot$data
   expect_true(all(is.na(d$correlation[d$Class1 == "C2" | d$Class2 == "C2"])))
