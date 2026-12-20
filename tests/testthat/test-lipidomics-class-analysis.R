@@ -663,6 +663,94 @@ test_that("class correlation is computed on the class abundance totals", {
   expect_null(suppressMessages(lipid_class_correlation(ab$totals[1, , drop = FALSE])))
 })
 
+.cor_totals <- function() {
+  withr::with_seed(3, matrix(stats::rlnorm(5 * 8, meanlog = 5), nrow = 5,
+                             dimnames = list(paste0("C", 1:5), paste0("s", 1:8))))
+}
+
+.dendro_layers <- function(p) {
+  Filter(function(l) "dendro" %in% names(l$data), p$layers)
+}
+
+test_that("class correlation is ordered by complete-linkage clustering on 1 - r", {
+  skip_if_not_installed("ggplot2")
+  totals <- .cor_totals()
+  res <- lipid_class_correlation(totals)
+  r  <- stats::cor(t(log2(totals + 1)))
+  hc <- stats::hclust(stats::as.dist(1 - r), method = "complete")
+
+  # The matrix is the one computed, in input order; only the figure is reordered.
+  expect_equal(res$cor, r)
+  expect_true(res$clustered)
+  expect_identical(res$excluded, character(0))
+  expect_s3_class(res$plot, "ggplot")
+  ord <- rownames(r)[hc$order]
+  expect_identical(levels(res$plot$data$Class1), ord)
+  expect_identical(levels(res$plot$data$Class2), rev(ord))
+})
+
+test_that("dendrogram leaves sit on the heatmap tiles on both axes", {
+  skip_if_not_installed("ggplot2")
+  totals <- .cor_totals()
+  res <- lipid_class_correlation(totals)
+  d   <- res$plot$data
+  dendro <- .dendro_layers(res$plot)
+  expect_length(dendro, 2)
+  top   <- dendro[[1]]$data
+  right <- dendro[[2]]$data
+  n <- nrow(totals)
+
+  # One leg per class starts at the tree's base, one at each tile position.
+  expect_equal(sort(top$x[top$y == min(top$y)]), seq_len(n))
+  expect_equal(sort(right$y[right$x == min(right$x)]), seq_len(n))
+  # Both trees lie outside the tiles (top above, right to the right).
+  expect_true(all(c(top$y, top$yend) > n + 0.5))
+  expect_true(all(c(right$x, right$xend) > n + 0.5))
+
+  # The first two classes merged are joined where their tiles are, on each
+  # axis; the y axis runs in reverse, so this also checks the reversal.
+  hc   <- stats::hclust(stats::as.dist(1 - res$cor), method = "complete")
+  pair <- rownames(res$cor)[-hc$merge[1, ]]
+  bar_top <- top[top$y == top$yend, ]
+  bar_top <- bar_top[which.min(bar_top$y), ]
+  expect_equal(sort(c(bar_top$x, bar_top$xend)), sort(match(pair, levels(d$Class1))))
+  bar_right <- right[right$x == right$xend, ]
+  bar_right <- bar_right[which.min(bar_right$x), ]
+  expect_equal(sort(c(bar_right$y, bar_right$yend)), sort(match(pair, levels(d$Class2))))
+})
+
+test_that("a class without a defined correlation is set aside, the rest still clustered", {
+  skip_if_not_installed("ggplot2")
+  totals <- .cor_totals()[1:4, ]
+  totals["C2", ] <- 50  # constant total: no correlation with anything
+  res <- suppressWarnings(lipid_class_correlation(totals))
+
+  # Nothing is invented: the matrix keeps its NA, and so do the cells drawn.
+  # Same `use` as the function: with the default ("everything") stats::cor()
+  # puts 1 on the diagonal of a constant class, pairwise leaves it NA.
+  expect_equal(res$cor, suppressWarnings(stats::cor(t(log2(totals + 1)),
+                                                    use = "pairwise.complete.obs")))
+  expect_true(all(is.na(res$cor["C2", ])))
+  d <- res$plot$data
+  expect_true(all(is.na(d$correlation[d$Class1 == "C2" | d$Class2 == "C2"])))
+
+  keep <- c("C1", "C3", "C4")
+  hc <- stats::hclust(stats::as.dist(1 - res$cor[keep, keep]), method = "complete")
+  expect_true(res$clustered)
+  expect_identical(res$excluded, "C2")
+  expect_identical(levels(d$Class1), c(keep[hc$order], "C2"))
+  # The trees have a leaf for each clustered class only.
+  top <- .dendro_layers(res$plot)[[1]]$data
+  expect_equal(sort(top$x[top$y == min(top$y)]), seq_along(keep))
+
+  # One class left to cluster: no clustering, no trees, input order.
+  two <- suppressWarnings(lipid_class_correlation(totals[c("C1", "C2"), ]))
+  expect_false(two$clustered)
+  expect_identical(two$excluded, "C2")
+  expect_identical(levels(two$plot$data$Class1), c("C1", "C2"))
+  expect_length(.dendro_layers(two$plot), 0)
+})
+
 
 # --- per-contrast figures -------------------------------------------------------
 
@@ -698,6 +786,41 @@ test_that("with more than two groups each contrast gets its own figure", {
   ctx2 <- list(groups = c("A", "B"), contrasts = ctx$contrasts[1, ])
   two <- category_long(totals[, 1:6], ctx$condition[1:6])
   expect_identical(names(.class_bar_figs(two, NULL, ctx2, make_plot, size = c(6, 4))), "all")
+})
+
+test_that("faceted bars can show each sample as a point, jittered sideways only", {
+  skip_if_not_installed("ggplot2")
+  totals <- rbind(PC = c(100, 105, 95, 300, 310, 600),
+                  TG = c(50, 52, 48, 51, 49, 50))
+  colnames(totals) <- paste0("s", 1:6)
+  long  <- category_long(totals, rep(c("A", "B"), each = 3))
+  # Hand-made statistics: only PC carries a bracket.
+  stats <- data.frame(category = "PC", contrast = "B_vs_A", num = "B", den = "A",
+                      fdr = 0.001, stringsAsFactors = FALSE)
+  geoms <- function(p) vapply(p$layers, function(l) class(l$geom)[1], character(1))
+
+  plain <- plot_group_bars_stats(long, stats, "t", "y", x_is_category = FALSE)
+  p     <- plot_group_bars_stats(long, stats, "t", "y", x_is_category = FALSE, points = TRUE)
+  expect_false("GeomPoint" %in% geoms(plain))
+  expect_true("GeomPoint" %in% geoms(p))
+  # The bars still show the same group means and SE.
+  expect_equal(p$data, plain$data)
+
+  i  <- which(geoms(p) == "GeomPoint")
+  b1 <- ggplot2::layer_data(p, i)
+  b2 <- ggplot2::layer_data(p, i)
+  expect_identical(b1$x, b2$x)                      # seeded: the same every time
+  expect_equal(sort(b1$y), sort(long$value))        # no vertical jitter
+  expect_true(all(abs(b1$x - round(b1$x)) <= 0.15)) # stays on its own bar
+  expect_true(all(is.na(b1$colour) | b1$colour == "black"))
+
+  # The bracket clears the highest sample once the samples are drawn.
+  seg <- function(q) ggplot2::layer_data(q, which(geoms(q) == "GeomSegment"))
+  expect_true(all(seg(p)$y > max(totals["PC", ])))
+  expect_true(all(seg(p)$y > seg(plain)$y))
+
+  # Dodged bars have no point overlay.
+  expect_error(plot_group_bars_stats(long, NULL, "t", "y", points = TRUE), "faceted")
 })
 
 
@@ -736,6 +859,16 @@ test_that("the module computes each analysis once and writes what it returns", {
     expect_equal(drawn$mean[drawn$category == cl & drawn$group == g],
                  mean(res$abundance$totals[cl, samples]), info = g)
   }
+  # Class abundance, and only it, shows the samples: those of the totals.
+  has_points <- function(p) any(vapply(p$layers, function(l) inherits(l$geom, "GeomPoint"),
+                                       logical(1)))
+  for (nm in names(res$abundance$figs)) {
+    expect_true(has_points(res$abundance$figs[[nm]]$plot), info = nm)
+  }
+  pts <- Filter(function(l) inherits(l$geom, "GeomPoint"),
+                res$abundance$figs$all$plot$layers)[[1]]$data
+  expect_setequal(pts$sample, colnames(res$abundance$totals))
+  if (!is.null(res$saturation)) expect_false(has_points(res$saturation$figs$all$plot))
   # The correlation is computed on those same totals.
   expect_equal(res$correlation$cor, stats::cor(t(log2(res$abundance$totals + 1))))
 
