@@ -33,3 +33,10 @@ test_that("counts from the pass flags do not depend on the cutoff keys", {
         expect_equal(st$de$contrasts$A_vs_B$up, 1)
     }
 })
+
+test_that("the stated DE method says paired only when the run was paired", {
+    de <- list(method = "t_test", paired = TRUE, pairing_col = "Pair_no")
+    expect_identical(metab_stats_with(de, flagged_res)$methods$de_method, "t_test")
+    paired_res <- c(flagged_res, list(paired = TRUE))
+    expect_identical(metab_stats_with(de, paired_res)$methods$de_method, "t_test, paired")
+})

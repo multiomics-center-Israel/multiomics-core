@@ -349,7 +349,7 @@ The metabolomics DE stage writes different quantities into one generic `statisti
 | --- | --- | --- |
 | `limma` | `topTable()$t` — signed moderated t | `statistic` (or a literal `t`) |
 | `t_test`, `t_test_equal` | `t.test()$statistic` — signed t | `statistic` (or a literal `t`) |
-| `wilcoxon` | `wilcox.test()$statistic` — **unsigned rank-sum W** | `logFC` |
+| `wilcoxon` | `wilcox.test()$statistic` — **unsigned rank-sum W** (paired: signed-rank V, also unsigned) | `logFC` |
 | `precomputed` | dropped by the loader | `logFC` |
 | unrecognised or absent | unknown provenance | `logFC` |
 
