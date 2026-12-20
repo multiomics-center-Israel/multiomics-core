@@ -234,3 +234,38 @@ annotate_de_stats <- function(de_stats,
     other <- setdiff(colnames(out), c(id_col_de, annot_cols))
     out[, c(id_col_de, annot_cols, other), drop = FALSE]
 }
+
+
+#' Add the exact log2 fold change of every contrast to a DE summary
+#'
+#' A DE summary stores each contrast's fold change as a signed linear value
+#' rounded to three significant digits (\code{linearFC.<contrast>}). Rounding
+#' loses small fold changes: they round to +1 or -1, which converts back to a
+#' log2 fold change of 0, so the sign is gone. This adds
+#' \code{log2FC.<contrast>}, the unrounded \code{logFC} of that contrast's DE
+#' table, matched by \code{feature_id}. Nothing is recomputed: it is the value
+#' the significance flags (\code{pass.<contrast>}) were tested against.
+#'
+#' Shared by the Shiny payloads that hand the app the pipeline's own statistics
+#' (lipidomics, metabolomics).
+#'
+#' @param summary_df DE summary with a \code{feature_id} column, or NULL.
+#' @param de_tables  Named list of per-contrast DE tables, each with
+#'   \code{feature_id} and \code{logFC}; the names are the contrast labels of
+#'   the summary's columns.
+#' @return \code{summary_df} with one \code{log2FC.<contrast>} column appended
+#'   per DE table, NA where a feature is not in that table; NULL when
+#'   \code{summary_df} is NULL.
+#' @examples
+#' sdf <- data.frame(feature_id = c("F1", "F2"), linearFC.B_vs_A = c(1, -1))
+#' tables <- list(B_vs_A = data.frame(feature_id = c("F2", "F1"), logFC = c(-0.004, 0.003)))
+#' add_exact_log2fc(sdf, tables)
+add_exact_log2fc <- function(summary_df, de_tables) {
+    if (is.null(summary_df)) return(NULL)
+    ids <- as.character(summary_df$feature_id)
+    for (label in names(de_tables)) {
+        tbl <- de_tables[[label]]
+        summary_df[[paste0("log2FC.", label)]] <- tbl$logFC[match(ids, as.character(tbl$feature_id))]
+    }
+    summary_df
+}

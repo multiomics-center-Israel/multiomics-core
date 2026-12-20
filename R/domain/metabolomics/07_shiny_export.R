@@ -294,7 +294,13 @@ build_shiny_payload_metabolomics <- function(
         if (!is.null(de_model_val)) payload$de_model <- de_model_val
 
         # de_stats: Full DE statistics table
-        de_stats_val <- de_res$summary_df %||% de_res$de_table
+        # With the exact log2 fold change of every contrast (log2FC.<contrast>),
+        # which the rounded linearFC.<contrast> cannot give back.
+        de_stats_val <- if (!is.null(de_res$summary_df)) {
+            add_exact_log2fc(de_res$summary_df, de_res$de_tables)
+        } else {
+            de_res$de_table
+        }
         if (!is.null(de_stats_val)) payload$de_stats <- de_stats_val
 
         # Ensure feature_id column exists
@@ -552,7 +558,11 @@ build_shiny_payload_metabolomics <- function(
         fold_change_from     = if (ran_de) de_res$de_input$fold_change_from,
         paired               = ran_de && isTRUE(de_res$paired),
         pairing_column       = de_res$pairing$column,
-        pairing_per_contrast = de_res$pairing$per_contrast
+        pairing_per_contrast = de_res$pairing$per_contrast,
+        # TRUE confirmed log2, NA unknown, NULL not applicable
+        # (metab_ave_expr_is_log2(); never FALSE until #569).
+        ave_expr_is_log2     = metab_ave_expr_is_log2(de_res, pre),
+        ave_expr_description = metab_ave_expr_description(de_res, pre)
     )
 
     # ============================================================
