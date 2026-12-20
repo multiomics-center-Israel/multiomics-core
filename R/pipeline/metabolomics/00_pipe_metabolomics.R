@@ -564,7 +564,10 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           list(expr_work = met_corrected$with_qc$mat,
                expr_filt = met_filtered$mat,
                meta      = met_corrected$with_qc$meta)
-        }
+        },
+        # The QC samples loaded before any sample filter, so the Shiny QC views
+        # tell absent QC samples from ones removed before normalization.
+        qc_samples_loaded = met_raw$qc_samples_loaded
       )
     ),
     tar_target(

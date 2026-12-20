@@ -37,7 +37,10 @@
 #'   \code{population}: what was parsed, as \code{list(levels, source_files,
 #'   unlevelled_files)} -- the identification levels present, the level files
 #'   they came from, and those of the files whose name carries no level; all
-#'   \code{NULL} for single-file formats.
+#'   \code{NULL} for single-file formats. \code{qc_samples_loaded}: the IDs of
+#'   the samples \code{metab_qc_flag_mask()} names as pooled QC among the
+#'   loaded samples, after metadata and expression are aligned and before any
+#'   sample filter; \code{character(0)} when there are none.
 #'
 mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
   population <- match.arg(population)
@@ -108,6 +111,12 @@ mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
   # value that matches no sample is reported; a configured column the metadata
   # lacks stops the run here too.
   is_qc <- metab_qc_flag_mask(meta, cfg[["qc"]])
+  # Recorded before the sample filter, so the QC views can tell QC samples
+  # that never existed from QC samples the filter removed before
+  # normalization. The metadata file alone cannot: it may list samples that
+  # were not measured, a sample map renames IDs, and runs without one build
+  # their metadata above.
+  qc_samples_loaded <- as.character(meta[[sample_col]][is_qc])
   if (!is.null(cfg[["qc"]][["qc_flag_column"]]) && !any(is_qc)) {
     warning(sprintf(paste0(
       "metabolomics: no sample has the value '%s' in metadata column '%s' ",
@@ -184,7 +193,8 @@ mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
     sample_col    = sample_col,
     format        = fmt,
     duplicate_log = parsed$duplicate_log,
-    population    = parsed_population
+    population    = parsed_population,
+    qc_samples_loaded = qc_samples_loaded
   )
 }
 
