@@ -313,6 +313,15 @@ modes:
       # RF, PLS-DA, QEA and ssGSEA treat samples as independent.
       paired: false
       pairing_col: null
+      # Paired limma only: how the subject enters the model.
+      #   fixed_effect (default)  -> ~ condition + subject; within-subject
+      #                              differences only, one parameter per subject.
+      #   duplicate_correlation   -> ~ condition with the subject as a random block
+      #                              (limma::duplicateCorrelation): one within-subject
+      #                              correlation shared by every feature; more residual
+      #                              df, and subjects seen in one group still count.
+      # The report states the consensus correlation and its per-feature spread.
+      pairing_model: "fixed_effect"
 
     # ---- Clustering ----
     clustering:

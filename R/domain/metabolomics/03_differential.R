@@ -469,6 +469,10 @@ metab_de_matrix_name <- function(pre) {
 #' change and no p-value). \code{de_model} is NULL: the blocked fit is one model
 #' per contrast, not the single model with one coefficient per contrast that
 #' \code{de_model} is for an unpaired run. An unpaired run is not affected.
+#' \code{pairing} also records \code{model} (the paired limma model of
+#' \code{de$pairing_model}, NULL for the paired tests) and \code{correlation}
+#' (the within-subject correlation of a \code{"duplicate_correlation"} fit,
+#' otherwise NULL).
 run_metabolomics_de <- function(pre, config, contrast_table) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
@@ -598,15 +602,17 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
                  "of the sample metadata (", paste(colnames(meta), collapse = ", "), ").",
                  call. = FALSE)
         }
-        message("metabolomics DE [", method, ", paired by '", pairing$column, "']: ",
-                paste(contrasts, collapse = "; "))
+        message("metabolomics DE [", method,
+                if (!is.null(pairing$model)) paste0(" ", pairing$model), ", paired by '",
+                pairing$column, "']: ", paste(contrasts, collapse = "; "))
         # No mat_for_fc: a paired test's fold change is the mean within-pair
         # difference of the tested log2 matrix (metab_de_pairing() requires
         # log2), over the subjects with a value in both groups. The subjects come from the
         # metadata already restricted to the biological samples, so QC samples
         # never need a subject ID.
         paired_res <- run_paired_de(mat_for_test, condition, meta[[pairing$column]],
-                                    contrasts, contrast_labels, method)
+                                    contrasts, contrast_labels, method,
+                                    model = pairing$model %||% "fixed_effect")
         de_tables <- paired_res$de_tables
     } else if (method == "limma") {
         message("metabolomics DE [limma]: ", paste(contrasts, collapse = "; "))
@@ -679,7 +685,8 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     )
     if (!is.null(pairing)) {
         out$paired  <- TRUE
-        out$pairing <- list(column = pairing$column, per_contrast = paired_res$per_contrast)
+        out$pairing <- list(column = pairing$column, per_contrast = paired_res$per_contrast,
+                            model = pairing$model, correlation = paired_res$correlation)
     }
     out
 }
