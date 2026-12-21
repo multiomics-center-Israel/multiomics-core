@@ -383,6 +383,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
 | `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `ave_expr_description` | field names as in lipidomics (9.2), a subset of them, plus `ave_expr_description`; see below |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
+| `qc_views` | PCA, 3-D PCA, sample-distance heatmap and distance matrix of the normalized samples **without** and **with** pooled QC, each a separate fit | see 5.3 |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
 | `plsda_vip_df`, `plsda_explained_variance` | PLS-DA VIP table and explained variance | |
 | `enrichment_qea`, `enrichment_ssgsea`, `enrichment_ssgsea_scores`, `enrichment_ora`, `enrichment_gsea` | metabolomics enrichment tables | pending migration to the canonical `enrichment` block; names may change |
@@ -391,9 +392,10 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 `rf_*`, `plsda_*`, `enrichment_*`, `missingness`, `sample_map` and the keys in
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
 current setting; the name is historical). `mummichog`,
-`mummichog_results_xlsx`, `chosen_norm` and `analysis_info` are always present
-(possibly `NULL`). `samples_hm_w_qc` does not depend on `include_legacy`, but
-is present only when the corresponding QC heatmap is available.
+`mummichog_results_xlsx`, `chosen_norm`, `analysis_info` and `qc_views` are
+always present (possibly `NULL`). `samples_hm_w_qc` does not depend on
+`include_legacy`, but is present only when the corresponding QC heatmap is
+available.
 
 `analysis_info` describes the DE run as it was recorded, not as configured.
 `fold_change_from` names the matrix the fold changes came from (`expr_unscaled`,
@@ -617,6 +619,136 @@ values does not apply to metabolomics as it stands.
   )
   ```
 
+### 5.3 `qc_views`: data structure with and without pooled QC
+
+Two sample populations of the **same normalized working matrix** (the matrix
+`expr_norm` is filled from), each with **its own PCA fit**: the without-QC
+PCA is not the with-QC PCA with the QC points removed. Nothing is normalized
+again for either view. The objects are those of the HTML report's QC section
+wherever the report has them; the payload computes nothing statistical. Built
+by `metab_qc_views()` (`R/modules/metabolomics/01b_mod_qc_views.R`).
+
+**Pooled QC** means the samples whose `qc.qc_flag_column` value equals
+`qc.qc_flag_value` (ADR 0008). Sample names are never read: a pooled sample
+called `Ref1` is QC, a biological sample called `QC_bio` is not.
+
+```r
+payload$qc_views
+#   NULL                      payload predates the key, or the QC module did
+#                             not run, or the views could not be built (the
+#                             run logged a warning)
+#   list(
+#     qc_flag_column = character(1) | NULL,   # as configured
+#     qc_flag_value  = scalar | NULL,         # as configured
+#     without_qc     = <view>,
+#     with_qc        = <view>
+#   )
+#
+# <view>: always these nine fields, in this order
+#   status        character(1): "available" | "no_qc_samples" | "unavailable"
+#   reason        character(1) when status is not "available", else NULL
+#   sample_meta   data.frame; rownames = sample IDs; the metadata columns plus
+#                   is_pooled_qc  logical, pooled QC by the definition above
+#                   in_pre        logical, the sample is in the payload's
+#                                 analysed matrices (sample_meta, expr_norm)
+#   pca_object    prcomp, complete (sdev, rotation, center, scale, x)
+#   pca_scores    data.frame: PC1, PC2, sample, then the metadata columns
+#   pca_3d        plotly widget, or NULL
+#   samples_hm    pheatmap (Euclidean, features complete across the view's
+#                 samples; draw $gtable), or NULL
+#   sample_dist   numeric matrix samples x samples, the distances samples_hm
+#                 draws; or NULL
+#   sample_dist_n_features  integer: features those distances use; NULL with
+#                 sample_dist
+```
+
+**Populations.**
+
+| View | Samples | Can be `no_qc_samples`? |
+|---|---|---|
+| `without_qc` | every normalized sample that is not pooled QC | no |
+| `with_qc` | every normalized sample, pooled QC included | yes |
+
+**Status describes the population; each figure field can still be NULL.**
+
+- `available`: the population exists and every non-figure field is filled.
+- `no_qc_samples` (`with_qc` only): a **valid** result. The config declares no
+  pooled QC (both keys `null`), or no loaded sample carries the QC value. Then
+  `without_qc` is the only view and holds every sample; there is no duplicate
+  with-QC view.
+- `unavailable`: the population should exist but its data are not here. All
+  data fields are NULL, `reason` says why:
+  - `with_qc`: the pooled QC samples were loaded but removed before
+    normalization (`sample_filter.rules.exclude_qc` without
+    `exclude_after_norm`). They are not reconstructed.
+  - `without_qc`: every normalized sample is pooled QC; or `sample_filter`
+    (which reads the `is_QC` column) and the QC definition disagree, in either
+    direction: a sample the QC definition names as QC is still among the
+    analysed samples, or a sample that is not QC was removed with the QC
+    samples. The run logs a warning; nothing is refitted on other samples.
+  - either view: the QC module drew no PCA (its colour column is missing).
+
+Inside an `available` view:
+
+| Field | NULL when |
+|---|---|
+| `pca_3d` | fewer than 10 samples in the view (the QC module's rule) |
+| `samples_hm` | the report drew no heatmap: more than `qc.thresholds.max_samples_for_heatmaps` (default 120) samples among **all normalized samples**, the report's existing limit |
+| `sample_dist`, `sample_dist_n_features` | more than 1000 samples in the view. The report's heatmap limit does not apply: it is about drawing. The cap bounds memory, which grows with the square of the sample count (1000 samples: 8 MB per view). Also NULL, with a warning, when no feature is observed in every sample of the view: distances use complete features only, so none would be defined. The PCA is kept |
+
+So `sample_dist` is usually present when `samples_hm` is not, and the app can
+draw its own interactive heatmap from it without recomputing distances.
+
+**Alignment (by position and by name).** In an available view these are the
+same samples in the same order: `rownames(sample_meta)`,
+`sample_meta[[<sample column>]]`, `rownames(pca_object$x)`,
+`pca_scores$sample`, `rownames(sample_dist)`, `colnames(sample_dist)`. Join by
+these IDs, never with the payload's top-level `sample_meta`, whose samples can
+differ.
+
+**Relation to the canonical keys.** They are unchanged. `pca_object`,
+`pca_scores` and `pca_3d` describe the samples of `sample_meta`, which is the
+**with-QC** population when the QC samples stay in the analysed data and the
+**without-QC** population when `exclude_after_norm` removed them. Do not infer
+from the canonical PCA whether QC samples are in it; use `qc_views`. The view
+that matches the canonical population holds the identical fit.
+
+**Choosing views in the app.**
+
+```r
+qv <- payload[["qc_views"]]          # NULL in older payloads
+views <- if (is.null(qv)) list() else
+  Filter(function(v) identical(v$status, "available"), qv[c("without_qc", "with_qc")])
+# Offer a "with pooled QC" toggle only when names(views) has both.
+# qv$with_qc$status == "no_qc_samples": say the experiment has no pooled QC.
+# status == "unavailable": show qv$<view>$reason.
+
+draw_view <- function(v, color_col) {
+  pv <- 100 * v$pca_object$sdev^2 / sum(v$pca_object$sdev^2)
+  sc <- cbind(as.data.frame(v$pca_object$x[, 1:min(3, ncol(v$pca_object$x)), drop = FALSE]),
+              v$sample_meta)                     # same rows, same order
+  list(
+    pc12 = ggplot2::ggplot(sc, ggplot2::aes(PC1, PC2, colour = .data[[color_col]])) +
+      ggplot2::geom_point() +
+      ggplot2::labs(x = sprintf("PC1 (%.1f%%)", pv[1]), y = sprintf("PC2 (%.1f%%)", pv[2])),
+    pc13 = if ("PC3" %in% names(sc))
+      ggplot2::ggplot(sc, ggplot2::aes(PC1, PC3, colour = .data[[color_col]])) +
+        ggplot2::geom_point() +
+        ggplot2::labs(x = sprintf("PC1 (%.1f%%)", pv[1]), y = sprintf("PC3 (%.1f%%)", pv[3])),
+    pca_3d     = v$pca_3d,                                   # may be NULL
+    static_hm  = if (!is.null(v$samples_hm)) v$samples_hm$gtable,
+    interactive_hm = if (!is.null(v$sample_dist))
+      plotly::plot_ly(z = v$sample_dist, x = colnames(v$sample_dist),
+                      y = rownames(v$sample_dist), type = "heatmap")
+  )
+}
+```
+
+To order the interactive heatmap like the static one, use
+`v$samples_hm$tree_row$order` when `samples_hm` is present, or
+`hclust(as.dist(v$sample_dist))$order` (complete linkage, pheatmap's default)
+when it is not.
+
 ## 6. Compatibility and legacy keys (metabolomics)
 
 Kept so existing consumers do not break. Not part of the contract; may be removed
@@ -699,6 +831,11 @@ If the app was written against an earlier payload, these are the differences.
     change; section 5) **and `analysis_info` gains `ave_expr_is_log2`**
     (`TRUE` / `NA` / `NULL`) **and `ave_expr_description`**. Additive; no existing column or field changes,
     and the Excel, TSV and DE results are unchanged.
+17. **New metabolomics extension key `qc_views`** (5.3): PCA, 3-D PCA,
+    sample-distance heatmap and distance matrix of the normalized samples
+    without and with pooled QC, each a separate fit. Additive: no canonical
+    key, and not `samples_hm_w_qc`, changed. Absent from older payloads; read
+    it with `[[` and `is.null()`.
 
 ## 8. Open items and questions for the app owner
 

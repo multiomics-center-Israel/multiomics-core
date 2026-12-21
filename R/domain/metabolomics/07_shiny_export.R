@@ -281,6 +281,10 @@ build_shiny_payload_metabolomics <- function(
         payload$samples_hm_w_qc <- pca_res$plots$dist_heatmap %||% NULL
         payload["samples_hm"] <- list(pca_res$plots$dist_heatmap_noQC)
     }
+    # Extension key: the without- and with-QC views (metab_qc_views()). Set
+    # with list() so a NULL value keeps the key; the canonical keys above are
+    # left as they were.
+    payload["qc_views"] <- list(pca_res$objects$qc_views)
 
     # ============================================================
     # DE RESULTS
