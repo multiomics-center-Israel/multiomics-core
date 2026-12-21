@@ -412,12 +412,15 @@ so none is handed on (open item 5 in section 8). Read the statistics from
 `de_rule` is the rule `pass.<contrast>` in `de_stats` was called with: a
 feature passes when its p-value is below `p_cutoff` and its absolute
 `log2FC.<contrast>` is at least `log2fc_cutoff`, where the p-value is
-`padj.<contrast>` when `use_adjusted_p` is `TRUE` (the default) and
-`pvalue.<contrast>` when it is `FALSE` (`de.use_adjusted_pval`).
-`linear_fc_cutoff` is the same fold-change cutoff, linear. `p_cutoff` is read as
-the DE step reads it (`de.p_cutoff`); the older `padj_cutoff` key also accepts a
-`de.padj_cutoff` alias the DE step ignores, so prefer `de_rule$p_cutoff` when
-the two differ. For pre-computed tables that brought their own adjusted
+`padj.<contrast>` when `use_adjusted_p` is `TRUE` and `pvalue.<contrast>`
+when it is `FALSE`. `linear_fc_cutoff` is the same fold-change cutoff, linear.
+Every field is resolved as the DE step resolves it: `use_adjusted_p` from
+`de.use_adjusted_pval` alone (`TRUE` when absent, `FALSE` for any other value
+than `TRUE`, including `NA`; the other modes' spellings `use_adj` and
+`use_adj_for_pass1` are not read), and `p_cutoff` from `de.p_cutoff`. The legacy
+`padj_cutoff` key is unchanged and also accepts a `de.padj_cutoff` alias the DE
+step ignores: **`de_rule$p_cutoff` is the cutoff the run applied**; read it,
+not `padj_cutoff`. For pre-computed tables that brought their own adjusted
 p-values, `label` does not call them Benjamini-Hochberg. Use `de_rule` to
 caption a plot or draw threshold lines; read significance from `pass.`.
 

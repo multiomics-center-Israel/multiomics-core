@@ -1009,10 +1009,48 @@ test_that("de_rule follows use_adjusted_pval and the configured cutoffs", {
     expect_false(p_raw$de_rule$use_adjusted_p)
     expect_identical(p_raw$de_rule$log2fc_cutoff, 0.5)
     expect_identical(p_raw$de_rule$linear_fc_cutoff, 2^0.5)
-    expect_identical(p_raw$de_rule$label, lipid_de_rule_label(p_raw$de_rule))
+    expect_identical(p_raw$de_rule$label, de_rule_label(p_raw$de_rule))
     expect_match(p_raw$de_rule$label, "^raw p-value < 0.05")
     expect_rule_reproduces_pass(p_adj)
     expect_rule_reproduces_pass(p_raw)
+})
+
+test_that("de_rule resolves the p-value type exactly as metabolomics DE does", {
+    # Metabolomics DE reads only de$use_adjusted_pval: TRUE when absent, raw
+    # for anything but TRUE. The other modes' spellings are ignored, even
+    # though de_uses_adjusted_p() would read them (Codex P2 on #579).
+    cases <- list(
+        absent              = list(list(), TRUE),
+        fallback_use_adj    = list(list(use_adj = FALSE), TRUE),
+        fallback_pass1      = list(list(use_adj_for_pass1 = FALSE), TRUE),
+        fallback_both_true  = list(list(use_adjusted_pval = FALSE, use_adj = TRUE), FALSE),
+        na                  = list(list(use_adjusted_pval = NA), FALSE),
+        true                = list(list(use_adjusted_pval = TRUE), TRUE),
+        false               = list(list(use_adjusted_pval = FALSE), FALSE))
+    pass_adj <- make_metab_de_run(list(use_adjusted_pval = TRUE))$de_res$summary_df$pass.A_vs_B
+    pass_raw <- make_metab_de_run(list(use_adjusted_pval = FALSE))$de_res$summary_df$pass.A_vs_B
+    expect_false(identical(pass_adj, pass_raw))
+    for (nm in names(cases)) {
+        run <- make_metab_de_run(cases[[nm]][[1]])
+        p   <- build_metab_payload(run)
+        expect_identical(p$de_rule$use_adjusted_p, cases[[nm]][[2]], info = nm)
+        # The DE step itself called the features with that p-value.
+        expect_identical(run$de_res$summary_df$pass.A_vs_B,
+                         if (cases[[nm]][[2]]) pass_adj else pass_raw, info = nm)
+        expect_rule_reproduces_pass(p)
+    }
+})
+
+test_that("de_rule_label() is the lipidomics label; adjusted_p words only an adjusted rule", {
+    # Lipidomics wording itself is pinned in test-lipidomics-de-summary.R.
+    thr <- list(p_cutoff = 0.05, log2fc_cutoff = log2(1.5), linear_fc_cutoff = 1.5,
+                use_adjusted_p = TRUE)
+    expect_identical(de_rule_label(thr), lipid_de_rule_label(thr))
+    expect_identical(de_rule_label(thr, html = TRUE), lipid_de_rule_label(thr, html = TRUE))
+    expect_match(de_rule_label(thr, adjusted_p = "adjusted p-value (x)"),
+                 "^adjusted p-value \\(x\\) < 0.05")
+    thr$use_adjusted_p <- FALSE
+    expect_identical(de_rule_label(thr, adjusted_p = "x"), lipid_de_rule_label(thr))
 })
 
 test_that("de_rule takes p_cutoff as the DE step does, not the padj_cutoff alias", {
