@@ -453,7 +453,7 @@ test_that("output folders are ordinary values; input and output files stay track
                                         "metab_report", "metab_bundle")),
         lipidomics   = list(plan = pipe_lipidomics(),
                             tracked = c("lipid_input_files", "lipid_final_results",
-                                        "lipid_report"))
+                                        "lipid_report", "lipid_bundle"))
     )
     out_dir <- c(rna = "rna_out_dir", proteomics = "prot_out_dir",
                  metabolomics = "metab_out_dir", lipidomics = "lipid_out_dir")

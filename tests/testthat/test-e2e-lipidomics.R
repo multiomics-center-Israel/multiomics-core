@@ -68,17 +68,12 @@ test_that("lipidomics runs end-to-end through _targets.R and recovers the inject
   expect_identical(b$parts$de$contrasts$label, names(de$de_tables))
   expect_identical(b$parts$de$de_input$samples, colnames(pre$expr_log))
 
-  # A cached rerun of the same store keeps the bundle it has: same path, and
-  # no second bundle beside it.
-  withr::with_dir(res$proj, {
-    withr::local_envvar(c(MULTIOMICS_CONFIG = res$config_path))
-    store <- file.path(res$proj, "_targets_store")
-    suppressMessages(targets::tar_make(names = tidyselect::all_of("lipid_bundle"),
-                                       store = store, callr_function = NULL,
-                                       reporter = "silent"))
-    expect_identical(targets::tar_read_raw("lipid_bundle", store = store), path)
-  })
-  expect_identical(nrow(list_omics_bundles(root, omics = "lipidomics")), 1L)
+  # An unchanged rerun of the same store executes nothing (its progress record
+  # reads "skipped" for the bundle and every input it is built from) and keeps
+  # the bundle it has: same path, and no second bundle beside it.
+  e2e_expect_cached_rerun(res, "lipid_bundle", "lipidomics",
+                          upstream = c("lipid_out_dir", "lipid_pre", "lipid_pre_bio",
+                                       "lipid_de_res"))
 })
 
 test_that("lipidomics DE is reproducible across runs", {
