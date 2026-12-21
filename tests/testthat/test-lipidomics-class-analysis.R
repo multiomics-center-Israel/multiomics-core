@@ -693,7 +693,8 @@ test_that("the clustered heatmap draws tiles and labels only, no dendrograms", {
 
   # Only the tile and label layers: no tree segments, so nothing widens the
   # axes past the tiles.
-  geoms <- vapply(res$plot$layers, function(l) class(l$geom)[1], character(1))
+  # ggplot2 >= 4.0 names its layers; only the geoms matter here.
+  geoms <- unname(vapply(res$plot$layers, function(l) class(l$geom)[1], character(1)))
   expect_identical(geoms, c("GeomTile", "GeomText"))
   b <- ggplot2::ggplot_build(res$plot)$layout$panel_params[[1]]
   n <- nrow(totals)
