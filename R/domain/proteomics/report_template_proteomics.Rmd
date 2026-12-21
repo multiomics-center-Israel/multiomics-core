@@ -1127,10 +1127,12 @@ if (exists("cutoff_panel_html")) {
         "runs (see Methods), a vote these controls cannot recompute. They can",
         "therefore only narrow the pipeline's calls: loosening a cutoff or",
         "switching to raw p-values adds no protein the pipeline did not call.",
-        "All primary analyses (DE tables, enrichment, exports) use the cutoffs",
+        "A fold-change cutoff above the configured one is applied to the pooled",
+        "fold change shown in the plots. All primary analyses (DE tables, enrichment, exports) use the cutoffs",
         "configured at pipeline run-time.")
     cat(cutoff_panel_html(.lfc_default, .p_default, default_ptype = "padj",
-                          note = .consensus_note, p_strict = de_is_precomputed))
+                          note = .consensus_note, p_strict = de_is_precomputed,
+                          consensus_gate = pass_flag_is_consensus))
 }
 ```
 

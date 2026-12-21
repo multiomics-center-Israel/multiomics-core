@@ -131,6 +131,32 @@ test_that("precomputed DE: the adjusted rule, <, reproduces pass.imputs", {
                                 log2(1.5), 0.05, p_strict = TRUE), pipeline)
 })
 
+test_that("multiple imputation: a consensus call can have a pooled log2FC under the cutoff", {
+    # Why the report opts in to consensus_gate. The fold-change cutoff is
+    # applied within each run; the plots show the pooled log2FC
+    # (log2 of the mean linear ratio). P1 passes in 2 of 3 runs at 1.6-fold
+    # and is flat in the third: pooled ratio 1.4, under the 1.5 cutoff, yet
+    # the pipeline calls it. P2 passes in 1 run only.
+    cut_lfc <- log2(1.5)
+    run <- function(lfc1, lfc2) list(A_vs_B = data.frame(
+        FeatureID = c("P1", "P2"), logFC = c(lfc1, lfc2),
+        P.Value = c(0.001, 0.001), adj.P.Val = c(0.01, 0.01), stringsAsFactors = FALSE))
+    runs <- list(run(log2(1.6), 2), run(log2(1.6), 0), run(0, 0))
+    cfg <- list(modes = list(proteomics = list(
+        de = list(use_adj_for_pass1 = TRUE, p_cutoff = 0.05, linear_fc_cutoff = 1.5),
+        imputation = list(multi_imputation = TRUE, no_repetitions = 3, min_no_passed = 2),
+        de_table = list(id_col = "FeatureID"))))
+    sdf <- summarize_limma_mult_imputation(runs, cfg)
+
+    expect_identical(de_direction_from_pass(sdf$pass.imputs.A_vs_B, sdf$linearFC.imputs.A_vs_B),
+                     c("Up", "NS"))
+    pooled <- resolve_log2fc(sdf, "A_vs_B")
+    expect_lt(abs(pooled[1]), cut_lfc)
+    # Without the exemption the gated panel would drop P1 at Reset.
+    expect_identical(panel_call(pooled, sdf$padj.imputs.A_vs_B, cut_lfc, 0.05,
+                                p_strict = FALSE)[1], "NS")
+})
+
 # ---- the template -----------------------------------------------------------
 
 test_that("the gate is decided once: not for precomputed DE, not for one run", {
@@ -171,6 +197,9 @@ test_that("the panel opens on the adjusted rule, strict only for precomputed DE"
     expect_match(panel, ".consensus_note <- if (pass_flag_is_consensus) paste(", fixed = TRUE)
     expect_match(panel, "note = .consensus_note", fixed = TRUE)
     expect_match(panel, "therefore only narrow the pipeline's calls", fixed = TRUE)
+    # Reset reproduces consensus calls whose pooled fold change is under the
+    # cutoff (see the multi-imputation test above); off for the other modes.
+    expect_match(panel, "consensus_gate = pass_flag_is_consensus", fixed = TRUE)
 })
 
 test_that("the Executive Summary is static", {
