@@ -122,7 +122,7 @@ two modes; read them before working on either.
 | Multi-omics integration (legacy route) | `modes.multiomics` | `multiomics_config.yaml` | `…/multiomics/` | `multiomics_` | runs when ≥2 single-omics modes are configured too; metabolomics counts only with a concrete `chosen_norm`. `multiomics_config.yaml` does not pass validation as shipped (see onboarding §3.1) |
 | Multi-omics from bundles (bundle mode) | `modes.multiomics.bundles` | none yet (minimal example in `R/domain/multiomics/README.md`) | `…/multiomics/integration/` | `multiomics_` | reads finished bundles, no single-omics modes allowed; one target per engine (MOFA2, DIABLO, SNF) with `engine_status.csv`; no report yet. MOFA2 needs [Python setup](docs/mofa2_setup.md) |
 | DE-table integration | `modes.de_integration` | `de_integration_config.yaml` | `…/de_integration/` | `dei_` | runs on finished DE tables; no single-omics mode needed. In progress: so far it loads and standardises the layers and resolves the contrasts |
-| Lipidomics | `modes.lipidomics` | `lipidomics_config.yaml` | `…/lipidomics/` | `lipid_` | runs via `tar_make()`; standalone (not an input of multi-omics integration). Biomarker and pathway modules are opt-in and exploratory |
+| Lipidomics | `modes.lipidomics` | `lipidomics_config.yaml` | `…/lipidomics/` | `lipid_` | runs via `tar_make()`; standalone (not an input of multi-omics integration); writes `lipid_bundle` as an export. Biomarker and pathway modules are opt-in and exploratory |
 
 Metabolomics specifics that are easy to get wrong:
 `modes.metabolomics.preprocessing` is the single place normalization is set
@@ -190,7 +190,7 @@ the main keys with their defaults (not necessarily every key the code reads).
 
 ### Single-omics bundles
 
-The single-omics factories define `rna_bundle`, `prot_bundle` and `metab_bundle` leaf targets. They package scientific objects for later integration under `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`. Bundle and report completion are independent. See [onboarding](docs/onboarding.md#5-where-the-results-are) and `R/core/20_omics_bundle.R`.
+The single-omics factories define `rna_bundle`, `prot_bundle`, `metab_bundle` and `lipid_bundle` leaf targets. They package scientific objects for later integration under `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`. `lipid_bundle` holds preprocessing (biological samples) and native DE only; lipidomics is not yet an integration input, so it is an export for now. Bundle and report completion are independent. See [onboarding](docs/onboarding.md#5-where-the-results-are) and `R/core/20_omics_bundle.R`.
 
 ---
 

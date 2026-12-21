@@ -67,8 +67,11 @@ test_that("an unpaired run is unchanged by the pairing keys being absent or off"
     res_absent <- suppressMessages(run_lipidomics_de(pre, absent))
     res_off    <- suppressMessages(run_lipidomics_de(pre, off))
     expect_identical(res_off, res_absent, info = method)
+    # contrasts and de_input record what was tested (WP2d, lipidomics bundle);
+    # an unpaired run still has no pairing fields.
     expect_identical(names(res_absent),
-                     c("summary_df", "method", "de_tables", "de_model", "fold_change_from"),
+                     c("summary_df", "method", "de_tables", "de_model", "fold_change_from",
+                       "contrasts", "de_input"),
                      info = method)
     expect_identical(res_absent$fold_change_from, "expr_norm_lin", info = method)
   }

@@ -5,6 +5,7 @@
 #   Stage 2: DE, clustering, feature selection, lipid class analysis, Excel
 #   Stage 3: enhanced QC; biomarker discovery and pathway analysis (opt-in)
 #   Stage 4: Shiny payload, HTML report, pipeline summary
+#   lipid_bundle: omics bundle export of preprocessing and DE (a leaf)
 
 
 pipe_lipidomics <- function() {
@@ -134,6 +135,38 @@ pipe_lipidomics <- function() {
                 config  = config,
                 out_dir = lipid_out_dir
             )
+        ),
+
+        # ---- omics bundle ----
+        # This run's biological-samples preprocessing and native DE, packaged
+        # as an export (R/core/20_omics_bundle.R) under
+        # <paths.out>/bundles/lipidomics/<id>/, beside the Results_ folder, so
+        # a rerun of the round does not overwrite it. Lipidomics is not yet an
+        # integration input; the bundle only records the run. A leaf: nothing
+        # reads it.
+        #
+        # Same contract as rna_bundle, prot_bundle and metab_bundle: complete
+        # when its scientific inputs are available and its own checks pass. It
+        # does not wait for, or certify, the reports, and it does not read the
+        # class analysis or the optional pathway module, neither of which is in
+        # the bundle. error = "continue": a failed bundle write is recorded as
+        # an errored target without stopping the reports, nothing is
+        # published (staged write, checksums last), the target is retried on
+        # the next tar_make(), and run.R reports it.
+        tar_target(
+            lipid_bundle,
+            write_omics_bundle(
+                parts      = build_lipidomics_bundle_parts(
+                    pre    = lipid_pre_bio,
+                    de_res = lipid_de_res,
+                    config = config
+                ),
+                info       = omics_bundle_info(config, "lipidomics"),
+                root       = dirname(get_run_out_dir(config)),
+                provenance = bundle_provenance()
+            ),
+            format = "file",
+            error  = "continue"
         ),
 
         # ---- clustering: hierarchical / partition / binary (Stage 2) ----

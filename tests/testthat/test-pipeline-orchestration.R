@@ -406,6 +406,37 @@ test_that("the metabolomics bundle is an analysis-mode leaf written from finishe
                                                                         skip_outputs = TRUE)))
 })
 
+test_that("the lipidomics bundle is a leaf written from preprocessing and DE only", {
+    target_deps <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    single  <- pipe_lipidomics()
+    by_name <- setNames(single, get_target_names(single))
+    expect_true("lipid_bundle" %in% names(by_name))
+    expect_identical(by_name$lipid_bundle$settings$format, "file")
+    expect_identical(by_name$lipid_bundle$settings$error, "continue")
+    deps <- target_deps(by_name$lipid_bundle)
+    # The biological-samples view the DE tested, not lipid_pre with the pools.
+    expect_true(all(c("lipid_pre_bio", "lipid_de_res", "config") %in% deps))
+    expect_false("lipid_pre" %in% deps)
+
+    # Neither the class analysis nor the optional pathway module, and no
+    # reporting, Shiny or file-writing target.
+    excluded <- c("lipid_class_res", "lipid_pathway_res", "lipid_biomarker_res",
+                  "lipid_clustering_obj", "lipid_feature_sel_res", "lipid_qc_pre_obj",
+                  "lipid_qc_enhanced", "lipid_pool_cv", "lipid_standard_outputs",
+                  "lipid_final_results", "lipid_shiny_qc", "lipid_shiny_payload",
+                  "lipid_qc_report", "lipid_report", "lipid_pipeline_summary")
+    expect_length(intersect(excluded, deps), 0L)
+
+    readers <- names(by_name)[vapply(by_name, function(tgt) {
+        "lipid_bundle" %in% target_deps(tgt)
+    }, logical(1))]
+    expect_length(readers, 0L)
+})
+
 # The paths the real metab_input_files target yields for `files`.
 metab_input_files_paths <- function(files) {
     cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),

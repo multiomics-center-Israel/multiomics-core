@@ -2,7 +2,8 @@
 #
 # End-to-end regression test: run the lipidomics pipeline for real via
 # tar_make() on the repo's shipped synthetic data, through _targets.R, and
-# assert the DE result and the written deliverables.
+# assert the DE result, the omics bundle (lipid_bundle, also across a cached
+# rerun) and the written deliverables.
 # Heavy + opt-in: set RUN_E2E_OMICS=1 (and RUN_E2E_OMICS_FULL=1 for the
 # file-output checks). Scaffolding lives in helper-e2e.R.
 #
@@ -16,7 +17,10 @@ test_that("lipidomics runs end-to-end through _targets.R and recovers the inject
   if (!e2e_should_run()) skip("Set RUN_E2E_OMICS=1 to run the heavy end-to-end omic tests.")
   skip_if_not_installed("limma")
 
-  res <- run_omic_e2e(LIPID_CONFIG, LIPID_STAGE, c("lipid_de_res", "lipid_pre_bio"))
+  # The omics bundle is built in the same run, so its checks below cost no
+  # extra pipeline run.
+  res <- run_omic_e2e(LIPID_CONFIG, LIPID_STAGE,
+                      c("lipid_de_res", "lipid_pre_bio", "lipid_bundle"))
   de  <- res$values[["lipid_de_res"]]
   pre <- res$values[["lipid_pre_bio"]]
 
@@ -32,6 +36,49 @@ test_that("lipidomics runs end-to-end through _targets.R and recovers the inject
   sig   <- e2e_significant_ids(de$summary_df)
   expect_gte(mean(truth %in% sig), 0.8)
   expect_lte(length(sig), 40L)
+
+  # ---- the omics bundle ----
+  # Under <paths.out>/bundles/lipidomics/, beside the Results_ folder, and
+  # every checksum verified on read.
+  path <- res$values[["lipid_bundle"]]
+  root <- file.path(res$proj, res$config$paths$out)
+  norm <- function(p) normalizePath(p, winslash = "/", mustWork = TRUE)
+  expect_identical(norm(dirname(path)), norm(file.path(root, "bundles", "lipidomics")))
+  b <- read_omics_bundle(path)
+  expect_identical(b$manifest$omics, "lipidomics")
+  expect_identical(b$manifest$project, res$config$project$name)
+
+  # Preprocessing (biological samples) and native DE, as the run left them;
+  # the limma fit, plots and paths stay out.
+  expect_named(b$parts, c("pre", "de", "config"))
+  expect_identical(b$parts$pre$expr_log, pre$expr_log)
+  expect_identical(b$parts$pre$meta, pre$meta)
+  expect_false(any(c("pool_matrix", "normalization_eval") %in% names(b$parts$pre)))
+  expect_false(any(c("de_model", "plots", "files") %in% names(b$parts$de)))
+  for (f in c("summary_df", "method", "fold_change_from", "contrasts", "de_input")) {
+    expect_identical(b$parts$de[[f]], de[[f]], info = f)
+  }
+  for (ct in names(de$de_tables)) {
+    run_tbl <- de$de_tables[[ct]]
+    attr(run_tbl, "fit") <- NULL
+    expect_null(attr(b$parts$de$de_tables[[ct]], "fit"))
+    expect_identical(b$parts$de$de_tables[[ct]], run_tbl, info = ct)
+  }
+  # What was tested is recorded, not inferred.
+  expect_identical(b$parts$de$contrasts$label, names(de$de_tables))
+  expect_identical(b$parts$de$de_input$samples, colnames(pre$expr_log))
+
+  # A cached rerun of the same store keeps the bundle it has: same path, and
+  # no second bundle beside it.
+  withr::with_dir(res$proj, {
+    withr::local_envvar(c(MULTIOMICS_CONFIG = res$config_path))
+    store <- file.path(res$proj, "_targets_store")
+    suppressMessages(targets::tar_make(names = tidyselect::all_of("lipid_bundle"),
+                                       store = store, callr_function = NULL,
+                                       reporter = "silent"))
+    expect_identical(targets::tar_read_raw("lipid_bundle", store = store), path)
+  })
+  expect_identical(nrow(list_omics_bundles(root, omics = "lipidomics")), 1L)
 })
 
 test_that("lipidomics DE is reproducible across runs", {
