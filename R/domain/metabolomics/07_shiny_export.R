@@ -570,6 +570,31 @@ build_shiny_payload_metabolomics <- function(
     )
 
     # ============================================================
+    # DE RULE (extension key; same structure as lipidomics)
+    # ============================================================
+    # The rule pass.<contrast> was called with: p_cutoff as the DE step reads
+    # it (de$p_cutoff, not the padj_cutoff alias the key above also accepts),
+    # the fold-change cutoff from the same resolver, and the p-value type from
+    # de_uses_adjusted_p(), which the Excel Cutoffs sheet also uses. NULL, with
+    # the key present, when DE did not run.
+    payload["de_rule"] <- list(if (ran_de) {
+        rule <- list(p_cutoff         = de_cfg$p_cutoff %||% 0.05,
+                     log2fc_cutoff    = fc_cut$log2fc_cutoff,
+                     linear_fc_cutoff = fc_cut$linear_fc_cutoff,
+                     use_adjusted_p   = de_uses_adjusted_p(de_cfg, "metabolomics"))
+        label <- lipid_de_rule_label(rule)
+        # A precomputed table may bring its own adjusted p-values, whose
+        # method is not recorded, so the label must not call them BH.
+        if (any(de_res$padj_provenance$padj_source == "input")) {
+            label <- sub("Benjamini-Hochberg adjusted p-value",
+                         paste("adjusted p-value (as given in the precomputed DE table,",
+                               "or Benjamini-Hochberg where it had none)"),
+                         label, fixed = TRUE)
+        }
+        c(rule, list(label = label))
+    })
+
+    # ============================================================
     # VALIDATION
     # ============================================================
 
