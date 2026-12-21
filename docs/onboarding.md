@@ -278,7 +278,7 @@ To share results, zip the relevant `Results_*` folder.
 
 ### Omics bundles
 
-Full single-omics runs define `rna_bundle`, `prot_bundle` and `metab_bundle` targets that package scientific objects (preprocessing, DE and enrichment as available) for later integration. Bundles live at `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`, next to the results directories. Preserve the entire folder, including its manifest, checksums and RDS parts. Bundles are immutable, with provenance captured at write time.
+Full single-omics runs define `rna_bundle`, `prot_bundle` and `metab_bundle` targets that package scientific objects (preprocessing, DE and enrichment as available) for later integration. Lipidomics runs define `lipid_bundle`, which packages the biological-samples preprocessing and the native DE only (no class analysis, no pathway module). It is an export: lipidomics is not yet an input of bundle-mode integration, so a lipidomics bundle cannot be selected there. Bundles live at `<project.dir>/<paths.out>/bundles/<omics>/<bundle_id>/`, next to the results directories. Preserve the entire folder, including its manifest, checksums and RDS parts. Bundles are immutable, with provenance captured at write time.
 
 Bundle and report completion are independent. A bundle export failure can leave a valid report but no new bundle; an existing bundle may predate the current run. Check the CLI warning and target errors, fix the cause, then rerun with the same config/store to retry the failed target. To integrate bundles, select them by path in a separate bundle-mode config ([the two routes](../R/domain/multiomics/README.md#two-input-routes)); a bundle is never picked up automatically. See [bundle implementation](../R/core/20_omics_bundle.R).
 
