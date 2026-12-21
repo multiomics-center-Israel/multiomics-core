@@ -286,7 +286,7 @@ plot_lipid_structure_map <- function(map_data, title = NULL) {
 #'
 #' The heatmap orders the classes by hierarchical clustering on the
 #' correlation distance \code{1 - r}, complete linkage, the same order on both
-#' axes, with a dendrogram above and to the right. A class without a defined
+#' axes; the trees themselves are not drawn. A class without a defined
 #' correlation (a constant total has none) cannot be placed by \code{1 - r}:
 #' it is set aside, shown after the clustered classes with its NA cells, and
 #' the other classes are still clustered. The correlation matrix itself is
@@ -344,52 +344,5 @@ lipid_class_correlation <- function(class_totals, method = "pearson") {
             axis.text.y = ggplot2::element_text(size = 9),
             panel.grid  = ggplot2::element_blank())
 
-    if (!is.null(hc)) {
-        # Each leaf sits at the position its class has on that axis, read from
-        # the axis levels, so the trees follow the tiles whatever the order.
-        n     <- length(ord)
-        base  <- n + 0.6
-        h_scale <- 0.15 * n / max(hc$height, .Machine$double.eps)
-        top   <- .dendro_segments(hc, match(hc$labels, levels(df$Class1)))
-        right <- .dendro_segments(hc, match(hc$labels, levels(df$Class2)))
-        top_df <- data.frame(dendro = "top", x = top$pos, xend = top$pos_end,
-                             y = base + top$h * h_scale, yend = base + top$h_end * h_scale)
-        right_df <- data.frame(dendro = "right", y = right$pos, yend = right$pos_end,
-                               x = base + right$h * h_scale, xend = base + right$h_end * h_scale)
-        for (seg in list(top_df, right_df)) {
-            p <- p + ggplot2::geom_segment(
-                data = seg, ggplot2::aes(x = x, xend = xend, y = y, yend = yend),
-                inherit.aes = FALSE, linewidth = 0.4, colour = "grey30")
-        }
-    }
     list(cor = cor_mat, plot = p, clustered = !is.null(hc), excluded = excluded)
-}
-
-
-#' Line segments of a dendrogram, with its leaves at given positions
-#'
-#' Each merge of \code{hc} is drawn as two vertical legs, from each child up to
-#' the merge height, and the horizontal bar joining them; a merge sits midway
-#' between its two children.
-#'
-#' @param hc       An \code{hclust} object.
-#' @param leaf_pos Position of each leaf, in the order of \code{hc$labels}.
-#' @return data.frame(pos, h, pos_end, h_end): along the leaf axis and in
-#'   merge height, three rows per merge.
-#' @examples
-#' hc <- stats::hclust(stats::dist(c(a = 1, b = 2, c = 10)))
-#' .dendro_segments(hc, c(1, 2, 3))
-.dendro_segments <- function(hc, leaf_pos) {
-    node_pos <- numeric(nrow(hc$merge))
-    segs <- vector("list", nrow(hc$merge))
-    for (i in seq_len(nrow(hc$merge))) {
-        kids <- hc$merge[i, ]
-        pos  <- vapply(kids, function(k) if (k < 0) leaf_pos[[-k]] else node_pos[[k]], numeric(1))
-        h    <- vapply(kids, function(k) if (k < 0) 0 else hc$height[[k]], numeric(1))
-        top  <- hc$height[[i]]
-        node_pos[i] <- mean(pos)
-        segs[[i]] <- data.frame(pos = c(pos, pos[1]), h = c(h, top),
-                                pos_end = c(pos, pos[2]), h_end = c(top, top, top))
-    }
-    do.call(rbind, segs)
 }
