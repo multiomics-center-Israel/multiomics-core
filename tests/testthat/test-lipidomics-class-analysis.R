@@ -668,10 +668,6 @@ test_that("class correlation is computed on the class abundance totals", {
                              dimnames = list(paste0("C", 1:5), paste0("s", 1:8))))
 }
 
-.dendro_layers <- function(p) {
-  Filter(function(l) "dendro" %in% names(l$data), p$layers)
-}
-
 test_that("class correlation is ordered by complete-linkage clustering on 1 - r", {
   skip_if_not_installed("ggplot2")
   totals <- .cor_totals()
@@ -689,34 +685,27 @@ test_that("class correlation is ordered by complete-linkage clustering on 1 - r"
   expect_identical(levels(res$plot$data$Class2), rev(ord))
 })
 
-test_that("dendrogram leaves sit on the heatmap tiles on both axes", {
+test_that("the clustered heatmap draws tiles and labels only, no dendrograms", {
   skip_if_not_installed("ggplot2")
   totals <- .cor_totals()
   res <- lipid_class_correlation(totals)
-  d   <- res$plot$data
-  dendro <- .dendro_layers(res$plot)
-  expect_length(dendro, 2)
-  top   <- dendro[[1]]$data
-  right <- dendro[[2]]$data
+  expect_true(res$clustered)
+
+  # Only the tile and label layers: no tree segments, so nothing widens the
+  # axes past the tiles.
+  geoms <- vapply(res$plot$layers, function(l) class(l$geom)[1], character(1))
+  expect_identical(geoms, c("GeomTile", "GeomText"))
+  b <- ggplot2::ggplot_build(res$plot)$layout$panel_params[[1]]
   n <- nrow(totals)
+  expect_equal(b$x$continuous_range, c(0.4, n + 0.6))
+  expect_equal(b$y$continuous_range, c(0.4, n + 0.6))
 
-  # One leg per class starts at the tree's base, one at each tile position.
-  expect_equal(sort(top$x[top$y == min(top$y)]), seq_len(n))
-  expect_equal(sort(right$y[right$x == min(right$x)]), seq_len(n))
-  # Both trees lie outside the tiles (top above, right to the right).
-  expect_true(all(c(top$y, top$yend) > n + 0.5))
-  expect_true(all(c(right$x, right$xend) > n + 0.5))
-
-  # The first two classes merged are joined where their tiles are, on each
-  # axis; the y axis runs in reverse, so this also checks the reversal.
-  hc   <- stats::hclust(stats::as.dist(1 - res$cor), method = "complete")
-  pair <- rownames(res$cor)[-hc$merge[1, ]]
-  bar_top <- top[top$y == top$yend, ]
-  bar_top <- bar_top[which.min(bar_top$y), ]
-  expect_equal(sort(c(bar_top$x, bar_top$xend)), sort(match(pair, levels(d$Class1))))
-  bar_right <- right[right$x == right$xend, ]
-  bar_right <- bar_right[which.min(bar_right$x), ]
-  expect_equal(sort(c(bar_right$y, bar_right$yend)), sort(match(pair, levels(d$Class2))))
+  # Labels and colour scale are those of the matrix, in the clustered order.
+  d <- res$plot$data
+  expect_equal(d$correlation,
+               res$cor[cbind(as.character(d$Class1), as.character(d$Class2))])
+  sc <- res$plot$scales$get_scales("fill")
+  expect_equal(sc$limits, c(-1, 1))
 })
 
 test_that("a class without a defined correlation is set aside, the rest still clustered", {
@@ -739,16 +728,13 @@ test_that("a class without a defined correlation is set aside, the rest still cl
   expect_true(res$clustered)
   expect_identical(res$excluded, "C2")
   expect_identical(levels(d$Class1), c(keep[hc$order], "C2"))
-  # The trees have a leaf for each clustered class only.
-  top <- .dendro_layers(res$plot)[[1]]$data
-  expect_equal(sort(top$x[top$y == min(top$y)]), seq_along(keep))
+  expect_identical(levels(d$Class2), rev(c(keep[hc$order], "C2")))
 
-  # One class left to cluster: no clustering, no trees, input order.
+  # One class left to cluster: no clustering, input order.
   two <- suppressWarnings(lipid_class_correlation(totals[c("C1", "C2"), ]))
   expect_false(two$clustered)
   expect_identical(two$excluded, "C2")
   expect_identical(levels(two$plot$data$Class1), c("C1", "C2"))
-  expect_length(.dendro_layers(two$plot), 0)
 })
 
 
