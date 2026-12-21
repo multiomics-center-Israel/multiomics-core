@@ -101,6 +101,16 @@ metab_qc_view_available <- function(s, pca_plot, samples_hm, pca_3d, is_qc,
     dist <- qc_sample_distance_matrix(s$expr_work[, ids, drop = FALSE])
     n_feat <- attr(dist, "n_features")
     attr(dist, "n_features") <- NULL
+    # Distances use complete features only; with none, every off-diagonal
+    # distance is NA, which the app cannot draw or cluster. PCA stays usable.
+    if (n_feat == 0L) {
+      warning("metabolomics QC views: no sample distances for a view of ", n,
+              " samples: every feature has a missing value in at least one ",
+              "of them, and distances use only features observed in all ",
+              "samples. The PCA of the view is kept.", call. = FALSE)
+      dist <- NULL
+      n_feat <- NULL
+    }
   }
 
   list(status = "available", reason = NULL, sample_meta = meta,
@@ -125,7 +135,8 @@ metab_qc_view_available <- function(s, pca_plot, samples_hm, pca_3d, is_qc,
 #' match their pooled-QC meaning). An available view can still have NULL
 #' figure fields: \code{pca_3d} below 10 samples, \code{samples_hm} when the
 #' report drew no heatmap, \code{sample_dist} above
-#' \code{.METAB_QC_VIEW_MAX_DIST_SAMPLES} samples.
+#' \code{.METAB_QC_VIEW_MAX_DIST_SAMPLES} samples or when no feature is
+#' observed in every sample of the view.
 #'
 #' @param subsets  The module's subset descriptors: from
 #'   \code{build_qc_subsets()}, or the \code{qc_view} pair.

@@ -296,6 +296,27 @@ test_that("3-D PCA, heatmaps and distances can each be NULL in an available view
   expect_false(is.null(qv2$with_qc$pca_object))
 })
 
+test_that("no complete feature: distances are NULL with a warning, PCA is kept", {
+  fx <- .qv_fixture()
+  # Each feature misses one biological sample, so no feature is complete in
+  # either view, while every feature is still observed in most samples.
+  n_bio <- sum(fx$bio)
+  for (i in seq_len(nrow(fx$mat))) fx$mat[i, ((i - 1L) %% n_bio) + 1L] <- NA
+  pre <- .qcv_pre(fx, rep(TRUE, length(fx$ids)))
+  run <- .qv_run(pre, config = .qv_config(max_hm = 5))   # report heatmaps skipped
+  .expect_qc_views_contract(run$qv, fx$ids)
+  for (nm in c("without_qc", "with_qc")) {
+    v <- run$qv[[nm]]
+    expect_identical(v$status, "available", info = nm)
+    expect_null(v$sample_dist)
+    expect_null(v$sample_dist_n_features)
+    expect_s3_class(v$pca_object, "prcomp")
+    expect_identical(nrow(v$pca_scores), nrow(v$sample_meta))
+    expect_false(is.null(v$pca_3d))   # 12 and 15 samples
+  }
+  expect_length(grep("no sample distances", run$warnings, fixed = TRUE), 2L)
+})
+
 test_that("a metadata column named like a view flag is replaced, with a warning", {
   fx  <- .qv_fixture()
   fx$meta$in_pre <- "user value"

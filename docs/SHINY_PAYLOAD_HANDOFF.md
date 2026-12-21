@@ -694,7 +694,7 @@ Inside an `available` view:
 |---|---|
 | `pca_3d` | fewer than 10 samples in the view (the QC module's rule) |
 | `samples_hm` | the report drew no heatmap: more than `qc.thresholds.max_samples_for_heatmaps` (default 120) samples among **all normalized samples**, the report's existing limit |
-| `sample_dist`, `sample_dist_n_features` | more than 1000 samples in the view. The report's heatmap limit does not apply: it is about drawing. The cap bounds memory, which grows with the square of the sample count (1000 samples: 8 MB per view) |
+| `sample_dist`, `sample_dist_n_features` | more than 1000 samples in the view. The report's heatmap limit does not apply: it is about drawing. The cap bounds memory, which grows with the square of the sample count (1000 samples: 8 MB per view). Also NULL, with a warning, when no feature is observed in every sample of the view: distances use complete features only, so none would be defined. The PCA is kept |
 
 So `sample_dist` is usually present when `samples_hm` is not, and the app can
 draw its own interactive heatmap from it without recomputing distances.
