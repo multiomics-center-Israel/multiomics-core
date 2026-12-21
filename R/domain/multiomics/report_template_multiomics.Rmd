@@ -281,6 +281,19 @@ if (file.exists(p)) {
 figure_legend("RNA vs protein differential expression scatter plot per contrast. Each point is a gene/protein pair. Diagonal concordance indicates matching fold-change direction; off-diagonal points suggest post-transcriptional regulation.")
 ```
 
+```{r rna-prot-de-cor-summary, eval=has_transcriptomics && has_rna_prot && file.exists(file.path(rna_prot_dir, "tables", "rna_protein_de_correlation_summary.csv")), results='asis'}
+cs <- read.csv(file.path(rna_prot_dir, "tables", "rna_protein_de_correlation_summary.csv"))
+cs$pearson_r <- round(cs$pearson_r, 3)
+cs$spearman_rho <- round(cs$spearman_rho, 3)
+cs$pearson_p <- signif(cs$pearson_p, 2)
+cs$spearman_p <- signif(cs$spearman_p, 2)
+print(kable(cs[, c("contrast", "subset", "n", "pearson_r", "pearson_p", "spearman_rho", "spearman_p")],
+            col.names = c("Contrast", "Pairs", "n", "Pearson r", "p", "Spearman's rho", "p")))
+cat("\n\nRNA log2FC vs protein log2FC per contrast (tables/rna_protein_de_correlation_summary.csv).",
+    "Hits use each layer's own adjusted-p and fold-change cut-offs; the hit subsets are",
+    "selected on the fold changes being correlated, so their r is not comparable with the all-pairs r.\n\n")
+```
+
 ```{r rna-prot-per-contrast-setup, include=FALSE}
 # A contrast that joined nothing writes no files, and per_contrast/ exists only
 # for successful DE joins. One predicate decides both which contrasts get a tab
