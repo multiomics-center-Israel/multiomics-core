@@ -238,6 +238,145 @@ test_that("the RNA loader splits one wide summary into a table per contrast", {
                      c("g1", "g2"))
 })
 
+test_that("the RNA loader reads each contrast's suffixed statistic", {
+    # fgsea ranks on `stat`. A bare-name lookup missed stat.<contrast>, left the
+    # column NA, and GSEA silently fell back to a p-value ranking.
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.A_vs_B = c(1.5, -2),
+                   stat.A_vs_B   = c(4.1, -3.2),
+                   pvalue.A_vs_B = c(0.01, 0.2),
+                   padj.A_vs_B   = c(0.03, 0.4),
+                   log2FC.C_vs_D = c(0.5, -0.25),
+                   stat.C_vs_D   = c(2.2, -0.7),
+                   pvalue.C_vs_D = c(0.04, 0.5),
+                   padj.C_vs_D   = c(0.06, 0.7)),
+        dir, "deseq2_summary_p0.05.tsv")
+
+    res <- suppressMessages(load_precomputed_rna_de(
+        rna_cfg(dir, "deseq2_summary_p0.05.tsv"),
+        contrasts_df = data.frame(Contrast_name = c("A_vs_B", "C_vs_D"),
+                                  stringsAsFactors = FALSE)))
+
+    expect_equal(res$tables[["A_vs_B"]]$stat, c(4.1, -3.2))
+    expect_equal(res$tables[["C_vs_D"]]$stat, c(2.2, -0.7))
+})
+
+test_that("a summary without a statistic loads with NA stat and says so", {
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.A_vs_B = c(1.5, -2),
+                   pvalue.A_vs_B = c(0.01, 0.2),
+                   padj.A_vs_B   = c(0.03, 0.4)),
+        dir, "old_summary.tsv")
+
+    expect_message(
+        res <- load_precomputed_rna_de(
+            rna_cfg(dir, "old_summary.tsv"),
+            contrasts_df = data.frame(Contrast_name = "A_vs_B",
+                                      stringsAsFactors = FALSE)),
+        "No test statistic column for A_vs_B")
+    expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
+})
+
+test_that("a statistic for other contrasts only falls back instead of aborting", {
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.A_vs_B = c(1.5, -2),
+                   pvalue.A_vs_B = c(0.01, 0.2),
+                   padj.A_vs_B   = c(0.03, 0.4),
+                   log2FC.C_vs_D = c(0.5, -0.25),
+                   stat.C_vs_D   = c(2.2, -0.7),
+                   pvalue.C_vs_D = c(0.04, 0.5),
+                   padj.C_vs_D   = c(0.06, 0.7),
+                   log2FC.E_vs_F = c(0.1, 0.2),
+                   stat.E_vs_F   = c(0.4, 0.9),
+                   pvalue.E_vs_F = c(0.6, 0.3),
+                   padj.E_vs_F   = c(0.8, 0.6)),
+        dir, "partial.tsv")
+
+    expect_message(
+        res <- load_precomputed_rna_de(
+            rna_cfg(dir, "partial.tsv"),
+            contrasts_df = data.frame(Contrast_name = c("A_vs_B", "C_vs_D", "E_vs_F"),
+                                      stringsAsFactors = FALSE)),
+        "No test statistic column for A_vs_B")
+    expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
+    expect_equal(res$tables[["C_vs_D"]]$stat, c(2.2, -0.7))
+})
+
+test_that("one other contrast's statistic is never borrowed", {
+    # With a single stat.<other> column, the resolver's lone-contrast fallback
+    # would return it for A_vs_B -- a ranking from the wrong contrast.
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.A_vs_B = c(1.5, -2),
+                   pvalue.A_vs_B = c(0.01, 0.2),
+                   padj.A_vs_B   = c(0.03, 0.4),
+                   log2FC.C_vs_D = c(0.5, -0.25),
+                   stat.C_vs_D   = c(2.2, -0.7),
+                   pvalue.C_vs_D = c(0.04, 0.5),
+                   padj.C_vs_D   = c(0.06, 0.7)),
+        dir, "one_stat.tsv")
+
+    res <- suppressMessages(load_precomputed_rna_de(
+        rna_cfg(dir, "one_stat.tsv"),
+        contrasts_df = data.frame(Contrast_name = c("A_vs_B", "C_vs_D"),
+                                  stringsAsFactors = FALSE)))
+    expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
+    expect_equal(res$tables[["C_vs_D"]]$stat, c(2.2, -0.7))
+})
+
+test_that("a one-contrast file under another short code still yields its statistic", {
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.X = c(1.5, -2),
+                   stat.X   = c(4.1, -3.2),
+                   pvalue.X = c(0.01, 0.2),
+                   padj.X   = c(0.03, 0.4)),
+        dir, "single.tsv")
+
+    res <- suppressMessages(load_precomputed_rna_de(
+        rna_cfg(dir, "single.tsv"),
+        contrasts_df = data.frame(Contrast_name = "A_vs_B",
+                                  stringsAsFactors = FALSE)))
+    expect_equal(res$tables[["A_vs_B"]]$stat, c(4.1, -3.2))
+})
+
+test_that("the RNA summary export round-trips the statistic through the loader", {
+    skip_if_not(exists("build_rnaseq_summary_df"),
+                "build_rnaseq_summary_df not available")
+    de <- list(A_vs_B = data.frame(
+        FeatureID      = c("g1", "g2", "g3"),
+        log2FoldChange = c(1.2, -0.8, 0.1),
+        stat           = c(5.5, -2.5, 0.3),
+        pvalue         = c(1e-6, 0.01, 0.8),
+        padj           = c(1e-5, 0.03, 0.9),
+        stringsAsFactors = FALSE
+    ))
+    sdf <- build_rnaseq_summary_df(de, list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))
+    expect_equal(sdf$stat.A_vs_B, c(5.5, -2.5, 0.3))
+
+    # A table without a statistic (apeglm/ashr lfcShrink output has none) writes no column.
+    de_nostat <- list(A_vs_B = de$A_vs_B[, setdiff(names(de$A_vs_B), "stat")])
+    sdf_nostat <- build_rnaseq_summary_df(de_nostat,
+                                          list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))
+    expect_false("stat.A_vs_B" %in% names(sdf_nostat))
+
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(sdf, dir, "deseq2_summary_p0.05.tsv")
+    res <- suppressMessages(load_precomputed_rna_de(
+        rna_cfg(dir, "deseq2_summary_p0.05.tsv"),
+        contrasts_df = data.frame(Contrast_name = "A_vs_B",
+                                  stringsAsFactors = FALSE)))
+    expect_equal(res$tables[["A_vs_B"]]$stat, c(5.5, -2.5, 0.3))
+})
+
 test_that("the proteomics loader splits a wide limma_multimp summary", {
     # log2FC.imputs is what that export writes. It was missing from the
     # fold-change prefixes, so the log2FC. stem claimed the column and read its
