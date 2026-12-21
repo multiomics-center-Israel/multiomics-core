@@ -94,3 +94,66 @@ test_that("blocking recovers a paired effect that the unpaired fit misses", {
     expect_gt(n_sig(blocked), n_sig(unpaired))
     expect_equal(unique(unpaired$df.residual), unique(blocked$df.residual))
 })
+
+# --- assert_block_not_in_design(): blocks the design already separates ------
+
+group_design <- function(group) {
+    stats::model.matrix(~ 0 + factor(group))
+}
+
+test_that("assert_block_not_in_design passes a block crossed with condition", {
+    meta <- make_block_meta()
+    blk <- factor(meta$Line)
+    expect_identical(
+        assert_block_not_in_design(group_design(meta$Group), blk, "Line"), blk)
+})
+
+test_that("assert_block_not_in_design refuses one block per condition", {
+    # One subject per condition: the condition already tells the blocks apart.
+    group <- rep(c("ctl", "trt"), each = 3)
+    blk <- factor(rep(c("S1", "S2"), each = 3))
+    expect_error(
+        assert_block_not_in_design(group_design(group), blk, "Subject"),
+        "already encoded in the design")
+})
+
+test_that("the refused case is exactly the one limma zeroes", {
+    skip_if_not_installed("limma")
+    group <- rep(c("ctl", "trt"), each = 3)
+    blk <- factor(rep(c("S1", "S2"), each = 3))
+    expr <- withr::with_seed(1, matrix(rnorm(20 * 6), nrow = 20))
+    expect_warning(
+        dc <- limma::duplicateCorrelation(expr, group_design(group), block = blk),
+        "already encoded")
+    expect_equal(dc$consensus.correlation, 0)
+})
+
+test_that("assert_block_not_in_design passes several blocks nested per condition", {
+    # Technical replicates of two lines per condition: limma estimates a
+    # correlation here, so the check must not refuse it.
+    group <- rep(c("ctl", "trt"), each = 4)
+    blk <- factor(rep(c("L1", "L2", "L3", "L4"), each = 2))
+    expect_identical(
+        assert_block_not_in_design(group_design(group), blk, "Line"), blk)
+})
+
+test_that("assert_block_not_in_design passes when only some blocks cross", {
+    # L1 and L2 seen under both conditions; L3 and L4 under one each.
+    group <- c("ctl", "trt", "ctl", "trt", "ctl", "ctl", "trt", "trt")
+    blk <- factor(c("L1", "L1", "L2", "L2", "L3", "L3", "L4", "L4"))
+    expect_identical(
+        assert_block_not_in_design(group_design(group), blk, "Line"), blk)
+})
+
+test_that("assert_block_not_in_design checks the full design, batch included", {
+    # Each block is exactly one batch, so with batch in the design the
+    # design already tells the blocks apart.
+    group <- rep(c("ctl", "trt"), times = 4)
+    batch <- rep(c("B1", "B2", "B3", "B4"), each = 2)
+    design <- stats::model.matrix(~ 0 + factor(group) + factor(batch))
+    expect_error(
+        assert_block_not_in_design(design, factor(batch), "Line"),
+        "already encoded in the design")
+    # The same blocks without batch in the design are fine.
+    expect_silent(assert_block_not_in_design(group_design(group), factor(batch), "Line"))
+})
