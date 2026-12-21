@@ -67,6 +67,9 @@ lipid_contrast_table <- function(cfg) {
 
 #' The significance rule of a run, as a phrase
 #'
+#' Kept under its lipidomics name for existing callers; the wording lives in
+#' \code{de_rule_label()}.
+#'
 #' @param thresholds Result of \code{lipid_de_thresholds()}.
 #' @param html Logical; TRUE writes the comparison signs as HTML entities.
 #' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
@@ -74,13 +77,7 @@ lipid_contrast_table <- function(cfg) {
 #' @examples
 #' lipid_de_rule_label(lipid_de_thresholds(list()))
 lipid_de_rule_label <- function(thresholds, html = FALSE) {
-    lt <- if (html) "&lt;" else "<"
-    ge <- if (html) "&ge;" else ">="
-    sprintf("%s p-value %s %s and |log2 fold change| %s %s (fold change %s %s)",
-            if (isTRUE(thresholds$use_adjusted_p)) "Benjamini-Hochberg adjusted" else "raw",
-            lt, format(thresholds$p_cutoff),
-            ge, format(signif(thresholds$log2fc_cutoff, 3)),
-            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+    de_rule_label(thresholds, html = html)
 }
 
 

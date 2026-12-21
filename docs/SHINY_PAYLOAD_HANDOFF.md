@@ -382,6 +382,7 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | `mummichog_results_xlsx` | raw or `NULL` | bytes of the all-contrast mummichog workbook; see 5.2 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
 | `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `ave_expr_description` | field names as in lipidomics (9.2), a subset of them, plus `ave_expr_description`; see below |
+| `de_rule` | `p_cutoff`, `log2fc_cutoff`, `linear_fc_cutoff`, `use_adjusted_p`, `label` (the rule as a sentence) | same structure as lipidomics (9.2); `NULL` when DE did not run; see below |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
 | `qc_views` | PCA, 3-D PCA, sample-distance heatmap and distance matrix of the normalized samples **without** and **with** pooled QC, each a separate fit | see 5.3 |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
@@ -392,8 +393,8 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 `rf_*`, `plsda_*`, `enrichment_*`, `missingness`, `sample_map` and the keys in
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
 current setting; the name is historical). `mummichog`,
-`mummichog_results_xlsx`, `chosen_norm`, `analysis_info` and `qc_views` are
-always present (possibly `NULL`). `samples_hm_w_qc` does not depend on
+`mummichog_results_xlsx`, `chosen_norm`, `analysis_info`, `de_rule` and
+`qc_views` are always present (possibly `NULL`). `samples_hm_w_qc` does not depend on
 `include_legacy`, but is present only when the corresponding QC heatmap is
 available.
 
@@ -407,6 +408,21 @@ paired run (`de.paired`, ADR 0014), with `pairing_column` and
 limma fit is one model per contrast, without coefficients named by contrast,
 so none is handed on (open item 5 in section 8). Read the statistics from
 `de_stats` as for t-test and Wilcoxon runs.
+
+`de_rule` is the rule `pass.<contrast>` in `de_stats` was called with: a
+feature passes when its p-value is below `p_cutoff` and its absolute
+`log2FC.<contrast>` is at least `log2fc_cutoff`, where the p-value is
+`padj.<contrast>` when `use_adjusted_p` is `TRUE` and `pvalue.<contrast>`
+when it is `FALSE`. `linear_fc_cutoff` is the same fold-change cutoff, linear.
+Every field is resolved as the DE step resolves it: `use_adjusted_p` from
+`de.use_adjusted_pval` alone (`TRUE` when absent, `FALSE` for any other value
+than `TRUE`, including `NA`; the other modes' spellings `use_adj` and
+`use_adj_for_pass1` are not read), and `p_cutoff` from `de.p_cutoff`. The legacy
+`padj_cutoff` key is unchanged and also accepts a `de.padj_cutoff` alias the DE
+step ignores: **`de_rule$p_cutoff` is the cutoff the run applied**; read it,
+not `padj_cutoff`. For pre-computed tables that brought their own adjusted
+p-values, `label` does not call them Benjamini-Hochberg. Use `de_rule` to
+caption a plot or draw threshold lines; read significance from `pass.`.
 
 **`de_stats` is the authoritative source of the final DE statistics** in every
 metabolomics run, and the only one in paired runs. In a paired limma run the
@@ -477,7 +493,8 @@ payload; nothing needs refitting:
 - contrasts: `contrasts$Contrast_name`, the suffix of the `de_stats` columns;
 - volcano: x = `log2FC.<contrast>`, y = `-log10(pvalue.<contrast>)` (or
   `padj.` if labelled so), significance and colour from `pass.<contrast> == 1`
-  (not from `padj_cutoff`, which may apply to the raw or the adjusted p-value),
+  (not from `padj_cutoff`, which may apply to the raw or the adjusted p-value;
+  `de_rule` says which, for captions and threshold lines),
   direction from the sign of `linearFC.<contrast>` (the pipeline's convention:
   a log2 fold change of exactly 0 is stored as +1, "Up");
 - MA: y = `log2FC.<contrast>`, x = `AveExpr.<contrast>` **only when
@@ -836,6 +853,12 @@ If the app was written against an earlier payload, these are the differences.
     without and with pooled QC, each a separate fit. Additive: no canonical
     key, and not `samples_hm_w_qc`, changed. Absent from older payloads; read
     it with `[[` and `is.null()`.
+18. **New metabolomics extension key `de_rule`** (section 5), with the
+    lipidomics structure (9.2): the p-value cutoff, whether it applies to the
+    raw or the adjusted p-value, and the fold-change cutoff `pass.<contrast>`
+    was called with. Additive: `padj_cutoff`, `log_fc_cutoff`, `fc_cutoff` and
+    `de_stats` are unchanged. Absent from older payloads; read it with `[[` and
+    `is.null()`.
 
 ## 8. Open items and questions for the app owner
 
