@@ -798,3 +798,124 @@ test_that("the payload's cutoff fields follow de_fc_cutoff(), with the same keys
     expect_identical(both$fc_cutoff, 2)
     expect_identical(names(both), names(lin))
 })
+
+test_that("analysis_info states the test that ran and its pairing, read from the DE result", {
+    fx <- make_metab_export_fixture()
+    fx$de_res$method   <- "t_test"
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_filt")
+    p <- build_metab_payload(fx)
+    expect_identical(p$analysis_info$de_method, "t_test")
+    expect_identical(p$analysis_info$de_test, "Welch's t-test")
+    expect_identical(p$analysis_info$fold_change_from, "expr_filt")
+    expect_false(p$analysis_info$paired)
+    expect_null(p$analysis_info$pairing_column)
+    expect_null(p$analysis_info$pairing_per_contrast)
+
+    per_contrast <- data.frame(contrast = "A_vs_B", subjects_in_both = 3L,
+                               features_tested = 5L, stringsAsFactors = FALSE)
+    fx$de_res$paired   <- TRUE
+    fx$de_res$pairing  <- list(column = "Pair_no", per_contrast = per_contrast)
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")
+    p <- build_metab_payload(fx)
+    expect_identical(p$analysis_info$de_test, "the paired t-test")
+    expect_true(p$analysis_info$paired)
+    expect_identical(p$analysis_info$pairing_column, "Pair_no")
+    expect_identical(p$analysis_info$pairing_per_contrast, per_contrast)
+    expect_identical(p$analysis_info$fold_change_from, "expr_unscaled")
+    # A paired run hands on no model; nothing stands in for one.
+    expect_null(p$de_model)
+})
+
+test_that("de_stats carries the exact log2 fold change of each contrast; the final table is unchanged", {
+    fx <- make_metab_export_fixture()
+    fx$de_res$de_tables$A_vs_B <- data.frame(feature_id = rev(paste0("F", 1:5)),
+                                             logFC = c(1.58, 0.0031, -0.26, -0.0042, 1),
+                                             stringsAsFactors = FALSE)
+    p   <- build_metab_payload(fx)
+    tbl <- fx$de_res$de_tables$A_vs_B
+    expect_identical(p$de_stats$log2FC.A_vs_B,
+                     tbl$logFC[match(p$de_stats$feature_id, tbl$feature_id)])
+    # The existing columns keep their values.
+    idx <- match(p$de_stats$feature_id, fx$de_res$summary_df$feature_id)
+    for (col in c("linearFC.A_vs_B", "pvalue.A_vs_B", "padj.A_vs_B", "pass.A_vs_B")) {
+        expect_identical(p$de_stats[[col]], fx$de_res$summary_df[[col]][idx], info = col)
+    }
+    # The final-results table (the Excel one) does not gain the column.
+    expect_false("log2FC.A_vs_B" %in% names(p$de_final_table))
+})
+
+test_that("ave_expr_is_log2 is TRUE only when confirmed, NA when unknown, NULL when not applicable", {
+    ran <- function(fold_change_from, paired = NULL) {
+        list(summary_df = data.frame(feature_id = "F1"), method = "limma", paired = paired,
+             de_input = list(matrix = "expr_unscaled", fold_change_from = fold_change_from))
+    }
+    pre_tf <- function(transform) list(info = list(normalization = list(transform = transform)))
+
+    # Confirmed log2.
+    expect_true(metab_ave_expr_is_log2(ran("expr_unscaled"), pre_tf("log2")))
+    expect_true(metab_ave_expr_is_log2(ran("expr_unscaled"), list()))  # the default, log2
+    expect_true(metab_ave_expr_is_log2(ran("expr_filt"), pre_tf("log10")))
+    expect_true(metab_ave_expr_is_log2(ran("expr_unscaled", paired = TRUE), pre_tf("glog10")))
+    # Unknown: the matrix may still be log2 (normalizations that ignore the
+    # setting), so never FALSE.
+    for (tf in c("log10", "glog10", "none")) {
+        expect_identical(metab_ave_expr_is_log2(ran("expr_unscaled"), pre_tf(tf)), NA, info = tf)
+    }
+    # Not applicable.
+    expect_null(metab_ave_expr_is_log2(NULL, pre_tf("log2")))
+    expect_null(metab_ave_expr_is_log2(list(summary_df = NULL), pre_tf("log2")))
+    precomputed <- list(summary_df = data.frame(feature_id = "F1"), method = "precomputed",
+                        de_input = NULL)
+    expect_null(metab_ave_expr_is_log2(precomputed, pre_tf("log2")))
+
+    # In the payload.
+    fx <- make_metab_export_fixture()
+    fx$de_res$method   <- "limma"
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")
+    fx$pre$info <- list(normalization = list(transform = "log10"))
+    p <- build_metab_payload(fx)
+    expect_true("ave_expr_is_log2" %in% names(p$analysis_info))
+    expect_identical(p$analysis_info$ave_expr_is_log2, NA)
+    fx$pre$info$normalization$transform <- "log2"
+    expect_true(build_metab_payload(fx)$analysis_info$ave_expr_is_log2)
+})
+
+test_that("ave_expr_description says what was averaged, over which samples, on which scale", {
+    ran <- function(method, fold_change_from, paired = NULL) {
+        list(summary_df = data.frame(feature_id = "F1"), method = method, paired = paired,
+             de_input = list(matrix = "expr_unscaled", fold_change_from = fold_change_from))
+    }
+    pre_tf <- function(transform) list(info = list(normalization = list(transform = transform)))
+    describe <- function(...) metab_ave_expr_description(...)
+
+    limma <- describe(ran("limma", "expr_unscaled"), pre_tf("log2"))
+    expect_match(limma, "every biological sample in the fit", fixed = TRUE)
+    expect_match(limma, "geometric mean and includes the pseudocount", fixed = TRUE)
+
+    filt <- describe(ran("t_test", "expr_filt"), pre_tf("log2"))
+    expect_match(filt, "before this pipeline's normalization and transform", fixed = TRUE)
+    expect_false(grepl("geometric", filt))
+
+    paired <- describe(ran("wilcoxon", "expr_unscaled", paired = TRUE), pre_tf("log2"))
+    expect_match(paired, "subjects with a value in both groups", fixed = TRUE)
+
+    two_group <- describe(ran("t_test", "expr_unscaled"), pre_tf("log2"))
+    expect_match(two_group, "the contrast's two groups", fixed = TRUE)
+
+    # Unknown scale: says so, names the configured transform and the issue.
+    unknown <- describe(ran("limma", "expr_unscaled"), pre_tf("log10"))
+    expect_match(unknown, "'log10'", fixed = TRUE)
+    expect_match(unknown, "#569", fixed = TRUE)
+    expect_false(grepl("geometric", unknown))
+
+    expect_null(describe(NULL, pre_tf("log2")))
+    expect_null(describe(list(summary_df = data.frame(feature_id = "F1"),
+                              method = "precomputed", de_input = NULL), pre_tf("log2")))
+
+    fx <- make_metab_export_fixture()
+    fx$de_res$method   <- "limma"
+    fx$de_res$de_input <- list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")
+    p <- build_metab_payload(fx)
+    expect_identical(p$analysis_info$ave_expr_description,
+                     describe(fx$de_res, fx$pre))
+})

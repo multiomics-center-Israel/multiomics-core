@@ -111,15 +111,17 @@ preprocess_lipidomics <- function(inputs, config) {
     assert_meta_contract(meta, sample_col)
 
     # ---- 2.5 Pool sub-matrix for QC ----
-    # Captured upstream in parse_lipidsearch() before exclude_patterns strips
-    # them. Pull through unchanged here; downstream Pool CV QC uses it even
-    # when pools are also excluded from the analysis matrix.
+    # parse_lipidsearch() captures the "Pool..." columns before exclude_patterns
+    # strips them, so the Pool CV QC has them even when pools are excluded from
+    # the analysis matrix. Add the pools lipid_is_pool() finds that the parser
+    # did not capture, before any sample filter runs: all "Pool..." columns for
+    # formats whose parser captures none, and with a sample map the pools whose
+    # mapped IDs need not start with "Pool".
     pool_matrix <- parsed$pool_matrix
-    # Formats whose parser does not capture pools: take the "Pool..." columns
-    # (the naming rule exclude_pools uses) before any sample filter runs.
-    if (is.null(pool_matrix)) {
-        pool_ids <- grep("^Pool", sample_ids, ignore.case = TRUE, value = TRUE)
-        if (length(pool_ids) > 0) pool_matrix <- expr_raw[, pool_ids, drop = FALSE]
+    pool_ids <- sample_ids[lipid_is_pool(sample_ids, meta, cfg)]
+    pool_ids <- setdiff(pool_ids, colnames(pool_matrix))
+    if (length(pool_ids) > 0) {
+        pool_matrix <- cbind(pool_matrix, expr_raw[, pool_ids, drop = FALSE])
     }
 
     # ---- 3. Optional sample filtering (QC/blank/pool removal) ----

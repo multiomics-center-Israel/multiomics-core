@@ -50,10 +50,18 @@ fdr_stars <- function(fdr) {
 #' @param facet_ncol Facet columns when \code{x_is_category} is FALSE.
 #' @param log_y  Log10 y axis; drawn as points, since a bar has no baseline on
 #'   a log scale.
+#' @param points Overlay each sample of \code{long} as a point, jittered
+#'   sideways only (fixed seed), and lift the brackets above the highest
+#'   sample. Faceted bars only (\code{x_is_category = FALSE}).
 #' @return ggplot object.
 plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRUE,
                                   cat_levels = NULL, colors = NULL,
-                                  facet_ncol = 4, x_lab = NULL, log_y = FALSE) {
+                                  facet_ncol = 4, x_lab = NULL, log_y = FALSE,
+                                  points = FALSE) {
+    if (points && x_is_category) {
+        stop("plot_group_bars_stats: sample points are drawn only on faceted bars ",
+             "(x_is_category = FALSE); dodged bars would need dodged points.", call. = FALSE)
+    }
     grp_levels <- unique(long$group)
     has_panel  <- "panel" %in% names(long)
     keys <- c("category", "group", if (has_panel) "panel")
@@ -98,7 +106,18 @@ plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRU
                                    position = ggplot2::position_dodge(width = dodge), width = 0.2)
     } else {
         p <- ggplot2::ggplot(agg, ggplot2::aes(x = group, y = mean, fill = group)) +
-            ggplot2::geom_col(width = 0.7) +
+            ggplot2::geom_col(width = 0.7)
+        if (points) {
+            # Same factor levels as the bars, so facets and groups keep their order.
+            pts <- long[long$category %in% cat_levels, , drop = FALSE]
+            pts$category <- factor(pts$category, levels = cat_levels)
+            pts$group    <- factor(pts$group, levels = grp_levels)
+            p <- p + ggplot2::geom_point(
+                data = pts, ggplot2::aes(x = group, y = value), inherit.aes = FALSE,
+                position = ggplot2::position_jitter(width = 0.15, height = 0, seed = 1),
+                size = 1.2, alpha = 0.5, colour = "black")
+        }
+        p <- p +
             ggplot2::geom_errorbar(ggplot2::aes(ymin = mean - se, ymax = mean + se), width = 0.2) +
             ggplot2::facet_wrap(~ category, scales = "free_y", ncol = facet_ncol)
     }
@@ -119,6 +138,13 @@ plot_group_bars_stats <- function(long, stats, title, y_lab, x_is_category = TRU
                 in_cat   <- agg$category == s$category[1] & agg_panel == s$panel[1]
                 in_panel <- agg_panel == s$panel[1]
                 top  <- max((agg$mean + agg$se)[in_cat], na.rm = TRUE)
+                # With the samples drawn, a bracket must also clear the highest
+                # one; the step below adds the padding.
+                if (points) {
+                    in_cat_long <- long$category == s$category[1] &
+                        (if (has_panel) as.character(long$panel) == s$panel[1] else TRUE)
+                    top <- max(top, long$value[in_cat_long], na.rm = TRUE)
+                }
                 step <- if (x_is_category) {
                     max((agg$mean + agg$se)[in_panel], na.rm = TRUE) * 0.07
                 } else {
@@ -258,11 +284,21 @@ plot_lipid_structure_map <- function(map_data, title = NULL) {
 #' totals of the class abundance analysis, so the two sections describe the
 #' same numbers.
 #'
+#' The heatmap orders the classes by hierarchical clustering on the
+#' correlation distance \code{1 - r}, complete linkage, the same order on both
+#' axes; the trees themselves are not drawn. A class without a defined
+#' correlation (a constant total has none) cannot be placed by \code{1 - r}:
+#' it is set aside, shown after the clustered classes with its NA cells, and
+#' the other classes are still clustered. The correlation matrix itself is
+#' returned as computed, in the order of \code{class_totals}.
+#'
 #' @param class_totals Classes x samples matrix (linear scale), the
 #'   \code{totals} of \code{class_abundance_analysis()}.
 #' @param method       "pearson", "spearman" or "kendall".
-#' @return list(cor, plot): the correlation matrix and its heatmap; NULL with
-#'   fewer than two classes.
+#' @return list(cor, plot, clustered, excluded): the correlation matrix, its
+#'   heatmap, whether the order comes from clustering (at least two classes
+#'   with defined correlations), and the classes set aside; NULL with fewer
+#'   than two classes.
 lipid_class_correlation <- function(class_totals, method = "pearson") {
     if (is.null(class_totals) || nrow(class_totals) < 2) {
         message("lipid class correlation: fewer than 2 classes -- skipping")
@@ -270,11 +306,29 @@ lipid_class_correlation <- function(class_totals, method = "pearson") {
     }
     cor_mat <- stats::cor(t(log2(pmax(class_totals, 0) + 1)), method = method,
                           use = "pairwise.complete.obs")
+
+    # A class with no correlation even with itself is set aside first. Any NA
+    # left in the remaining submatrix then removes one class at a time, the one
+    # with most NAs, so a single such class never takes the others with it.
+    usable <- rownames(cor_mat)[!is.na(diag(cor_mat))]
+    while (length(usable) > 1 && anyNA(cor_mat[usable, usable])) {
+        usable <- usable[-which.max(colSums(is.na(cor_mat[usable, usable, drop = FALSE])))]
+    }
+    excluded <- setdiff(rownames(cor_mat), usable)
+    hc <- NULL
+    if (length(usable) >= 2) {
+        hc <- stats::hclust(stats::as.dist(1 - cor_mat[usable, usable]), method = "complete")
+        usable <- hc$labels[hc$order]
+    }
+    ord <- c(usable, excluded)
+
     df <- expand.grid(Class1 = rownames(cor_mat), Class2 = colnames(cor_mat),
                       stringsAsFactors = FALSE)
     df$correlation <- as.vector(cor_mat)
-    df$Class1 <- factor(df$Class1, levels = rownames(cor_mat))
-    df$Class2 <- factor(df$Class2, levels = rownames(cor_mat))
+    # y runs top to bottom in the same order, so the diagonal goes from the
+    # top-left corner down.
+    df$Class1 <- factor(df$Class1, levels = ord)
+    df$Class2 <- factor(df$Class2, levels = rev(ord))
 
     p <- ggplot2::ggplot(df, ggplot2::aes(x = Class1, y = Class2, fill = correlation)) +
         ggplot2::geom_tile(color = "white", linewidth = 0.3) +
@@ -289,5 +343,6 @@ lipid_class_correlation <- function(class_totals, method = "pearson") {
             axis.text.x = ggplot2::element_text(angle = 45, hjust = 1, size = 9),
             axis.text.y = ggplot2::element_text(size = 9),
             panel.grid  = ggplot2::element_blank())
-    list(cor = cor_mat, plot = p)
+
+    list(cor = cor_mat, plot = p, clustered = !is.null(hc), excluded = excluded)
 }

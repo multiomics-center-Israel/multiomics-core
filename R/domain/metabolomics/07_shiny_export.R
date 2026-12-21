@@ -281,6 +281,10 @@ build_shiny_payload_metabolomics <- function(
         payload$samples_hm_w_qc <- pca_res$plots$dist_heatmap %||% NULL
         payload["samples_hm"] <- list(pca_res$plots$dist_heatmap_noQC)
     }
+    # Extension key: the without- and with-QC views (metab_qc_views()). Set
+    # with list() so a NULL value keeps the key; the canonical keys above are
+    # left as they were.
+    payload["qc_views"] <- list(pca_res$objects$qc_views)
 
     # ============================================================
     # DE RESULTS
@@ -294,7 +298,13 @@ build_shiny_payload_metabolomics <- function(
         if (!is.null(de_model_val)) payload$de_model <- de_model_val
 
         # de_stats: Full DE statistics table
-        de_stats_val <- de_res$summary_df %||% de_res$de_table
+        # With the exact log2 fold change of every contrast (log2FC.<contrast>),
+        # which the rounded linearFC.<contrast> cannot give back.
+        de_stats_val <- if (!is.null(de_res$summary_df)) {
+            add_exact_log2fc(de_res$summary_df, de_res$de_tables)
+        } else {
+            de_res$de_table
+        }
         if (!is.null(de_stats_val)) payload$de_stats <- de_stats_val
 
         # Ensure feature_id column exists
@@ -537,6 +547,27 @@ build_shiny_payload_metabolomics <- function(
         contrasts     = names(de_res$de_tables),
         config        = config)
     for (key in names(enrichment_keys)) payload[key] <- list(enrichment_keys[[key]])
+
+    # ============================================================
+    # ANALYSIS INFO (extension key; field names as lipidomics)
+    # ============================================================
+    # Which test ran and whether it was paired, read from the DE result, not
+    # the config. fold_change_from names the metab_pre matrix the fold changes
+    # came from (de_res$de_input). A paired run has no de_model: the blocked
+    # fit is one model per contrast, and no single fit stands in for them.
+    ran_de <- !is.null(de_res) && !is.null(de_res$summary_df)
+    payload$analysis_info <- list(
+        de_method            = if (ran_de) de_res$method,
+        de_test              = if (ran_de) de_test_name(de_res$method, isTRUE(de_res$paired)),
+        fold_change_from     = if (ran_de) de_res$de_input$fold_change_from,
+        paired               = ran_de && isTRUE(de_res$paired),
+        pairing_column       = de_res$pairing$column,
+        pairing_per_contrast = de_res$pairing$per_contrast,
+        # TRUE confirmed log2, NA unknown, NULL not applicable
+        # (metab_ave_expr_is_log2(); never FALSE until #569).
+        ave_expr_is_log2     = metab_ave_expr_is_log2(de_res, pre),
+        ave_expr_description = metab_ave_expr_description(de_res, pre)
+    )
 
     # ============================================================
     # VALIDATION

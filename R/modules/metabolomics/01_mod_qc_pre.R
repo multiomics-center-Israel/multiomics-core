@@ -19,11 +19,18 @@
 #'   \code{pre}. When given, the "with QC" diagnostics are drawn from it and
 #'   the "without QC" ones from \code{pre}, i.e. from exactly the samples that
 #'   are analysed. NULL (the default) when \code{pre} holds every sample.
+#' @param qc_samples_loaded IDs of the pooled-QC samples among the loaded
+#'   samples before any sample filter (\code{met_raw$qc_samples_loaded});
+#'   only used by \code{objects$qc_views}, to tell absent QC samples from QC
+#'   samples removed before normalization.
 #' @return list(files, plots, objects, missingness, normalization_eval). The
 #'   PCA in \code{objects} and the 3D PCA (\code{plots$pca_3d}) are always
 #'   those of the samples in \code{pre}, which is what the Shiny export pairs
-#'   them with.
-mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
+#'   them with. \code{objects$qc_views} holds the without- and with-QC views
+#'   of the Shiny payload (\code{metab_qc_views()}); NULL, with a warning, if
+#'   they could not be built.
+mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL,
+                                    qc_samples_loaded = NULL) {
 
   stage <- "metabolomics"
   stopifnot(is.character(out_dir), length(out_dir) == 1)
@@ -301,6 +308,18 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
     var_expl <- attr(p_main, "var_expl")
   }
   
+  # ---- QC views for the Shiny payload (no files; reuses the fits above) ----
+  qc_views <- tryCatch(
+    metab_qc_views(subsets, plots, pre, cfg,
+                   color_var  = as.character(color_config[[1]]),
+                   pca_3d_ids = colnames((if (is.null(qc_view)) subsets[[1]] else subsets[[2]])$expr_work),
+                   qc_samples_loaded = qc_samples_loaded),
+    error = function(e) {
+      warning("metabolomics QC views for the Shiny payload not built: ",
+              conditionMessage(e), call. = FALSE)
+      NULL
+    })
+
   list(
     plots  = plots,
     files  = unique(files),
@@ -309,7 +328,8 @@ mod_metabolomics_qc_pre <- function(pre, config, out_dir, qc_view = NULL) {
       pca_scores = assert_pca_scores(scores, context = "metabolomics QC"),
       var_expl  = var_expl,
       color     = cfg$effects$color,
-      shape     = cfg$effects$shape %||% NULL
+      shape     = cfg$effects$shape %||% NULL,
+      qc_views  = qc_views
     ),
     missingness       = miss_info,
     normalization_eval = pre$normalization_eval

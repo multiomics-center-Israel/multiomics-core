@@ -499,10 +499,12 @@ plot_cluster_profiles <- function(prof_df, x_label = "Group") {
 #' @param x_label Character: X-axis label (group column name)
 #' @param color_label Character or NULL: legend label for color/linetype
 #'   grouping. NULL means no secondary grouping.
+#' @param title_tag Optional text appended to each title ([tag_plot_title()]),
+#'   e.g. which expression values the profiles show; NULL keeps the title.
 #' @return Named list of ggplot objects, keyed by cluster number (as character)
 #' @export
 build_cluster_profile_plots <- function(long_df, x_label = "Group",
-                                        color_label = NULL) {
+                                        color_label = NULL, title_tag = NULL) {
   has_color <- "ColorGroup" %in% colnames(long_df) && !is.null(color_label)
   
   # Consistent group ordering across all cluster panels
@@ -536,7 +538,7 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
     
     p <- p +
       ggplot2::labs(
-        title = sprintf("Cluster %d (n=%d)", ci, n_feat),
+        title = tag_plot_title(sprintf("Cluster %d (n=%d)", ci, n_feat), title_tag),
         y = "Normalized counts", x = x_label
       ) +
       ggplot2::theme_bw() +
@@ -876,10 +878,13 @@ save_heatmap_to_file <- function(pheatmap_obj, out_file,
 #' @param clusters Named integer vector (feature IDs -> cluster numbers)
 #' @param annotation_col Column annotation data.frame for pheatmap
 #' @param out_dir Output directory for heatmap PNGs
+#' @param title_tag Optional text appended to each title ([tag_plot_title()]);
+#'   NULL keeps the titles.
 #' @param ... Additional arguments passed to plot_heatmap_core()
 #' @return Character vector of written file paths
 #' @export
-save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_dir, ...) {
+save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_dir,
+                                      title_tag = NULL, ...) {
   expr_mat <- as.matrix(expr_mat)
   unique_clusters <- sort(unique(clusters))
   written <- character(0)
@@ -899,7 +904,8 @@ save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_di
       plot_heatmap_core(
         expr_mat       = mat_sub,
         annotation_col = annotation_col,
-        title          = sprintf("Partition Cluster %d (%d features)", ci, length(valid_feats)),
+        title          = tag_plot_title(
+          sprintf("Partition Cluster %d (%d features)", ci, length(valid_feats)), title_tag),
         scale_rows     = TRUE,
         cluster_rows   = TRUE,
         cluster_cols   = FALSE,
@@ -1046,4 +1052,19 @@ build_heatmap_annotation_col <- function(meta, cfg) {
   annot <- meta[, annot_cols, drop = FALSE]
   rownames(annot) <- meta[[sample_col]]
   annot
+}
+
+#' Append a tag to a plot title
+#'
+#' The convention of the tagged RNA-seq QC plots, `"<title> — <tag>"`, for
+#' titles that say which values a plot shows.
+#'
+#' @param title The plot title.
+#' @param tag Text to append, or NULL to keep the title as it is.
+#' @return A single string.
+#' @examples
+#' tag_plot_title("Partition clustering (k=3)", "Batch-corrected")
+#' tag_plot_title("Partition clustering (k=3)", NULL)
+tag_plot_title <- function(title, tag = NULL) {
+  if (is.null(tag)) title else sprintf("%s — %s", title, tag)
 }

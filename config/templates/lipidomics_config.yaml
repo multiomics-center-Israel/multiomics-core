@@ -40,6 +40,19 @@ modes:
       data: "lipidomics/lipidomics_data.xlsx"                    # REQUIRED
       metadata: "lipidomics/sample_metadata.csv"                 # REQUIRED for processed_wide
 
+      # Optional: a table that renames the data file's sample columns (see
+      # id_columns.map_from / map_to). Applied as soon as the data is read, so
+      # everything after it -- metadata matching, sample_filter (patterns and
+      # exclude_samples), the "Pool..." / QC / blank rules, DE pairing and all
+      # outputs -- uses the mapped IDs. A column the map does not list keeps
+      # its name; a map that matches no column, or that gives two columns the
+      # same name, stops the run. Mapped IDs need not keep the "Pool" prefix
+      # ("11.Pool1"): with a map, the pool CV also takes every QC sample
+      # (is_QC TRUE, or a qc / pool condition value) that has "pool" in its ID
+      # or its condition value. Other QC samples and blanks are not pools.
+      # exclude_pools and exclude_patterns still match names only.
+      # sample_map: "lipidomics/sample_map.csv"
+
     # ---- Feature ID construction ----
     # Unlike metabolomics, the lipid feature_id is normally taken from an id or
     # name column; it is built from m/z and RT only as the last fallback.
@@ -60,6 +73,11 @@ modes:
     id_columns:
       # If set and exists in data, use this column directly as feature_id
       feature_id_col: null
+      # Used only if files.sample_map is set: its "from" column (raw sample
+      # names, as in the data file's header) and its "to" column (the sample
+      # IDs of the metadata's effects.samples column).
+      # map_from: "origin_id"
+      # map_to: "SampleID"
       # The standard input names its lipids in "Name": the feature IDs are
       # those names, a repeated one made unique ("PC(16:0_18:1)_1").
       name_col: "Name"

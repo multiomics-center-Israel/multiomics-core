@@ -435,6 +435,104 @@ metab_de_matrix_name <- function(pre) {
 }
 
 
+#' Whether a metabolomics DE result's AveExpr is on the log2 scale
+#'
+#' What \code{AveExpr.<contrast>} is, as recorded by the run, so that an MA
+#' plot can tell whether \code{2^AveExpr} is an intensity at all. The answer
+#' is read from the DE result and the recorded transform; nothing is
+#' recomputed.
+#'
+#' \itemize{
+#'   \item \code{TRUE}, confirmed log2:
+#'     \itemize{
+#'       \item a paired run: \code{metab_de_pairing()} requires the configured
+#'         transform to be log2, so the tested matrix is log2;
+#'       \item fold changes from \code{expr_filt} (unpaired t-test and
+#'         Wilcoxon): AveExpr is \code{log2} of the average of the two group
+#'         means, taken by the DE code itself;
+#'       \item AveExpr from the tested matrix with the configured transform
+#'         \code{"log2"} (the preprocessing default): every normalization then
+#'         yields \code{log2(x + pseudocount)}.
+#'     }
+#'   \item \code{NA}, unknown: AveExpr from the tested matrix with another
+#'     configured transform. Some normalizations (\code{tss}, \code{pqn},
+#'     \code{eigenms}, \code{eigenms_forced}, \code{bio_factor}) apply log2
+#'     whatever the setting, and \code{pre$info} records the configured
+#'     transform, not the applied one (issue #569), so the scale cannot be
+#'     confirmed either way. Never \code{FALSE} for a matrix that may be log2.
+#'   \item \code{NULL}, not applicable: DE did not run, or the tables were
+#'     pre-computed (no \code{de_input}; their AveExpr is NA).
+#' }
+#' \code{FALSE} (confirmed non-log2) is not returned until the applied
+#' transform is recorded (#569).
+#'
+#' @param de_res DE result (\code{run_metabolomics_de()} or the pre-computed
+#'   loader), or NULL.
+#' @param pre    Metabolomics preprocessing list; its
+#'   \code{info$normalization$transform} is read.
+#' @return TRUE, NA or NULL, as above.
+#' @examples
+#' metab_ave_expr_is_log2(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "limma",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")),
+#'   list(info = list(normalization = list(transform = "log10"))))
+metab_ave_expr_is_log2 <- function(de_res, pre) {
+    if (is.null(de_res) || is.null(de_res$summary_df) || is.null(de_res$de_input)) {
+        return(NULL)
+    }
+    transform <- tolower(pre$info$normalization$transform %||% "log2")
+    if (isTRUE(de_res$paired) ||
+        identical(de_res$de_input$fold_change_from, "expr_filt") ||
+        identical(transform, "log2")) {
+        return(TRUE)
+    }
+    NA
+}
+
+
+#' What a metabolomics DE result's AveExpr is, in words
+#'
+#' The reader-facing counterpart of \code{metab_ave_expr_is_log2()}: one
+#' sentence naming what was averaged, over which samples, on which scale, so
+#' that an MA plot can label its axis without rebuilding the rule. Read from
+#' the DE result and the recorded transform; nothing is recomputed.
+#'
+#' @inheritParams metab_ave_expr_is_log2
+#' @return Character scalar, or NULL when DE did not run or the tables were
+#'   pre-computed.
+#' @examples
+#' metab_ave_expr_description(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "t_test",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_filt")),
+#'   list(info = list(normalization = list(transform = "log2"))))
+metab_ave_expr_description <- function(de_res, pre) {
+    is_log2 <- metab_ave_expr_is_log2(de_res, pre)
+    if (is.null(is_log2)) return(NULL)
+    if (identical(de_res$de_input$fold_change_from, "expr_filt")) {
+        return(paste0(
+            "log2 of the average of the two group means of the filtered intensities ",
+            "(arithmetic means, the two groups weighted equally, missing values left out), ",
+            "before this pipeline's normalization and transform and without a pseudocount."))
+    }
+    scale <- if (isTRUE(is_log2)) {
+        paste0("log2(intensity + pseudocount) after sample normalization, not feature-scaled; ",
+               "2^AveExpr is a geometric mean and includes the pseudocount")
+    } else {
+        paste0("the tested values after sample normalization and the configured transform ('",
+               tolower(pre$info$normalization$transform %||% "log2"),
+               "'), not feature-scaled; whether they are log2 is not recorded (issue #569)")
+    }
+    samples <- if (identical(tolower(de_res$method %||% ""), "limma")) {
+        "every biological sample in the fit (all groups, so the same value in every contrast)"
+    } else if (isTRUE(de_res$paired)) {
+        "the subjects with a value in both groups of the contrast"
+    } else {
+        "the samples of the contrast's two groups"
+    }
+    paste0("Mean over ", samples, ", missing values left out, of ", scale, ".")
+}
+
+
 #' Run metabolomics differential analysis
 #'
 #' @param pre    List from preprocess_metabolomics() (pre contract).
@@ -456,12 +554,26 @@ metab_de_matrix_name <- function(pre) {
 #'   biological samples it was restricted to; \code{fold_change_from}: the
 #'   matrix the fold changes came from, \code{"expr_filt"} for the non-limma
 #'   methods when it is available).
+#'
+#' With \code{de$paired: true} (\code{metab_de_pairing()}) the paired engines
+#' run instead (\code{run_paired_de()}), pairing the biological samples by the
+#' subject in \code{de$pairing_col}, and the result adds \code{paired = TRUE}
+#' and \code{pairing}: list(column, per_contrast), as lipidomics records it.
+#' Fold changes are then within-subject log2 fold changes taken from the
+#' tested matrix, never from \code{expr_filt}: for limma the coefficient of the
+#' model with the subject as a fixed effect, for the paired t-test and
+#' signed-rank test the mean within-pair difference over the subjects with a
+#' value in both groups (a feature with only one such subject has a fold
+#' change and no p-value). \code{de_model} is NULL: the blocked fit is one model
+#' per contrast, not the single model with one coefficient per contrast that
+#' \code{de_model} is for an unpaired run. An unpaired run is not affected.
 run_metabolomics_de <- function(pre, config, contrast_table) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
 
     method <- tolower(de_cfg$method %||% "limma")
     assert_one_of(method, "de$method", c("limma", "t_test", "t_test_equal", "wilcoxon"))
+    pairing <- metab_de_pairing(cfg, pre$info$normalization$transform)
 
     condition_col <- de_cfg$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
@@ -536,7 +648,8 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # matrix). Warn so the mismatch is not silent; the full scale-aware fix is
     # tracked separately.
     chosen_norm_de <- tolower(cfg$preprocessing$chosen_norm %||% "")
-    if (method != "limma" && identical(chosen_norm_de, "none")) {
+    # A paired run takes its fold changes from the tested matrix, not expr_filt.
+    if (method != "limma" && is.null(pairing) && identical(chosen_norm_de, "none")) {
         warning(sprintf(
             "metabolomics DE: method '%s' with chosen_norm = 'none' computes fold changes as linear-scale ratios log2(mean_B/mean_A) from the raw filtered matrix. If the upstream table is ALREADY log-scaled, these fold changes and their significance flags will be incorrect. Use method 'limma', or supply the table on a linear scale.",
             method
@@ -577,7 +690,23 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # Run DE for each contrast
     de_model <- NULL
 
-    if (method == "limma") {
+    if (!is.null(pairing)) {
+        if (!pairing$column %in% colnames(meta)) {
+            stop("metabolomics DE: de$pairing_col '", pairing$column, "' is not a column ",
+                 "of the sample metadata (", paste(colnames(meta), collapse = ", "), ").",
+                 call. = FALSE)
+        }
+        message("metabolomics DE [", method, ", paired by '", pairing$column, "']: ",
+                paste(contrasts, collapse = "; "))
+        # No mat_for_fc: a paired test's fold change is the mean within-pair
+        # difference of the tested log2 matrix (metab_de_pairing() requires
+        # log2), over the subjects with a value in both groups. The subjects come from the
+        # metadata already restricted to the biological samples, so QC samples
+        # never need a subject ID.
+        paired_res <- run_paired_de(mat_for_test, condition, meta[[pairing$column]],
+                                    contrasts, contrast_labels, method)
+        de_tables <- paired_res$de_tables
+    } else if (method == "limma") {
         message("metabolomics DE [limma]: ", paste(contrasts, collapse = "; "))
         # One fit for every contrast: the per-contrast tables and the model the
         # Shiny app queries are then the same object, and cannot disagree.
@@ -614,7 +743,7 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     message("metabolomics DE complete: ", nrow(summary_df), " features, ",
             sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant")
 
-    list(
+    out <- list(
         summary_df = summary_df,
         method     = method,
         de_tables  = de_tables,
@@ -633,15 +762,24 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
                                condition_column = condition_col,
                                stringsAsFactors = FALSE),
         # The matrix the tests ran on (a name in metab_pre) restricted to the
-        # biological samples kept by filter_to_biological(). The non-limma
-        # methods take their fold changes from a different matrix -- the
-        # linear-scale expr_filt, same samples -- when it is available.
+        # biological samples kept by filter_to_biological(). The unpaired
+        # non-limma methods take their fold changes from a different matrix --
+        # the linear-scale expr_filt, same samples -- when it is available.
         de_input = list(
             matrix           = de_matrix,
             samples          = colnames(mat_for_test),
-            fold_change_from = if (method == "limma" || is.null(mat_raw)) de_matrix else "expr_filt"
+            fold_change_from = if (method == "limma" || !is.null(pairing) || is.null(mat_raw)) {
+                de_matrix
+            } else {
+                "expr_filt"
+            }
         )
     )
+    if (!is.null(pairing)) {
+        out$paired  <- TRUE
+        out$pairing <- list(column = pairing$column, per_contrast = paired_res$per_contrast)
+    }
+    out
 }
 
 

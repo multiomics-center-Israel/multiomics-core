@@ -141,17 +141,40 @@ is worth testing that they print in the app's environment (see section 8).
 `gene_index`; expression, `de_stats` and `feature_annot` are not duplicated in it.
 The block is validated by `validate_enrichment_payload()`.
 
-### Batch-correction QC (RNA-seq only for now)
+### Batch-correction QC (RNA-seq and proteomics)
 
-`batch_qc` holds the before/after batch-correction figures of the HTML report's
-"Batch Correction (exploratory)" section, as R objects. **For now it is filled
-for RNA-seq only**, when a correction actually ran (`modes.rna.batch_correction`);
-it is `NULL` in RNA-seq runs without a correction, and `NULL` in proteomics and
-metabolomics whatever ran there. `method`, `batch_cols` (character vector) and
+`batch_qc` holds before/after batch-correction figures as R objects. It is
+filled for **RNA-seq and proteomics**, when a correction actually ran; it is
+`NULL` in runs without a correction, and `NULL` in metabolomics and lipidomics
+whatever ran there. The two omics fill it from opposite sides, and
+`qc_keys_corrected` says which: read it before using the block. RNA-seq is
+described first; proteomics follows below.
+
+**RNA-seq** (`modes.rna.batch_correction`): the figures of the HTML report's
+"Batch Correction (exploratory)" section. `method`, `batch_cols` (character vector) and
 `group_col` describe the correction that ran, from its runtime record.
-`qc_keys_corrected` says whether this payload's `expr_norm`, `pca_*` and
-`samples_hm` hold corrected values; it is `FALSE` in RNA-seq, where every other
-key is uncorrected and the corrected values appear only in `batch_qc`. `de`
+`qc_keys_corrected` says whether this payload's canonical keys hold corrected
+values. In RNA-seq it can be either (ADR 0013):
+
+- `TRUE` when the correction ran and protects the clustering group (the
+  clustering group is the group the correction kept, or determined by it), or
+  ran with clustering disabled. Then, as in proteomics, `expr_norm`,
+  `de_expr_norm`, `expr_long`, `pca_object`, `pca_scores`, `pca_3d`,
+  `samples_hm` and every `clust_*` key hold **corrected** values, and so do the
+  `order` and `<sample>.zscore` columns of `de_final_table` (present only when
+  the hierarchical clustering ran, see 4.2). The uncorrected
+  side is in `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`), and
+  the entries of `batch_qc$corrected` are `NULL`: no matrix is stored twice.
+- `FALSE` when the correction ran but does not protect the clustering group.
+  Every canonical key is uncorrected, as in a run without a correction, the
+  corrected values were not clustered, and the corrected side is in
+  `batch_qc$corrected` (below).
+
+Whichever it is, `expr_raw` and the `<sample>.norm` and `Mean.*` columns of
+`de_final_table` are uncorrected (filtered and DESeq2-normalized counts), and
+the DE statistics never see corrected values. With `qc_keys_corrected` `TRUE`,
+the `.zscore` columns therefore do not derive from the `.norm` columns next to
+them; they are the z-scores of `expr_norm`. `de`
 says how the differential analysis treated batch: `fitted` (`FALSE` for
 pre-computed DE tables), `input` (`"uncorrected"`: the corrected values never
 enter the RNA-seq DE) and `batch_covariate` (batch in the DE model, via
@@ -162,21 +185,57 @@ axes are not comparable, and they are a different PCA from `pca_object` (other
 genes, other variance percentages). `figures$samples_hm` (sample distances)
 and `figures$top_de_hm` (top-DE z-scores) are pairs of pheatmap objects
 (`uncorrected`, `corrected`); a pair is `NULL` unless both sides were drawn, as
-in the report. The uncorrected `samples_hm` is the same figure as the canonical
-`samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
+in the report. The side the canonical keys hold is the same figure as the
+canonical `samples_hm`. The ggplots do not carry the full `prcomp` object. Drawing the
 objects needs ggplot2 4.x (the pipeline saves them with ggplot2 4.0) and
 `grid`/`gtable` for the heatmaps.
 
-`corrected` holds the batch-corrected counterparts of three canonical keys, so
-the app can draw its uncorrected views again from corrected values with the
-same code: `pca_object` (prcomp, from the same call as the canonical
-`pca_object`, on the corrected QC matrix), `pca_3d` (plotly; built only when
-the canonical `pca_3d` was, so the sample-count limit applies to both) and
-`expr_norm` (the corrected analysis matrix, counterpart of the canonical
-`expr_norm`). Each entry is `NULL` when it was not built, and `corrected` is
-absent from blocks written before it existed: check each entry on its own.
-The corrected PCA is fitted separately from the uncorrected one, so their axes
-are not comparable. The block is validated by `validate_batch_qc_payload()`.
+`corrected` (with `qc_keys_corrected` `FALSE`) holds the batch-corrected
+counterparts of three canonical keys, so the app can draw its views again from
+corrected values with the same code: `pca_object` (prcomp, from the same call
+as the canonical `pca_object`, on the corrected QC matrix), `pca_3d` (plotly;
+built only when the canonical `pca_3d` was, so the sample-count limit applies
+to both) and `expr_norm` (the corrected analysis matrix, counterpart of the
+canonical `expr_norm`). With `qc_keys_corrected` `TRUE`, `uncorrected` holds the
+same three entries for the uncorrected side and `corrected` has them `NULL`.
+Each matrix is on the scale of the canonical `expr_norm` it stands for (the
+corrected analysis matrix corrects `expr_norm`, the corrected PCA the QC
+matrix of the canonical PCA). Each entry is `NULL` when it was not built, and
+`corrected` is absent from blocks written before it existed: check each entry
+on its own. The corrected PCA is fitted separately from the uncorrected one,
+so their axes are not comparable.
+
+**Proteomics** (`modes.proteomics.batch_correction`): here the correction
+replaces the QC matrix, so the canonical `expr_norm`, `pca_object`,
+`pca_scores`, `pca_3d` and `samples_hm` already hold **corrected** values (see
+4.1) and `qc_keys_corrected` is `TRUE`. Those keys are unchanged, and the block
+adds the uncorrected side:
+
+- `figures$pca`: the four plots of the report's before/after panel
+  (`PCA_batch_before_after.png`), as two entries: the condition column
+  (`effects.color`), then the batch column. `label` is the column name. Both
+  sides of an entry use the same samples and proteins, and are fitted
+  separately.
+- `figures$samples_hm`: `corrected` is the same object as the canonical
+  `samples_hm`; `uncorrected` is drawn by the same code on the uncorrected
+  matrix. `NULL` unless both exist.
+- `figures$top_de_hm`: always `NULL`. Proteomics draws one top-DE heatmap per
+  contrast and size, not a single figure to pair.
+- `uncorrected`: `pca_object` (prcomp), `pca_3d` (plotly; only when the
+  canonical `pca_3d` was built) and `expr_norm` (the single imputation draw the
+  correction was fitted on, before it). `corrected` is present with its three entries `NULL`: the corrected side is
+  the canonical keys, and is not stored twice.
+- `method` is `"combat"` or `"probatch"`, from the runtime record; `batch_cols`
+  is the batch column. `group_col` is always `NA`: the proteomics correction
+  does not record a group it kept (proBatch keeps none).
+- `de`: for a model the pipeline fitted, `fitted` is `TRUE`, `input` is
+  `"uncorrected"` (or `"corrected"` under `de_mode: legacy_corrected`) and
+  `batch_covariate` says whether limma had batch in its design. For
+  pre-computed DE tables it is `fitted = FALSE`, `input = NA`,
+  `batch_covariate = NA`, as in RNA-seq: the run's config does not describe
+  how external statistics were computed.
+
+The block is validated by `validate_batch_qc_payload()`.
 
 ```r
 bq <- payload$batch_qc
@@ -191,14 +250,42 @@ if (!is.null(bq)) {
   }
   pr <- bq$corrected$pca_object                   # NULL in older blocks
   if (!is.null(pr)) summary(pr)
+
+  # The side the canonical keys do not hold: `uncorrected` in proteomics and
+  # in RNA-seq with qc_keys_corrected TRUE, `corrected` otherwise.
+  other <- if (isTRUE(bq$qc_keys_corrected)) bq$uncorrected else bq$corrected
+  if (!is.null(other$expr_norm)) dim(other$expr_norm)
+
+  # Label each side by what it holds, not by its position.
+  canonical_label <- if (isTRUE(bq$qc_keys_corrected)) "Batch-corrected" else "Uncorrected"
+  other_label     <- if (isTRUE(bq$qc_keys_corrected)) "Uncorrected" else "Batch-corrected"
 }
 ```
+
+**What the app needs to change (RNA-seq).** Nothing in its clustering views:
+cluster heatmaps and profiles are drawn from `de_expr_norm` and the `clust_*`
+keys, which are always on the same matrix. Only the before/after views that
+pair a canonical key with its `batch_qc` counterpart:
+
+1. **Before/after PCA and Sample Distance Heatmap.** Take the other side from
+   `bq$uncorrected` when `bq$qc_keys_corrected` is `TRUE`, else from
+   `bq$corrected`, as in the snippet above (proteomics already needs this).
+   Do not assume the canonical `pca_object` / `samples_hm` are uncorrected in
+   RNA-seq.
+2. **Titles.** Label the canonical views "Batch-corrected" when
+   `qc_keys_corrected` is `TRUE` (and the other side "Uncorrected"), as the
+   report does. Without `batch_qc`, keep the current titles.
+
+Payloads without `batch_qc`, or with `qc_keys_corrected` `FALSE`, read as
+before.
 
 ## 4. Where the omics differ
 
 ### 4.1 What `expr_norm` is
 
-- **RNA-seq:** the normalized working matrix (`pre$expr_work`).
+- **RNA-seq:** the normalized working matrix (`pre$expr_work`), or its
+  batch-corrected copy when `batch_qc$qc_keys_corrected` is `TRUE` (section 3).
+  `expr_raw` is uncorrected either way.
 - **Proteomics:** a single imputation draw (`pre$expr_imp_single`), seeded so it
   is reproducible. The QC/PCA objects and the clustering objects in the payload
   are based on this matrix. The differential-abundance statistics are **not**
@@ -271,7 +358,7 @@ As emitted by the builders:
 |---|---|---|
 | RNA-seq | `<contrast>_pass` | `linearFC.<contrast>` |
 | Proteomics | `pass.imputs.<contrast>` (contrast names have spaces removed) | one of `logFC_<c>`, `log2FoldChange_<c>`, `logFC.<c>`, `linearFC.imputs.<c>` |
-| Metabolomics | `pass.<contrast>` | `linearFC.<contrast>` |
+| Metabolomics | `pass.<contrast>` | `linearFC.<contrast>`, plus the exact `log2FC.<contrast>` (section 5) |
 | Lipidomics | `pass.<contrast>` | `linearFC.<contrast>`, plus the exact `log2FC.<contrast>` (section 9) |
 
 All three also have `feature_id` and `pass_any_contrast`. To avoid hard-coding
@@ -294,7 +381,9 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 | `mummichog` | `mummichog[[contrast]] = list(title, subtitle, plot, table, slug, summary_table, ora_plot, ora_table, gsea_plot, gsea_table, overview_table, ora_detail_table, input_counts, evidence_pathway_table, evidence_ec_table, evidence_feature_table, evidence_note, evidence_log2fc_note, p_cutoff, gsea_evidence_pathway_table, gsea_evidence_ec_table, gsea_evidence_feature_table, gsea_evidence_note)` | see 5.1 |
 | `mummichog_results_xlsx` | raw or `NULL` | bytes of the all-contrast mummichog workbook; see 5.2 |
 | `chosen_norm` | selected sample normalization (`NULL` in QC-review mode) | also encoded in `norm_method` |
+| `analysis_info` | `de_method`, `de_test` (name of the test), `fold_change_from`, `paired`, `pairing_column`, `pairing_per_contrast`, `ave_expr_is_log2`, `ave_expr_description` | field names as in lipidomics (9.2), a subset of them, plus `ave_expr_description`; see below |
 | `samples_hm_w_qc` | sample-distance heatmap **with** QC samples | `samples_hm` is the version without QC |
+| `qc_views` | PCA, 3-D PCA, sample-distance heatmap and distance matrix of the normalized samples **without** and **with** pooled QC, each a separate fit | see 5.3 |
 | `rf_importance`, `rf_method` | random-forest importance table and method | |
 | `plsda_vip_df`, `plsda_explained_variance` | PLS-DA VIP table and explained variance | |
 | `enrichment_qea`, `enrichment_ssgsea`, `enrichment_ssgsea_scores`, `enrichment_ora`, `enrichment_gsea` | metabolomics enrichment tables | pending migration to the canonical `enrichment` block; names may change |
@@ -303,10 +392,106 @@ These are **not** canonical. They exist only in `payload_source == "metabolomics
 `rf_*`, `plsda_*`, `enrichment_*`, `missingness`, `sample_map` and the keys in
 section 6 are written when the pipeline runs with `include_legacy = TRUE` (its
 current setting; the name is historical). `mummichog`,
-`mummichog_results_xlsx` and `chosen_norm` are always present (possibly
-`NULL`). `samples_hm_w_qc` does not depend on
+`mummichog_results_xlsx`, `chosen_norm`, `analysis_info` and `qc_views` are
+always present (possibly `NULL`). `samples_hm_w_qc` does not depend on
 `include_legacy`, but is present only when the corresponding QC heatmap is
 available.
+
+`analysis_info` describes the DE run as it was recorded, not as configured.
+`fold_change_from` names the matrix the fold changes came from (`expr_unscaled`,
+or `expr_filt` for the unpaired t-test and Wilcoxon). `paired` is `TRUE` for a
+paired run (`de.paired`, ADR 0014), with `pairing_column` and
+`pairing_per_contrast` (data.frame `contrast`, `subjects_in_both`,
+`features_tested`); both are `NULL` otherwise, and every field but `paired` is
+`NULL` when DE did not run. **A paired run has `de_model` `NULL`:** the paired
+limma fit is one model per contrast, without coefficients named by contrast,
+so none is handed on (open item 5 in section 8). Read the statistics from
+`de_stats` as for t-test and Wilcoxon runs.
+
+**`de_stats` is the authoritative source of the final DE statistics** in every
+metabolomics run, and the only one in paired runs. In a paired limma run the
+pipeline does two things after fitting that no exported fit could carry: a
+feature whose own observed samples cannot estimate the contrast, or leave it no
+residual degrees of freedom, is not tested (NA for `log2FC.`, `pvalue.` and
+`padj.`), and `padj.` is then the Benjamini-Hochberg adjustment over the
+features that were tested. `topTable()` on the raw per-contrast fit would give
+numbers for those features and a different `adj.P.Val` for every feature. The
+paired t-test and Wilcoxon likewise leave a feature untested with fewer than
+two complete pairs. Read `de_stats`; do not refit.
+
+**Per-contrast statistics in metabolomics `de_stats`.** For each contrast:
+`log2FC.<contrast>` (the exact, unrounded log2 fold change of the DE table, the
+value `pass.<contrast>` was tested against), `linearFC.<contrast>` (the same,
+signed linear and rounded to 3 significant digits, as in Excel), `AveExpr.`,
+`pvalue.`, `padj.` and `pass.` (1 = significant under the run's rule; read
+significance from it, not from cutoffs). These are the columns a
+pipeline-backed volcano or MA plot needs; `log2FC.` is the volcano's x. A
+feature not tested in a contrast has NA there.
+
+**What `AveExpr.<contrast>` is** depends on the test (`analysis_info`:
+`de_method`, `paired`, `fold_change_from`):
+
+| Run | `AveExpr` | Samples averaged | Scale |
+|---|---|---|---|
+| limma, unpaired or paired | mean of the tested values | **every** biological sample of the fit, all groups, not only the contrast's two, so it is the same in every contrast; missing values left out | the tested matrix: normalized, transformed, not feature-scaled |
+| unpaired t-test / Wilcoxon, `fold_change_from = "expr_filt"` | `log2((mean_A + mean_B) / 2)`: each group's arithmetic mean, the two given equal weight | the contrast's two groups; missing values left out; a mean <= 0 is set to `1e-10` | **filtered intensities before this pipeline's normalization and transform**, no pseudocount |
+| unpaired t-test / Wilcoxon, any other `fold_change_from` | mean of the tested values | the contrast's two groups, pooled | the tested matrix |
+| paired t-test / Wilcoxon | mean of the tested values | the subjects with a value in both groups of the contrast | the tested matrix (log2, see ADR 0014) |
+| pre-computed tables | NA | | |
+
+When the tested matrix is log2, it holds `log2(x + pseudocount)`, where `x` is
+the TSS-, PQN-, EigenMS- or biological-factor-normalized intensity
+(`preprocessing.pseudocount`, default 1). Median normalization is the
+exception: it shifts each sample's `log2(raw + pseudocount)` by that sample's
+median, after the log. Either way, a mean of those values is **not** the log
+of a mean intensity: `2^AveExpr` is a geometric mean, of
+`x + pseudocount` (or, for median normalization, of the per-sample rescaled
+`raw + pseudocount`), and it includes the pseudocount. Only the `expr_filt`
+row is the log of arithmetic means, and of intensities that are not
+normalized.
+
+`ave_expr_is_log2` says whether `AveExpr` is on the log2 scale:
+- `TRUE`: confirmed log2. A paired run (it requires `preprocessing.transform:
+  "log2"`), `fold_change_from = "expr_filt"`, or AveExpr from the tested matrix
+  with the configured transform `"log2"`, the default (every normalization is
+  then log2).
+- `NA`: unknown. AveExpr from the tested matrix with another configured
+  transform. Some normalizations apply log2 whatever the setting, and the
+  payload records the configured transform, not the applied one (issue #569),
+  so the scale cannot be confirmed either way. Do not label the MA axis as an
+  intensity.
+- `FALSE`: confirmed not log2. Not produced until the applied transform is
+  recorded (#569).
+- `NULL`: not applicable (DE did not run, or pre-computed tables).
+
+`ave_expr_description` is the same information as one sentence (what was
+averaged, over which samples, on which scale), written by the pipeline for an
+MA axis label or tooltip; `NULL` when `ave_expr_is_log2` is `NULL`. An
+example, for limma on log2 data: "Mean over every biological sample in the
+fit (all groups, so the same value in every contrast), missing values left
+out, of log2(intensity + pseudocount) after sample normalization, not
+feature-scaled; 2^AveExpr is a geometric mean and includes the pseudocount."
+
+**Pipeline-based volcano and MA plots for metabolomics.** Everything is in the
+payload; nothing needs refitting:
+- contrasts: `contrasts$Contrast_name`, the suffix of the `de_stats` columns;
+- volcano: x = `log2FC.<contrast>`, y = `-log10(pvalue.<contrast>)` (or
+  `padj.` if labelled so), significance and colour from `pass.<contrast> == 1`
+  (not from `padj_cutoff`, which may apply to the raw or the adjusted p-value),
+  direction from the sign of `linearFC.<contrast>` (the pipeline's convention:
+  a log2 fold change of exactly 0 is stored as +1, "Up");
+- MA: y = `log2FC.<contrast>`, x = `AveExpr.<contrast>` **only when
+  `analysis_info$ave_expr_is_log2` is `TRUE`**; with `NA` or `NULL` there is no
+  intensity axis to claim. Label the axis from `ave_expr_description`; do not
+  assume `2^AveExpr` is an arithmetic mean of normalized intensities;
+- this works for every method, paired or not, and for runs whose `de_model` is
+  `NULL` (t-test, Wilcoxon, paired). Pre-computed tables have no `AveExpr`.
+
+Unlike lipidomics (9.2), whose `ave_expr_is_log2` is `TRUE`/`FALSE` and whose
+`fold_change_from` values name a method (`limma_model`, `expr_norm_lin`, ...),
+metabolomics `fold_change_from` names a matrix, and its paired tests average
+log2 values rather than linear intensities. A check written for the lipidomics
+values does not apply to metabolomics as it stands.
 
 ### 5.1 `mummichog`
 
@@ -434,6 +619,136 @@ available.
   )
   ```
 
+### 5.3 `qc_views`: data structure with and without pooled QC
+
+Two sample populations of the **same normalized working matrix** (the matrix
+`expr_norm` is filled from), each with **its own PCA fit**: the without-QC
+PCA is not the with-QC PCA with the QC points removed. Nothing is normalized
+again for either view. The objects are those of the HTML report's QC section
+wherever the report has them; the payload computes nothing statistical. Built
+by `metab_qc_views()` (`R/modules/metabolomics/01b_mod_qc_views.R`).
+
+**Pooled QC** means the samples whose `qc.qc_flag_column` value equals
+`qc.qc_flag_value` (ADR 0008). Sample names are never read: a pooled sample
+called `Ref1` is QC, a biological sample called `QC_bio` is not.
+
+```r
+payload$qc_views
+#   NULL                      payload predates the key, or the QC module did
+#                             not run, or the views could not be built (the
+#                             run logged a warning)
+#   list(
+#     qc_flag_column = character(1) | NULL,   # as configured
+#     qc_flag_value  = scalar | NULL,         # as configured
+#     without_qc     = <view>,
+#     with_qc        = <view>
+#   )
+#
+# <view>: always these nine fields, in this order
+#   status        character(1): "available" | "no_qc_samples" | "unavailable"
+#   reason        character(1) when status is not "available", else NULL
+#   sample_meta   data.frame; rownames = sample IDs; the metadata columns plus
+#                   is_pooled_qc  logical, pooled QC by the definition above
+#                   in_pre        logical, the sample is in the payload's
+#                                 analysed matrices (sample_meta, expr_norm)
+#   pca_object    prcomp, complete (sdev, rotation, center, scale, x)
+#   pca_scores    data.frame: PC1, PC2, sample, then the metadata columns
+#   pca_3d        plotly widget, or NULL
+#   samples_hm    pheatmap (Euclidean, features complete across the view's
+#                 samples; draw $gtable), or NULL
+#   sample_dist   numeric matrix samples x samples, the distances samples_hm
+#                 draws; or NULL
+#   sample_dist_n_features  integer: features those distances use; NULL with
+#                 sample_dist
+```
+
+**Populations.**
+
+| View | Samples | Can be `no_qc_samples`? |
+|---|---|---|
+| `without_qc` | every normalized sample that is not pooled QC | no |
+| `with_qc` | every normalized sample, pooled QC included | yes |
+
+**Status describes the population; each figure field can still be NULL.**
+
+- `available`: the population exists and every non-figure field is filled.
+- `no_qc_samples` (`with_qc` only): a **valid** result. The config declares no
+  pooled QC (both keys `null`), or no loaded sample carries the QC value. Then
+  `without_qc` is the only view and holds every sample; there is no duplicate
+  with-QC view.
+- `unavailable`: the population should exist but its data are not here. All
+  data fields are NULL, `reason` says why:
+  - `with_qc`: the pooled QC samples were loaded but removed before
+    normalization (`sample_filter.rules.exclude_qc` without
+    `exclude_after_norm`). They are not reconstructed.
+  - `without_qc`: every normalized sample is pooled QC; or `sample_filter`
+    (which reads the `is_QC` column) and the QC definition disagree, in either
+    direction: a sample the QC definition names as QC is still among the
+    analysed samples, or a sample that is not QC was removed with the QC
+    samples. The run logs a warning; nothing is refitted on other samples.
+  - either view: the QC module drew no PCA (its colour column is missing).
+
+Inside an `available` view:
+
+| Field | NULL when |
+|---|---|
+| `pca_3d` | fewer than 10 samples in the view (the QC module's rule) |
+| `samples_hm` | the report drew no heatmap: more than `qc.thresholds.max_samples_for_heatmaps` (default 120) samples among **all normalized samples**, the report's existing limit |
+| `sample_dist`, `sample_dist_n_features` | more than 1000 samples in the view. The report's heatmap limit does not apply: it is about drawing. The cap bounds memory, which grows with the square of the sample count (1000 samples: 8 MB per view). Also NULL, with a warning, when no feature is observed in every sample of the view: distances use complete features only, so none would be defined. The PCA is kept |
+
+So `sample_dist` is usually present when `samples_hm` is not, and the app can
+draw its own interactive heatmap from it without recomputing distances.
+
+**Alignment (by position and by name).** In an available view these are the
+same samples in the same order: `rownames(sample_meta)`,
+`sample_meta[[<sample column>]]`, `rownames(pca_object$x)`,
+`pca_scores$sample`, `rownames(sample_dist)`, `colnames(sample_dist)`. Join by
+these IDs, never with the payload's top-level `sample_meta`, whose samples can
+differ.
+
+**Relation to the canonical keys.** They are unchanged. `pca_object`,
+`pca_scores` and `pca_3d` describe the samples of `sample_meta`, which is the
+**with-QC** population when the QC samples stay in the analysed data and the
+**without-QC** population when `exclude_after_norm` removed them. Do not infer
+from the canonical PCA whether QC samples are in it; use `qc_views`. The view
+that matches the canonical population holds the identical fit.
+
+**Choosing views in the app.**
+
+```r
+qv <- payload[["qc_views"]]          # NULL in older payloads
+views <- if (is.null(qv)) list() else
+  Filter(function(v) identical(v$status, "available"), qv[c("without_qc", "with_qc")])
+# Offer a "with pooled QC" toggle only when names(views) has both.
+# qv$with_qc$status == "no_qc_samples": say the experiment has no pooled QC.
+# status == "unavailable": show qv$<view>$reason.
+
+draw_view <- function(v, color_col) {
+  pv <- 100 * v$pca_object$sdev^2 / sum(v$pca_object$sdev^2)
+  sc <- cbind(as.data.frame(v$pca_object$x[, 1:min(3, ncol(v$pca_object$x)), drop = FALSE]),
+              v$sample_meta)                     # same rows, same order
+  list(
+    pc12 = ggplot2::ggplot(sc, ggplot2::aes(PC1, PC2, colour = .data[[color_col]])) +
+      ggplot2::geom_point() +
+      ggplot2::labs(x = sprintf("PC1 (%.1f%%)", pv[1]), y = sprintf("PC2 (%.1f%%)", pv[2])),
+    pc13 = if ("PC3" %in% names(sc))
+      ggplot2::ggplot(sc, ggplot2::aes(PC1, PC3, colour = .data[[color_col]])) +
+        ggplot2::geom_point() +
+        ggplot2::labs(x = sprintf("PC1 (%.1f%%)", pv[1]), y = sprintf("PC3 (%.1f%%)", pv[3])),
+    pca_3d     = v$pca_3d,                                   # may be NULL
+    static_hm  = if (!is.null(v$samples_hm)) v$samples_hm$gtable,
+    interactive_hm = if (!is.null(v$sample_dist))
+      plotly::plot_ly(z = v$sample_dist, x = colnames(v$sample_dist),
+                      y = rownames(v$sample_dist), type = "heatmap")
+  )
+}
+```
+
+To order the interactive heatmap like the static one, use
+`v$samples_hm$tree_row$order` when `samples_hm` is present, or
+`hclust(as.dist(v$sample_dist))$order` (complete linkage, pheatmap's default)
+when it is not.
+
 ## 6. Compatibility and legacy keys (metabolomics)
 
 Kept so existing consumers do not break. Not part of the contract; may be removed
@@ -487,17 +802,40 @@ If the app was written against an earlier payload, these are the differences.
    the tab was renamed. Payloads written earlier lack the four fields; read
    them defensively.
 9. **New optional canonical key `batch_qc`** (section 3): before/after
-   batch-correction figures as R objects, filled for RNA-seq only for now;
-   `NULL` in proteomics and metabolomics, and absent from older payloads (read
-   it defensively).
+   batch-correction figures as R objects, filled for RNA-seq at first
+   (proteomics: item 12); `NULL` in metabolomics, and absent from older
+   payloads (read it defensively).
 10. **`batch_qc$corrected`** (section 3): corrected `pca_object`, `pca_3d` and
     `expr_norm` for the app's interactive views. Additive; absent from
     `batch_qc` blocks written earlier (read each entry defensively).
 11. **New metabolomics extension key `mummichog_results_xlsx`** (5.2): the
     all-contrast mummichog workbook as raw bytes. Absent from older payloads;
     read it with `[[` and `is.null()`.
-12. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
+12. **`batch_qc` in proteomics** (section 3): filled when a proteomics batch
+    correction ran, with `qc_keys_corrected = TRUE` and a new entry
+    `batch_qc$uncorrected` (`pca_object`, `pca_3d`, `expr_norm`). Additive: the
+    canonical proteomics keys are unchanged, RNA-seq blocks had no
+    `uncorrected` entry (until item 14), and proteomics payloads written earlier have
+    `batch_qc` `NULL`.
+13. `payload_version` stays `"2.0"`: all changes are additive except items 2 and 3
     (the content of `de_final_table`) and the `ORA evidence` wording in item 8.
+14. **RNA-seq `qc_keys_corrected` can be `TRUE`** (section 3): when the batch
+    correction protects the clustering group, the canonical expression, PCA,
+    sample-distance and clustering keys are batch-corrected, and
+    `batch_qc$uncorrected` holds the uncorrected side, as in proteomics. No key
+    or field was added; payloads without a correction are unchanged.
+15. **New metabolomics extension key `analysis_info`** (section 5): the test
+    that ran and, for a paired run, its pairing. Additive. In a paired run
+    `de_model` is `NULL`, also for limma; unpaired runs are unchanged.
+16. **Metabolomics `de_stats` gains `log2FC.<contrast>`** (the exact log2 fold
+    change; section 5) **and `analysis_info` gains `ave_expr_is_log2`**
+    (`TRUE` / `NA` / `NULL`) **and `ave_expr_description`**. Additive; no existing column or field changes,
+    and the Excel, TSV and DE results are unchanged.
+17. **New metabolomics extension key `qc_views`** (5.3): PCA, 3-D PCA,
+    sample-distance heatmap and distance matrix of the normalized samples
+    without and with pooled QC, each a separate fit. Additive: no canonical
+    key, and not `samples_hm_w_qc`, changed. Absent from older payloads; read
+    it with `[[` and `is.null()`.
 
 ## 8. Open items and questions for the app owner
 
@@ -515,6 +853,14 @@ Not verified against the app:
 4. **Empty results:** `de_sig_stats` is `NULL` for proteomics but a zero-row
    data.frame for RNA-seq and metabolomics when nothing passes. Which should the
    app expect? (To be aligned once known.)
+5. **`de_model` of a paired metabolomics run** is `NULL` (section 5), and stays
+   so: no single limma object reproduces the paired results exactly (one fit
+   per contrast, and the untested features and the BH adjustment are applied
+   after fitting). The proposal is that the app reads metabolomics volcano and
+   MA plots from `de_stats` (section 5, "Pipeline-based volcano and MA plots"),
+   as it does for lipidomics. The MA check written for lipidomics does not
+   apply as it is: metabolomics `fold_change_from` names a matrix, and the
+   AveExpr scale is in `ave_expr_is_log2` and `ave_expr_description`.
 
 Open on the pipeline side (not blocking this handoff):
 

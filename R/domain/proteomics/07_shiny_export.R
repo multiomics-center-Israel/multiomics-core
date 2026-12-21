@@ -24,6 +24,12 @@
 #' @param final_results Optional: the final-results data.frame (as built by
 #'   \code{build_final_results_proteomics()}), the source of \code{de_final_table}.
 #'   NULL leaves \code{de_final_table} NULL.
+#' @param xlsx_files Optional: paths of the final-results workbooks, embedded as
+#'   raw bytes (\code{all_final_xlsx}, \code{de_final_xlsx}).
+#' @param out_dir Optional: output directory for \code{de_summary_counts.tsv}.
+#' @param batch_qc Optional: the \code{batch_qc} block from
+#'   \code{mod_proteomics_batch_qc_payload()}; NULL (default) when no
+#'   correction ran.
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus any omics-specific extension keys.
 #'
@@ -38,7 +44,8 @@ build_shiny_payload_proteomics <- function(
     final_results = NULL,
     xlsx_files = NULL,
     out_dir = NULL,
-    annot = NULL)
+    annot = NULL,
+    batch_qc = NULL)
   {
     # ============================================================
     # Initialize canonical payload structure
@@ -117,6 +124,12 @@ build_shiny_payload_proteomics <- function(
         payload["samples_hm_w_na"] <- list(pca_res$plots$dist_heatmap_na)
 
     }
+
+    # batch_qc: before/after batch-correction figures, built upstream by
+    # mod_proteomics_batch_qc_payload() (NULL when no correction ran). The keys
+    # above are left as they are: after a correction they are the corrected
+    # side, and batch_qc carries the uncorrected one.
+    payload["batch_qc"] <- list(batch_qc)
 
     # ============================================================
     # DE RESULTS

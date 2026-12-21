@@ -20,9 +20,13 @@
 #' @param run_dir Optional run root, for the execution_info provenance rows.
 #' @param qc_pre_obj Optional result of \code{mod_rnaseq_qc_pre()}; its PCA
 #'   variance is reused so the sheet quotes the plotted numbers.
+#' @param batch_record Optional record of the batch correction that ran
+#'   (\code{compute_rna_batch_correction()$record}). With one, the
+#'   sample-structure rows say they describe the uncorrected values.
 #' @return A data.frame with columns claim, value, source_file.
 build_rnaseq_fact_sheet <- function(out_dir, config, pre = NULL, inputs = NULL,
-                                    run_dir = NULL, qc_pre_obj = NULL) {
+                                    run_dir = NULL, qc_pre_obj = NULL,
+                                    batch_record = NULL) {
     dirs <- create_legacy_output_dirs(out_dir, create = FALSE)
     de_cfg <- config$modes$rna$de %||% list()
     # Exactly the resolution the DE code uses (R/domain/rnaseq/04_de_summary.R:100,148).
@@ -45,7 +49,8 @@ build_rnaseq_fact_sheet <- function(out_dir, config, pre = NULL, inputs = NULL,
     bind_facts(
         .facts_rnaseq_cohort(counts, final, pre, inputs, config, p_cut, fc_cut),
         .facts_rnaseq_de(final, de_counts, de_cfg),
-        .facts_rnaseq_structure(norm, norm_path, pre, config, qc_pre_obj),
+        .facts_rnaseq_structure(norm, norm_path, pre, config, qc_pre_obj,
+                                uncorrected = !is.null(batch_record)),
         .facts_rnaseq_enrichment(dirs$enrichment, p_cut, contrast_names, gsea_cut),
         .facts_run_provenance(run_dir)
     )
@@ -258,7 +263,8 @@ build_rnaseq_fact_sheet <- function(out_dir, config, pre = NULL, inputs = NULL,
 #' the correlation heatmap's \code{cor()} settings. Without preprocessing
 #' results the exported analysis matrix is used, and the source says so.
 #' @keywords internal
-.facts_rnaseq_structure <- function(norm, norm_path, pre, config, qc_pre_obj = NULL) {
+.facts_rnaseq_structure <- function(norm, norm_path, pre, config, qc_pre_obj = NULL,
+                                    uncorrected = FALSE) {
     qc_cfg <- config$modes$rna$qc
     from_pre <- !is.null(pre$expr_work) && !is.null(pre$info)
     if (from_pre) {
@@ -269,6 +275,10 @@ build_rnaseq_fact_sheet <- function(out_dir, config, pre = NULL, inputs = NULL,
         m <- as.matrix(norm[, -1, drop = FALSE])
         src <- if (is.na(norm_path)) "normalised matrix" else file.path("Datasets", basename(norm_path))
     }
+    # With a batch correction these rows still describe the uncorrected values,
+    # as the plots they quote do; the corrected ones are in the payload and the
+    # report's batch-correction section.
+    if (isTRUE(uncorrected)) src <- paste0(src, ", uncorrected for batch")
     if (!is.numeric(m) || nrow(m) < 2) return(NULL)
     # Preprocessed input can carry NA or non-finite values; the QC PCA and the
     # correlation heatmap treat them as missing, and so does this sheet.

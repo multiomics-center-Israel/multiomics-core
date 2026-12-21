@@ -264,31 +264,7 @@ test_that("loading warns once when the configured QC value matches no sample", {
 })
 
 # --- mod_metabolomics_qc_pre: plot keys and the QC view ---------------------------
-
-.qcv_fixture <- function(n_per_group = 4) {
-  n_bio <- 2 * n_per_group
-  ids  <- c(sprintf("S%d", seq_len(n_bio)), "Pool1", "Pool2")
-  grp  <- c(rep(c("A", "B"), each = n_per_group), "Pool", "Pool")
-  mat  <- withr::with_seed(3, matrix(stats::rnorm(20 * length(ids), 10, 1), nrow = 20))
-  dimnames(mat) <- list(sprintf("m%d", 1:20), ids)
-  meta <- data.frame(sample_id = ids, condition = grp, is_QC = grp == "Pool",
-                     stringsAsFactors = FALSE)
-  list(mat = mat, meta = meta, bio = !meta$is_QC)
-}
-
-.qcv_pre <- function(fx, keep) {
-  list(expr_raw = 2^fx$mat[, keep], expr_filt = 2^fx$mat[, keep],
-       expr_log = fx$mat[, keep], expr_work = fx$mat[, keep],
-       meta = fx$meta[keep, ],
-       row_data = data.frame(feature_id = rownames(fx$mat), stringsAsFactors = FALSE),
-       info = list())
-}
-
-.qcv_config <- list(modes = list(metabolomics = list(
-  effects = list(samples = "sample_id", color = "condition"),
-  qc = list(qc_flag_column = "is_QC", qc_flag_value = TRUE),
-  de = list(condition_column = "condition")
-)))
+# Fixtures .qcv_fixture(), .qcv_pre() and .qcv_config are in helper-metab-qc.R.
 
 test_that("the without-QC PCA is keyed _noQC and its file names are unchanged", {
   fx  <- .qcv_fixture()

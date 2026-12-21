@@ -2084,7 +2084,9 @@ if (!is.null(class_res$abundance) && !is.null(.cls_src) && nrow(.cls_src) > 0) {
 ### Plot {.tabset}
 
 ```{r class-abundance-plot, results='asis'}
-.cls_fig_tabs(class_res$abundance$figs, "####", .cls_legend("the lipid classes"))
+.cls_fig_tabs(class_res$abundance$figs, "####",
+              paste("Bars represent group means &plusmn; SE. Points represent individual biological samples.",
+                    .cls_legend("the lipid classes")))
 ```
 
 ### Statistics
@@ -2211,7 +2213,13 @@ if (is.null(class_res$correlation)) {
 } else {
   lip_info("class_correlation")
   .cls_print_fig(class_res$correlation$figs[["all"]])
-  figure_legend("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Samples of all experimental groups are correlated together, so two classes that both differ between the groups correlate for that reason alone. A correlation here describes how class totals vary together across these samples; it does not establish co-regulation or a shared pathway.")
+  # The order statement only when the module clustered (see lipid_class_correlation()).
+  .cor_order <- if (isTRUE(class_res$correlation$clustered)) paste0(
+    " Classes are ordered by hierarchical clustering using correlation distance (1 &minus; r) and complete linkage.",
+    if (length(class_res$correlation$excluded) > 0) paste0(
+      " Classes without a defined correlation (", htmltools::htmlEscape(paste(class_res$correlation$excluded, collapse = ", ")),
+      ") are not clustered and are shown after the others, with NA cells."))
+  figure_legend(paste0("Pearson correlation between lipid classes across the biological samples. Each class is the log2(total + 1) of the Class Abundance totals, so every class is compared with itself across samples. Samples of all experimental groups are correlated together, so two classes that both differ between the groups correlate for that reason alone. A correlation here describes how class totals vary together across these samples; it does not establish co-regulation or a shared pathway.", .cor_order))
 }
 ```
 

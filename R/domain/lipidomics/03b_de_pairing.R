@@ -1,9 +1,10 @@
 # R/domain/lipidomics/03b_de_pairing.R
 #
-# Paired differential analysis for lipidomics: how the config asks for it, and
-# the dispatch to the paired engines (de_paired_t_test(), de_paired_wilcoxon(),
-# fit_blocked_limma_contrasts() in R/domain/metabolomics/). The statistics live
-# in those engines; nothing here recomputes a fold change, a p-value or a pair.
+# Paired differential analysis for lipidomics: the lipidomics names of the
+# shared pairing helpers in R/domain/metabolomics/03d_de_pairing.R, which own
+# the rules, the test names and the dispatch to the paired engines. These
+# wrappers read the lipidomics config block and keep the existing callers and
+# messages unchanged; the PERMANOVA note is lipidomics' own.
 #
 # Pairing is asked for explicitly with de$paired and de$pairing_col. It is
 # never inferred from a column name, and a paired run that cannot be carried
@@ -21,12 +22,7 @@
 #' @examples
 #' lipid_de_is_paired(list(de = list(paired = TRUE, pairing_col = "subject")))
 lipid_de_is_paired <- function(cfg) {
-    paired <- cfg$de$paired
-    if (is.null(paired)) return(FALSE)
-    if (!is.logical(paired) || length(paired) != 1L || is.na(paired)) {
-        stop("lipidomics DE: de$paired must be true or false.", call. = FALSE)
-    }
-    paired
+    de_is_paired(cfg$de, "lipidomics")
 }
 
 
@@ -53,29 +49,7 @@ lipid_de_is_paired <- function(cfg) {
 #' cfg <- list(de = list(method = "t_test", paired = TRUE, pairing_col = "subject"))
 #' lipid_de_pairing(cfg, transform = "log2")
 lipid_de_pairing <- function(cfg, transform) {
-    if (!lipid_de_is_paired(cfg)) return(NULL)
-
-    column <- cfg$de$pairing_col
-    if (!is.character(column) || length(column) != 1L || is.na(column) || !nzchar(column)) {
-        stop("lipidomics DE: de$paired is true, so de$pairing_col must name the metadata ",
-             "column that holds the subject of each sample.", call. = FALSE)
-    }
-
-    method <- tolower(cfg$de$method %||% "limma")
-    if (identical(method, "t_test_equal")) {
-        stop("lipidomics DE: de$method 't_test_equal' has no paired form (a paired t-test ",
-             "tests the within-subject differences, so it has no group variances to ",
-             "assume equal). ",
-             "Use 't_test' for the paired t-test, or set de$paired to false.", call. = FALSE)
-    }
-    transform <- tolower(transform %||% "none")
-    if (identical(method, "limma") && !identical(transform, "log2")) {
-        stop("lipidomics DE: paired limma needs normalization$transform 'log2' (it is '",
-             transform, "'). Its fold change is the model coefficient, which is a log2 ",
-             "fold change only on log2 data. Set the transform to 'log2', or use ",
-             "'t_test' or 'wilcoxon'.", call. = FALSE)
-    }
-    list(column = column, method = method)
+    de_pairing(cfg$de, transform, "lipidomics", "normalization$transform")
 }
 
 
@@ -90,20 +64,7 @@ lipid_de_pairing <- function(cfg, transform) {
 #' @examples
 #' lipid_de_test_name("wilcoxon", paired = TRUE)
 lipid_de_test_name <- function(method, paired = FALSE) {
-    method <- tolower(method %||% "")
-    if (isTRUE(paired)) {
-        return(switch(method,
-            limma    = "limma moderated t-tests with the subject as a fixed effect",
-            t_test   = "the paired t-test",
-            wilcoxon = "the Wilcoxon signed-rank test",
-            method))
-    }
-    switch(method,
-        t_test       = "Welch's t-test",
-        t_test_equal = "Student's t-test (equal variances)",
-        wilcoxon     = "the Wilcoxon rank-sum test",
-        limma        = "limma moderated t-tests",
-        method)
+    de_test_name(method, paired)
 }
 
 
@@ -142,27 +103,5 @@ lipid_permanova_paired_note <- function(column) {
 #'   and the features that got a p-value.
 run_lipid_paired_de <- function(mat, condition, block, contrasts, method, mat_for_fc = NULL) {
     labels <- vapply(contrasts, make_contrast_label, character(1), USE.NAMES = FALSE)
-    de_model <- NULL
-    if (method == "limma") {
-        res <- fit_blocked_limma_contrasts(mat, condition, block, unname(contrasts), labels)
-        de_tables <- res$de_tables
-        subjects  <- res$design$subjects_in_both
-        de_model  <- res$fits[[1]]
-    } else {
-        engine <- switch(method, t_test = de_paired_t_test, wilcoxon = de_paired_wilcoxon)
-        de_tables <- lapply(contrasts, function(ctr) {
-            engine(mat, condition, ctr, block, mat_for_fc = mat_for_fc)
-        })
-        names(de_tables) <- labels
-        subjects <- vapply(de_tables, function(tbl) attr(tbl, "pairing")$n_pairs, integer(1))
-    }
-    per_contrast <- data.frame(
-        contrast         = labels,
-        subjects_in_both = as.integer(subjects),
-        features_tested  = unname(vapply(de_tables, function(tbl) sum(!is.na(tbl$P.Value)),
-                                         integer(1))),
-        stringsAsFactors = FALSE
-    )
-    rownames(per_contrast) <- NULL
-    list(de_tables = de_tables, de_model = de_model, per_contrast = per_contrast)
+    run_paired_de(mat, condition, block, contrasts, labels, method, mat_for_fc = mat_for_fc)
 }

@@ -1,5 +1,5 @@
 # Tests that mod_rnaseq_clustering() cannot leave a previous run's
-# hierarchical heatmap behind.
+# figures behind.
 # test-rnaseq-clustering-stale-heatmap.R
 #
 # The module returns early when there is too little to cluster, and it skips
@@ -10,7 +10,10 @@
 # (test-proteomics-clustering-stale-heatmap.R).
 #
 # All data here is synthetic; the fixtures are in helper-rna-batch.R.
-# Scope: the hierarchical heatmap only.
+# The hierarchical heatmap was the first case; binary-pattern heatmaps and
+# partition directories of another k are the same problem (a pattern that no
+# longer has two genes is not redrawn), so the module clears its whole
+# Clustering/ directory.
 
 rsh_config <- function(hierarchical_enabled = TRUE) {
     cfg <- bc_config()
@@ -96,7 +99,8 @@ test_that("the RNA clearing happens before every early return after the enabled 
     skip_if_not(file.exists(f), "RNA clustering module not found")
     lines <- readLines(f, warn = FALSE)
 
-    i_rm      <- grep("file\\.remove\\(f_hier_hm\\)", lines)[1]
+    i_rm      <- grep("remove_rna_clustering_outputs(file.path(out_dir, \"Clustering\"))",
+                      lines, fixed = TRUE)[1]
     i_returns <- grep("return\\(list\\(plots = plots, files = written", lines)
     i_flags   <- grep("flags <- clustering_run_flags\\(", lines)[1]
 
@@ -104,4 +108,26 @@ test_that("the RNA clearing happens before every early return after the enabled 
     # Only the "clustering disabled" return may come first.
     expect_equal(sum(i_returns < i_rm), 1L)
     expect_lt(i_rm, i_flags)
+})
+
+test_that("an RNA run clears earlier binary-pattern heatmaps and partition directories", {
+    out_dir <- withr::local_tempdir()
+    root <- file.path(out_dir, "Clustering")
+    stale <- c(file.path(root, "Binary_patterns", "Heatmap_110.png"),
+               file.path(root, "Partition_clustering", "Partition_clustering_7_clusters",
+                         "Partition_clustering_heatmap.png"))
+    for (f in stale) {
+        dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE)
+        writeLines("not a real png", f)
+    }
+
+    # Binary patterns and partition are off here, so nothing would rewrite them.
+    suppressWarnings(suppressMessages(
+        mod_rnaseq_clustering(make_bc_pre(), rsh_de(5L),
+                              rsh_config(hierarchical_enabled = FALSE), out_dir)
+    ))
+
+    expect_false(any(file.exists(stale)))
+    expect_false(dir.exists(file.path(root, "Binary_patterns")))
+    expect_false(dir.exists(file.path(root, "Partition_clustering")))
 })
