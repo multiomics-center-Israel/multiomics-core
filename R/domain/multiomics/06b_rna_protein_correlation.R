@@ -185,6 +185,7 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
     rna_de_tables <- .de_tables_by_contrast(de_results$transcriptomics, "rna", config)
     prot_de_tables <- .de_tables_by_contrast(de_results$proteomics, "proteomics", config)
     if (length(rna_de_tables) == 0 || length(prot_de_tables) == 0) {
+        message("  DE concordance: layer DE results not usable; hits fall back to padj < 0.05 alone")
         rna_de_tables <- .load_all_precomputed_de(config, "rna")
         prot_de_tables <- .load_all_precomputed_de(config, "proteomics")
     }
@@ -208,18 +209,26 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
         }
     }
 
-    # Pair contrasts by name where both layers name them; position is only the
-    # fallback for unnamed tables, since the two layers need not list their
-    # contrasts in the same order.
-    shared <- intersect(names(rna_de_tables), names(prot_de_tables))
-    if (length(shared) > 0) {
-        unpaired <- setdiff(union(names(rna_de_tables), names(prot_de_tables)), shared)
+    # Pair contrasts on normalize_contrast_key(), the key the other cross-layer
+    # steps use, since the layers may spell one comparison differently and list
+    # contrasts in different orders. Named tables that share no key are not
+    # paired at all: pairing them by position would correlate one comparison
+    # with another under the first one's name. Position is kept only for
+    # unnamed tables.
+    rna_nm <- names(rna_de_tables)
+    prot_nm <- names(prot_de_tables)
+    if (!is.null(rna_nm) && !is.null(prot_nm)) {
+        rna_key <- normalize_contrast_key(rna_nm)
+        prot_key <- normalize_contrast_key(prot_nm)
+        shared <- intersect(rna_key, prot_key)
+        unpaired <- c(rna_nm[!rna_key %in% shared], prot_nm[!prot_key %in% shared])
         if (length(unpaired) > 0) {
-            message("  Contrasts in only one layer, not compared: ",
-                    paste(unpaired, collapse = ", "))
+            warning("RNA-protein DE concordance: contrasts in only one layer, not compared: ",
+                    paste(unpaired, collapse = ", "), call. = FALSE)
         }
-        rna_de_tables <- rna_de_tables[shared]
-        prot_de_tables <- prot_de_tables[shared]
+        rna_de_tables <- rna_de_tables[match(shared, rna_key)]
+        prot_de_tables <- setNames(prot_de_tables[match(shared, prot_key)],
+                                   names(rna_de_tables))
     }
     n_contrasts <- min(length(rna_de_tables), length(prot_de_tables))
 

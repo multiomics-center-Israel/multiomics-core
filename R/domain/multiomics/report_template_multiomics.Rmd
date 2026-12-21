@@ -290,8 +290,11 @@ cs$spearman_p <- signif(cs$spearman_p, 2)
 print(kable(cs[, c("contrast", "subset", "n", "pearson_r", "pearson_p", "spearman_rho", "spearman_p")],
             col.names = c("Contrast", "Pairs", "n", "Pearson r", "p", "Spearman's rho", "p")))
 cat("\n\nRNA log2FC vs protein log2FC per contrast (tables/rna_protein_de_correlation_summary.csv).",
-    "Hits use each layer's own adjusted-p and fold-change cut-offs; the hit subsets are",
-    "selected on the fold changes being correlated, so their r is not comparable with the all-pairs r.\n\n")
+    "Hits use each layer's own adjusted-p and fold-change cut-offs where the layers' DE results",
+    "were available (otherwise adjusted p < 0.05 alone, as the run log says). The hit subsets are",
+    "selected on the fold changes being correlated, so their r is not comparable with the all-pairs r.",
+    "n and p count gene-protein pairs: a protein group mapped to several genes enters once per gene",
+    "(n_genes and n_protein_groups in the table).\n\n")
 ```
 
 ```{r rna-prot-per-contrast-setup, include=FALSE}

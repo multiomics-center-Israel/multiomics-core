@@ -100,3 +100,36 @@ test_that("per-contrast concordance pairs by name and keeps multi-gene groups", 
                  tolerance = 1e-12)
     expect_setequal(unique(summ$subset), c("all_pairs", "rna_hit", "protein_hit", "both_hit"))
 })
+
+test_that("contrasts pair on normalize_contrast_key, never by position across names", {
+    skip_if_not_installed("MultiAssayExperiment")
+    skip_if_not_installed("SummarizedExperiment")
+    fx <- per_contrast_fixture()
+    mini_se <- function(ids) {
+        m <- matrix(0, nrow = length(ids), ncol = 2, dimnames = list(ids, c("S1", "S2")))
+        SummarizedExperiment::SummarizedExperiment(assays = list(counts = m))
+    }
+    mae <- MultiAssayExperiment::MultiAssayExperiment(
+        experiments = list(transcriptomics = mini_se(unique(fx$mapping$gene_id)),
+                           proteomics = mini_se(unique(fx$mapping$protein_id))))
+    names(fx$rna_res$tables) <- c("C_vs_D", "A_vs_B")
+    respell <- function(sdf, from, to) {
+        names(sdf) <- sub(paste0("\\.", from, "$"), paste0(".", to), names(sdf))
+        sdf
+    }
+    run <- function(prot_res) suppressMessages(run_rna_protein_correlation(
+        mae = mae, de_results = list(transcriptomics = fx$rna_res, proteomics = prot_res),
+        gene_protein_mapping = fx$mapping, config = fx$config, out_dir = NULL))
+
+    # Proteomics spells one contrast differently and lacks the other.
+    p1 <- fx$prot_res
+    p1$summary_df <- respell(respell(p1$summary_df, "c1", "A vs B"), "c2", "E vs F")
+    expect_warning(res <- run(p1), "not compared")
+    expect_equal(names(res$de_concordance), "A_vs_B")
+
+    # No shared key: nothing is paired, not tables 1 and 2 by position.
+    p2 <- fx$prot_res
+    p2$summary_df <- respell(respell(p2$summary_df, "c1", "X vs Y"), "c2", "E vs F")
+    expect_warning(res2 <- run(p2), "not compared")
+    expect_null(res2$de_concordance)
+})
