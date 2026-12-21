@@ -437,6 +437,36 @@ test_that("the lipidomics bundle is a leaf written from preprocessing and DE onl
     expect_length(readers, 0L)
 })
 
+test_that("output folders are ordinary values; input and output files stay tracked", {
+    # Every target writes into its omics' output folder. Tracked as a file
+    # target, the folder's changing contents put it, and everything built
+    # from it, out of date on every rerun; the bundles were rewritten with a
+    # new ID each time. The files a target produces are tracked by that
+    # target, and the input files by their own file targets.
+    plans <- list(
+        rna          = list(plan = pipe_rnaseq(),
+                            tracked = c("rna_input_files", "rna_report", "rna_bundle")),
+        proteomics   = list(plan = pipe_proteomics(),
+                            tracked = c("prot_input_files", "prot_report", "prot_bundle")),
+        metabolomics = list(plan = pipe_metabolomics("pqn"),
+                            tracked = c("metab_input_files", "metab_final_results",
+                                        "metab_report", "metab_bundle")),
+        lipidomics   = list(plan = pipe_lipidomics(),
+                            tracked = c("lipid_input_files", "lipid_final_results",
+                                        "lipid_report"))
+    )
+    out_dir <- c(rna = "rna_out_dir", proteomics = "prot_out_dir",
+                 metabolomics = "metab_out_dir", lipidomics = "lipid_out_dir")
+    for (om in names(plans)) {
+        by_name <- setNames(plans[[om]]$plan, get_target_names(plans[[om]]$plan))
+        expect_true(out_dir[[om]] %in% names(by_name), info = om)
+        expect_false(identical(by_name[[out_dir[[om]]]]$settings$format, "file"), info = om)
+        for (tgt in plans[[om]]$tracked) {
+            expect_identical(by_name[[tgt]]$settings$format, "file", info = paste(om, tgt))
+        }
+    }
+})
+
 # The paths the real metab_input_files target yields for `files`.
 metab_input_files_paths <- function(files) {
     cfg <- list(project = list(dir = "/proj"), paths = list(raw = "data"),

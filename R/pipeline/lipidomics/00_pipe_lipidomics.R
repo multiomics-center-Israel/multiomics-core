@@ -11,14 +11,17 @@
 pipe_lipidomics <- function() {
     list(
         # ---- output dir ----
+        # An ordinary value, not format = "file": the targets below write
+        # into this folder, so tracking its contents would rerun everything
+        # downstream on each run. A target's own output files are tracked by
+        # that target.
         tar_target(
             lipid_out_dir,
             {
                 d <- get_mode_out_dir(run_dir, "lipidomics")
                 ensure_dir(d)
                 d
-            },
-            format = "file"
+            }
         ),
 
         # ---- declare input files as file targets ----
