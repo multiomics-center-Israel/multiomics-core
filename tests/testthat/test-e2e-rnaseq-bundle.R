@@ -41,4 +41,10 @@ test_that("a single-omics RNA run writes a valid bundle through tar_make()", {
   expect_false(".config_path" %in% names(b$parts$config))
   expect_identical(nrow(list_omics_bundles(file.path(res$proj, res$config$paths$out),
                                            omics = "rnaseq")), 1L)
+
+  # An unchanged rerun of the same store executes nothing: the bundle and every
+  # input it is built from are skipped, so no second bundle is written.
+  e2e_expect_cached_rerun(res, "rna_bundle", "rnaseq",
+                          upstream = c("rna_out_dir", "rna_pre", "rna_de_res",
+                                       "rna_pathway_res", "rna_annot", "rna_trinotate_main"))
 })

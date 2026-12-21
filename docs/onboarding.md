@@ -274,6 +274,7 @@ To share results, zip the relevant `Results_*` folder.
 - Inspect target errors in R using the actual store path printed by the CLI: `targets::tar_meta(fields = error, complete_only = TRUE, store = "_targets_…")`. For an ordinary interactive run, use its actual store (usually `_targets`).
 - Review QC, sample counts, contrasts and normalization before interpreting results. With metabolomics `chosen_norm: null`, downstream DE is not expected.
 - On failure, keep the log, identify the first error, check the config, paths and column names, and retry in the same store after fixing the cause. Do not start by deleting the cache. Share only sanitized error messages with the team.
+- A rerun with nothing changed rebuilds nothing, and writes no new bundle. The output folders themselves are not tracked: a target reruns when a file it declares as its output (a report, the final results, the Shiny payload, a bundle) is missing, not when other files in the folder change or go. Plots and tables a target writes along the way (DE volcano and MA plots, for example) are not tracked, so deleting a results folder by hand does not bring them back. To regenerate them, invalidate the target that writes them (`targets::tar_invalidate(<target>, store = "_targets_…")`) or run with a new store.
 
 ### Omics bundles
 
