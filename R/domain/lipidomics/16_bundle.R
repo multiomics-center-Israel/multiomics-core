@@ -3,8 +3,8 @@
 #' Packages what the run already computed; nothing is filtered, imputed,
 #' rescaled or recalculated. Mirrors \code{build_metabolomics_bundle_parts()}.
 #' The bundle holds the run's preprocessing, its native differential analysis
-#' and its config. It is an export only: lipidomics is not yet an input of
-#' multi-omics integration.
+#' and its config. Multi-omics bundle mode can select it
+#' (\code{R/domain/multiomics/00b_bundle_inputs.R}).
 #'
 #' \strong{pre} (\code{lipid_pre_bio}): the biological-samples view every
 #' group analysis reads (ADR 0007), so pooled QC, QC and blank samples are not
@@ -37,8 +37,8 @@
 #' \strong{Organism:} not recorded. A lipidomics config has no
 #' \code{annotation$organism}; \code{pathway$organism} belongs to the optional
 #' pathway module and is not evidence of the biological organism, so it is not
-#' read as one. Integrating lipidomics bundles (a later work package) has to
-#' take the organism from a declaration.
+#' read as one. Bundle mode therefore takes the organism of a lipidomics
+#' bundle from \code{modes.multiomics.organism}.
 #'
 #' Before anything is packaged, the alignment the pipeline already guarantees
 #' is checked, and a mismatch stops instead of being repaired: every sample

@@ -62,7 +62,10 @@ or flip.
 
 ## References
 
-- PR #474 (WP3).
+- PR #474 (WP3). WP3-Lipidomics applies these rules to lipidomics bundles:
+  their analysis samples are the bundle's biological-samples view, their
+  organism is always declared, and their direction comes from the recorded
+  `expression`, as for metabolomics.
 - `R/domain/multiomics/00b_bundle_inputs.R` (`link_bundle_samples()`,
   `build_mae_from_bundles()`, `resolve_bundle_contrasts()`,
   `standardize_bundle_de()`).

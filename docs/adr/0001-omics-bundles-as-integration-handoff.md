@@ -49,8 +49,8 @@ on the next run, and reported by `run.R`.
 ## References
 
 - PR #452 (core bundle contract), #459 (RNA-seq), #464 (proteomics),
-  #469 (metabolomics); WP2d (lipidomics, an export only: not yet an
-  integration input).
+  #469 (metabolomics); #578 (WP2d, lipidomics), selectable in bundle mode
+  since WP3-Lipidomics.
 - `R/core/20_omics_bundle.R`; assemblers `R/domain/rnaseq/13_bundle.R`,
   `R/domain/proteomics/12_bundle.R`, `R/domain/metabolomics/12_bundle.R`,
   `R/domain/lipidomics/16_bundle.R`; targets `rna_bundle`, `prot_bundle`,

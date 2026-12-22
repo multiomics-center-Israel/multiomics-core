@@ -13,9 +13,9 @@
 
 # Bundle omics name -> MAE assay name, and -> single-omics mode key.
 .BUNDLE_ASSAY    <- c(rnaseq = "transcriptomics", proteomics = "proteomics",
-                      metabolomics = "metabolomics")
+                      metabolomics = "metabolomics", lipidomics = "lipidomics")
 .BUNDLE_MODE_KEY <- c(rnaseq = "rna", proteomics = "proteomics",
-                      metabolomics = "metabolomics")
+                      metabolomics = "metabolomics", lipidomics = "lipidomics")
 
 
 #' Directories of the selected bundles
@@ -119,7 +119,10 @@ load_selected_bundles <- function(config) {
 #'
 #' The organism each run recorded is read from its stored config:
 #' \code{modes.rna.annotation.organism}, \code{modes.proteomics.annotation.organism}
-#' and \code{modes.metabolomics.organism}. A missing value, an empty one or
+#' and \code{modes.metabolomics.organism}. A lipidomics run records none, so a
+#' lipidomics bundle is always unknown: \code{modes.lipidomics.pathway.organism}
+#' configures its optional pathway module and is not read as the organism of
+#' the data. A missing value, an empty one or
 #' \code{"auto"} is unknown; compatibility is never assumed for it. Names are
 #' compared case- and space-insensitively; aliases (e.g. "human") are not
 #' translated.
@@ -136,7 +139,10 @@ check_bundle_organisms <- function(bundles, declared = NULL) {
     }
     recorded <- vapply(names(bundles), function(om) {
         mode_cfg <- bundles[[om]]$config$modes[[.BUNDLE_MODE_KEY[[om]]]]
-        raw <- if (om == "metabolomics") mode_cfg$organism else mode_cfg$annotation$organism
+        raw <- switch(om,
+            metabolomics = mode_cfg$organism,
+            lipidomics   = NULL,
+            mode_cfg$annotation$organism)
         norm(raw)
     }, character(1))
     known <- recorded[!is.na(recorded)]
@@ -171,7 +177,8 @@ check_bundle_organisms <- function(bundles, declared = NULL) {
 #' columns: RNA \code{id_columns.sample_col}, default \code{SampleID}
 #' (\code{preprocess_rna()}); proteomics \code{effects.samples}, then
 #' \code{id_columns.sample_col} (\code{preprocess_proteomics()}); metabolomics
-#' \code{effects.samples}, default \code{sample_id}.
+#' and lipidomics \code{effects.samples}, default \code{sample_id}
+#' (\code{run_lipidomics_de()}, \code{lipid_biological_pre()}).
 #'
 #' @param b One loaded bundle.
 #' @param om Its omics name.
@@ -182,12 +189,16 @@ bundle_sample_col <- function(b, om) {
         rnaseq       = mode_cfg$id_columns$sample_col %||% "SampleID",
         proteomics   = mode_cfg$effects$samples %||% mode_cfg$id_columns$sample_col %||%
                            "SampleID",
-        metabolomics = mode_cfg$effects$samples %||% "sample_id")
+        metabolomics = mode_cfg$effects$samples %||% "sample_id",
+        lipidomics   = mode_cfg$effects$samples %||% "sample_id")
 }
 
 #' The samples of one bundle that enter integration
 #'
-#' RNA and proteomics: every column of \code{pre$expr_work}. Metabolomics: the
+#' RNA and proteomics: every column of \code{pre$expr_work}. Lipidomics: every
+#' column too, because its bundle's \code{pre} is already the biological-samples
+#' view the run's DE tested (\code{lipid_pre_bio}, ADR 0007): QC, pool and blank
+#' samples are not in it. Metabolomics: the
 #' biological samples DE tested (\code{de$de_input$samples}); for pre-computed
 #' DE, which records none, every sample except the QC samples the bundle
 #' records (\code{pre$info$qc_samples}). A bundle written before that record
@@ -242,7 +253,8 @@ bundle_analysis_samples <- function(b, om) {
 #'
 #' \code{modes.multiomics.samples.biological} when given. Otherwise only
 #' \code{condition}, read from the condition column each omics' DE recorded
-#' (\code{de$contrasts$Factor}, or \code{condition_column} for metabolomics);
+#' (\code{de$contrasts$Factor}, or \code{condition_column} for metabolomics and
+#' lipidomics);
 #' an omics that recorded none, or several, must be declared.
 #'
 #' @param bundles Named list of loaded bundles.
@@ -265,7 +277,7 @@ bundle_biological_columns <- function(bundles, config) {
     }
     cols <- vapply(names(bundles), function(om) {
         ct <- bundles[[om]]$de$contrasts
-        col <- if (om == "metabolomics") ct$condition_column else ct$Factor
+        col <- if (om %in% c("metabolomics", "lipidomics")) ct$condition_column else ct$Factor
         col <- unique(stats::na.omit(as.character(col)))
         if (length(col) == 1) col else NA_character_
     }, character(1))
@@ -275,6 +287,37 @@ bundle_biological_columns <- function(bundles, config) {
              "in modes$multiomics$samples$biological$condition.", call. = FALSE)
     }
     list(condition = cols)
+}
+
+
+#' Feature annotation of one bundle, keyed by the rows of its matrix
+#'
+#' The MAE takes a feature's annotation from the \code{row_data} row whose name
+#' is the feature's matrix row name. RNA, proteomics and metabolomics bundles
+#' carry \code{row_data} named that way and are returned unchanged. A
+#' lipidomics bundle's \code{row_data} is not (its row names are those of the
+#' input table) but holds the feature IDs in \code{feature_id}, in the order of
+#' the matrix rows (checked when the bundle was written). A copy is named by
+#' that column, so each lipid keeps its own annotation; no value is changed,
+#' a missing annotation stays missing, and the bundle is not touched.
+#'
+#' @param b One loaded bundle.
+#' @param om Its omics name.
+#' @return \code{b$pre$row_data}; for lipidomics a copy named by
+#'   \code{feature_id}. Stops when lipidomics feature IDs do not match the
+#'   matrix rows.
+bundle_row_data <- function(b, om) {
+    rd <- b$pre$row_data
+    if (om != "lipidomics") return(rd)
+    ids <- as.character(rd$feature_id)
+    if (!identical(ids, rownames(b$pre$expr_work))) {
+        stop("Lipidomics bundle ", b$manifest$bundle_id, ": row_data$feature_id (",
+             length(ids), " lipid(s)) is not the rows of pre$expr_work (",
+             NROW(b$pre$expr_work), "), in their order; the feature annotation cannot ",
+             "be aligned.", call. = FALSE)
+    }
+    rownames(rd) <- ids
+    rd
 }
 
 
@@ -358,7 +401,7 @@ link_bundle_samples <- function(loaded, config) {
         per[[om]] <- list(
             expr       = b$pre$expr_work[, ids, drop = FALSE],
             meta       = .mae_align_meta(meta, ids, sample_col, om),
-            row_data   = b$pre$row_data,
+            row_data   = bundle_row_data(b, om),
             sample_col = sample_col,
             matrix     = "expr_work",
             rule       = sel$rule)
@@ -513,7 +556,7 @@ build_mae_from_bundles <- function(linked, loaded) {
 #'
 #' RNA and proteomics: \code{Numerator} / \code{Denominator} / \code{Factor} of
 #' \code{de$contrasts}, matched to the table by \code{Contrast_name}.
-#' Metabolomics: \code{de$contrasts$expression} when it is exactly
+#' Metabolomics and lipidomics: \code{de$contrasts$expression} when it is exactly
 #' "<level> - <level>" (no further terms), with \code{condition_column}. Any
 #' other case -- pre-computed DE, no record, a more complex expression -- has
 #' an unknown direction (NA).
@@ -530,7 +573,8 @@ bundle_recorded_contrasts <- function(b, om) {
         proteomics   = names(de$runs_de_tables[[1]]) %||%
                            sub("^padj\\.imputs\\.", "",
                                grep("^padj\\.imputs\\.", names(de$summary_df), value = TRUE)),
-        metabolomics = names(de$de_tables))
+        metabolomics = names(de$de_tables),
+        lipidomics   = names(de$de_tables))
     if (length(labels) == 0) {
         stop("The ", om, " bundle (", b$manifest$bundle_id, ") has no DE contrasts.",
              call. = FALSE)
@@ -539,7 +583,8 @@ bundle_recorded_contrasts <- function(b, om) {
     std <- if (om == "proteomics") sub("vs\\.", " vs. ", normalize_contrast_name(labels)) else labels
     num <- den <- fac <- rep(NA_character_, length(labels))
     if (is.data.frame(ct) && nrow(ct) > 0) {
-        if (om == "metabolomics" && all(c("label", "expression") %in% names(ct))) {
+        if (om %in% c("metabolomics", "lipidomics") &&
+            all(c("label", "expression") %in% names(ct))) {
             i <- match(labels, ct$label)
             parts <- strsplit(as.character(ct$expression[i]), " - ", fixed = TRUE)
             simple <- vapply(parts, function(p) {
