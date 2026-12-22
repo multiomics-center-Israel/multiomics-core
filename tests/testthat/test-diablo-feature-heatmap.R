@@ -69,8 +69,15 @@ test_that("a lipidomics layer is drawn in both heatmaps, without the fallback im
     skip_without_heatmap_pkgs()
     real_draw <- ComplexHeatmap::draw
     outcomes <- character(0)
+    # ComplexHeatmap's own methods call draw() on the heatmap's parts, and the
+    # wrapper sees those calls too; only the outermost call of each heatmap
+    # is recorded, and an error anywhere inside reaches it.
+    depth <- 0L
     dir <- hm_dir()
     msgs <- hm_run(dir, function(...) {
+        depth <<- depth + 1L
+        on.exit(depth <<- depth - 1L)
+        if (depth > 1L) return(real_draw(...))
         res <- tryCatch(real_draw(...), error = function(e) {
             outcomes <<- c(outcomes, conditionMessage(e))
             stop(e)
