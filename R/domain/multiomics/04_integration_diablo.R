@@ -468,7 +468,7 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     # Omics color annotation (left side)
     omics_colors <- c(
         transcriptomics = "#E41A1C", proteomics = "#377EB8",
-        metabolomics = "#4DAF4A"
+        metabolomics = "#4DAF4A", lipidomics = "#984EA3"
     )
     omics_colors <- omics_colors[names(omics_colors) %in% unique(omics_labels)]
     row_ha <- ComplexHeatmap::rowAnnotation(
@@ -574,8 +574,11 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
 
             out_png_latent <- file.path(diablo_dir, "diablo_feature_heatmap_latent.png")
             png(out_png_latent, width = 12, height = plot_height, units = "in", res = 150)
-            ComplexHeatmap::draw(ht_latent, merge_legend = TRUE)
-            dev.off()
+            # Closed even when draw() fails, and only this device: a device left
+            # open would take every later plot of the session.
+            latent_dev <- grDevices::dev.cur()
+            tryCatch(ComplexHeatmap::draw(ht_latent, merge_legend = TRUE),
+                     finally = grDevices::dev.off(latent_dev))
             message("DIABLO latent space heatmap saved: ", out_png_latent)
         }
     }, error = function(e) {
