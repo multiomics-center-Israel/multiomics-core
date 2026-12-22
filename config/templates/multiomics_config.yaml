@@ -208,6 +208,16 @@ modes:
       # Empty by default: nothing is excluded unless a project asks.
       exclude_pathway_classes: []
 
+      # --- KEGG gene sets from a local file instead of the KEGG API ---
+      # One GMT of KEGG pathways (members as gene symbols or NCBI gene ids;
+      # symbols are translated through the organism's OrgDb). When set, the
+      # cross-omics KEGG enrichment, multi-ORA and the loadings ORA/GSEA all
+      # use it, so the run needs no KEGG download and stays on one KEGG release.
+      # Relative paths resolve against paths.raw. A path that does not exist
+      # stops the run. null keeps the online download. Pathway maps (pathview)
+      # and compound pathways are not affected.
+      kegg_gmt: null
+
       # --- Top pathways of one layer, looked up in another ---
       # Exploratory, off by default. For every pair of layers, both
       # directions: the source layer's top pathways by its own raw p-value (its

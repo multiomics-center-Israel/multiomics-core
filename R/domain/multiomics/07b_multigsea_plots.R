@@ -1224,6 +1224,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
         }
         return(gmt_res)
     }
+    kegg_sets <- load_kegg_gene_sets(config, organism)
 
     # --- Collect per-omics significant KEGG gene IDs ---
     gene_omics <- c("transcriptomics", "proteomics")
@@ -1292,7 +1293,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
 
     # Convert ENTREZID to KEGG gene IDs
     kegg_conv <- tryCatch(
-        convert_entrez_to_kegg(pooled_universe, kegg_org),
+        convert_entrez_to_kegg(pooled_universe, kegg_org, kegg_sets = kegg_sets),
         error = function(e) {
             msg <- paste0("KEGG API error during ENTREZ-to-KEGG conversion: ", e$message)
             message("  Multi-ORA: ", msg)
@@ -1340,6 +1341,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
         sig_genes = pooled_sig_kegg,
         universe = pooled_univ_kegg,
         kegg_org = kegg_org,
+        kegg_sets = kegg_sets,
         label = "pooled",
         exclude_classes = exclude_classes,
         classification = pathway_classes
@@ -1353,6 +1355,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
             sig_genes = per_omics_sig_kegg[[om]],
             universe = pooled_univ_kegg,
             kegg_org = kegg_org,
+            kegg_sets = kegg_sets,
             label = om,
             exclude_classes = exclude_classes,
             classification = pathway_classes
@@ -1517,6 +1520,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
                     harmonization_res = harmonization_res,
                     kegg_org = kegg_org,
                     org_db = org_db,
+                    kegg_sets = kegg_sets,
                     out_dir = contrast_out,
                     metab_de_tables = metab_de_tables,
                     exclude_classes = exclude_classes,
@@ -1552,6 +1556,8 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
 #' @param org_db Organism annotation database
 #' @param out_dir Output directory for this contrast
 #' @param metab_de_tables Metabolomics DE tables (named list per contrast), or NULL
+#' @param kegg_sets Local KEGG gene sets from \code{load_kegg_gene_sets()}, or
+#'   NULL to use the KEGG REST API.
 #' @param exclude_classes BRITE classes this project excludes from its report,
 #'   passed down so a per-contrast section cannot show a class the run-level
 #'   sections removed.
@@ -1563,6 +1569,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
 .run_multi_ora_contrast_group <- function(all_de_tables, contrast_name,
                                            harmonization_res, kegg_org, org_db,
                                            out_dir, metab_de_tables = NULL,
+                                           kegg_sets = NULL,
                                            exclude_classes = NULL,
                                            classification = kegg_pathway_categories()) {
 
@@ -1599,7 +1606,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
     pooled_sig <- unique(unlist(per_omics_sig))
     pooled_universe <- unique(unlist(per_omics_universe))
 
-    kegg_conv <- convert_entrez_to_kegg(pooled_universe, kegg_org)
+    kegg_conv <- convert_entrez_to_kegg(pooled_universe, kegg_org, kegg_sets = kegg_sets)
     if (is.null(kegg_conv)) return(invisible(NULL))
 
     pooled_sig_kegg <- unique(kegg_conv[pooled_sig])
@@ -1608,7 +1615,8 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
     pooled_univ_kegg <- pooled_univ_kegg[!is.na(pooled_univ_kegg)]
 
     pooled_ora <- run_multi_ora_kegg(pooled_sig_kegg, pooled_univ_kegg, kegg_org,
-                                     "pooled", exclude_classes = exclude_classes,
+                                     "pooled", kegg_sets = kegg_sets,
+                                     exclude_classes = exclude_classes,
                                      classification = classification)
 
     per_omics_ora <- list()
@@ -1616,6 +1624,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
         k <- kegg_conv[per_omics_sig[[om]]]
         k <- unique(k[!is.na(k)])
         per_omics_ora[[om]] <- run_multi_ora_kegg(k, pooled_univ_kegg, kegg_org, om,
+                                                  kegg_sets = kegg_sets,
                                                   exclude_classes = exclude_classes,
                                                   classification = classification)
     }
@@ -1681,6 +1690,8 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
 #' @param kegg_org KEGG organism code
 #' @param label Label for messages
 #' @param pval_cutoff Adjusted p-value cutoff for the preferred branch.
+#' @param kegg_sets Local KEGG gene sets from \code{load_kegg_gene_sets()}, or
+#'   NULL to use the KEGG REST API.
 #' @param exclude_classes BRITE classes this project leaves out of its report.
 #'   Applied to the finished table on the way out, so everything downstream --
 #'   the summary, the plots, the OrgDb pathview renderers -- inherits an already
@@ -1695,6 +1706,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
 #' @return data.frame with ORA results
 run_multi_ora_kegg <- function(sig_genes, universe, kegg_org,
                                 label = "pooled", pval_cutoff = 0.1,
+                                kegg_sets = NULL,
                                 exclude_classes = NULL,
                                 classification = kegg_pathway_categories()) {
 
@@ -1711,11 +1723,12 @@ run_multi_ora_kegg <- function(sig_genes, universe, kegg_org,
     # inside the list) stays distinct from "no clusterProfiler result" (NULL),
     # and only the second reaches the Fisher fallback.
     chosen <- tryCatch({
-        res <- clusterProfiler::enrichKEGG(
-            gene = sig_genes,
-            universe = universe,
-            organism = kegg_org,
-            keyType = "kegg",
+        res <- kegg_enrich(
+            sig_genes,
+            universe,
+            kegg_org,
+            kegg_sets = kegg_sets,
+            key_type = "kegg",
             minGSSize = 5,
             maxGSSize = 500,
             # Open both cutoffs and let this wrapper threshold below; the default
@@ -1776,7 +1789,8 @@ run_multi_ora_kegg <- function(sig_genes, universe, kegg_org,
 
     # Fallback: Fisher's exact test
     .exclude_kegg_classes(
-        run_ora_kegg_fisher(sig_genes, universe, kegg_org, 5, 500, pval_cutoff),
+        run_ora_kegg_fisher(sig_genes, universe, kegg_org, 5, 500, pval_cutoff,
+                            kegg_sets = kegg_sets),
         exclude_classes, kegg_org, label, classification = classification)
 }
 

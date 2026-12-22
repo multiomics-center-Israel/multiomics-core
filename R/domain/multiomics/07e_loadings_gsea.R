@@ -275,7 +275,8 @@ axis_orientation <- function(scores, conditions, axis) {
 #'
 #' The gene-set source follows \code{enrich_feature_list()}: KEGG through
 #' clusterProfiler, keyed on NCBI gene ids, when the organism has a KEGG code
-#' and an OrgDb; otherwise the view's configured GMTs, one collection per file
+#' and an OrgDb (from \code{enrichment.kegg_gmt} when that is set, see
+#' \code{load_kegg_gene_sets()}); otherwise the view's configured GMTs, one collection per file
 #' as \code{load_gene_sets()} builds them, scored by the core fgsea in
 #' \code{run_pathway_analysis()}. Every call is seeded. A configured GMT that
 #' does not exist is skipped with a warning; the others are still scored.
@@ -319,14 +320,15 @@ gene_loadings_gsea <- function(values, omics_type, harmonization_res, config,
         }
         message("    GSEA (KEGG, clusterProfiler): ", length(ranks), " ranked genes")
 
+        kegg_sets <- load_kegg_gene_sets(config)
         res <- tryCatch(
-            withr::with_seed(seed, clusterProfiler::gseKEGG(
-                geneList = ranks, organism = kegg_org, keyType = "ncbi-geneid",
+            withr::with_seed(seed, kegg_gsea(
+                ranks, kegg_org, kegg_sets = kegg_sets, key_type = "ncbi-geneid",
                 minGSSize = min_size, maxGSSize = max_size,
                 pvalueCutoff = 1, pAdjustMethod = "BH", verbose = FALSE,
                 seed = FALSE)),
             error = function(e) {
-                message("    clusterProfiler::gseKEGG failed: ", conditionMessage(e))
+                message("    KEGG GSEA failed: ", conditionMessage(e))
                 NULL
             })
         if (is.null(res)) return(NULL)

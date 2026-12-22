@@ -25,13 +25,15 @@ build_per_omics_enrichment <- function(enrichment_results, de_results,
     organism <- config$global$organism
     omics_present <- config$global$omics_present
     kegg_org <- get_kegg_organism(organism)
+    kegg_sets <- load_kegg_gene_sets(config, organism)
 
     # Pre-compute KEGG ID conversion once (expensive KEGG REST API call)
     kegg_conv_cache <- NULL
     if (!is.null(kegg_org)) {
         message("  Building KEGG ID conversion table (one-time)...")
         kegg_conv_cache <- tryCatch(
-            build_kegg_conversion_cache(de_results, harmonization_res, organism, kegg_org),
+            build_kegg_conversion_cache(de_results, harmonization_res, organism,
+                                        kegg_org, kegg_sets = kegg_sets),
             error = function(e) {
                 message("  KEGG conversion cache failed: ", e$message)
                 NULL
@@ -68,7 +70,8 @@ build_per_omics_enrichment <- function(enrichment_results, de_results,
                 organism = organism,
                 config = config,
                 out_dir = file.path(out_dir, om),
-                kegg_conv_cache = kegg_conv_cache
+                kegg_conv_cache = kegg_conv_cache,
+                kegg_sets = kegg_sets
             ),
             error = function(e) {
                 warning("  ", om, " enrichment failed: ", e$message)
@@ -91,7 +94,8 @@ build_per_omics_enrichment <- function(enrichment_results, de_results,
 #' Build KEGG ID conversion cache (ENTREZID -> KEGG gene ID)
 #'
 #' Downloads the conversion table once for all omics.
-build_kegg_conversion_cache <- function(de_results, harmonization_res, organism, kegg_org) {
+build_kegg_conversion_cache <- function(de_results, harmonization_res, organism, kegg_org,
+                                        kegg_sets = NULL) {
     org_db <- get_organism_db(organism)
     if (is.null(org_db)) return(NULL)
 
@@ -116,7 +120,7 @@ build_kegg_conversion_cache <- function(de_results, harmonization_res, organism,
     if (length(all_entrez) == 0) return(NULL)
 
     message("    Converting ", length(all_entrez), " unique ENTREZID to KEGG IDs...")
-    convert_entrez_to_kegg(all_entrez, kegg_org)
+    convert_entrez_to_kegg(all_entrez, kegg_org, kegg_sets = kegg_sets)
 }
 
 
@@ -192,7 +196,8 @@ extract_enrichment_df <- function(enrich_res) {
 #' and runs ORA or GSEA via clusterProfiler.
 run_kegg_enrichment_for_omics <- function(de_data, omics_type, harmonization_res,
                                            organism, config, out_dir,
-                                           kegg_conv_cache = NULL) {
+                                           kegg_conv_cache = NULL,
+                                           kegg_sets = NULL) {
 
     kegg_org <- get_kegg_organism(organism)
 
@@ -238,7 +243,7 @@ run_kegg_enrichment_for_omics <- function(de_data, omics_type, harmonization_res
             id_map$KEGG_ID <- kegg_conv_cache[id_map$ENTREZID]
         } else {
             all_entrez <- unique(id_map$ENTREZID[!is.na(id_map$ENTREZID)])
-            kegg_conv <- convert_entrez_to_kegg(all_entrez, kegg_org)
+            kegg_conv <- convert_entrez_to_kegg(all_entrez, kegg_org, kegg_sets = kegg_sets)
             if (!is.null(kegg_conv)) {
                 id_map$KEGG_ID <- kegg_conv[id_map$ENTREZID]
             } else {
@@ -290,9 +295,11 @@ run_kegg_enrichment_for_omics <- function(de_data, omics_type, harmonization_res
                                  universe = full_universe,
                                  exclude_classes = .excluded_pathway_classes(config))
             } else if (use_method == "gsea") {
-                run_gsea_kegg(de_mapped, kegg_org, use_min_gs, max_gs, pval_cutoff)
+                run_gsea_kegg(de_mapped, kegg_org, use_min_gs, max_gs, pval_cutoff,
+                              kegg_sets = kegg_sets)
             } else {
-                run_ora_kegg(de_mapped, kegg_org, use_min_gs, max_gs, pval_cutoff)
+                run_ora_kegg(de_mapped, kegg_org, use_min_gs, max_gs, pval_cutoff,
+                             kegg_sets = kegg_sets)
             }
         }, error = function(e) {
             message("    ", contrast_name, " enrichment error: ", e$message)
@@ -934,7 +941,10 @@ map_feature_ids_to_entrez <- function(de_tables, omics_type, harmonization_res, 
 #'
 #' For some organisms (e.g. C. elegans), KEGG uses organism-specific IDs
 #' (CELE_xxx) rather than ENTREZID. Uses KEGG REST API directly.
-convert_entrez_to_kegg <- function(entrez_ids, kegg_org) {
+convert_entrez_to_kegg <- function(entrez_ids, kegg_org, kegg_sets = NULL) {
+    # Local sets from load_kegg_gene_sets() are keyed on NCBI gene ids already.
+    if (!is.null(kegg_sets)) return(stats::setNames(entrez_ids, entrez_ids))
+
     # Try clusterProfiler first (fast, cached)
     conv <- tryCatch({
         res <- clusterProfiler::bitr_kegg(
@@ -1843,8 +1853,10 @@ get_kegg_organism <- function(organism) {
 
 #' Run GSEA on KEGG pathways
 #'
-#' Tries clusterProfiler::gseKEGG, falls back to ORA if unavailable.
-run_gsea_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
+#' Tries clusterProfiler GSEA (local KEGG GMT when \code{kegg_sets} is given,
+#' otherwise gseKEGG), falls back to ORA if unavailable.
+run_gsea_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff,
+                          kegg_sets = NULL) {
     # Try clusterProfiler GSEA first
     # Use lenient cutoff (1.0) to retrieve all results, then filter manually
     # so we can fall back from padj to pvalue when padj is too strict
@@ -1853,10 +1865,11 @@ run_gsea_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
         de_mapped <- de_mapped[order(-de_mapped$rank_stat), ]
         gene_list <- setNames(de_mapped$rank_stat, de_mapped$KEGG_ID)
 
-        res <- clusterProfiler::gseKEGG(
-            geneList = gene_list,
-            organism = kegg_org,
-            keyType = "kegg",
+        res <- kegg_gsea(
+            gene_list,
+            kegg_org,
+            kegg_sets = kegg_sets,
+            key_type = "kegg",
             minGSSize = min_gs,
             maxGSSize = max_gs,
             pvalueCutoff = 1.0,
@@ -1897,14 +1910,16 @@ run_gsea_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
     if (!is.null(gsea_res)) return(gsea_res)
 
     # Fallback: run ORA using Fisher's exact test
-    run_ora_kegg(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff)
+    run_ora_kegg(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff, kegg_sets = kegg_sets)
 }
 
 
 #' Run ORA on KEGG pathways
 #'
-#' Tries clusterProfiler::enrichKEGG, falls back to Fisher's exact test.
-run_ora_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
+#' Tries clusterProfiler ORA (local KEGG GMT when \code{kegg_sets} is given,
+#' otherwise enrichKEGG), falls back to Fisher's exact test.
+run_ora_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff,
+                         kegg_sets = NULL) {
     # Significant genes: prefer padj < 0.05, fall back to pvalue < 0.05
     sig_genes <- de_mapped$KEGG_ID[!is.na(de_mapped$padj) & de_mapped$padj < 0.05]
     all_genes <- unique(de_mapped$KEGG_ID[!is.na(de_mapped$KEGG_ID)])
@@ -1918,11 +1933,12 @@ run_ora_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
 
     # Try clusterProfiler first — use lenient cutoff, filter manually after
     ora_res <- tryCatch({
-        res <- clusterProfiler::enrichKEGG(
-            gene = sig_genes,
-            universe = all_genes,
-            organism = kegg_org,
-            keyType = "kegg",
+        res <- kegg_enrich(
+            sig_genes,
+            all_genes,
+            kegg_org,
+            kegg_sets = kegg_sets,
+            key_type = "kegg",
             minGSSize = min_gs,
             maxGSSize = max_gs,
             pvalueCutoff = 1.0
@@ -1971,7 +1987,8 @@ run_ora_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
 
     # Fallback: Fisher's exact test with KEGG REST pathway-gene links; it stamps
     # its own result the same way.
-    run_ora_kegg_fisher(sig_genes, all_genes, kegg_org, min_gs, max_gs, pval_cutoff)
+    run_ora_kegg_fisher(sig_genes, all_genes, kegg_org, min_gs, max_gs, pval_cutoff,
+                        kegg_sets = kegg_sets)
 }
 
 
@@ -1979,33 +1996,40 @@ run_ora_kegg <- function(de_mapped, kegg_org, min_gs, max_gs, pval_cutoff) {
 #'
 #' Self-contained implementation that doesn't depend on clusterProfiler.
 run_ora_kegg_fisher <- function(sig_genes, all_genes, kegg_org,
-                                 min_gs, max_gs, pval_cutoff) {
+                                 min_gs, max_gs, pval_cutoff, kegg_sets = NULL) {
 
-    # Download gene-pathway links from KEGG
-    url <- paste0("https://rest.kegg.jp/link/pathway/", kegg_org)
-    lines <- tryCatch(readLines(url, warn = FALSE), error = function(e) {
-        message("    KEGG pathway link download failed: ", e$message)
-        NULL
-    })
-    if (is.null(lines) || length(lines) == 0) return(NULL)
+    if (!is.null(kegg_sets)) {
+        gene_pathway <- data.frame(gene = kegg_sets$t2g$gene,
+                                   pathway = kegg_sets$t2g$term,
+                                   stringsAsFactors = FALSE)
+        pathway_names <- stats::setNames(kegg_sets$t2n$name, kegg_sets$t2n$term)
+    } else {
+        # Download gene-pathway links from KEGG
+        url <- paste0("https://rest.kegg.jp/link/pathway/", kegg_org)
+        lines <- tryCatch(readLines(url, warn = FALSE), error = function(e) {
+            message("    KEGG pathway link download failed: ", e$message)
+            NULL
+        })
+        if (is.null(lines) || length(lines) == 0) return(NULL)
 
-    parts <- strsplit(lines, "\t")
-    gene_pathway <- data.frame(
-        gene = vapply(parts, `[`, character(1), 1),
-        pathway = gsub("^path:", "", vapply(parts, `[`, character(1), 2)),
-        stringsAsFactors = FALSE
-    )
-
-    # Get pathway names
-    url2 <- paste0("https://rest.kegg.jp/list/pathway/", kegg_org)
-    name_lines <- tryCatch(readLines(url2, warn = FALSE), error = function(e) NULL)
-    pathway_names <- NULL
-    if (!is.null(name_lines) && length(name_lines) > 0) {
-        name_parts <- strsplit(name_lines, "\t")
-        pathway_names <- stats::setNames(
-            gsub(" - .*$", "", vapply(name_parts, `[`, character(1), 2)),
-            gsub("^path:", "", vapply(name_parts, `[`, character(1), 1))
+        parts <- strsplit(lines, "\t")
+        gene_pathway <- data.frame(
+            gene = vapply(parts, `[`, character(1), 1),
+            pathway = gsub("^path:", "", vapply(parts, `[`, character(1), 2)),
+            stringsAsFactors = FALSE
         )
+
+        # Get pathway names
+        url2 <- paste0("https://rest.kegg.jp/list/pathway/", kegg_org)
+        name_lines <- tryCatch(readLines(url2, warn = FALSE), error = function(e) NULL)
+        pathway_names <- NULL
+        if (!is.null(name_lines) && length(name_lines) > 0) {
+            name_parts <- strsplit(name_lines, "\t")
+            pathway_names <- stats::setNames(
+                gsub(" - .*$", "", vapply(name_parts, `[`, character(1), 2)),
+                gsub("^path:", "", vapply(name_parts, `[`, character(1), 1))
+            )
+        }
     }
 
     # Build pathway sets
@@ -4479,17 +4503,18 @@ enrich_feature_list <- function(feature_ids, omics_type, harmonization_res,
 
     # Run KEGG ORA via clusterProfiler (handles KEGG ID conversion internally)
     enrich_res <- tryCatch({
-        clusterProfiler::enrichKEGG(
-            gene = entrez_ids,
-            organism = kegg_org,
-            keyType = "ncbi-geneid",
-            universe = universe_entrez,
+        kegg_enrich(
+            entrez_ids,
+            universe_entrez,
+            kegg_org,
+            kegg_sets = if (is.null(config)) NULL else load_kegg_gene_sets(config, organism),
+            key_type = "ncbi-geneid",
             pvalueCutoff = 0.1,
             minGSSize = 5,
             maxGSSize = 500
         )
     }, error = function(e) {
-        message("    clusterProfiler::enrichKEGG failed: ", e$message)
+        message("    KEGG ORA failed: ", e$message)
         NULL
     })
 
