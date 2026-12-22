@@ -1059,10 +1059,11 @@ test_that("four layers: the WP3 inputs hold every omics, linked, paired and unpa
 # Engine validation, apart from the inputs above: an engine counts only when it
 # ran and wrote an "ok" status on all four layers. Without its software the
 # test is skipped, and a skip is reported as one, never as an integration.
-four_layer_engine <- function(engine) {
+four_layer_engine <- function(engine, integration = NULL) {
     sw <- engine_software(engine)
     if (!is.null(sw$problem)) skip(paste(engine, "is not available:", sw$problem))
     cfg <- four_layer_cfg(env = parent.frame())
+    cfg$modes$multiomics$integration <- integration
     out <- withr::local_tempdir(.local_envir = parent.frame())
     f <- suppressWarnings(suppressMessages(mod_multiomics_engine(
         engine, four_layer_mae(cfg), multiomics_engine_config(cfg, engine), out, sw)))
@@ -1132,4 +1133,70 @@ test_that("four layers: DIABLO integrates all of them on the complete cases", {
                                  stringsAsFactors = FALSE)
     expect_length(unique(lipid_top$feature), 7L)
     expect_false("PC 36:2" %in% lipid_top$feature)
+})
+
+# MOFA2 needs Python (mofapy2), so it is opt-in, as in
+# test-multiomics-engine-targets.R; without RUN_MOFA_TESTS=1 or its software the
+# test is skipped and reported as a skip, never as an integration. Its own
+# contract (ADR 0004): the union of samples, an unmeasured sample left NA.
+test_that("four layers: MOFA2 trains on all of them over the union of samples (opt-in)", {
+    if (!identical(Sys.getenv("RUN_MOFA_TESTS"), "1")) {
+        skip(paste0("Set RUN_MOFA_TESTS=1 to train MOFA2 (needs MOFA2, and RETICULATE_PYTHON ",
+                    "pointing at Python with mofapy2 >= 0.7.5; see R/domain/multiomics/README.md)."))
+    }
+    skip_if_not_installed("MultiAssayExperiment")
+    union_ids <- sprintf("S%d", 1:10)
+    res <- four_layer_engine("MOFA2", integration = list(
+        mofa2 = list(num_factors = 2, convergence_mode = "fast", seed = 7)))
+    st <- res$status
+    expect_identical(st$status, "ok", info = st$reason)
+    expect_match(st$package_version, "mofapy2 .* via reticulate")
+    # Partial overlap: S9 and S10 are lipidomics only, and all ten are used.
+    expect_identical(c(st$n_samples_union, st$n_samples_used), c(10L, 10L))
+    for (a in four_layers) {
+        expect_match(st$views, paste0("(^|; )", a, ":8 selected of 8 usable/8 features"),
+                     info = a)
+    }
+
+    # The model as trained and saved.
+    hdf5 <- res$files[basename(res$files) == "mofa_model.hdf5"]
+    expect_length(hdf5, 1L)
+    expect_gt(file.size(hdf5), 0)
+    model <- MOFA2::load_model(hdf5)
+
+    # Every layer is a view of the trained model, with weights for its
+    # features and a variance explained, and its weights are written out.
+    expect_setequal(MOFA2::views_names(model), four_layers)
+    w <- MOFA2::get_weights(model)
+    r2 <- MOFA2::get_variance_explained(model)$r2_total[[1]]
+    for (a in four_layers) {
+        expect_identical(nrow(w[[a]]), 8L, info = a)
+        expect_true(all(is.finite(w[[a]])), info = a)
+        expect_true(is.finite(r2[[a]]), info = a)
+        expect_length(res$files[basename(res$files) == paste0("mofa_weights_", a, ".csv")], 1L)
+    }
+
+    # One finite factor row per canonical sample of the union, no duplicate,
+    # in the model and in the CSV alike.
+    z <- MOFA2::get_factors(model)[[1]]
+    expect_setequal(rownames(z), union_ids)
+    expect_false(anyDuplicated(rownames(z)) > 0)
+    expect_true(all(is.finite(z)))
+    fac <- utils::read.csv(res$files[basename(res$files) == "mofa_factors.csv"],
+                           stringsAsFactors = FALSE)
+    expect_setequal(fac$sample_id, union_ids)
+    expect_false(anyDuplicated(fac$sample_id) > 0)
+    rownames(fac) <- fac$sample_id
+    expect_equal(unname(as.matrix(fac[rownames(z), colnames(z)])), unname(z), tolerance = 1e-6)
+
+    # Missing observations stay missing, never filled: the samples a layer did
+    # not measure, and the one value the lipidomics run left missing.
+    d <- MOFA2::get_data(model)
+    for (a in setdiff(four_layers, "lipidomics")) {
+        expect_true(all(is.na(d[[a]][[1]][, c("S9", "S10")])), info = a)
+        expect_false(anyNA(d[[a]][[1]][, sprintf("S%d", 1:8)]), info = a)
+    }
+    lip <- d$lipidomics[[1]]
+    expect_true(is.na(lip["PC 36:2", "S1"]))
+    expect_identical(sum(is.na(lip[, union_ids])), 1L)
 })
