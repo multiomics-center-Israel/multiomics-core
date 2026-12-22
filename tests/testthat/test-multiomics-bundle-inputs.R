@@ -1066,19 +1066,70 @@ four_layer_engine <- function(engine) {
     out <- withr::local_tempdir(.local_envir = parent.frame())
     f <- suppressWarnings(suppressMessages(mod_multiomics_engine(
         engine, four_layer_mae(cfg), multiomics_engine_config(cfg, engine), out, sw)))
-    utils::read.csv(f[basename(f) == "engine_status.csv"], stringsAsFactors = FALSE)
+    list(status = utils::read.csv(f[basename(f) == "engine_status.csv"],
+                                  stringsAsFactors = FALSE),
+         files = f)
+}
+
+four_layers <- c("transcriptomics", "proteomics", "metabolomics", "lipidomics")
+
+# Per-layer feature counts from an engine's status record ("views"): features
+# selected, dropped for a missing value, dropped as constant, and in. A layer
+# the engine did not use has no entry (NA).
+four_layer_views <- function(views) {
+    v <- t(vapply(four_layers, function(a) {
+        m <- regmatches(views, regexec(paste0(
+            "(^|; )", a, ":(\\d+) selected,(\\d+) with missing values dropped,",
+            "(\\d+) constant dropped,(\\d+) features in"), views))[[1]]
+        if (length(m) == 0) return(rep(NA_integer_, 4))
+        as.integer(m[3:6])
+    }, integer(4)))
+    colnames(v) <- c("selected", "missing", "constant", "features_in")
+    v
+}
+
+# Every layer took part: each is in the record, analysed with its features, the
+# lipid with a missing value dropped (not filled) and nothing else.
+expect_all_four_layers <- function(views) {
+    v <- four_layer_views(views)
+    expect_false(anyNA(v), info = views)
+    expect_identical(unname(v[, "features_in"]), c(8L, 8L, 8L, 8L), info = views)
+    expect_identical(unname(v[, "missing"]), c(0L, 0L, 0L, 1L), info = views)
+    expect_identical(unname(v[, "selected"]), c(8L, 8L, 8L, 7L), info = views)
 }
 
 test_that("four layers: SNF integrates all of them on the complete cases", {
     skip_if_not_installed("MultiAssayExperiment")
-    st <- four_layer_engine("SNF")
+    st <- four_layer_engine("SNF")$status
     expect_identical(st$status, "ok", info = st$reason)
     expect_identical(c(st$n_samples_union, st$n_samples_used), c(10L, 8L))
+    expect_all_four_layers(st$views)
 })
 
 test_that("four layers: DIABLO integrates all of them on the complete cases", {
     skip_if_not_installed("MultiAssayExperiment")
-    st <- four_layer_engine("DIABLO")
+    res <- four_layer_engine("DIABLO")
+    st <- res$status
     expect_identical(st$status, "ok", info = st$reason)
     expect_identical(c(st$n_samples_union, st$n_samples_used), c(10L, 8L))
+    expect_all_four_layers(st$views)
+    # A block per layer in the fitted model: each has sample scores on the
+    # complete cases and top features of its own.
+    for (a in four_layers) {
+        sc <- res$files[basename(res$files) == paste0("diablo_scores_", a, ".csv")]
+        tf <- res$files[basename(res$files) == paste0("diablo_top_features_", a, ".csv")]
+        expect_length(sc, 1L)
+        expect_length(tf, 1L)
+        scores <- utils::read.csv(sc, row.names = 1)
+        expect_identical(rownames(scores), sprintf("S%d", 1:8), info = a)
+        expect_false(anyNA(as.matrix(scores)), info = a)
+        expect_gt(nrow(utils::read.csv(tf)), 0L)
+    }
+    # The lipidomics block carries the seven usable lipids; the one with a
+    # missing value is not among them.
+    lipid_top <- utils::read.csv(res$files[basename(res$files) ==
+                                               "diablo_top_features_lipidomics.csv"],
+                                 stringsAsFactors = FALSE)
+    expect_length(unique(lipid_top$feature), 7L)
+    expect_false("PC 36:2" %in% lipid_top$feature)
 })
