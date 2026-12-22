@@ -768,8 +768,18 @@ plot_diablo_loadings_interactive <- function(diablo_results, mae, config,
                         kegg_org <- tryCatch(get_kegg_organism(organism),
                                               error = function(e) NULL)
 
+                        # A configured local KEGG GMT replaces both the OrgDb
+                        # PATH map and the KEGGREST download, ids and names.
+                        kegg_sets <- load_kegg_gene_sets(config, organism)
+                        if (!is.null(kegg_sets)) {
+                            hit <- kegg_sets$t2g$gene %in% unique(valid)
+                            kegg_map <- data.frame(ENTREZID = kegg_sets$t2g$gene[hit],
+                                                   PATH = kegg_sets$t2g$term[hit],
+                                                   stringsAsFactors = FALSE)
+                        }
+
                         # Fallback: use KEGGREST to map genes to pathways
-                        if ((is.null(kegg_map) || nrow(kegg_map) == 0 ||
+                        if (is.null(kegg_sets) && (is.null(kegg_map) || nrow(kegg_map) == 0 ||
                              all(is.na(kegg_map$PATH))) && !is.null(kegg_org)) {
                             message("  Falling back to KEGGREST for gene-pathway mapping")
                             kegg_map <- tryCatch({
@@ -830,7 +840,10 @@ plot_diablo_loadings_interactive <- function(diablo_results, mae, config,
                         if (!is.null(kegg_map) && nrow(kegg_map) > 0) {
                             kegg_map <- kegg_map[!is.na(kegg_map$PATH), ]
                             # Map KEGG IDs to pathway names
-                            if (!is.null(kegg_org)) {
+                            if (!is.null(kegg_sets)) {
+                                pathway_names <- stats::setNames(kegg_sets$t2n$name,
+                                                                 kegg_sets$t2n$term)
+                            } else if (!is.null(kegg_org)) {
                                 pathway_names <- tryCatch({
                                     plist <- clusterProfiler::download_KEGG(kegg_org, keggType = "KEGG")
                                     setNames(plist$KEGGPATHNAME2ID$to,
