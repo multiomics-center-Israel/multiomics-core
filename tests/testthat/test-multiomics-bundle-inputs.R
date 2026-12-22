@@ -90,6 +90,41 @@ metab_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each 
              organism = organism))))
 }
 
+# Shaped like a WP2d lipidomics bundle (build_lipidomics_bundle_parts()): pre is
+# the biological-samples view (the pools are only named in info), row_data
+# holds the feature IDs in feature_id while its row names are those of the
+# input table, one value is missing in the matrix and one class annotation is
+# missing, one lipid was not tested, and the pathway module names an organism
+# that must never be read as the data's.
+lipid_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
+                        expression = "B - A", label = "B_vs_A", method = "limma",
+                        pathway_organism = "Mus musculus") {
+    feats <- c("PC 34:1", "PC 36:2", "TG 52:2", "LPC 16:0", "SM d18:1/16:0",
+               "Cer d18:1/24:0", "PE 38:4", "CE 18:2")
+    expr <- mo_matrix(feats, ids, 4)
+    expr[2, 1] <- NA
+    tbl <- data.frame(feature_id = feats, logFC = seq(-1.5, 1.5, length.out = 8),
+                      AveExpr = 10, statistic = seq(-3, 3, length.out = 8),
+                      P.Value = c(seq(0.001, 0.6, length.out = 7), NA),
+                      adj.P.Val = c(seq(0.01, 0.7, length.out = 7), NA))
+    list(pre = list(expr_work = expr,
+                    meta = data.frame(sample_id = ids, condition = cond),
+                    row_data = data.frame(
+                        feature_id = feats, Name = paste("Lipid", feats),
+                        lipid_class = c("PC", "PC", "TG", "LPC", "SM", NA, "PE", "CE"),
+                        row.names = as.character(c(3, 5, 8, 13, 21, 34, 55, 89))),
+                    info = list(technical_samples = c("Pool1", "Pool2"))),
+         de = list(method = method, de_tables = stats::setNames(list(tbl), label),
+                   fold_change_from = "limma_model",
+                   contrasts = data.frame(label = label, expression = expression,
+                                          condition_column = "condition"),
+                   de_input = list(matrix = "expr_log", samples = ids)),
+         config = list(project = list(name = "L"), modes = list(lipidomics = list(
+             effects = list(samples = "sample_id", color = "condition"),
+             de = list(method = method, condition_column = "condition"),
+             pathway = list(enabled = FALSE, organism = pathway_organism)))))
+}
+
 # Writes one bundle into its own temporary root; returns its directory.
 write_bundle <- function(omics, parts, env = parent.frame()) {
     root <- withr::local_tempdir(.local_envir = env)
@@ -822,4 +857,228 @@ test_that("numeric proteomics IDs map by position only when annotations confirm 
 
     b$de$summary_df$FeatureID[1] <- 99
     expect_error(bundle_protein_id_map(b), "not a permutation")
+})
+
+
+# --- lipidomics as a bundle input (WP3-Lipidomics) ------------------------------------
+
+test_that("lipidomics is a bundle-mode omics, keyed by its own assay", {
+    expect_error(validate_config(bundle_config(c(rnaseq = "/b/r", lipidomics = "/b/l"))), NA)
+    ok <- bundle_config(c(rnaseq = "/b/r", lipidomics = "/b/l"),
+                        feature_selection = list(per_omics = list(lipidomics = 50)))
+    expect_error(validate_config(ok), NA)
+    bad <- bundle_config(c(rnaseq = "/b/r", lipidomics = "/b/l"),
+                         feature_selection = list(per_omics = list(metabolomics = 50)))
+    expect_error(validate_config(bad), "unknown assay")
+})
+
+test_that("a lipidomics organism must be declared; the pathway module's is never read", {
+    r <- write_bundle("rnaseq", rna_parts())
+    l <- write_bundle("lipidomics", lipid_parts(pathway_organism = "Mus musculus"))
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, lipidomics = l))),
+                 "No organism is recorded for the lipidomics bundle")
+    ok <- load_selected_bundles(bundle_config(c(rnaseq = r, lipidomics = l),
+                                              organism = "Homo sapiens"))
+    expect_named(ok$bundles, c("rnaseq", "lipidomics"))
+    expect_identical(ok$organism$organism, "homo sapiens")
+    expect_identical(ok$organism$per_omics$source, c("recorded", "declared"))
+    # Declaring the pathway module's organism does not make it the data's: it
+    # contradicts the organism RNA recorded.
+    expect_error(load_selected_bundles(bundle_config(c(rnaseq = r, lipidomics = l),
+                                                     organism = "Mus musculus")),
+                 "contradicts")
+    # Even when it agrees, it is declared, not recorded.
+    l_h <- write_bundle("lipidomics", lipid_parts(pathway_organism = "Homo sapiens"))
+    ok_h <- load_selected_bundles(bundle_config(c(rnaseq = r, lipidomics = l_h),
+                                                organism = "Homo sapiens"))
+    expect_identical(ok_h$organism$per_omics$source, c("recorded", "declared"))
+    expect_error(load_selected_bundles(bundle_config(c(metabolomics = l, rnaseq = r),
+                                                     organism = "Homo sapiens")),
+                 "points to a lipidomics bundle")
+})
+
+test_that("lipidomics samples are its biological samples, mapped like any omics", {
+    r <- write_bundle("rnaseq", rna_parts())
+    l <- write_bundle("lipidomics", lipid_parts(ids = sprintf("L_S%d", 1:6)))
+    cfg <- bundle_config(c(rnaseq = r, lipidomics = l), organism = "Homo sapiens",
+                         samples = list(file = "map.tsv"))
+    map <- file.path(cfg$project$dir, "data", "map.tsv")
+    dir.create(dirname(map), recursive = TRUE)
+    utils::write.table(data.frame(omics = rep(c("rnaseq", "lipidomics"), each = 6),
+                                  sample_id = c(sprintf("S%d", 1:6), sprintf("L_S%d", 1:6)),
+                                  canonical_id = rep(sprintf("X%d", 1:6), 2)),
+                       map, sep = "\t", quote = FALSE, row.names = FALSE)
+    l2 <- loaded_and_linked(cfg)$linked
+    expect_identical(l2$omics$lipidomics$rule, "all_columns")
+    expect_identical(l2$omics$lipidomics$sample_col, "sample_id")
+    li <- l2$links[l2$links$omics == "lipidomics", ]
+    expect_identical(li$sample_id, sprintf("L_S%d", 1:6))
+    expect_identical(li$canonical_id, sprintf("X%d", 1:6))
+    expect_identical(li$assay, rep("lipidomics", 6))
+    # The pools the bundle names are not samples of it.
+    expect_false(any(c("Pool1", "Pool2") %in% l2$links$sample_id))
+})
+
+test_that("lipidomics contrasts pair in their recorded direction; a reversed one stops", {
+    r <- write_bundle("rnaseq", rna_parts())
+    l <- write_bundle("lipidomics", lipid_parts())
+    out <- resolved(bundle_config(c(rnaseq = r, lipidomics = l), organism = "Homo sapiens"))
+    li <- out[out$omics == "lipidomics", ]
+    expect_identical(c(li$label, li$numerator, li$denominator, li$factor,
+                       li$direction_source, li$assay),
+                     c("B_vs_A", "B", "A", "condition", "recorded", "lipidomics"))
+    expect_true(li$cross_omics)
+
+    rev_l <- write_bundle("lipidomics", lipid_parts(expression = "A - B", label = "A_vs_B"))
+    cfg <- bundle_config(c(rnaseq = r, lipidomics = rev_l), organism = "Homo sapiens",
+                         contrasts = list(B_vs_A = list(rnaseq = "B_vs_A", lipidomics = "A_vs_B")))
+    expect_error(resolved(cfg), "opposite directions")
+})
+
+test_that("lipidomics DE is read as the run stored it; untested lipids are left out", {
+    std_lipid <- function(lp) {
+        cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                               lipidomics = write_bundle("lipidomics", lp)),
+                             organism = "Homo sapiens", env = parent.frame())
+        x <- loaded_and_linked(cfg)
+        ct <- suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+        standardize_bundle_de(x$loaded, ct)[[1]]$lipidomics
+    }
+    lp <- lipid_parts()
+    tbl <- lp$de$de_tables$B_vs_A
+    tested <- !is.na(tbl$P.Value)
+    got <- std_lipid(lp)
+    expect_identical(got$feature_id, tbl$feature_id[tested])
+    expect_identical(got$log2fc, tbl$logFC[tested])
+    expect_identical(got$pvalue, tbl$P.Value[tested])
+    expect_identical(got$padj, tbl$adj.P.Val[tested])
+    expect_identical(got$statistic, tbl$statistic[tested])
+    # The signed statistic is carried only for a test that has one.
+    expect_true(all(is.na(std_lipid(lipid_parts(method = "wilcoxon"))$statistic)))
+})
+
+test_that("the lipidomics assay keeps its values and each lipid its own annotation", {
+    skip_if_not_installed("MultiAssayExperiment")
+    lp <- lipid_parts(ids = sprintf("S%d", 4:9), cond = c("B", "B", "B", "A", "A", "B"))
+    x <- loaded_and_linked(bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                                           lipidomics = write_bundle("lipidomics", lp)),
+                                         organism = "Homo sapiens"))
+    mae <- build_mae_from_bundles(x$linked, x$loaded)
+    ex <- MultiAssayExperiment::experiments(mae)$lipidomics
+
+    # Values as exported, the missing one included; nothing padded.
+    expect_identical(SummarizedExperiment::assay(ex, "expr"), lp$pre$expr_work)
+    expect_true(is.na(SummarizedExperiment::assay(ex, "expr")["PC 36:2", "S4"]))
+
+    # Each lipid's annotation, by feature ID; a missing annotation stays missing.
+    rd <- as.data.frame(SummarizedExperiment::rowData(ex))
+    expect_identical(rownames(rd), lp$pre$row_data$feature_id)
+    for (cn in c("feature_id", "Name", "lipid_class")) {
+        expect_identical(rd[[cn]], lp$pre$row_data[[cn]], info = cn)
+    }
+    expect_true(is.na(rd["Cer d18:1/24:0", "lipid_class"]))
+    # The bundle's own row_data is read, not changed.
+    expect_identical(rownames(x$loaded$bundles$lipidomics$pre$row_data),
+                     rownames(lp$pre$row_data))
+
+    # Union of samples: three shared with RNA, three lipidomics only.
+    expect_setequal(rownames(MultiAssayExperiment::colData(mae)), sprintf("S%d", 1:9))
+    md <- S4Vectors::metadata(mae)
+    expect_identical(md$overlap$n_samples[md$overlap$pattern == "transcriptomics+lipidomics"], 3L)
+    expect_identical(md$overlap$n_samples[md$overlap$pattern == "lipidomics"], 3L)
+    expect_identical(unname(md$sample_rule["lipidomics"]), "all_columns")
+})
+
+test_that("lipidomics annotation that does not follow the matrix rows stops", {
+    lp <- lipid_parts()
+    lp$pre$row_data <- lp$pre$row_data[c(2, 1, 3:8), ]
+    cfg <- bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts()),
+                           lipidomics = write_bundle("lipidomics", lp)),
+                         organism = "Homo sapiens")
+    expect_error(loaded_and_linked(cfg), "is not the rows of pre\\$expr_work")
+})
+
+
+# --- four layers together ---------------------------------------------------------------
+
+# RNA, proteomics and metabolomics on S1-S8; lipidomics on S1-S10, so S9 and
+# S10 are lipidomics only. Feature selection keeps every usable feature.
+four_layer_cfg <- function(env = parent.frame()) {
+    ids  <- sprintf("S%d", 1:8)
+    cond <- rep(c("A", "B"), each = 4)
+    bundle_config(c(rnaseq = write_bundle("rnaseq", rna_parts(ids, cond), env = env),
+                    proteomics = write_bundle("proteomics", prot_parts(ids, cond), env = env),
+                    metabolomics = write_bundle("metabolomics", metab_parts(ids, cond), env = env),
+                    lipidomics = write_bundle("lipidomics",
+                                              lipid_parts(sprintf("S%d", 1:10), c(cond, "A", "B")),
+                                              env = env)),
+                  organism = "Homo sapiens",
+                  feature_selection = list(min_var_percentile = 0), env = env)
+}
+
+four_layer_mae <- function(cfg) {
+    x <- loaded_and_linked(cfg)
+    build_mae_from_bundles(x$linked, x$loaded)
+}
+
+test_that("four layers: the WP3 inputs hold every omics, linked, paired and unpadded", {
+    skip_if_not_installed("MultiAssayExperiment")
+    cfg <- four_layer_cfg()
+    expect_error(validate_config(cfg), NA)
+    x <- loaded_and_linked(cfg)
+    expect_identical(x$loaded$organism$per_omics$source,
+                     c("recorded", "recorded", "recorded", "declared"))
+    expect_identical(as.vector(table(x$linked$links$omics)[c("rnaseq", "proteomics",
+                                                             "metabolomics", "lipidomics")]),
+                     c(8L, 8L, 8L, 10L))
+    expect_identical(x$linked$omics$metabolomics$rule, "de_tested")      # QC left out
+    expect_identical(x$linked$omics$lipidomics$rule, "all_columns")
+
+    ct <- suppressMessages(resolve_bundle_contrasts(x$loaded, x$linked, cfg))
+    expect_identical(nrow(ct), 4L)
+    expect_length(unique(ct$canonical_key), 1L)
+    expect_true(all(ct$numerator == "B" & ct$denominator == "A"))
+    expect_true(all(ct$direction_source == "recorded" & ct$cross_omics & ct$n_omics == 4L))
+
+    mae <- build_mae_from_bundles(x$linked, x$loaded)
+    ex <- MultiAssayExperiment::experiments(mae)
+    expect_named(ex, c("transcriptomics", "proteomics", "metabolomics", "lipidomics"))
+    expect_setequal(rownames(MultiAssayExperiment::colData(mae)), sprintf("S%d", 1:10))
+    ov <- S4Vectors::metadata(mae)$overlap
+    expect_identical(ov$n_samples[ov$pattern == "transcriptomics+proteomics+metabolomics+lipidomics"], 8L)
+    expect_identical(ov$n_samples[ov$pattern == "lipidomics"], 2L)
+    expect_identical(SummarizedExperiment::assay(ex$lipidomics, "expr"),
+                     x$loaded$bundles$lipidomics$pre$expr_work)
+
+    de <- standardize_bundle_de(x$loaded, ct)
+    expect_named(de[[1]], c("transcriptomics", "proteomics", "metabolomics", "lipidomics"))
+    tbl <- x$loaded$bundles$lipidomics$de$de_tables$B_vs_A
+    expect_identical(de[[1]]$lipidomics$log2fc, tbl$logFC[!is.na(tbl$P.Value)])
+})
+
+# Engine validation, apart from the inputs above: an engine counts only when it
+# ran and wrote an "ok" status on all four layers. Without its software the
+# test is skipped, and a skip is reported as one, never as an integration.
+four_layer_engine <- function(engine) {
+    sw <- engine_software(engine)
+    if (!is.null(sw$problem)) skip(paste(engine, "is not available:", sw$problem))
+    cfg <- four_layer_cfg(env = parent.frame())
+    out <- withr::local_tempdir(.local_envir = parent.frame())
+    f <- suppressWarnings(suppressMessages(mod_multiomics_engine(
+        engine, four_layer_mae(cfg), multiomics_engine_config(cfg, engine), out, sw)))
+    utils::read.csv(f[basename(f) == "engine_status.csv"], stringsAsFactors = FALSE)
+}
+
+test_that("four layers: SNF integrates all of them on the complete cases", {
+    skip_if_not_installed("MultiAssayExperiment")
+    st <- four_layer_engine("SNF")
+    expect_identical(st$status, "ok", info = st$reason)
+    expect_identical(c(st$n_samples_union, st$n_samples_used), c(10L, 8L))
+})
+
+test_that("four layers: DIABLO integrates all of them on the complete cases", {
+    skip_if_not_installed("MultiAssayExperiment")
+    st <- four_layer_engine("DIABLO")
+    expect_identical(st$status, "ok", info = st$reason)
+    expect_identical(c(st$n_samples_union, st$n_samples_used), c(10L, 8L))
 })

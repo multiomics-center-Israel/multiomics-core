@@ -144,9 +144,9 @@ pipe_lipidomics <- function() {
         # This run's biological-samples preprocessing and native DE, packaged
         # as an export (R/core/20_omics_bundle.R) under
         # <paths.out>/bundles/lipidomics/<id>/, beside the Results_ folder, so
-        # a rerun of the round does not overwrite it. Lipidomics is not yet an
-        # integration input; the bundle only records the run. A leaf: nothing
-        # reads it.
+        # a rerun of the round does not overwrite it. Multi-omics bundle mode
+        # can select it in a separate run. A leaf: nothing in this plan reads
+        # it.
         #
         # Same contract as rna_bundle, prot_bundle and metab_bundle: complete
         # when its scientific inputs are available and its own checks pass. It
