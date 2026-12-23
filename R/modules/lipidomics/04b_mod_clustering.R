@@ -118,6 +118,7 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
             zscore_mat         = z_de,
             partition_clusters = NULL,
             partition_k        = NULL,
+            partition_order    = NULL,
             binary_best        = NULL
         )
 
@@ -198,30 +199,22 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
         plots$pt_tbl <- clusters_tbl
 
         # Heatmap
-        feats <- names(part_res$clusters)
-        mat <- expr_mat[feats, , drop = FALSE]
-        ord <- order(part_res$clusters, names(part_res$clusters))
-        mat_ord <- mat[ord, , drop = FALSE]
-
-        clusters_ordered <- part_res$clusters[rownames(mat_ord)]
-        annot_row <- data.frame(
-            Cluster = factor(paste0("C", clusters_ordered)),
-            row.names = rownames(mat_ord)
-        )
+        row_layout <- build_partition_row_layout(expr_mat, part_res$clusters)
+        mat_ord <- expr_mat[names(row_layout$clusters), , drop = FALSE]
 
         f_hm <- file.path(part_dir, "Partition_clustering_heatmap.png")
 
         p_part <- plot_heatmap_core(
             expr_mat       = mat_ord,
             annotation_col = annot_col,
-            annotation_row = annot_row,
+            annotation_row = row_layout$annotation_row,
             title = sprintf("Partition clustering (k=%d) on DE features (n=%d)",
                             part_res$k, nrow(mat_ord)),
             scale_rows   = TRUE,
             cluster_rows = FALSE,
             cluster_cols = FALSE,
             max_rows     = NULL,
-            gaps_row     = compute_cluster_gaps(clusters_ordered)
+            gaps_row     = row_layout$gaps_row
         )
 
         save_heatmap_to_file(p_part, f_hm)
@@ -233,7 +226,8 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
             expr_mat       = expr_mat,
             clusters       = part_res$clusters,
             annotation_col = annot_col,
-            out_dir        = part_dir
+            out_dir        = part_dir,
+            row_layout     = row_layout
         )
         written <- c(written, per_clust_hm_files)
 
@@ -262,6 +256,7 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
         if (!is.null(excel_order)) {
             excel_order$partition_clusters <- part_res$clusters
             excel_order$partition_k        <- part_res$k
+            excel_order$partition_order    <- names(row_layout$clusters)
         }
     }
 

@@ -97,6 +97,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
     if (!is.null(excel_order)) {
       excel_order$partition_clusters <- p$clusters
       excel_order$partition_k        <- p$k
+      excel_order$partition_order    <- p$row_order
     }
   }
   

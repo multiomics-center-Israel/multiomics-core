@@ -124,6 +124,7 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir, title_tag = NULL
       if (!is.null(excel_order)) {
         excel_order$partition_clusters <- p$clusters
         excel_order$partition_k        <- p$k
+        excel_order$partition_order    <- p$row_order
       }
     }
   }
