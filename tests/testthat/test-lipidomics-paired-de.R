@@ -110,6 +110,14 @@ test_that("the paired t-test and signed-rank test pair by the subject column", {
       expect_equal(tbl$logFC[row], mean(log2(lin_b / lin_a)), info = paste(method, row))
     }
     expect_equal(tbl$adj.P.Val, stats::p.adjust(tbl$P.Value, method = "BH"), info = method)
+
+    # Metadata is matched to the matrix columns by sample ID, not by position:
+    # the same metadata in another row order gives the same result.
+    reversed_meta <- pre
+    reversed_meta$meta <- pre$meta[rev(seq_len(nrow(pre$meta))), ]
+    de_reversed <- suppressMessages(run_lipidomics_de(reversed_meta, paired_lipid_config(method)))
+    expect_equal(de_reversed, de,
+                 info = paste("metadata-to-matrix alignment by sample ID:", method))
   }
 
   # The paired t-test finds the doubled lipids through the subject effect,
