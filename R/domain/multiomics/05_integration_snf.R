@@ -71,20 +71,11 @@ run_snf_integration <- function(mae, config, out_dir = NULL) {
         stop("SNF requires at least 2 omics layers")
     }
 
+    # All layers in one call, whatever their number: SNF diffuses each network
+    # through the others simultaneously. Fusing them pairwise instead would
+    # depend on the layer order and weight the later layers more.
     fused_network <- tryCatch({
-        if (length(affinity_list) == 2) {
-            SNFtool::SNF(list(affinity_list[[1]], affinity_list[[2]]), K = K, t = T)
-        } else if (length(affinity_list) == 3) {
-            SNFtool::SNF(list(affinity_list[[1]], affinity_list[[2]], affinity_list[[3]]),
-                         K = K, t = T)
-        } else {
-            # For >3 omics, fuse pairwise iteratively
-            fused <- affinity_list[[1]]
-            for (i in 2:length(affinity_list)) {
-                fused <- SNFtool::SNF(list(fused, affinity_list[[i]]), K = K, t = T)
-            }
-            fused
-        }
+        SNFtool::SNF(affinity_list, K = K, t = T)
     }, error = function(e) {
         stop("SNF fusion failed: ", e$message, call. = FALSE)
     })

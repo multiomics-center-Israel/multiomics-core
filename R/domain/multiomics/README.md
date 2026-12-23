@@ -2,16 +2,16 @@
 
 > **Reference, not a new-user quickstart.** Integration is under active development. Most of this page describes the **legacy route**; some of its method descriptions, configuration examples and output filenames are historical and not revalidated. The **bundle route** is summarised in [Two input routes](#two-input-routes). Read [onboarding](../../../docs/onboarding.md#4-running-the-pipeline) for current limitations.
 
-This directory contains the multi-omics integration functionality for the `multiomics-core` pipeline. It enables joint analysis of 2+ omics layers (RNA-seq, proteomics, metabolomics) to identify coordinated molecular changes across biological scales.
+This directory contains the multi-omics integration functionality for the `multiomics-core` pipeline. It enables joint analysis of 2+ omics layers (RNA-seq, proteomics, metabolomics; lipidomics on the bundle route only) to identify coordinated molecular changes across biological scales.
 
 ## Two input routes
 
-Which route runs depends on the config. The two are never mixed: a bundle-mode config that also defines `rna`, `proteomics` or `metabolomics` modes stops at planning time.
+Which route runs depends on the config. The two are never mixed: a bundle-mode config that also defines `rna`, `proteomics`, `metabolomics` or `lipidomics` modes stops at planning time.
 
 | | Legacy route | Bundle route |
 |---|---|---|
 | Config | `modes.multiomics` **plus** at least two single-omics modes in the same file | `modes.multiomics.bundles` (one bundle directory per omics, given by path), **no** single-omics modes |
-| Input | This run's single-omics targets (`rna_pre`, `prot_de_res`, …) | Finished, checksummed bundles from earlier single-omics runs |
+| Input | This run's single-omics targets (`rna_pre`, `prot_de_res`, …); RNA-seq, proteomics, metabolomics | Finished, checksummed bundles from earlier single-omics runs; RNA-seq, proteomics, metabolomics and lipidomics |
 | Samples | Harmonised MAE, samples common to all omics | Union-sample MAE linked by canonical IDs; each engine applies its own sample rule |
 | Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; no report yet |
 | Feature selection | `variance`, `de` or `combined` | `variance` only, so labels are never used |
@@ -30,6 +30,12 @@ modes:
       metabolomics: "/abs/path/outputs/bundles/metabolomics/<bundle_id>"
     # optional: samples (file, biological), contrasts, organism, integration (methods, mofa2, diablo, snf)
 ```
+
+A lipidomics bundle (`lipidomics: "<path>"`) is selected like the others. Three things differ from the other omics, all decided by the bundle rather than guessed:
+
+- **Samples:** its analysis samples are all of its samples. The bundle holds the biological-samples view the run's DE tested ([ADR 0007](../../../docs/adr/0007-lipidomics-biological-samples-and-fold-changes.md)), so pooled QC, QC and blank samples never enter.
+- **Organism:** a lipidomics run records none. With a lipidomics bundle selected, set `organism`; it must agree with any organism the other bundles recorded. `modes.lipidomics.pathway.organism` configures the optional pathway module and is never read as the organism of the data.
+- **Contrasts and DE:** its recorded contrasts (`label`, `expression`, `condition_column`) give the direction, as for metabolomics. Its native DE tables are read as stored (`feature_id`, `logFC`, `P.Value`, `adj.P.Val`; `statistic` only for limma and the t-tests). Lipids its run did not test are left out. Each lipid keeps its annotation (name, class) in the MAE.
 
 Why the bundle route is designed this way: [ADR 0002](../../../docs/adr/0002-bundle-mode-explicit-input-route.md), [ADR 0003](../../../docs/adr/0003-canonical-samples-and-contrast-correspondence.md) and [ADR 0004](../../../docs/adr/0004-per-engine-integration-targets.md).
 

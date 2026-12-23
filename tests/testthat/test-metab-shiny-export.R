@@ -919,3 +919,185 @@ test_that("ave_expr_description says what was averaged, over which samples, on w
     expect_identical(p$analysis_info$ave_expr_description,
                      describe(fx$de_res, fx$pre))
 })
+
+
+# ---- de_rule: the significance rule pass.<contrast> was called with ----------
+#
+# The rule is read back from the payload and applied to the payload's own
+# statistics; it must reproduce every pass flag the DE step wrote.
+
+# A run of the computed DE step on synthetic, seeded data. Features 1-4 carry
+# a modest shift, so some reach raw p < 0.05 without reaching adjusted p < 0.05:
+# the raw and the adjusted rule flag different features.
+make_metab_de_run <- function(de_cfg) {
+    samples <- paste0("s", 1:8)
+    feats   <- paste0("F", 1:20)
+    grp     <- rep(c("A", "B"), each = 4)
+    mat <- withr::with_seed(1, matrix(stats::rnorm(160, mean = 10), nrow = 20,
+                                      dimnames = list(feats, samples)))
+    mat[1:4, grp == "A"] <- mat[1:4, grp == "A"] + 1
+    meta <- data.frame(sample_id = samples, grp = grp, row.names = samples,
+                       stringsAsFactors = FALSE)
+    row_data <- data.frame(feature_id = feats, original_id = paste0("orig", 1:20),
+                           row.names = feats, stringsAsFactors = FALSE)
+    pre <- list(expr_raw = 2^mat, expr_filt = 2^mat, expr_work = mat,
+                expr_unscaled = mat, meta = meta, row_data = row_data,
+                info = list(normalization = list(transform = "log2", scaling = "none")))
+    config <- list(modes = list(metabolomics = list(
+        de      = c(list(method = "limma", contrasts = list("A - B")), de_cfg),
+        qc      = list(qc_flag_column = NULL, qc_flag_value = NULL),
+        effects = list(samples = "sample_id", color = "grp"),
+        preprocessing = list(chosen_norm = "pqn", transform = "log2", scaling = "none"),
+        excel   = list(group_cv = FALSE))))
+    de_res <- suppressMessages(run_metabolomics_de(pre, config, NULL))
+    list(pre = pre, de_res = de_res, config = config,
+         inputs = list(contrasts = data.frame(Contrast_name = "A_vs_B")))
+}
+
+# Apply the payload's de_rule to its de_stats, as the app would.
+expect_rule_reproduces_pass <- function(p) {
+    rule <- p$de_rule
+    for (ctr in names(p$de_stats)[startsWith(names(p$de_stats), "pass.")]) {
+        ctr <- sub("^pass\\.", "", ctr)
+        pv  <- p$de_stats[[paste0(if (rule$use_adjusted_p) "padj." else "pvalue.", ctr)]]
+        lfc <- p$de_stats[[paste0("log2FC.", ctr)]]
+        expected <- as.integer(!is.na(pv) & pv < rule$p_cutoff &
+                                   abs(lfc) >= rule$log2fc_cutoff)
+        expect_identical(as.integer(p$de_stats[[paste0("pass.", ctr)]]), expected,
+                         info = ctr)
+    }
+}
+
+test_that("de_rule has the lipidomics structure and is NULL, still present, without DE", {
+    run <- make_metab_de_run(list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))
+    p <- build_metab_payload(run)
+    expect_identical(names(p$de_rule),
+                     c(names(lipid_de_thresholds(list())), "label"))
+    expect_identical(names(p$de_rule),
+                     c("p_cutoff", "log2fc_cutoff", "linear_fc_cutoff",
+                       "use_adjusted_p", "label"))
+
+    run$de_res <- NULL
+    p0 <- build_metab_payload(run)
+    expect_true("de_rule" %in% names(p0))
+    expect_null(p0$de_rule)
+})
+
+test_that("default de_rule is the adjusted p-value and reproduces pass flags", {
+    run <- make_metab_de_run(list())
+    p <- build_metab_payload(run)
+    expect_true(p$de_rule$use_adjusted_p)
+    expect_identical(p$de_rule$p_cutoff, 0.05)
+    expect_identical(p$de_rule$linear_fc_cutoff, 1.5)
+    expect_identical(p$de_rule$log2fc_cutoff, log2(1.5))
+    expect_match(p$de_rule$label, "^Benjamini-Hochberg adjusted p-value < 0.05")
+    expect_rule_reproduces_pass(p)
+})
+
+test_that("de_rule follows use_adjusted_pval and the configured cutoffs", {
+    adj <- make_metab_de_run(list(p_cutoff = 0.05, logfc_cutoff = 0.5,
+                                  use_adjusted_pval = TRUE))
+    raw <- make_metab_de_run(list(p_cutoff = 0.05, logfc_cutoff = 0.5,
+                                  use_adjusted_pval = FALSE))
+    p_adj <- build_metab_payload(adj)
+    p_raw <- build_metab_payload(raw)
+    # The fixture is built so the two rules flag different features; otherwise
+    # this test could not tell them apart.
+    expect_false(identical(p_adj$de_stats$pass.A_vs_B, p_raw$de_stats$pass.A_vs_B))
+
+    expect_true(p_adj$de_rule$use_adjusted_p)
+    expect_false(p_raw$de_rule$use_adjusted_p)
+    expect_identical(p_raw$de_rule$log2fc_cutoff, 0.5)
+    expect_identical(p_raw$de_rule$linear_fc_cutoff, 2^0.5)
+    expect_identical(p_raw$de_rule$label, de_rule_label(p_raw$de_rule))
+    expect_match(p_raw$de_rule$label, "^raw p-value < 0.05")
+    expect_rule_reproduces_pass(p_adj)
+    expect_rule_reproduces_pass(p_raw)
+})
+
+test_that("de_rule resolves the p-value type exactly as metabolomics DE does", {
+    # Metabolomics DE reads only de$use_adjusted_pval: TRUE when absent, raw
+    # for anything but TRUE. The other modes' spellings are ignored, even
+    # though de_uses_adjusted_p() would read them (Codex P2 on #579).
+    cases <- list(
+        absent              = list(list(), TRUE),
+        fallback_use_adj    = list(list(use_adj = FALSE), TRUE),
+        fallback_pass1      = list(list(use_adj_for_pass1 = FALSE), TRUE),
+        fallback_both_true  = list(list(use_adjusted_pval = FALSE, use_adj = TRUE), FALSE),
+        na                  = list(list(use_adjusted_pval = NA), FALSE),
+        true                = list(list(use_adjusted_pval = TRUE), TRUE),
+        false               = list(list(use_adjusted_pval = FALSE), FALSE))
+    pass_adj <- make_metab_de_run(list(use_adjusted_pval = TRUE))$de_res$summary_df$pass.A_vs_B
+    pass_raw <- make_metab_de_run(list(use_adjusted_pval = FALSE))$de_res$summary_df$pass.A_vs_B
+    expect_false(identical(pass_adj, pass_raw))
+    for (nm in names(cases)) {
+        run <- make_metab_de_run(cases[[nm]][[1]])
+        p   <- build_metab_payload(run)
+        expect_identical(p$de_rule$use_adjusted_p, cases[[nm]][[2]], info = nm)
+        # The DE step itself called the features with that p-value.
+        expect_identical(run$de_res$summary_df$pass.A_vs_B,
+                         if (cases[[nm]][[2]]) pass_adj else pass_raw, info = nm)
+        expect_rule_reproduces_pass(p)
+    }
+})
+
+test_that("de_rule_label() is the lipidomics label; adjusted_p words only an adjusted rule", {
+    # Lipidomics wording itself is pinned in test-lipidomics-de-summary.R.
+    thr <- list(p_cutoff = 0.05, log2fc_cutoff = log2(1.5), linear_fc_cutoff = 1.5,
+                use_adjusted_p = TRUE)
+    expect_identical(de_rule_label(thr), lipid_de_rule_label(thr))
+    expect_identical(de_rule_label(thr, html = TRUE), lipid_de_rule_label(thr, html = TRUE))
+    expect_match(de_rule_label(thr, adjusted_p = "adjusted p-value (x)"),
+                 "^adjusted p-value \\(x\\) < 0.05")
+    thr$use_adjusted_p <- FALSE
+    expect_identical(de_rule_label(thr, adjusted_p = "x"), lipid_de_rule_label(thr))
+})
+
+test_that("de_rule takes p_cutoff as the DE step does, not the padj_cutoff alias", {
+    run <- make_metab_de_run(list(p_cutoff = 0.1, padj_cutoff = 0.01,
+                                  use_adjusted_pval = FALSE))
+    p <- build_metab_payload(run)
+    expect_identical(p$de_rule$p_cutoff, 0.1)
+    expect_rule_reproduces_pass(p)
+    # The existing padj_cutoff key keeps its old resolution (compatibility).
+    expect_identical(p$padj_cutoff, 0.01)
+})
+
+test_that("de_rule of a precomputed DE reproduces its pass flags, raw and adjusted", {
+    tbl <- data.frame(feature_id = c("F1", "F2", "F3", "F4"),
+                      logFC      = c(1.5, -1.2, 0.9, 0.1),
+                      P.Value    = c(0.001, 0.02, 0.03, 0.001),
+                      adj.P.Val  = c(0.02, 0.08, 0.09, 0.004),
+                      stringsAsFactors = FALSE)
+    path <- tempfile("de_A_vs_B_", fileext = ".tsv")
+    on.exit(unlink(path))
+    utils::write.table(tbl, path, sep = "\t", quote = FALSE, row.names = FALSE)
+
+    fx <- make_metab_export_fixture()
+    precomputed <- function(use_adj) {
+        de <- list(p_cutoff = 0.05, linear_fc_cutoff = 1.5)
+        de$use_adjusted_pval <- use_adj
+        cfg <- list(project = list(dir = tempdir()), paths = list(raw = "data"),
+                    modes = list(metabolomics = list(
+                        files = list(de_table = list(path)), de = de)))
+        fx$config$modes$metabolomics$de <- de
+        fx$de_res <- suppressMessages(load_precomputed_metabolomics_de(cfg))
+        build_metab_payload(fx)
+    }
+
+    p_adj <- precomputed(TRUE)
+    p_raw <- precomputed(FALSE)
+    p_def <- precomputed(NULL)
+    expect_false(identical(p_adj$de_stats$pass_any_contrast,
+                           p_raw$de_stats$pass_any_contrast))
+    expect_true(p_adj$de_rule$use_adjusted_p)
+    expect_false(p_raw$de_rule$use_adjusted_p)
+    expect_true(p_def$de_rule$use_adjusted_p)
+    for (p in list(p_adj, p_raw, p_def)) expect_rule_reproduces_pass(p)
+
+    # The table brought its own adjusted p-values: the label must not call
+    # them Benjamini-Hochberg as though this run had computed them.
+    expect_false(grepl("^Benjamini-Hochberg", p_adj$de_rule$label))
+    expect_match(p_adj$de_rule$label, "as given in the precomputed DE table", fixed = TRUE)
+    expect_match(p_raw$de_rule$label, "^raw p-value < 0.05")
+})

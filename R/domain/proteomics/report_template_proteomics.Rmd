@@ -137,6 +137,20 @@ adv_stats_plot_dir <- file.path(adv_stats_dir, "plots")
 cfg <- yaml::read_yaml(config_path)
 prot_cfg <- cfg$modes$proteomics
 report_cfg <- prot_cfg$report %||% list()  # new report-level parameters
+# Same condition mod_proteomics_de() selects precomputed DE with. There
+# load_precomputed_proteomics_de() builds pass.imputs.<contrast> from adj. p <
+# cutoff and |log2FC| alone, whatever the imputation settings say.
+de_is_precomputed <- local({
+    f <- prot_cfg$files$de_table
+    !is.null(f) && length(f) > 0 && all(nzchar(unlist(f)))
+})
+# Whether pass.imputs.<contrast> holds a vote across imputation runs, which the
+# cutoff panel cannot recompute (see the cutoff-panel chunk and the volcano/MA
+# registrations). A config the resolver rejects keeps the flag, as before,
+# rather than failing the report.
+pass_flag_is_consensus <- !de_is_precomputed && tryCatch(
+    proteomics_imputation_runs(prot_cfg$imputation %||% list()) > 1L,
+    error = function(e) TRUE)
 
 # Resolve project.dir to absolute path (handles "." which is relative to repo root, not Rmd location)
 proj_dir_resolved <- cfg$project$dir
@@ -1102,7 +1116,23 @@ figure_legend("Unsupervised hierarchical clustering heatmap based on the top mos
 if (exists("cutoff_panel_html")) {
     .lfc_default <- log2(prot_cfg$de$linear_fc_cutoff %||% 1.5)
     .p_default   <- prot_cfg$de$p_cutoff %||% 0.05
-    cat(cutoff_panel_html(.lfc_default, .p_default, default_ptype = "padj"))
+    # The pipeline's calls always rest on the adjusted p-value, whatever
+    # use_adj_for_pass1 says: a single run also requires padj.imputs <= cutoff
+    # (summarize_limma_mult_imputation()), and the raw p-value never exceeds
+    # it, so only the adjusted rule reproduces them. Precomputed DE tests
+    # adj. p < cutoff (load_precomputed_proteomics_de()), the rest <=.
+    .consensus_note <- if (pass_flag_is_consensus) paste(
+        "Note: this run used multiple imputation. A protein is called",
+        "differentially abundant only when it passed in enough of the imputation",
+        "runs (see Methods), a vote these controls cannot recompute. They can",
+        "therefore only narrow the pipeline's calls: loosening a cutoff or",
+        "switching to raw p-values adds no protein the pipeline did not call.",
+        "A fold-change cutoff above the configured one is applied to the pooled",
+        "fold change shown in the plots. All primary analyses (DE tables, enrichment, exports) use the cutoffs",
+        "configured at pipeline run-time.")
+    cat(cutoff_panel_html(.lfc_default, .p_default, default_ptype = "padj",
+                          note = .consensus_note, p_strict = de_is_precomputed,
+                          consensus_gate = pass_flag_is_consensus))
 }
 ```
 
@@ -1618,7 +1648,8 @@ if (length(volcano_files) > 0) {
 make_volcano_plotly_prot <- function(df, contrast, padj_cut = 0.05, lfc_cut = log2(1.5), title = NULL) {
     padj_col <- paste0("padj.imputs.", contrast)
     lfc_col <- paste0("linearFC.imputs.", contrast)
-    if (!(padj_col %in% names(df)) || !(lfc_col %in% names(df))) return(NULL)
+    pass_col <- paste0("pass.imputs.", contrast)
+    if (!all(c(padj_col, lfc_col, pass_col) %in% names(df))) return(NULL)
 
     id_col <- prot_cfg$de_table$id_col %||% "FeatureID"
     gene_col <- if ("Genes" %in% names(df)) "Genes" else if (id_col %in% names(df)) id_col else names(df)[1]
@@ -1638,10 +1669,10 @@ make_volcano_plotly_prot <- function(df, contrast, padj_cut = 0.05, lfc_cut = lo
         stringsAsFactors = FALSE
     )
     plot_df$neglog10padj <- -log10(pmax(plot_df$padj, 1e-300))
-    plot_df$Direction <- ifelse(
-        !is.na(plot_df$padj) & plot_df$padj <= padj_cut & abs(plot_df$logFC) >= lfc_cut,
-        ifelse(plot_df$logFC > 0, "Up", "Down"), "NS"
-    )
+    # The opening view shows the pipeline's calls, not a comparison redone
+    # here: under multiple imputation or precomputed DE that comparison is not
+    # the rule that ran. The cutoff panel recolours from here on.
+    plot_df$Direction <- de_direction_from_pass(df[[pass_col]], df[[lfc_col]])
     plot_df$Direction <- factor(plot_df$Direction, levels = c("NS", "Down", "Up"))
 
     # Tooltip: gene symbol + UniProt accession + protein description
@@ -1674,9 +1705,11 @@ make_volcano_plotly_prot <- function(df, contrast, padj_cut = 0.05, lfc_cut = lo
     # Include both raw p-value and adjusted p-value if available
     pval_col <- paste0("pvalue.imputs.", contrast)
     raw_pval <- if (pval_col %in% names(df)) as.numeric(df[[pval_col]]) else plot_df$padj
-    # Imputation-consensus pass flag — ensures interactive counts match pipeline
-    pass_col <- paste0("pass.imputs.", contrast)
-    pass_flag <- if (pass_col %in% names(df)) as.numeric(df[[pass_col]]) else NULL
+    # The pass flag gates the cutoff panel at every setting, so it is sent only
+    # when it carries a vote across imputation runs the panel cannot recompute.
+    # With one run it is that run's cut-off alone; leaving it out lets the panel
+    # recompute calls when the p-value type or a cut-off changes.
+    pass_flag <- if (pass_flag_is_consensus) as.numeric(df[[pass_col]]) else NULL
     reg_df <- data.frame(name = as.character(plot_df$protein),
                          logFC = plot_df$logFC,
                          pval = raw_pval,
@@ -1889,7 +1922,8 @@ if (file.exists(ma_final_file)) {
 make_ma_plotly_prot <- function(df, expr_df, contrast, padj_cut = 0.05, lfc_cut = log2(1.5), title = NULL) {
     padj_col <- paste0("padj.imputs.", contrast)
     lfc_col <- paste0("linearFC.imputs.", contrast)
-    if (!(padj_col %in% names(df)) || !(lfc_col %in% names(df))) return(NULL)
+    pass_col <- paste0("pass.imputs.", contrast)
+    if (!all(c(padj_col, lfc_col, pass_col) %in% names(df))) return(NULL)
 
     id_col <- prot_cfg$de_table$id_col %||% "FeatureID"
     gene_col <- if ("Genes" %in% names(df)) "Genes" else if (id_col %in% names(df)) id_col else names(df)[1]
@@ -1934,11 +1968,10 @@ make_ma_plotly_prot <- function(df, expr_df, contrast, padj_cut = 0.05, lfc_cut 
         baseMean = baseMean,
         stringsAsFactors = FALSE
     )
-    plot_df <- plot_df[!is.na(plot_df$baseMean) & plot_df$baseMean > 0, ]
-    plot_df$Direction <- ifelse(
-        !is.na(plot_df$padj) & plot_df$padj <= padj_cut & abs(plot_df$logFC) >= lfc_cut,
-        ifelse(plot_df$logFC > 0, "Up", "Down"), "NS"
-    )
+    keep_mask <- !is.na(baseMean) & baseMean > 0
+    # The pipeline's calls, as in the volcano.
+    plot_df$Direction <- de_direction_from_pass(df[[pass_col]], df[[lfc_col]])
+    plot_df <- plot_df[keep_mask, ]
     plot_df$Direction <- factor(plot_df$Direction, levels = c("NS", "Down", "Up"))
 
     p <- ggplot(plot_df, aes(x = baseMean, y = logFC, color = Direction,
@@ -1955,10 +1988,9 @@ make_ma_plotly_prot <- function(df, expr_df, contrast, padj_cut = 0.05, lfc_cut 
     pval_col <- paste0("pvalue.imputs.", contrast)
     raw_pval <- if (pval_col %in% names(df)) as.numeric(df[[pval_col]]) else plot_df$padj
     # Match raw_pval and pass flag to filtered plot_df rows
-    keep_mask <- !is.na(baseMean) & baseMean > 0
     raw_pval_filt <- raw_pval[keep_mask]
-    pass_col <- paste0("pass.imputs.", contrast)
-    pass_flag <- if (pass_col %in% names(df)) as.numeric(df[[pass_col]])[keep_mask] else NULL
+    # Same rule as the volcano registration (pass_flag_is_consensus).
+    pass_flag <- if (pass_flag_is_consensus) as.numeric(df[[pass_col]])[keep_mask] else NULL
     reg_df <- data.frame(name = as.character(plot_df$protein),
                          logFC = plot_df$logFC,
                          pval = raw_pval_filt,
