@@ -153,6 +153,21 @@ pipe_multiomics <- function() {
             }
         ),
 
+        # Local KEGG gene sets (enrichment.kegg_gmt). A file target, so a GMT
+        # replaced or deleted at the same path reruns every KEGG consumer below;
+        # character(0) when none is configured. Outside the consumers' error
+        # handlers, so a bad GMT stops the run instead of reading as "nothing
+        # enriched".
+        tar_target(
+            multiomics_kegg_gmt_file,
+            kegg_gmt_path(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_kegg_sets,
+            load_kegg_gene_sets(config, gmt_file = multiomics_kegg_gmt_file)
+        ),
+
         # Cross-omics enrichment
         tar_target(
             multiomics_cross_enrichment,
@@ -162,7 +177,8 @@ pipe_multiomics <- function() {
                     de_results = multiomics_de_results,
                     harmonization_res = multiomics_harmonization,
                     config = config,
-                    out_dir = file.path(multiomics_out_dir, "cross_enrichment")
+                    out_dir = file.path(multiomics_out_dir, "cross_enrichment"),
+                    kegg_sets = multiomics_kegg_sets
                 )
             }
         ),
@@ -226,7 +242,8 @@ pipe_multiomics <- function() {
                         integration_res = multiomics_integration,
                         harmonization_res = multiomics_harmonization,
                         config = config,
-                        out_dir = loadings_dir
+                        out_dir = loadings_dir,
+                        kegg_sets = multiomics_kegg_sets
                     )
                 }, error = function(e) {
                     warning("Loadings enrichment failed: ", e$message)
@@ -277,7 +294,8 @@ pipe_multiomics <- function() {
                         per_omics_enrichment = multiomics_cross_enrichment$per_omics,
                         enzyme_pairs = multiomics_enzyme_metabolite$pairs,
                         # Why a layer has no result for a pathway; labels only.
-                        pathway_coverage = multiomics_cross_enrichment$pathway_coverage
+                        pathway_coverage = multiomics_cross_enrichment$pathway_coverage,
+                        kegg_sets = multiomics_kegg_sets
                     )
                 }, error = function(e) {
                     warning("Multi-ORA failed: ", e$message)
