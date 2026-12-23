@@ -210,9 +210,14 @@ modes:
 
       # --- KEGG gene sets from a local file instead of the KEGG API ---
       # One GMT of KEGG pathways (members as gene symbols or NCBI gene ids;
-      # symbols are translated through the organism's OrgDb). When set, the
-      # cross-omics KEGG enrichment, multi-ORA and the loadings ORA/GSEA all
-      # use it, so the run needs no KEGG download and stays on one KEGG release.
+      # symbols are translated through the organism's OrgDb). When set,
+      # multi-ORA, the loadings ORA/GSEA and the cross-omics KEGG enrichment
+      # computed here use it. Cross-omics enrichment reuses the RNA and
+      # proteomics layers' own pathway results when they exist, all their
+      # collections included, and does not rescore them; those follow each
+      # layer's pathway config. So the run stops if such a layer still requests
+      # built-in KEGG (pathway.databases includes "KEGG", the default): give the
+      # layer the KEGG GMT as pathway.gmt_file and leave KEGG out of databases.
       # Relative paths resolve against paths.raw. A path that does not exist
       # stops the run. null keeps the online download. Pathway maps (pathview)
       # and compound pathways are not affected.
