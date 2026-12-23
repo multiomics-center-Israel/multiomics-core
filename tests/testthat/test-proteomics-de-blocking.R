@@ -157,3 +157,67 @@ test_that("assert_block_not_in_design checks the full design, batch included", {
     # The same blocks without batch in the design are fine.
     expect_silent(assert_block_not_in_design(group_design(group), factor(batch), "Line"))
 })
+
+# --- run_limma_proteomics(): the encoded block reaches the fit -------------
+# Regression for the silent unblocked fit: before assert_block_not_in_design()
+# was wired in, the encoded case below ran to completion, limma warned and set
+# the correlation to zero, and the run still reported blocking.
+
+make_fit_fixture <- function(subject) {
+    samples <- sprintf("S%02d", 1:6)
+    expr <- withr::with_seed(11, matrix(rnorm(40 * 6, mean = 20, sd = 0.3), nrow = 40))
+    rownames(expr) <- paste0("P", seq_len(40))
+    colnames(expr) <- samples
+    list(
+        expr = expr,
+        meta = data.frame(SampleName = samples,
+                          Group = rep(c("Ctrl", "Trt"), each = 3),
+                          Subject = subject, stringsAsFactors = FALSE),
+        prot_tbl = data.frame(Protein.Group = rownames(expr),
+                              Protein.Names = rownames(expr), Genes = rownames(expr),
+                              First.Protein.Description = rownames(expr),
+                              stringsAsFactors = FALSE),
+        contrasts_df = data.frame(Contrast_name = "Trt_vs_Ctrl", Factor = "Group",
+                                  Numerator = "Trt", Denominator = "Ctrl",
+                                  stringsAsFactors = FALSE)
+    )
+}
+
+fit_cfg <- function() {
+    list(modes = list(proteomics = list(
+        effects    = list(samples = "SampleName", color = "Group"),
+        id_columns = list(protein_id = "Protein.Group", sample_col = "SampleName",
+                          protein_annot = c("Protein.Group", "Protein.Names", "Genes",
+                                            "First.Protein.Description")),
+        de_table   = list(id_col = "FeatureID"),
+        de         = list(method = "limma", p_adjust_method = "BH",
+                          block_col = "Subject")
+    )))
+}
+
+run_fit_fixture <- function(fx) {
+    run_limma_proteomics(expr_imp = fx$expr, meta = fx$meta,
+                         contrasts_df = fx$contrasts_df, prot_tbl = fx$prot_tbl,
+                         cfg = fit_cfg())
+}
+
+test_that("run_limma_proteomics stops on a block the design already encodes", {
+    skip_if_not_installed("limma")
+    # One subject per condition: the condition tells the subjects apart.
+    fx <- make_fit_fixture(rep(c("A", "B"), each = 3))
+    expect_error(run_fit_fixture(fx), "already encoded in the design")
+})
+
+test_that("run_limma_proteomics still blocks on a valid crossed design", {
+    skip_if_not_installed("limma")
+    # Control: each subject seen under both conditions.
+    fx <- make_fit_fixture(c("A", "B", "C", "A", "B", "C"))
+    design <- stats::model.matrix(~ 0 + factor(fx$meta$Group))
+    expected <- limma::duplicateCorrelation(fx$expr, design,
+                                            block = fx$meta$Subject)$consensus
+    if (!is.finite(expected)) skip("duplicateCorrelation consensus not finite on this fixture")
+    expect_message(res <- run_fit_fixture(fx),
+                   sprintf("consensus within-block correlation = %.3f", expected),
+                   fixed = TRUE)
+    expect_named(res$de_tables, "Trt_vs_Ctrl")
+})
