@@ -129,6 +129,13 @@ This is a scientific pipeline. Results must be reproducible across machines and 
 
 ---
 
+## Regression tests
+
+- **Show that a bug-fix test catches the bug.** When adding a regression test for a bug fix, demonstrate that it fails for the intended reason before the fix and passes after it.
+- **Never update expected values merely to make a test pass.** Justify any change with an independent, scientifically correct reference calculation or known expected behavior.
+
+---
+
 ## Do NOT touch
 
 These are non-negotiable. If your task seems to require touching one of these, stop and ask the user.
