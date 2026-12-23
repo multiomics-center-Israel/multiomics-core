@@ -13,6 +13,37 @@
 NULL
 
 
+#' Path of the configured KEGG GMT
+#'
+#' Resolves \code{modes.multiomics.enrichment.kegg_gmt} and checks it exists.
+#' The pipeline tracks the result as a \code{format = "file"} target, so a
+#' GMT replaced or deleted at the same path reruns every KEGG consumer.
+#'
+#' @param config Full pipeline config.
+#' @return The absolute path, or \code{character(0)} when no KEGG GMT is
+#'   configured (which a file target accepts).
+kegg_gmt_path <- function(config) {
+    path <- config$modes$multiomics$enrichment$kegg_gmt
+    path <- as.character(unlist(path, use.names = FALSE))
+    path <- path[nzchar(path)]
+    if (length(path) == 0) return(character(0))
+    if (length(path) > 1) {
+        stop("modes.multiomics.enrichment.kegg_gmt takes one GMT file, but ",
+             length(path), " were given. Merge them into one file, or keep the ",
+             "one whose KEGG release you want this run to use.", call. = FALSE)
+    }
+
+    gmt_abs <- resolve_input_path(config, path)
+    if (!file.exists(gmt_abs)) {
+        stop("modes.multiomics.enrichment.kegg_gmt points at a file that does not ",
+             "exist: ", gmt_abs, ". Relative paths resolve against paths.raw. ",
+             "Fix the path, or remove the key to use the online KEGG download.",
+             call. = FALSE)
+    }
+    gmt_abs
+}
+
+
 #' Load the configured KEGG GMT as NCBI-gene-id gene sets
 #'
 #' The one resolver for \code{modes.multiomics.enrichment.kegg_gmt}: every
@@ -26,26 +57,17 @@ NULL
 #' @param config Full pipeline config.
 #' @param organism Organism name as in \code{global.organism}; used to pick the
 #'   OrgDb that translates gene symbols.
+#' @param gmt_file Resolved GMT path, as \code{kegg_gmt_path()} returns it; the
+#'   pipeline passes its tracked file target here.
 #' @return NULL when no KEGG GMT is configured; otherwise a list with
 #'   \code{t2g} (data.frame term, gene) and \code{t2n} (data.frame term, name),
 #'   genes as NCBI gene ids.
-load_kegg_gene_sets <- function(config, organism = config$global$organism) {
-    path <- config$modes$multiomics$enrichment$kegg_gmt
-    path <- as.character(unlist(path, use.names = FALSE))
-    path <- path[nzchar(path)]
-    if (length(path) == 0) return(NULL)
-    if (length(path) > 1) {
-        stop("modes.multiomics.enrichment.kegg_gmt takes one GMT file, but ",
-             length(path), " were given. Merge them into one file, or keep the ",
-             "one whose KEGG release you want this run to use.", call. = FALSE)
-    }
-
-    gmt_abs <- resolve_input_path(config, path)
+load_kegg_gene_sets <- function(config, organism = config$global$organism,
+                                gmt_file = kegg_gmt_path(config)) {
+    if (length(gmt_file) == 0) return(NULL)
+    gmt_abs <- gmt_file
     if (!file.exists(gmt_abs)) {
-        stop("modes.multiomics.enrichment.kegg_gmt points at a file that does not ",
-             "exist: ", gmt_abs, ". Relative paths resolve against paths.raw. ",
-             "Fix the path, or remove the key to use the online KEGG download.",
-             call. = FALSE)
+        stop("The KEGG GMT does not exist: ", gmt_abs, call. = FALSE)
     }
 
     gs <- read_gmt(gmt_abs)

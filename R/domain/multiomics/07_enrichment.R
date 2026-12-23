@@ -18,14 +18,17 @@
 #' @param harmonization_res Harmonization result with MAE and pre-processing data
 #' @param config Full config object
 #' @param out_dir Output directory
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return Named list of enrichment data frames per omics (pathway, pvalue columns)
 build_per_omics_enrichment <- function(enrichment_results, de_results,
-                                        harmonization_res, config, out_dir) {
+                                        harmonization_res, config, out_dir,
+                                        kegg_sets = load_kegg_gene_sets(config)) {
 
     organism <- config$global$organism
     omics_present <- config$global$omics_present
     kegg_org <- get_kegg_organism(organism)
-    kegg_sets <- load_kegg_gene_sets(config, organism)
+    force(kegg_sets)
 
     # Pre-compute KEGG ID conversion once (expensive KEGG REST API call)
     kegg_conv_cache <- NULL
@@ -4083,9 +4086,15 @@ write_cross_omics_enrichment <- function(enrichment_res, out_dir) {
 #' @param out_dir Output directory for results
 #' @param top_n Number of top features per component/factor to use (default 50);
 #'   ORA only.
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return List with diablo and mofa enrichment results
 run_loadings_enrichment <- function(integration_res, harmonization_res,
-                                     config, out_dir, top_n = 50) {
+                                     config, out_dir, top_n = 50,
+                                     kegg_sets = load_kegg_gene_sets(config)) {
+    # Resolved before any scoring handler below, so a bad GMT stops the run
+    # instead of reading as "no pathways enriched".
+    force(kegg_sets)
 
     message("\n=== Loadings-based Geneset Enrichment ===\n")
     dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
@@ -4095,7 +4104,8 @@ run_loadings_enrichment <- function(integration_res, harmonization_res,
     method <- loadings_enrichment_method(config)
     record_loadings_method(out_dir, method)
     if (identical(method, "gsea")) {
-        return(run_loadings_gsea(integration_res, harmonization_res, config, out_dir))
+        return(run_loadings_gsea(integration_res, harmonization_res, config, out_dir,
+                                 kegg_sets = kegg_sets))
     }
 
     # The record now says "ora", so a previous run's ORA files -- for an
@@ -4119,6 +4129,7 @@ run_loadings_enrichment <- function(integration_res, harmonization_res,
             run_diablo_loadings_enrichment(
                 exclude_classes = .excluded_pathway_classes(config),
                 config = config,
+                kegg_sets = kegg_sets,
                 diablo_results = integration_res$diablo_results,
                 harmonization_res = harmonization_res,
                 organism = organism,
@@ -4144,6 +4155,7 @@ run_loadings_enrichment <- function(integration_res, harmonization_res,
             run_mofa_weights_enrichment(
                 exclude_classes = .excluded_pathway_classes(config),
                 config = config,
+                kegg_sets = kegg_sets,
                 mofa_results = integration_res$mofa_results,
                 harmonization_res = harmonization_res,
                 organism = organism,
@@ -4168,7 +4180,7 @@ run_loadings_enrichment <- function(integration_res, harmonization_res,
 run_diablo_loadings_enrichment <- function(diablo_results, harmonization_res,
                                             organism, kegg_org, org_db,
                                             out_dir, top_n = 50, exclude_classes = NULL,
-                                            config = NULL) {
+                                            config = NULL, kegg_sets = NULL) {
 
     top_features <- diablo_results$top_features
     if (is.null(top_features) || length(top_features) == 0) return(NULL)
@@ -4222,7 +4234,8 @@ run_diablo_loadings_enrichment <- function(diablo_results, harmonization_res,
                 organism = organism,
                 kegg_org = kegg_org,
                 org_db = org_db,
-                config = config
+                config = config,
+                kegg_sets = kegg_sets
             )
 
             if (!is.null(enrich_df) && nrow(enrich_df) > 0) {
@@ -4274,7 +4287,7 @@ run_diablo_loadings_enrichment <- function(diablo_results, harmonization_res,
 run_mofa_weights_enrichment <- function(mofa_results, harmonization_res,
                                          organism, kegg_org, org_db,
                                          out_dir, top_n = 50, exclude_classes = NULL,
-                                         config = NULL) {
+                                         config = NULL, kegg_sets = NULL) {
 
     weights <- mofa_results$weights
     if (is.null(weights) || length(weights) == 0) return(NULL)
@@ -4327,7 +4340,8 @@ run_mofa_weights_enrichment <- function(mofa_results, harmonization_res,
                 organism = organism,
                 kegg_org = kegg_org,
                 org_db = org_db,
-                config = config
+                config = config,
+                kegg_sets = kegg_sets
             )
 
             if (!is.null(enrich_df) && nrow(enrich_df) > 0) {
@@ -4441,7 +4455,11 @@ run_metabolite_loadings_ora <- function(feature_ids, harmonization_res, out_dir,
 #' Handles GENE_N synthetic IDs from the harmonized MAE by translating
 #' them to WBGene IDs via the gene_protein_mapping table.
 enrich_feature_list <- function(feature_ids, omics_type, harmonization_res,
-                                 organism, kegg_org, org_db, config = NULL) {
+                                 organism, kegg_org, org_db, config = NULL,
+                                 kegg_sets = if (is.null(config)) NULL else
+                                     load_kegg_gene_sets(config, organism)) {
+    # Before the scoring tryCatch below, which would otherwise swallow a bad GMT.
+    force(kegg_sets)
 
     # Resolve IDs using the actual omics type
     resolved_ids <- resolve_gene_n_ids(feature_ids, harmonization_res, omics_type)
@@ -4511,7 +4529,7 @@ enrich_feature_list <- function(feature_ids, omics_type, harmonization_res,
             entrez_ids,
             universe_entrez,
             kegg_org,
-            kegg_sets = if (is.null(config)) NULL else load_kegg_gene_sets(config, organism),
+            kegg_sets = kegg_sets,
             key_type = "ncbi-geneid",
             pvalueCutoff = 0.1,
             minGSSize = 5,

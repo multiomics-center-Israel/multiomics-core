@@ -1164,9 +1164,12 @@ run_multigsea_pathview <- function(enrichment_results, mae_data, config, out_dir
 #'   (`multiomics_cross_enrichment$per_omics`), used by the no-OrgDb pathview
 #'   fallback to select pathways from the current run rather than from whatever
 #'   enrichment CSVs an earlier run left on disk.
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return List with: results (data.frame), plots (list of paths)
 run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
-                          per_omics_enrichment = NULL) {
+                          per_omics_enrichment = NULL,
+                          kegg_sets = load_kegg_gene_sets(config)) {
 
     message("=== Running Multi-ORA (combined cross-omics ORA) ===")
 
@@ -1224,7 +1227,7 @@ run_multi_ora <- function(de_results, harmonization_res, config, out_dir,
         }
         return(gmt_res)
     }
-    kegg_sets <- load_kegg_gene_sets(config, organism)
+    force(kegg_sets)
 
     # --- Collect per-omics significant KEGG gene IDs ---
     gene_omics <- c("transcriptomics", "proteomics")

@@ -172,3 +172,23 @@ test_that("reusing a layer scored on the download is refused", {
     cfg_ok <- layer_config(prot_pathway = list(databases = list("GO")))
     expect_null(assert_layer_kegg_local(cfg_ok, "proteomics"))
 })
+
+
+# ---- the configured source is tracked and fails fast -------------------------
+
+test_that("kegg_gmt_path gives character(0) when unset, for the file target", {
+    expect_identical(kegg_gmt_path(gmt_config(NULL)), character(0))
+    path <- write_gmt("xyz00001\tPath one\t101\t102")
+    expect_identical(kegg_gmt_path(gmt_config(path)), path)
+})
+
+test_that("a producer refuses a missing GMT instead of scoring nothing", {
+    # enrich_feature_list() scores inside a tryCatch; the source must be
+    # resolved before it, or a missing file reads as "no pathways enriched".
+    expect_error(
+        enrich_feature_list(feature_ids = "F1", omics_type = "proteomics",
+                            harmonization_res = list(), organism = "human",
+                            kegg_org = "hsa", org_db = NULL,
+                            config = gmt_config("/no/such/file.gmt")),
+        "does not exist")
+})
