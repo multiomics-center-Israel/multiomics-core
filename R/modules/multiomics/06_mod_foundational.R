@@ -15,10 +15,13 @@
 #' @param gene_protein_mapping Gene-protein mapping table (optional)
 #' @param config Full config object
 #' @param out_dir Output directory
+#' @param enrichment_results Named list of per-omics enrichment results
+#'   (optional), used for the per-contrast KEGG pathway overlap
 #' @return List with: foundational_results, rna_protein_correlation
 mod_multiomics_foundational <- function(harmonization_res, de_results = NULL,
                                          gene_protein_mapping = NULL,
-                                         config, out_dir) {
+                                         config, out_dir,
+                                         enrichment_results = NULL) {
 
     message("\n=== Foundational Cross-Omics Analysis ===\n")
 
@@ -49,7 +52,8 @@ mod_multiomics_foundational <- function(harmonization_res, de_results = NULL,
             de_results = de_results,
             gene_protein_mapping = gene_protein_mapping,
             config = config,
-            out_dir = foundational_dir
+            out_dir = foundational_dir,
+            enrichment_results = enrichment_results
         )
     }, error = function(e) {
         warning("Foundational analysis failed: ", e$message)

@@ -18,10 +18,14 @@
 #' @param gene_protein_mapping Gene mapping table for cross-omics matching
 #' @param config Pipeline configuration
 #' @param out_dir Output directory for results and plots
+#' @param enrichment_results Named list of per-omics enrichment results
+#'   (optional); when present, pathway overlap is computed from these KEGG
+#'   tables per contrast
 #' @return List containing all foundational analysis results
 run_foundational_analysis <- function(mae, de_results = NULL,
                                        gene_protein_mapping = NULL,
-                                       config, out_dir = NULL) {
+                                       config, out_dir = NULL,
+                                       enrichment_results = NULL) {
     message("=== Running Foundational Cross-Omics Analysis ===")
     message("This runs BEFORE integration methods to understand basic relationships")
 
@@ -67,7 +71,9 @@ run_foundational_analysis <- function(mae, de_results = NULL,
 
     # 3. Pathway overlap analysis
     results$pathway_overlap <- tryCatch(
-        analyze_pathway_overlap(harmonized, mae_data$gene_mapping, fc, out_dir),
+        analyze_pathway_overlap(harmonized, mae_data$gene_mapping, fc, out_dir,
+                                enrichment_results = enrichment_results,
+                                organism = config$global$organism),
         error = function(e) {
             message("WARNING: Pathway overlap analysis failed: ", conditionMessage(e))
             NULL
@@ -1162,6 +1168,17 @@ compute_foundational_consensus_clustering <- function(harmonized, common_samples
 
     if (length(embeddings) < 2) return(NULL)
 
+    # ConsensusClusterPlus aborts with "argument of length 0" when maxK is 2,
+    # and n / 3 falls to 2 below 9 samples, so maxK is floored at 3. Below 6
+    # samples an 80% subsample cannot hold three clusters, so the step skips.
+    n_samples <- length(common_samples)
+    if (n_samples < 6) {
+        message("  Consensus clustering skipped: it needs at least 6 common ",
+                "samples, and this run has ", n_samples, ".")
+        return(NULL)
+    }
+    max_k <- max(3L, min(6L, n_samples %/% 3L))
+
     # Combine embeddings
     combined <- do.call(cbind, embeddings)
     combined <- scale(combined)
@@ -1170,7 +1187,7 @@ compute_foundational_consensus_clustering <- function(harmonized, common_samples
     result <- tryCatch({
         ConsensusClusterPlus::ConsensusClusterPlus(
             t(combined),
-            maxK = min(6, floor(length(common_samples) / 3)),
+            maxK = max_k,
             reps = 100,
             pItem = 0.8,
             pFeature = 1,
@@ -1524,14 +1541,46 @@ plot_sample_concordance <- function(results, metadata, out_dir) {
 # =============================================================================
 
 #' Analyze pathway overlap across omics
+#'
+#' When the per-omics pipelines have already run KEGG enrichment, the overlap
+#' is computed from those tables, once per contrast: every layer (metabolites
+#' included) is then keyed on the same KEGG map number, so the comparison is
+#' like with like. Otherwise it falls back to gene-level GO enrichment on the
+#' DE tables, which can only cover gene-based layers.
+#'
 #' @param harmonized List of harmonized omics data
 #' @param gene_mapping Gene mapping table
 #' @param fc Foundational config
 #' @param out_dir Output directory
-analyze_pathway_overlap <- function(harmonized, gene_mapping, fc, out_dir = NULL) {
+#' @param enrichment_results Named list of per-omics enrichment results, as
+#'   collected by the `multiomics_enrichment_results` target, or NULL.
+#' @param organism Organism name from `config$global$organism`, used to pick the
+#'   OrgDb for the gene-level fallback.
+#' @return For pre-computed enrichment, `list(source = "precomputed_kegg",
+#'   by_contrast = list(<contrast> = <overlap results>))`; for the fallback, the
+#'   overlap results of the single comparison; NULL when fewer than two layers
+#'   have pathway results.
+analyze_pathway_overlap <- function(harmonized, gene_mapping, fc, out_dir = NULL,
+                                    enrichment_results = NULL, organism = NULL) {
     message("Analyzing pathway overlap across omics...")
 
     omics_names <- names(harmonized)
+
+    if (length(enrichment_results) >= 2) {
+        by_contrast <- build_contrast_pathway_results(enrichment_results)
+        by_contrast <- by_contrast[vapply(by_contrast, length, integer(1)) >= 2]
+        if (length(by_contrast) > 0) {
+            message("  Using pre-computed KEGG enrichment for ", length(by_contrast),
+                    " contrast(s)")
+            per_contrast <- lapply(names(by_contrast), function(ct) {
+                compute_pathway_overlap_results(by_contrast[[ct]], fc, out_dir,
+                                                suffix = paste0("_", make.names(ct)))
+            })
+            names(per_contrast) <- names(by_contrast)
+            return(list(source = "precomputed_kegg", by_contrast = per_contrast))
+        }
+        message("  Pre-computed enrichment covers fewer than 2 layers per contrast")
+    }
 
     # Check if enrichment results are available
     enrichment_available <- sapply(harmonized, function(h) {
@@ -1541,7 +1590,8 @@ analyze_pathway_overlap <- function(harmonized, gene_mapping, fc, out_dir = NULL
     if (!any(enrichment_available)) {
         message("  No pre-computed pathway results available.")
         message("  Running basic enrichment on DE/DA results...")
-        pathway_results <- run_basic_enrichment(harmonized, gene_mapping, fc)
+        pathway_results <- run_basic_enrichment(harmonized, gene_mapping, fc,
+                                                organism = organism)
     } else {
         pathway_results <- lapply(names(enrichment_available)[enrichment_available], function(on) {
             h <- harmonized[[on]]
@@ -1558,6 +1608,19 @@ analyze_pathway_overlap <- function(harmonized, gene_mapping, fc, out_dir = NULL
         return(NULL)
     }
 
+    compute_pathway_overlap_results(pathway_results, fc, out_dir)
+}
+
+#' Compute, save and plot the overlap of one set of per-omics pathway tables
+#'
+#' @param pathway_results Named list, one entry per omics, each
+#'   `list(omics = <name>, pathways = <data.frame>)`.
+#' @param fc Foundational config.
+#' @param out_dir Output directory, or NULL to skip writing.
+#' @param suffix String appended to every table and plot file name, so
+#'   per-contrast runs do not overwrite each other.
+#' @return List with `overlap_matrix`, `shared_specific`, `direction_concordance`.
+compute_pathway_overlap_results <- function(pathway_results, fc, out_dir = NULL, suffix = "") {
     results <- list()
 
     # 1. Pathway overlap matrix (Jaccard similarity)
@@ -1569,19 +1632,175 @@ analyze_pathway_overlap <- function(harmonized, gene_mapping, fc, out_dir = NULL
     # 3. Pathway direction concordance
     results$direction_concordance <- compute_pathway_direction_concordance(pathway_results, fc)
 
-    # Save and visualize
-    if (!is.null(out_dir)) {
-        save_pathway_overlap_results(results, out_dir)
-        plot_pathway_overlap(results, out_dir)
+    # Bare KEGG numbers are unreadable in the written tables; carry the names
+    # any layer supplied.
+    # unname(): unlist() would otherwise prefix every id with its omics name.
+    name_lookup <- unlist(unname(lapply(pathway_results, function(pr) {
+        df <- pr$pathways
+        if (is.null(df) || !is.data.frame(df)) return(NULL)
+        term_col <- intersect(c("pathway", "ID", "Description"), colnames(df))[1]
+        name_col <- intersect(c("pathway_name", "Description", "Term"), colnames(df))[1]
+        if (is.na(term_col) || is.na(name_col)) return(NULL)
+        stats::setNames(as.character(df[[name_col]]), df[[term_col]])
+    })))
+    name_lookup <- name_lookup[!is.na(name_lookup) & !duplicated(names(name_lookup))]
+    if (length(name_lookup) > 0) {
+        if (!is.null(results$shared_specific)) {
+            cl <- results$shared_specific$classification
+            results$shared_specific$classification$pathway_name <- unname(name_lookup[cl$pathway])
+        }
+        if (!is.null(results$direction_concordance)) {
+            cc <- results$direction_concordance$concordance
+            results$direction_concordance$concordance$pathway_name <- unname(name_lookup[cc$pathway])
+        }
     }
 
-    return(results)
+    # Save and visualize
+    if (!is.null(out_dir)) {
+        save_pathway_overlap_results(results, out_dir, suffix = suffix)
+        plot_pathway_overlap(results, out_dir, suffix = suffix)
+    }
+
+    results
+}
+
+#' Build per-contrast KEGG pathway tables from pre-computed enrichment
+#'
+#' Reads the GSEA table of each layer for each contrast and reduces it to the
+#' columns the overlap helpers use: `pathway` (bare KEGG map number, so
+#' "mmu00190" and "mmu00190 - Oxidative phosphorylation" meet), `padj` and
+#' `NES`.
+#'
+#' @param enrichment_results Named list of per-omics enrichment results.
+#' @return Named list keyed by contrast; each element is a named list keyed by
+#'   omics of `list(omics = <name>, pathways = <data.frame>)`. Layers with no
+#'   usable table for a contrast are left out.
+build_contrast_pathway_results <- function(enrichment_results) {
+    per_omics <- lapply(enrichment_results, contrast_gsea_tables)
+    contrasts <- unique(unlist(lapply(per_omics, names)))
+
+    out <- lapply(contrasts, function(ct) {
+        layers <- list()
+        for (om in names(per_omics)) {
+            df <- per_omics[[om]][[ct]]
+            if (is.null(df) || nrow(df) == 0) next
+            layers[[om]] <- list(omics = om, pathways = df)
+        }
+        layers
+    })
+    names(out) <- contrasts
+    out
+}
+
+#' Extract one standardized GSEA table per contrast from one omics layer
+#'
+#' Handles the two shapes the per-omics pipelines return: metabolomics keeps
+#' `gsea_by_contrast[[<contrast>]]$res$table`; proteomics and RNA return tables
+#' that `extract_enrichment_df()` flattens, carrying `contrast` and `method`
+#' columns.
+#'
+#' @param enrich_res Enrichment result of a single omics layer.
+#' @return Named list keyed by contrast of data frames with columns `pathway`,
+#'   `padj` and (when available) `NES`; empty list when nothing is usable.
+contrast_gsea_tables <- function(enrich_res) {
+    if (is.null(enrich_res)) return(list())
+
+    tables <- list()
+    if (is.list(enrich_res) && !is.data.frame(enrich_res) &&
+        length(enrich_res$gsea_by_contrast) > 0) {
+        for (ct in names(enrich_res$gsea_by_contrast)) {
+            entry <- enrich_res$gsea_by_contrast[[ct]]
+            tbl <- entry$res$table %||% entry$table
+            if (is.data.frame(tbl)) tables[[ct]] <- tbl
+        }
+    } else {
+        # Check if we can use the existing extractor
+        df <- if (exists("extract_enrichment_df")) extract_enrichment_df(enrich_res) else NULL
+        if (is.null(df) || nrow(df) == 0 || !"contrast" %in% names(df)) return(list())
+        if ("method" %in% names(df)) {
+            gsea_rows <- tolower(df$method) %in% c("fgsea", "gsea")
+            if (any(gsea_rows)) df <- df[gsea_rows, , drop = FALSE]
+        }
+        tables <- split(df, df$contrast)
+    }
+
+    std <- lapply(tables, standardize_pathway_table)
+    std[!vapply(std, is.null, logical(1))]
+}
+
+#' Reduce an enrichment table to pathway id, adjusted p and NES
+#'
+#' @param df Enrichment data frame from any layer.
+#' @return Data frame with `pathway`, `padj`, `pathway_name` and optionally
+#'   `NES`, one row per pathway; NULL when no id or adjusted p-value column is
+#'   present.
+standardize_pathway_table <- function(df) {
+    # Helper to find column names in main namespace or legacy
+    find_col <- function(choices, names) intersect(choices, names)[1]
+    
+    id_col <- find_col(c("pathway", "ID", "Description", "Term"), names(df))
+    padj_col <- find_col(c("padj", "p.adjust", "adj.P.Val", "FDR", "qvalue"), names(df))
+    
+    if (is.na(id_col) || is.na(padj_col)) return(NULL)
+
+    raw_ids <- as.character(df[[id_col]])
+    std <- data.frame(
+        pathway = normalize_kegg_pathway_id(sub("\\s+-\\s+.*$", "", raw_ids)),
+        padj = as.numeric(df[[padj_col]]),
+        stringsAsFactors = FALSE
+    )
+    
+    name_col <- find_col(c("pathway_name", "Description", "Term"), names(df))
+    std$pathway_name <- if (!is.na(name_col)) {
+        as.character(df[[name_col]])
+    } else {
+        ifelse(grepl("\\s+-\\s+", raw_ids), sub("^.*?\\s+-\\s+", "", raw_ids, perl = TRUE), NA_character_)
+    }
+    
+    if ("NES" %in% names(df)) std$NES <- as.numeric(df$NES)
+    std <- std[!is.na(std$pathway) & nzchar(std$pathway) & !is.na(std$padj), , drop = FALSE]
+    
+    # A pathway can appear twice when a layer ran several collections; keep its
+    # strongest row so the Jaccard sets and direction calls are not double-counted.
+    std <- std[order(std$padj), , drop = FALSE]
+    std[!duplicated(std$pathway), , drop = FALSE]
+}
+
+#' Normalize KEGG pathway IDs
+#' 
+#' Removes organism prefixes and ensures consistent formatting.
+normalize_kegg_pathway_id <- function(id) {
+    if (is.null(id)) return(NULL)
+    # Remove common organism prefixes (3-4 letters followed by numbers)
+    # e.g., hsa00190 -> 00190, mmu00190 -> 00190
+    id <- sub("^[a-z]{3,4}([0-9]{5})$", "\\1", id)
+    id
 }
 
 #' Run basic enrichment for omics with DE/DA results
-run_basic_enrichment <- function(harmonized, gene_mapping, fc) {
+#'
+#' GO BP over-representation on each layer's significant gene symbols, using
+#' the organism's OrgDb. Skips (returns an empty list) when the organism has no
+#' OrgDb, and handles per-contrast DE results by picking the first contrast.
+#'
+#' @param harmonized List of harmonized omics data.
+#' @param gene_mapping Gene mapping table (unused; kept for the caller's shape).
+#' @param fc Foundational config.
+#' @param organism Organism name, as in \code{config$global$organism}.
+#' @return Named list of per-omics results (omics, pathways, sig_genes); empty
+#'   when nothing could be enriched.
+run_basic_enrichment <- function(harmonized, gene_mapping, fc, organism = NULL) {
     if (!requireNamespace("clusterProfiler", quietly = TRUE)) {
         message("  clusterProfiler not available. Skipping enrichment.")
+        return(list())
+    }
+
+    org_db <- if (nzchar(organism %||% "")) {
+        if (exists("get_organism_db")) get_organism_db(organism) else "org.Hs.eg.db"
+    } else NULL
+    
+    if (is.null(org_db) || !requireNamespace(org_db, quietly = TRUE)) {
+        message("  No OrgDb available for organism '", organism %||% "NULL", "'; skipping fallback enrichment.")
         return(list())
     }
 
@@ -1592,12 +1811,32 @@ run_basic_enrichment <- function(harmonized, gene_mapping, fc) {
         de_table <- h$de_table %||% h$da_table
 
         if (is.null(de_table)) return(NULL)
+        
+        # If de_table is a list (per-contrast), pick the first one with enough hits
+        if (is.list(de_table) && !is.data.frame(de_table)) {
+            message("  ", omics_name, ": DE results are per-contrast; picking first contrast for basic enrichment.")
+            for (ct in names(de_table)) {
+                tbl <- de_table[[ct]]
+                if (is.data.frame(tbl) && nrow(tbl) > 0) {
+                    # Verify it has necessary columns
+                    if (any(c("gene_symbol", "padj", "adj.P.Val", "FDR") %in% colnames(tbl))) {
+                        de_table <- tbl
+                        break
+                    }
+                }
+            }
+        }
+        
+        if (!is.data.frame(de_table)) return(NULL)
 
         # Get significant genes
         padj_col <- intersect(c("padj", "adj.P.Val", "FDR"), colnames(de_table))[1]
         if (is.na(padj_col)) return(NULL)
 
-        sig_genes <- de_table$gene_symbol[de_table[[padj_col]] < 0.05]
+        symbol_col <- intersect(c("gene_symbol", "symbol", "SYMBOL"), colnames(de_table))[1]
+        if (is.na(symbol_col)) return(NULL)
+
+        sig_genes <- de_table[[symbol_col]][de_table[[padj_col]] < 0.05]
         sig_genes <- sig_genes[!is.na(sig_genes) & sig_genes != ""]
 
         if (length(sig_genes) < 10) return(NULL)
@@ -1606,7 +1845,7 @@ run_basic_enrichment <- function(harmonized, gene_mapping, fc) {
         enrich_result <- tryCatch({
             clusterProfiler::enrichGO(
                 gene = sig_genes,
-                OrgDb = "org.Hs.eg.db",
+                OrgDb = org_db,
                 keyType = "SYMBOL",
                 ont = "BP",
                 pvalueCutoff = 0.05,
@@ -1631,6 +1870,7 @@ run_basic_enrichment <- function(harmonized, gene_mapping, fc) {
 
     results
 }
+
 
 #' Compute pathway overlap matrix (Jaccard similarity)
 compute_pathway_overlap_matrix <- function(pathway_results, fc) {
@@ -1848,13 +2088,18 @@ compute_pathway_direction_concordance <- function(pathway_results, fc) {
 }
 
 #' Save pathway overlap results
-save_pathway_overlap_results <- function(results, out_dir) {
+#'
+#' @param results Output of compute_pathway_overlap_results().
+#' @param out_dir Output directory with a tables/ subdirectory.
+#' @param suffix String appended to each file name (e.g. "_<contrast>").
+#' @return Invisible NULL; writes CSV files.
+save_pathway_overlap_results <- function(results, out_dir, suffix = "") {
     if (!is.null(results$overlap_matrix)) {
         # Save Jaccard matrix
         jaccard_df <- as.data.frame(results$overlap_matrix$jaccard_matrix)
         jaccard_df$omics <- rownames(jaccard_df)
         write.csv(jaccard_df,
-                  file.path(out_dir, "tables", "pathway_overlap_jaccard.csv"),
+                  file.path(out_dir, "tables", paste0("pathway_overlap_jaccard", suffix, ".csv")),
                   row.names = FALSE)
 
         # Save overlap tests
@@ -1872,26 +2117,32 @@ save_pathway_overlap_results <- function(results, out_dir) {
                 )
             }))
             write.csv(tests_df,
-                      file.path(out_dir, "tables", "pathway_overlap_tests.csv"),
+                      file.path(out_dir, "tables", paste0("pathway_overlap_tests", suffix, ".csv")),
                       row.names = FALSE)
         }
     }
 
     if (!is.null(results$shared_specific)) {
         write.csv(results$shared_specific$classification,
-                  file.path(out_dir, "tables", "pathway_shared_specific.csv"),
+                  file.path(out_dir, "tables", paste0("pathway_shared_specific", suffix, ".csv")),
                   row.names = FALSE)
     }
 
     if (!is.null(results$direction_concordance)) {
         write.csv(results$direction_concordance$concordance,
-                  file.path(out_dir, "tables", "pathway_direction_concordance.csv"),
+                  file.path(out_dir, "tables", paste0("pathway_direction_concordance", suffix, ".csv")),
                   row.names = FALSE)
     }
 }
 
 #' Plot pathway overlap
-plot_pathway_overlap <- function(results, out_dir) {
+#'
+#' @param results Output of compute_pathway_overlap_results().
+#' @param out_dir Output directory with a plots/ subdirectory.
+#' @param suffix String appended to each file name and shown in the titles.
+#' @return Invisible NULL; writes PNG files.
+plot_pathway_overlap <- function(results, out_dir, suffix = "") {
+    title_tag <- if (nzchar(suffix)) paste0(" (", sub("^_", "", suffix), ")") else ""
     # Plot 1: Jaccard similarity heatmap
     if (!is.null(results$overlap_matrix)) {
         jaccard_mat <- results$overlap_matrix$jaccard_matrix
@@ -1905,14 +2156,14 @@ plot_pathway_overlap <- function(results, out_dir) {
             ggplot2::scale_fill_gradient(low = "white", high = "steelblue", limits = c(0, 1)) +
             ggplot2::theme_minimal() +
             ggplot2::labs(
-                title = "Pathway Overlap Across Omics",
+                title = paste0("Pathway Overlap Across Omics", title_tag),
                 subtitle = "Jaccard similarity of enriched pathways",
                 x = "", y = "",
                 fill = "Jaccard\nSimilarity"
             ) +
             ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1))
 
-        ggplot2::ggsave(file.path(out_dir, "plots", "pathway_overlap_heatmap.png"),
+        ggplot2::ggsave(file.path(out_dir, "plots", paste0("pathway_overlap_heatmap", suffix, ".png")),
                         p1, width = 7, height = 6)
     }
 
@@ -1925,17 +2176,18 @@ plot_pathway_overlap <- function(results, out_dir) {
             ggplot2::coord_polar("y", start = 0) +
             ggplot2::theme_minimal() +
             ggplot2::labs(
-                title = "Pathway Classification",
+                title = paste0("Pathway Classification", title_tag),
                 fill = "Category"
             ) +
             ggplot2::scale_fill_manual(values = c("shared_all" = "#2166ac",
                                                    "shared_some" = "#67a9cf",
                                                    "omics_specific" = "#d1e5f0"))
 
-        ggplot2::ggsave(file.path(out_dir, "plots", "pathway_classification_pie.png"),
+        ggplot2::ggsave(file.path(out_dir, "plots", paste0("pathway_classification_pie", suffix, ".png")),
                         p3, width = 7, height = 6)
     }
 }
+
 
 
 # =============================================================================
@@ -2180,11 +2432,16 @@ summarize_foundational_results <- function(results, out_dir = NULL) {
     # Pathway overlap summary
     if (!is.null(results$pathway_overlap)) {
         po <- results$pathway_overlap
-        if (!is.null(po$shared_specific)) {
-            summary_list$pathway_overlap <- list(
-                n_shared_all = sum(po$shared_specific$classification$category == "shared_all"),
-                n_omics_specific = sum(po$shared_specific$classification$category == "omics_specific"),
-                mean_jaccard = mean(po$overlap_matrix$jaccard_matrix[upper.tri(po$overlap_matrix$jaccard_matrix)])
+        # Pre-computed KEGG overlap is per contrast; the fallback is a single set.
+        po_sets <- po$by_contrast %||% list(all = po)
+        for (nm in names(po_sets)) {
+            ps <- po_sets[[nm]]
+            if (is.null(ps$shared_specific)) next
+            key <- if (identical(nm, "all")) "pathway_overlap" else paste0("pathway_overlap_", nm)
+            summary_list[[key]] <- list(
+                n_shared_all = sum(ps$shared_specific$classification$category == "shared_all"),
+                n_omics_specific = sum(ps$shared_specific$classification$category == "omics_specific"),
+                mean_jaccard = mean(ps$overlap_matrix$jaccard_matrix[upper.tri(ps$overlap_matrix$jaccard_matrix)])
             )
         }
     }
