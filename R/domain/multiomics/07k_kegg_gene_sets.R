@@ -125,6 +125,61 @@ kegg_gmt_to_entrez_sets <- function(gs, map_symbols) {
 }
 
 
+#' Gene layers whose own pathway step downloads KEGG
+#'
+#' Cross-omics enrichment takes RNA and proteomics results from those layers'
+#' own pathway steps when they exist, and never rescores them with
+#' \code{kegg_gmt}. Those steps follow their own config: built-in KEGG
+#' (\code{"KEGG"} in \code{pathway.databases}) is the online download, while a
+#' GMT in \code{pathway.gmt_file} or RNA's local annotation tables
+#' (\code{enrichment.annotation_dir}) are files on disk. This names the layers
+#' whose results would come from the download, so a run that asked for a local
+#' KEGG release can refuse to mix in another one.
+#'
+#' @param config Full pipeline config.
+#' @param layers Omics names to check ("transcriptomics", "proteomics").
+#' @return Character vector, the subset of \code{layers} that requests the
+#'   built-in KEGG download.
+layers_with_kegg_download <- function(config, layers) {
+    keys <- c(transcriptomics = "rna", proteomics = "proteomics")
+    layers <- intersect(layers, names(keys))
+    Filter(function(om) {
+        mode_cfg <- config$modes[[keys[[om]]]] %||% list()
+        if (om == "transcriptomics") {
+            # mod_rnaseq_pathway() takes the local route whenever annotation_dir
+            # is set, and then pathway.databases is not read.
+            ann_dir <- mode_cfg$enrichment$annotation_dir
+            if (!is.null(ann_dir) && nzchar(ann_dir)) return(FALSE)
+        }
+        "KEGG" %in% resolve_pathway_databases(mode_cfg$pathway, keys[[om]])
+    }, layers)
+}
+
+
+#' Refuse cross-omics enrichment that would mix KEGG sources
+#'
+#' Called when \code{kegg_gmt} is set and a gene layer's precomputed results
+#' are about to be used. Stops when that layer's own pathway step downloaded
+#' KEGG, since the cross-omics table would then carry a different KEGG source
+#' from the one Multi-ORA and the loadings analyses use.
+#'
+#' @param config Full pipeline config.
+#' @param omics_type The layer whose precomputed results are being used.
+#' @return Invisible NULL; called for its error.
+assert_layer_kegg_local <- function(config, omics_type) {
+    if (length(layers_with_kegg_download(config, omics_type)) == 0) {
+        return(invisible(NULL))
+    }
+    key <- c(transcriptomics = "rna", proteomics = "proteomics")[[omics_type]]
+    stop("modes.multiomics.enrichment.kegg_gmt is set, but the ", omics_type,
+         " pathway results that cross-omics enrichment reuses were scored on the ",
+         "online KEGG download (modes.", key, ".pathway.databases includes KEGG, ",
+         "or defaults to it). Remove KEGG from that list and give the KEGG GMT as ",
+         "modes.", key, ".pathway.gmt_file, so every layer uses the same release; ",
+         "or remove kegg_gmt to keep the download everywhere.", call. = FALSE)
+}
+
+
 #' KEGG over-representation through the local GMT or the KEGG API
 #'
 #' \code{clusterProfiler::enricher()} on the local sets when they are given,

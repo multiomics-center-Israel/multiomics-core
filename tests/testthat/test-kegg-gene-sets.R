@@ -126,3 +126,49 @@ test_that("kegg_enrich uses enricher on the local sets", {
     expect_true("p1" %in% res$ID)
     expect_equal(res$Description[res$ID == "p1"], "Path one")
 })
+
+
+# ---- reused layer results must not hide the download -----------------------
+#
+# Cross-omics enrichment keeps the RNA/proteomics layers' own pathway results
+# as they stand, so with kegg_gmt set a layer that scored built-in KEGG would
+# mix a second KEGG source into the cross-omics table.
+
+layer_config <- function(rna_pathway = list(), prot_pathway = list(),
+                         rna_enrichment = list()) {
+    list(modes = list(rna = list(pathway = rna_pathway, enrichment = rna_enrichment),
+                      proteomics = list(pathway = prot_pathway)))
+}
+
+test_that("each layer's pathway databases resolve with that layer's default", {
+    expect_equal(resolve_pathway_databases(NULL, "rna"), c("GO", "KEGG"))
+    expect_equal(resolve_pathway_databases(NULL, "proteomics"),
+                 c("GO", "KEGG", "Reactome"))
+    expect_equal(resolve_pathway_databases(list(databases = list("GO")), "rna"), "GO")
+    expect_length(resolve_pathway_databases(list(databases = list()), "rna"), 0)
+})
+
+test_that("layers left on the default or naming KEGG are flagged", {
+    cfg <- layer_config(rna_pathway = list(),
+                        prot_pathway = list(databases = list("GO", "KEGG")))
+    expect_setequal(layers_with_kegg_download(cfg, c("transcriptomics", "proteomics")),
+                    c("transcriptomics", "proteomics"))
+})
+
+test_that("layers on GO plus a GMT, or RNA's local tables, are not flagged", {
+    cfg <- layer_config(
+        rna_pathway = list(databases = list("GO", "KEGG")),
+        rna_enrichment = list(annotation_dir = "annotation/"),
+        prot_pathway = list(databases = list("GO"), gmt_file = "kegg.gmt"))
+    expect_length(layers_with_kegg_download(cfg, c("transcriptomics", "proteomics")), 0)
+    # Metabolomics has no gene pathway step and is never flagged.
+    expect_length(layers_with_kegg_download(layer_config(), "metabolomics"), 0)
+})
+
+test_that("reusing a layer scored on the download is refused", {
+    cfg <- layer_config(prot_pathway = list(databases = list("GO", "KEGG")))
+    expect_error(assert_layer_kegg_local(cfg, "proteomics"),
+                 "modes.proteomics.pathway.databases")
+    cfg_ok <- layer_config(prot_pathway = list(databases = list("GO")))
+    expect_null(assert_layer_kegg_local(cfg_ok, "proteomics"))
+})

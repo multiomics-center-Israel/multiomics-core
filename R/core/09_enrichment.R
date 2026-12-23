@@ -71,6 +71,25 @@ read_gmt <- function(gmt_file) {
 # GENE SET LOADING
 # ==============================================================================
 
+#' Pathway collections a gene layer's pathway step requests
+#'
+#' The one reading of \code{pathway.databases} with its per-layer default, so
+#' the layer's own pathway step and the multiomics checks that depend on what
+#' it loaded cannot disagree. An explicit empty list stays empty.
+#'
+#' @param pw_cfg The layer's \code{pathway} config block (may be NULL).
+#' @param layer "rna" or "proteomics".
+#' @return Character vector of requested collections.
+#' @examples
+#' resolve_pathway_databases(list(databases = list("GO")), "rna")  # "GO"
+#' resolve_pathway_databases(NULL, "proteomics")  # "GO" "KEGG" "Reactome"
+resolve_pathway_databases <- function(pw_cfg, layer = c("rna", "proteomics")) {
+    layer <- match.arg(layer)
+    defaults <- list(rna = c("GO", "KEGG"),
+                     proteomics = c("GO", "KEGG", "Reactome"))
+    as.character(unlist(pw_cfg$databases %||% defaults[[layer]], use.names = FALSE))
+}
+
 #' Load gene sets from various sources
 #'
 #' @param organism Organism name (used for OrgDb/KEGG lookups)

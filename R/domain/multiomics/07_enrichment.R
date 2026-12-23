@@ -49,6 +49,10 @@ build_per_omics_enrichment <- function(enrichment_results, de_results,
         precomp_df <- extract_enrichment_df(precomp)
 
         if (!is.null(precomp_df) && nrow(precomp_df) > 0) {
+            # The precomputed table is used as it stands, all its collections
+            # included; kegg_gmt cannot rescore it, so it must not hide the
+            # download (assert_layer_kegg_local()).
+            if (!is.null(kegg_sets)) assert_layer_kegg_local(config, om)
             message("  ", om, ": using pre-computed enrichment (", nrow(precomp_df), " pathways)")
             per_omics[[om]] <- precomp_df
             next
