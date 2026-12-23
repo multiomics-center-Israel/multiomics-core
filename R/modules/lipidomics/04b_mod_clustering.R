@@ -46,6 +46,7 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
     patterns_list      <- NULL
     heatmaps_by_pattern <- NULL
     clusters_vec       <- NULL
+    partition_order    <- NULL
     written            <- character(0)
     plots              <- list()
 
@@ -200,7 +201,8 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
 
         # Heatmap
         row_layout <- build_partition_row_layout(expr_mat, part_res$clusters)
-        mat_ord <- expr_mat[names(row_layout$clusters), , drop = FALSE]
+        partition_order <- names(row_layout$clusters)
+        mat_ord <- expr_mat[partition_order, , drop = FALSE]
 
         f_hm <- file.path(part_dir, "Partition_clustering_heatmap.png")
 
@@ -256,7 +258,7 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
         if (!is.null(excel_order)) {
             excel_order$partition_clusters <- part_res$clusters
             excel_order$partition_k        <- part_res$k
-            excel_order$partition_order    <- names(row_layout$clusters)
+            excel_order$partition_order    <- partition_order
         }
     }
 
@@ -302,7 +304,8 @@ mod_lipidomics_clustering <- function(pre, de_res, config, out_dir) {
             patterns            = patterns_tbl,
             patterns_list       = patterns_list,
             heatmaps_by_pattern = heatmaps_by_pattern,
-            clusters            = clusters_vec
+            clusters            = clusters_vec,
+            partition_order     = partition_order
         )
     )
 }

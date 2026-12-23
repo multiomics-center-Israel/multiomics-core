@@ -35,6 +35,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
   patterns_list       <- NULL
   heatmaps_by_pattern <- NULL
   clusters_vec        <- NULL
+  partition_order     <- NULL
   written             <- character(0)
   plots               <- list()
   
@@ -94,6 +95,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
     plots        <- c(plots, p$plots)
     plots$pt_tbl <- p$table_df
     clusters_vec <- p$clusters %||% clusters_vec
+    partition_order <- p$row_order
     if (!is.null(excel_order)) {
       excel_order$partition_clusters <- p$clusters
       excel_order$partition_k        <- p$k
@@ -132,7 +134,8 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
       patterns            = patterns_tbl,
       patterns_list       = patterns_list,
       heatmaps_by_pattern = heatmaps_by_pattern,
-      clusters            = clusters_vec
+      clusters            = clusters_vec,
+      partition_order     = partition_order
     )
   )
 }

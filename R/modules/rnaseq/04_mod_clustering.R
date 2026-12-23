@@ -28,6 +28,7 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir, title_tag = NULL
     patterns            = NULL,
     heatmaps            = NULL,
     clusters            = NULL,
+    partition_order     = NULL,
     hm_hier_de          = NULL,
     patterns_list       = NULL,
     heatmaps_by_pattern = NULL
@@ -121,6 +122,7 @@ mod_rnaseq_clustering <- function(pre, de_res, config, out_dir, title_tag = NULL
     plots$pt_tbl             <- p$table_df
     if (!is.null(p$clusters)) {
       objects$clusters <- p$clusters
+      objects$partition_order <- p$row_order
       if (!is.null(excel_order)) {
         excel_order$partition_clusters <- p$clusters
         excel_order$partition_k        <- p$k

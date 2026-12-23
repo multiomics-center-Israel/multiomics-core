@@ -47,6 +47,7 @@ pro_cfg <- function(hierarchical = TRUE, partition = TRUE) {
     mode <- list(
         effects    = list(samples = "SampleID", color = "Condition"),
         de_table   = list(id_col = "FeatureID"),
+        id_columns = list(gene_id = "gene_id", protein_id = "FeatureID"),
         de         = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5,
                           condition_column = "Condition"),
         clustering = list(
@@ -331,4 +332,94 @@ test_that("a partition-only run has the heatmap order but no Partition columns i
     sheet <- pro_excel(m, NULL)
     expect_false(any(c("Partition_Cluster_ID", "Partition_Order") %in% names(sheet)))
     expect_false(anyNA(sheet$Hierarchical_Order))
+})
+
+# --- the Shiny payload ----------------------------------------------------------
+
+test_that("the four on/off combinations of the two clusterings give the right payload keys", {
+    skip_if_not_installed("pheatmap")
+    m <- pro_expr()
+    for (omics in names(pro_modules())) {
+        run <- function(hierarchical, partition) {
+            seen <- pro_capture_heatmaps()
+            cfg <- pro_cfg(hierarchical, partition)
+            mode <- cfg$modes[[omics]]
+            # With k set, the hierarchical step also assigns clusters.
+            mode$clustering$steps$hierarchical$k <- 2
+            cfg$modes[[omics]] <- mode
+            res <- pro_run_module(pro_modules()[[omics]], m, withr::local_tempdir(), cfg)
+            list(keys = extract_shiny_clustering_keys(res), res = res,
+                 rows = if (partition) drawn_rows(seen[[combined_name]]))
+        }
+        both      <- run(TRUE, TRUE)
+        part_only <- run(FALSE, TRUE)
+        hier_only <- run(TRUE, FALSE)
+        neither   <- run(FALSE, FALSE)
+
+        # The order does not depend on the hierarchical step.
+        expect_identical(both$keys$clust_partition_order, both$rows, info = omics)
+        expect_identical(part_only$keys$clust_partition_order, part_only$rows, info = omics)
+        expect_identical(both$rows, part_only$rows, info = omics)
+        expect_identical(both$res$excel_order$partition_order, both$rows, info = omics)
+        expect_identical(both$keys$clust_partition, part_only$keys$clust_partition, info = omics)
+
+        # clust_partition then holds the cut hierarchical tree: no heatmap to order.
+        expect_length(unique(hier_only$keys$clust_partition), 2)
+        expect_null(hier_only$keys$clust_partition_order, info = omics)
+        expect_null(neither$keys$clust_partition, info = omics)
+        expect_null(neither$keys$clust_partition_order, info = omics)
+    }
+})
+
+test_that("in every builder the order applies to de_expr_norm, also where its values are filled", {
+    skip_if_not_installed("pheatmap")
+    x <- pro_edge_case()
+    # Missing cells in drawn rows. RNA-seq and proteomics matrices are complete.
+    with_na <- x$m
+    drawn <- setdiff(rownames(with_na), x$undrawable)
+    with_na[drawn[1:4], "S5"] <- NA
+    complete <- x$m
+    complete[is.na(complete)] <- 5
+    pro_fix_clusters(x$clusters)
+
+    builders <- list(rna = build_shiny_payload_rnaseq,
+                     proteomics = build_shiny_payload_proteomics,
+                     metabolomics = build_shiny_payload_metabolomics,
+                     lipidomics = build_shiny_payload_lipidomics)
+    for (omics in names(builders)) {
+        m <- if (omics %in% c("rna", "proteomics")) complete else with_na
+        seen <- pro_capture_heatmaps()
+        res <- pro_run_module(pro_modules()[[omics]], m, withr::local_tempdir())
+        ids <- rownames(m)
+        args <- list(
+            pre = list(expr_raw = m, expr_filt = m, expr_work = m, expr_imp_single = m,
+                       meta = pro_meta(),
+                       row_data = data.frame(FeatureID = ids, feature_id = ids, gene_id = ids,
+                                             row.names = ids)),
+            de_res = list(
+                method = "limma",
+                summary_df = data.frame(FeatureID = ids, feature_id = ids,
+                                        pass_any_contrast = 1L),
+                tables = list(B_vs_A = data.frame(FeatureID = ids, log2FoldChange = 3,
+                                                  pvalue = 1e-4, padj = 1e-3))),
+            clustering_res = res, config = pro_cfg())
+        if (omics != "lipidomics") args$inputs <- list(contrasts = NULL)
+        p <- suppressWarnings(suppressMessages(do.call(builders[[omics]], args)))
+
+        row_order <- p$clust_partition_order
+        shown <- p$de_expr_norm
+        expect_identical(row_order, drawn_rows(seen[[combined_name]]), info = omics)
+        expect_identical(p$clust_partition, x$clusters, info = omics)
+        expect_length(find_partition_order_problems(row_order, p$clust_partition), 0)
+        expect_true(all(row_order %in% rownames(shown)), info = omics)
+        expect_setequal(setdiff(rownames(shown), row_order), x$undrawable)
+
+        # The display fill changes values, not IDs, and the order was computed
+        # before it. Every ordered row can still be scaled for display.
+        expect_false(anyNA(shown), info = omics)
+        expect_true(all(heatmap_drawable_rows(shown[row_order, ])), info = omics)
+        observed <- !is.na(m[row_order, ])
+        expect_equal(unname(shown[row_order, ][observed]), unname(m[row_order, ][observed]),
+                     info = omics)
+    }
 })
