@@ -1579,19 +1579,8 @@ if (file.exists(file.path(diablo_dir, "diablo_circos.png"))) {
 
 ```{r diablo-feature-heatmap, eval=has_diablo, results='asis'}
 hm <- file.path(diablo_dir, "diablo_feature_heatmap.png")
-hm_latent <- file.path(diablo_dir, "diablo_feature_heatmap_latent.png")
-has_latent_hm <- file.exists(hm_latent)
 
-if (file.exists(hm) && has_latent_hm) {
-    cat("\n### Multi-Omics Feature Heatmap {.tabset .unnumbered}\n\n")
-    cat("#### Expression Distance {.unnumbered}\n\n")
-    cat(sprintf("![DIABLO Feature Heatmap](%s)\n\n", hm))
-    figure_legend("Heatmap of the top 15 features per omics layer by absolute DIABLO component-1 loading. Values are z-scored per feature. Rows are clustered by Euclidean distance on expression values. The color bar on the left indicates the omics source layer.")
-
-    cat("\n#### Latent Space Distance {.unnumbered}\n\n")
-    cat(sprintf("![DIABLO Latent Space Heatmap](%s)\n\n", hm_latent))
-    figure_legend("Same features as above, but rows are clustered by distance in the DIABLO latent component space (loading values). Features from different omics that contribute similarly to the discriminant components cluster together, highlighting cross-omics integration patterns.")
-} else if (file.exists(hm)) {
+if (file.exists(hm)) {
     cat("\n### Multi-Omics Feature Heatmap {.unnumbered}\n\n")
     cat(sprintf("![DIABLO Feature Heatmap](%s)\n\n", hm))
     figure_legend("Heatmap of the top 15 features per omics layer by absolute DIABLO component-1 loading. Values are z-scored per feature. Rows are clustered by Euclidean distance. The color bar on the left indicates the omics source layer.")

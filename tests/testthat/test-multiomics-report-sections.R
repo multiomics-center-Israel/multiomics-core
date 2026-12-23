@@ -616,10 +616,11 @@ test_that("the loadings legends stay within 100 words with their caveat", {
     expect_lte(n_words(paste(ora$text, caveat)), 100)
 })
 
-test_that("the DIABLO variable and interactive loadings plots are gone", {
+test_that("the DIABLO variable, interactive loadings and latent-space plots are gone", {
     src <- paste(template_lines(), collapse = "\n")
     for (gone in c("diablo_variable_plot", "diablo-variable-plot", "diablo-variable-legend",
                    "diablo_loadings_interactive", "diablo-loadings-interactive",
+                   "diablo_feature_heatmap_latent", "Latent Space Distance",
                    "Interactive Loadings Plot")) {
         expect_false(grepl(gone, src, fixed = TRUE), info = gone)
     }

@@ -1,7 +1,7 @@
-# DIABLO feature heatmaps (plot_diablo_feature_heatmap(),
+# DIABLO feature heatmap (plot_diablo_feature_heatmap(),
 # R/domain/multiomics/04_integration_diablo.R): a lipidomics layer has its own
-# colour, and the latent-space heatmap closes the PNG device it opened even
-# when drawing fails, without touching any other device.
+# colour, the expression heatmap is the only one drawn, and its PNG device is
+# closed even when drawing fails, without touching any other device.
 #
 # The DIABLO results are written by hand: top-feature CSVs in the format
 # write_diablo_results() writes, over a synthetic four-layer MAE. ComplexHeatmap's
@@ -50,7 +50,7 @@ skip_without_heatmap_pkgs <- function() {
     loadNamespace("ComplexHeatmap")
 }
 
-# Runs the heatmaps with draw() wrapped by `wrap`; returns the messages.
+# Runs the heatmap with draw() wrapped by `wrap`; returns the messages.
 hm_run <- function(dir, wrap) {
     testthat::local_mocked_bindings(draw = wrap, .package = "ComplexHeatmap")
     msgs <- character(0)
@@ -65,13 +65,13 @@ hm_run <- function(dir, wrap) {
 failing_draw <- function(...) stop("drawing failed on purpose")
 
 
-test_that("a lipidomics layer is drawn in both heatmaps, without the fallback image", {
+test_that("a lipidomics layer is drawn in the one heatmap, without the fallback image", {
     skip_without_heatmap_pkgs()
     real_draw <- ComplexHeatmap::draw
     outcomes <- character(0)
     # ComplexHeatmap's own methods call draw() on the heatmap's parts, and the
-    # wrapper sees those calls too; only the outermost call of each heatmap
-    # is recorded, and an error anywhere inside reaches it.
+    # wrapper sees those calls too; only the outermost call is recorded, and
+    # an error anywhere inside reaches it.
     depth <- 0L
     dir <- hm_dir()
     msgs <- hm_run(dir, function(...) {
@@ -85,23 +85,19 @@ test_that("a lipidomics layer is drawn in both heatmaps, without the fallback im
         outcomes <<- c(outcomes, "ok")
         invisible(res)
     })
-    # Both heatmaps drew: the first did not fall back to its error image, and
-    # the latent one was saved.
-    expect_identical(outcomes, c("ok", "ok"))
-    expect_true(file.exists(file.path(dir, "diablo_feature_heatmap.png")))
-    expect_true(file.exists(file.path(dir, "diablo_feature_heatmap_latent.png")))
-    expect_true(any(grepl("DIABLO latent space heatmap saved", msgs, fixed = TRUE)))
+    # The heatmap drew and did not fall back to its error image. No heatmap
+    # clustered by DIABLO loadings is drawn: loadings are scaled within each
+    # block, so they are not comparable between features of different omics.
+    expect_identical(outcomes, "ok")
+    expect_identical(list.files(dir, "\\.png$"), "diablo_feature_heatmap.png")
     expect_false(any(grepl("heatmap failed", msgs, ignore.case = TRUE)))
 })
 
-test_that("a failed latent draw closes its own device and is reported as before", {
+test_that("a failed draw closes its own device", {
     skip_without_heatmap_pkgs()
     before <- grDevices::dev.list()
-    msgs <- hm_run(hm_dir(), failing_draw)
+    hm_run(hm_dir(), failing_draw)
     expect_identical(grDevices::dev.list(), before)
-    expect_true(any(grepl("Latent space heatmap failed: drawing failed on purpose", msgs,
-                          fixed = TRUE)))
-    expect_false(any(grepl("DIABLO latent space heatmap saved", msgs, fixed = TRUE)))
 })
 
 test_that("a device the caller has open stays open and current", {
