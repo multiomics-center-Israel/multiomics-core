@@ -558,7 +558,8 @@ build_shiny_payload_metabolomics <- function(
     ran_de <- !is.null(de_res) && !is.null(de_res$summary_df)
     payload$analysis_info <- list(
         de_method            = if (ran_de) de_res$method,
-        de_test              = if (ran_de) de_test_name(de_res$method, isTRUE(de_res$paired)),
+        de_test              = if (ran_de) de_test_name(de_res$method, isTRUE(de_res$paired),
+                                                    model = de_res$pairing$model),
         fold_change_from     = if (ran_de) de_res$de_input$fold_change_from,
         paired               = ran_de && isTRUE(de_res$paired),
         pairing_column       = de_res$pairing$column,

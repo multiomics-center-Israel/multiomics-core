@@ -150,6 +150,9 @@ Paired engines live beside `03_differential.R`. Metabolomics runs them when `de.
 `03b_differential_blocked.R` (`fit_blocked_limma_contrasts()`, limma with the subject as a
 fixed effect). Lipidomics uses them when `de.paired` is set (ADR 0010), through the shared
 pairing rules and dispatch in `03d_de_pairing.R` (`de_pairing()`, `run_paired_de()`).
+With `de.pairing_model: duplicate_correlation`, paired limma uses
+`fit_dupcor_limma_contrasts()` in `03e_differential_dupcor.R` (subject as a random
+block) instead of the fixed-effect model.
 
 ## Enrichment reference files
 

@@ -94,12 +94,19 @@ de_pairing <- function(de_cfg, transform, mode, transform_key) {
 #'
 #' @param method \code{de_res$method}.
 #' @param paired Whether the run was paired (\code{de_res$paired}).
+#' @param model  Paired limma model (\code{de_res$pairing$model}):
+#'   \code{"fixed_effect"} (also when NULL) or \code{"duplicate_correlation"}.
 #' @return Character scalar, a noun phrase that completes "tested with ...".
 #' @examples
 #' de_test_name("wilcoxon", paired = TRUE)
-de_test_name <- function(method, paired = FALSE) {
+#' de_test_name("limma", paired = TRUE, model = "duplicate_correlation")
+de_test_name <- function(method, paired = FALSE, model = NULL) {
     method <- tolower(method %||% "")
     if (isTRUE(paired)) {
+        if (identical(method, "limma") && identical(model, "duplicate_correlation")) {
+            return(paste("limma moderated t-tests with the subject as a random block",
+                         "(within-subject correlation from duplicateCorrelation)"))
+        }
         return(switch(method,
             limma    = "limma moderated t-tests with the subject as a fixed effect",
             t_test   = "the paired t-test",
@@ -132,7 +139,13 @@ de_test_name <- function(method, paired = FALSE) {
 #' @param mat_for_fc Linear matrix for the fold change of the paired tests, or
 #'   NULL for the mean within-pair difference on the scale of \code{mat}; not
 #'   used by limma, which reports its coefficient.
-#' @return list(de_tables, de_model, per_contrast): \code{de_tables} named by
+#' @param model      Paired limma model: \code{"fixed_effect"} (default,
+#'   \code{fit_blocked_limma_contrasts()}) or \code{"duplicate_correlation"}
+#'   (\code{fit_dupcor_limma_contrasts()}). Ignored by the paired tests.
+#' @return list(de_tables, de_model, per_contrast, correlation):
+#'   \code{correlation} is the within-subject correlation of a
+#'   \code{"duplicate_correlation"} fit (see \code{fit_dupcor_limma_contrasts()}),
+#'   otherwise NULL; \code{de_tables} named by
 #'   \code{labels}; \code{de_model} the limma fit of the first contrast, or
 #'   NULL; \code{per_contrast} a data.frame(contrast, subjects_in_both,
 #'   features_tested): the subjects measured in both groups of the contrast,
@@ -142,15 +155,23 @@ de_test_name <- function(method, paired = FALSE) {
 #'               dimnames = list(c("f1", "f2"), paste0("s", 1:6)))
 #' run_paired_de(mat, factor(rep(c("A", "B"), each = 3)), rep(c("S1", "S2", "S3"), 2),
 #'               "B - A", "after_vs_before", "t_test")$per_contrast
-run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_for_fc = NULL) {
+run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_for_fc = NULL,
+                          model = "fixed_effect") {
     if (length(labels) != length(contrasts)) {
         stop("paired DE: expected one name per contrast, got ", length(contrasts),
              " contrast(s) and ", length(labels), " name(s).", call. = FALSE)
     }
     labels <- unname(as.character(labels))
     de_model <- NULL
+    correlation <- NULL
     if (method == "limma") {
-        res <- fit_blocked_limma_contrasts(mat, condition, block, unname(contrasts), labels)
+        engine <- if (identical(model, "duplicate_correlation")) {
+            fit_dupcor_limma_contrasts
+        } else {
+            fit_blocked_limma_contrasts
+        }
+        res <- engine(mat, condition, block, unname(contrasts), labels)
+        correlation <- res$correlation
         de_tables <- res$de_tables
         subjects  <- res$design$subjects_in_both
         de_model  <- res$fits[[1]]
@@ -170,7 +191,8 @@ run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_
         stringsAsFactors = FALSE
     )
     rownames(per_contrast) <- NULL
-    list(de_tables = de_tables, de_model = de_model, per_contrast = per_contrast)
+    list(de_tables = de_tables, de_model = de_model, per_contrast = per_contrast,
+         correlation = correlation)
 }
 
 
@@ -192,6 +214,12 @@ run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_
 #'     on log2 data.
 #' }
 #'
+#' \code{de$pairing_model} chooses the limma model: \code{"fixed_effect"}
+#' (default; subject as a fixed effect) or \code{"duplicate_correlation"}
+#' (subject as a random block, one within-subject correlation shared by all
+#' features). Only limma has the choice; any other value, or
+#' \code{"duplicate_correlation"} with another method or an unpaired run, stops.
+#'
 #' The transform is the configured one, read with the default the
 #' preprocessing uses (\code{"log2"}). Requiring it to be \code{"log2"} is
 #' sufficient on every path: the normalizations that ignore the setting
@@ -201,12 +229,28 @@ run_paired_de <- function(mat, condition, block, contrasts, labels, method, mat_
 #' @param cfg       The \code{modes$metabolomics} config block.
 #' @param transform The configured transform (\code{preprocessing$transform},
 #'   or \code{pre$info$normalization$transform}, which records it).
-#' @return NULL for an unpaired run, otherwise list(column, method).
+#' @return NULL for an unpaired run, otherwise list(column, method, model);
+#'   \code{model} is NULL for the paired tests.
 #' @examples
 #' metab_de_pairing(list(de = list(method = "wilcoxon", paired = TRUE,
 #'                                 pairing_col = "Pair_no")), "log2")
+#' metab_de_pairing(list(de = list(method = "limma", paired = TRUE, pairing_col = "Pair_no",
+#'                                 pairing_model = "duplicate_correlation")), "log2")
 metab_de_pairing <- function(cfg, transform) {
-    if (!de_is_paired(cfg$de, "metabolomics")) return(NULL)
+    model <- cfg$de$pairing_model %||% "fixed_effect"
+    if (!is.character(model) || length(model) != 1L || is.na(model) ||
+        !model %in% c("fixed_effect", "duplicate_correlation")) {
+        stop("metabolomics DE: de$pairing_model must be 'fixed_effect' or ",
+             "'duplicate_correlation'.", call. = FALSE)
+    }
+    if (!de_is_paired(cfg$de, "metabolomics")) {
+        if (identical(model, "duplicate_correlation")) {
+            stop("metabolomics DE: de$pairing_model is 'duplicate_correlation', but ",
+                 "de$paired is not true. Set de$paired: true and de$pairing_col, or ",
+                 "remove de$pairing_model.", call. = FALSE)
+        }
+        return(NULL)
+    }
 
     de_files <- unlist(cfg$files[["de_table"]])
     if (length(de_files) > 0 && all(nzchar(de_files))) {
@@ -226,5 +270,12 @@ metab_de_pairing <- function(cfg, transform) {
              "is a log2 fold change only on log2 data. Set the transform to 'log2', ",
              "or set de$paired to false.", call. = FALSE)
     }
+    if (identical(model, "duplicate_correlation") && !identical(pairing$method, "limma")) {
+        stop("metabolomics DE: de$pairing_model 'duplicate_correlation' is a limma model, ",
+             "but de$method is '", pairing$method, "'. Use de$method 'limma', or remove ",
+             "de$pairing_model.", call. = FALSE)
+    }
+    # Only limma has a model to choose; the paired tests record none.
+    pairing$model <- if (identical(pairing$method, "limma")) model
     pairing
 }
