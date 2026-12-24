@@ -980,6 +980,92 @@ compute_cluster_gaps <- function(clusters_ordered) {
   cumsum(rl$lengths[-length(rl$lengths)])
 }
 
+#' Lay out the rows of the combined partition heatmap
+#'
+#' Clusters are stacked in cluster order. Within each cluster the features are
+#' hierarchically clustered on their values per sample, with 1 - Pearson
+#' correlation as the distance and Ward.D2 linkage. Rows a heatmap cannot draw
+#' ([heatmap_drawable_rows()]) are left out before the trees and the gaps are
+#' computed, so both refer to the rows on the page. The cluster assignments
+#' themselves are not changed.
+#'
+#' A correlation uses the samples both features were observed in. Where that
+#' leaves it undefined, the tree of that cluster cannot be computed.
+#'
+#' @param expr_mat features x samples expression matrix.
+#' @param clusters Named vector of cluster numbers (names = feature IDs).
+#' @return list with
+#'   \itemize{
+#'     \item \code{clusters}: \code{clusters} for the drawn features only, in
+#'       row order (the names are the row IDs).
+#'     \item \code{gaps_row}: gap positions between clusters.
+#'     \item \code{annotation_row}: row annotation data.frame (\code{Cluster}).
+#'     \item \code{trees}: named list of \code{hclust} objects, by cluster
+#'       number. A cluster with fewer than two drawn features, or whose tree
+#'       could not be computed, has no entry.
+#'   }
+#' @examples
+#' m <- rbind(a = c(1, 2, 3), b = c(3, 1, 2), c = c(1, 2, 4))
+#' names(build_partition_row_layout(m, c(a = 1, b = 1, c = 1))$clusters)
+build_partition_row_layout <- function(expr_mat, clusters) {
+  expr_mat <- as.matrix(expr_mat)
+  ids      <- intersect(names(clusters), rownames(expr_mat))
+  mat      <- expr_mat[ids, , drop = FALSE]
+  drawable <- ids[heatmap_drawable_rows(mat)]
+
+  trees   <- list()
+  ordered <- character(0)
+  for (ci in sort(unique(clusters[ids]))) {
+    feats <- drawable[clusters[drawable] == ci]
+    n_excluded <- sum(clusters[ids] == ci) - length(feats)
+    if (n_excluded > 0) {
+      message(sprintf(
+        "[partition heatmap] cluster %s: %d of %d features not drawn (zero or undefined variance)",
+        ci, n_excluded, n_excluded + length(feats)
+      ))
+    }
+    if (length(feats) >= 2) {
+      tree <- tryCatch(
+        {
+          # Not build_clustering_distance(): it reads an undefined correlation
+          # as 0, so one missing value would set a feature apart from all others.
+          # The warning (no variance in the shared samples) ends in the message below.
+          cors <- suppressWarnings(stats::cor(t(mat[feats, , drop = FALSE]),
+                                              use = "pairwise.complete.obs"))
+          stats::hclust(stats::as.dist(1 - cors), method = "ward.D2")
+        },
+        error = function(e) {
+          message(sprintf(
+            "[partition heatmap] cluster %s (%d features): ordered by feature ID, hierarchical clustering failed: %s",
+            ci, length(feats), conditionMessage(e)
+          ))
+          NULL
+        }
+      )
+      if (is.null(tree)) {
+        feats <- sort(feats, method = "radix")
+      } else {
+        trees[[as.character(ci)]] <- tree
+        feats <- tree$labels[tree$order]
+      }
+    }
+    ordered <- c(ordered, feats)
+  }
+
+  clusters_ordered <- clusters[ordered]
+  cluster_labels   <- paste0("C", clusters_ordered, recycle0 = TRUE)
+  list(
+    clusters       = clusters_ordered,
+    gaps_row       = compute_cluster_gaps(clusters_ordered),
+    annotation_row = data.frame(
+      # Levels in row order, so the legend reads C1, C2, ..., C10 and not C1, C10.
+      Cluster   = factor(cluster_labels, levels = unique(cluster_labels)),
+      row.names = ordered
+    ),
+    trees          = trees
+  )
+}
+
 #' Compute column gap positions from a sample annotation column
 #'
 #' Reads a group label per sample from \code{annot_col} (preserving the
@@ -1327,6 +1413,7 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     zscore_mat         = z_de,
     partition_clusters = NULL,
     partition_k        = NULL,
+    partition_order    = NULL,
     binary_best        = NULL
   )
   
@@ -1403,7 +1490,9 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
 #' @param out_dir parent directory (e.g. \code{<clustering>/Partition_clustering}).
 #' @param title_tag Optional text appended to every plot title of the step
 #'   ([tag_plot_title()]).
-#' @return list(files, plots, table_df, clusters, k)
+#' @return list(files, plots, table_df, clusters, k, row_order).
+#'   \code{row_order} holds the feature IDs of the combined heatmap, top to
+#'   bottom; features it cannot draw are absent from it but keep their cluster.
 .run_partition_step <- function(expr_mat, meta, de_features, cfg,
                                 annot_col, out_dir, title_tag = NULL) {
   ensure_dir(out_dir)
@@ -1427,30 +1516,23 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
   written  <- c(written, f_tbl)
   
   # (2) heatmap (no column reorder; gaps_col from existing meta order)
-  feats       <- names(part_res$clusters)
-  valid_feats <- intersect(feats, rownames(expr_mat))
-  mat_ord     <- expr_mat[valid_feats, ][order(part_res$clusters[valid_feats], valid_feats), ]
-  clusters_ordered <- part_res$clusters[rownames(mat_ord)]
-  
-  annot_row <- data.frame(
-    Cluster   = factor(paste0("C", clusters_ordered)),
-    row.names = rownames(mat_ord)
-  )
+  row_layout <- build_partition_row_layout(expr_mat, part_res$clusters)
+  row_order  <- names(row_layout$clusters)
   
   gaps_col <- compute_column_gaps_by_group(annot_col)
   
   f_hm <- file.path(part_dir, "Partition_clustering_heatmap.png")
   p_part <- plot_heatmap_core(
-    expr_mat       = mat_ord,
+    expr_mat       = expr_mat[row_order, , drop = FALSE],
     annotation_col = annot_col,
-    annotation_row = annot_row,
+    annotation_row = row_layout$annotation_row,
     title          = tag_plot_title(sprintf("Partition clustering (k=%d)", part_res$k),
                                     title_tag),
     scale_rows     = TRUE,
     cluster_rows   = FALSE,
     cluster_cols   = FALSE,
     max_rows       = NULL,
-    gaps_row       = compute_cluster_gaps(clusters_ordered),
+    gaps_row       = row_layout$gaps_row,
     gaps_col       = gaps_col
   )
   plots$partition_heatmap <- p_part
@@ -1463,7 +1545,8 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
     clusters       = part_res$clusters,
     annotation_col = annot_col,
     out_dir        = part_dir,
-    title_tag      = title_tag
+    title_tag      = title_tag,
+    row_layout     = row_layout
   )
   written <- c(written, per_clust_hm_files)
   
@@ -1490,11 +1573,12 @@ build_de_row_annotations <- function(summary_df, feature_ids, p_cutoff, log2fc_c
   written <- c(written, legacy_files)
   
   list(
-    files    = written,
-    plots    = plots,
-    table_df = table_df,
-    clusters = part_res$clusters,
-    k        = part_res$k
+    files     = written,
+    plots     = plots,
+    table_df  = table_df,
+    clusters  = part_res$clusters,
+    k         = part_res$k,
+    row_order = row_order
   )
 }
 

@@ -115,6 +115,7 @@ is worth testing that they print in the app's environment (see section 8).
 | Key | Type | Notes |
 |---|---|---|
 | `clust_partition` | integer (named) | cluster assignment per feature, as a named integer vector (names are feature IDs): from the partition clustering when it ran, otherwise the hierarchical tree cut at `k` |
+| `clust_partition_order` | character | optional: feature IDs in the row order of the partition heatmap, top to bottom. `NULL` when partition clustering did not run. See below. |
 | `clust_patterns` | list | binary clustering patterns |
 | `clust_patterns_list` | character | labels of the binary patterns that have at least one feature (e.g. `"010"`) |
 | `clust_heatmaps_by_pattern` | list | pheatmap objects per pattern |
@@ -122,6 +123,61 @@ is worth testing that they print in the app's environment (see section 8).
 | `clust_heatmap_hier_fig` | gtable | drawable figure extracted from `clust_heatmap_hier` |
 | `clust_heatmap_partition` | list | partition clustering heatmap |
 | `clust_heatmap_partition_fig` | gtable | drawable figure extracted from `clust_heatmap_partition` |
+
+#### `clust_partition_order`: the row order of the partition heatmap
+
+The pipeline is the single source of this order (ADR 0015). The rows of
+`clust_heatmap_partition_fig`, the per-cluster heatmap files and, where the
+workbook has it, `Partition_Order` all follow it. Clusters come one after the
+other by ascending number. Within a cluster, features follow a hierarchical
+clustering of their values per sample (1 - Pearson correlation, Ward.D2).
+
+`clust_partition` is not affected: it keeps its names, values and order, and
+still lists every assigned feature.
+
+| Case | In `clust_partition_order` |
+|---|---|
+| Zero or undefined variance (fewer than two observed values) | absent; the feature keeps its cluster in `clust_partition` |
+| Missing values, correlations computable | present, at its place in the tree. Each correlation uses the samples both features were observed in, before any display fill |
+| Cluster with one drawn feature | present once, at the cluster's place |
+| Cluster with no drawn feature | the cluster is absent |
+| Tree not computable (for example, two features with fewer than two samples in common) | the cluster's features are present in feature-ID order. Only the pipeline log says so |
+| Partition clustering did not run | `NULL`, also when `clust_partition` holds the cut hierarchical tree |
+| Older payload | the key is missing |
+
+**Reading it.**
+
+- Missing or `NULL`: keep the behaviour the app had before the key existed.
+- Present: check it before use. It is valid when it is a non-empty character
+  vector without `NA` or duplicates, every ID is in `names(clust_partition)`, and
+  the clusters are contiguous and ascending. When it is not, show a warning and
+  fall back to the earlier behaviour. The pipeline makes the same check
+  (`find_partition_order_problems()`), but only warns, so an invalid value can
+  reach the app.
+- Valid: use it as is, and do not cluster the rows again. A feature of
+  `clust_partition` that is absent from a valid order was left out on purpose;
+  do not add it back.
+- Subset it to the displayed matrix without reordering:
+
+```r
+ids <- payload[["clust_partition_order"]]
+ids <- ids[ids %in% rownames(payload$de_expr_norm)]
+mat <- payload$de_expr_norm[ids, , drop = FALSE]
+```
+
+  An ID can be absent from `de_expr_norm`: RNA-seq features listed in
+  `de.manual_include` are clustered even when they are not significant.
+
+Read both keys with `[[`. In a list without `clust_partition`,
+`payload$clust_partition` would return `clust_partition_order` (partial
+matching).
+
+**The key guarantees the order of the features, not the values shown.** The
+order is computed on the matrix the clustering ran on. `de_expr_norm` can differ
+from it: in metabolomics and lipidomics, missing values are filled with the
+feature's median for display, and in metabolomics the matrix can also hold
+pooled-QC samples, which the clustering leaves out. Clustering `de_expr_norm`
+again can therefore give another order.
 
 ### Configuration
 
@@ -859,6 +915,11 @@ If the app was written against an earlier payload, these are the differences.
     was called with. Additive: `padj_cutoff`, `log_fc_cutoff`, `fc_cutoff` and
     `de_stats` are unchanged. Absent from older payloads; read it with `[[` and
     `is.null()`.
+19. **New canonical key `clust_partition_order`** (section 3): the row order of
+    the partition heatmap. Additive and optional: `clust_partition` is unchanged,
+    and older payloads lack the key; read it with `[[` and `is.null()`. The rows
+    of `clust_heatmap_partition` and its figure now follow a hierarchical
+    clustering within each cluster; they were in feature-ID order.
 
 ## 8. Open items and questions for the app owner
 
