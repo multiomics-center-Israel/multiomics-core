@@ -233,12 +233,14 @@ write_diablo_results <- function(diablo_results, out_dir) {
         if (file.exists(stale)) unlink(stale)
     }
 
-    # The variable (correlation-circle) and interactive loadings plots are no
-    # longer drawn, so a rerun into an older directory would keep that run's
-    # copies beside the current results. Retire them the same way, by exact name.
+    # The variable (correlation-circle), interactive loadings and latent-space
+    # heatmap plots are no longer drawn, so a rerun into an older directory would
+    # keep that run's copies beside the current results. Retire them the same
+    # way, by exact name.
     for (stale in file.path(out_dir, c("diablo_variable_plot.png",
                                        "diablo_loadings_interactive.html",
-                                       "diablo_loadings_interactive.rds"))) {
+                                       "diablo_loadings_interactive.rds",
+                                       "diablo_feature_heatmap_latent.png"))) {
         if (file.exists(stale)) unlink(stale)
     }
 
@@ -424,14 +426,9 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
         # Resolve to original names via rowData
         rd <- as.data.frame(SummarizedExperiment::rowData(mae[[omics_name]]))
         display <- resolve_feature_display_names(rd, avail, omics_name, config)
-        display_rownames <- paste0("[", omics_name, "] ", display)
-        rownames(sub_mat) <- display_rownames
+        rownames(sub_mat) <- paste0("[", omics_name, "] ", display)
         all_expr[[omics_name]] <- sub_mat
         omics_labels <- c(omics_labels, rep(omics_name, nrow(sub_mat)))
-        # Track raw feature ID -> display name for latent heatmap
-        if (!exists("feat_id_to_display")) feat_id_to_display <- character(0)
-        feat_id_to_display <- c(feat_id_to_display,
-                                setNames(display_rownames, avail))
     }
 
     if (length(all_expr) == 0) {
@@ -489,7 +486,7 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
         show_annotation_name = FALSE
     )
 
-    # --- Heatmap 1: Euclidean distance clustering (standard) ---
+    # Rows and columns are clustered by Euclidean distance on the z-scores
     ht <- ComplexHeatmap::Heatmap(
         combined_z,
         name = "Z-score",
@@ -519,71 +516,6 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     })
     dev.off()
     message("DIABLO feature heatmap saved: ", out_png)
-
-    # --- Heatmap 2: Latent space distance clustering ---
-    # Use DIABLO component loadings to compute feature distances in latent space.
-    # This clusters features by their contribution to the DIABLO latent components,
-    # encouraging cross-omics intermixing since features from different omics that
-    # load similarly onto the same components will cluster together.
-    tryCatch({
-        # Build loading matrix from CSV data (feature x component loadings)
-        # Use feat_id_to_display to map raw CSV feature IDs to heatmap rownames
-        latent_mat <- NULL
-        all_hm_features <- rownames(combined_z)
-        for (csv_f in csv_files) {
-            omics_name <- sub("^diablo_top_features_(.*)\\.csv$", "\\1", basename(csv_f))
-            feat_df <- read.csv(csv_f, stringsAsFactors = FALSE)
-            comps <- unique(feat_df$component)
-            for (comp in comps) {
-                comp_df <- feat_df[feat_df$component == comp, ]
-                # Map raw feature IDs to display names used in heatmap
-                display_ids <- feat_id_to_display[comp_df$feature]
-                in_hm <- !is.na(display_ids) & display_ids %in% all_hm_features
-                if (any(in_hm)) {
-                    vals <- setNames(comp_df$loading[in_hm], display_ids[in_hm])
-                    col_name <- paste0(omics_name, "_", comp)
-                    if (is.null(latent_mat)) {
-                        latent_mat <- data.frame(row.names = all_hm_features)
-                    }
-                    latent_mat[[col_name]] <- vals[all_hm_features]
-                }
-            }
-        }
-
-        if (!is.null(latent_mat) && ncol(latent_mat) >= 2) {
-            latent_mat[is.na(latent_mat)] <- 0
-            latent_dist <- dist(as.matrix(latent_mat))
-            latent_clust <- hclust(latent_dist, method = "ward.D2")
-
-            ht_latent <- ComplexHeatmap::Heatmap(
-                combined_z,
-                name = "Z-score",
-                col = col_fun,
-                cluster_rows = latent_clust,
-                cluster_columns = TRUE,
-                show_column_names = FALSE,
-                row_names_side = "right",
-                row_names_gp = grid::gpar(fontsize = 7),
-                left_annotation = row_ha,
-                top_annotation = top_ha,
-                column_title = "DIABLO Features — Latent Space Clustering",
-                column_title_gp = grid::gpar(fontsize = 12, fontface = "bold"),
-                heatmap_legend_param = list(title = "Z-score"),
-              rect_gp = grid::gpar(col = NA)
-            )
-
-            out_png_latent <- file.path(diablo_dir, "diablo_feature_heatmap_latent.png")
-            png(out_png_latent, width = 12, height = plot_height, units = "in", res = 150)
-            # Closed even when draw() fails, and only this device: a device left
-            # open would take every later plot of the session.
-            latent_dev <- grDevices::dev.cur()
-            tryCatch(ComplexHeatmap::draw(ht_latent, merge_legend = TRUE),
-                     finally = grDevices::dev.off(latent_dev))
-            message("DIABLO latent space heatmap saved: ", out_png_latent)
-        }
-    }, error = function(e) {
-        message("Latent space heatmap failed: ", e$message)
-    })
 
     out_png
 }
