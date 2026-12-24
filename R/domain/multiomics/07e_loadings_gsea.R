@@ -275,7 +275,8 @@ axis_orientation <- function(scores, conditions, axis) {
 #'
 #' The gene-set source follows \code{enrich_feature_list()}: KEGG through
 #' clusterProfiler, keyed on NCBI gene ids, when the organism has a KEGG code
-#' and an OrgDb; otherwise the view's configured GMTs, one collection per file
+#' and an OrgDb (from \code{enrichment.kegg_gmt} when that is set, see
+#' \code{load_kegg_gene_sets()}); otherwise the view's configured GMTs, one collection per file
 #' as \code{load_gene_sets()} builds them, scored by the core fgsea in
 #' \code{run_pathway_analysis()}. Every call is seeded. A configured GMT that
 #' does not exist is skipped with a warning; the others are still scored.
@@ -289,12 +290,15 @@ axis_orientation <- function(scores, conditions, axis) {
 #' @param min_size,max_size Gene-set size bounds.
 #' @param seed Seed for the stochastic scoring.
 #' @param exclude_classes KEGG BRITE classes to drop after scoring, or NULL.
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return Data frame with `pathway`, `ID`, `NES`, `ES`, `pvalue`, `padj`,
 #'   `setSize`, `leadingEdge`, `database`, `method`; NULL when nothing scored,
 #'   including when none of the configured GMTs exists.
 gene_loadings_gsea <- function(values, omics_type, harmonization_res, config,
                                kegg_org, org_db, min_size, max_size, seed,
-                               exclude_classes = NULL) {
+                               exclude_classes = NULL,
+                               kegg_sets = load_kegg_gene_sets(config)) {
     keys <- .resolve_feature_ids_aligned(names(values), harmonization_res, omics_type)
 
     if (!is.null(kegg_org) && !is.null(org_db)) {
@@ -319,14 +323,15 @@ gene_loadings_gsea <- function(values, omics_type, harmonization_res, config,
         }
         message("    GSEA (KEGG, clusterProfiler): ", length(ranks), " ranked genes")
 
+        force(kegg_sets)
         res <- tryCatch(
-            withr::with_seed(seed, clusterProfiler::gseKEGG(
-                geneList = ranks, organism = kegg_org, keyType = "ncbi-geneid",
+            withr::with_seed(seed, kegg_gsea(
+                ranks, kegg_org, kegg_sets = kegg_sets, key_type = "ncbi-geneid",
                 minGSSize = min_size, maxGSSize = max_size,
                 pvalueCutoff = 1, pAdjustMethod = "BH", verbose = FALSE,
                 seed = FALSE)),
             error = function(e) {
-                message("    clusterProfiler::gseKEGG failed: ", conditionMessage(e))
+                message("    KEGG GSEA failed: ", conditionMessage(e))
                 NULL
             })
         if (is.null(res)) return(NULL)
@@ -602,7 +607,7 @@ run_loadings_gsea_entries <- function(entries, ctx, out_dir, combined_name) {
                 e$values, e$omics, ctx$harmonization_res, ctx$config,
                 kegg_org = ctx$kegg_org, org_db = ctx$org_db,
                 min_size = ctx$min_size, max_size = ctx$max_size, seed = ctx$seed,
-                exclude_classes = ctx$exclude_classes)
+                exclude_classes = ctx$exclude_classes, kegg_sets = ctx$kegg_sets)
         } else {
             NULL
         }
@@ -646,8 +651,12 @@ run_loadings_gsea_entries <- function(entries, ctx, out_dir, combined_name) {
 #' @param harmonization_res Output from mod_multiomics_harmonization().
 #' @param config Full config object.
 #' @param out_dir Loadings-enrichment output directory.
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return List with `diablo` and `mofa` combined tables (either may be NULL).
-run_loadings_gsea <- function(integration_res, harmonization_res, config, out_dir) {
+run_loadings_gsea <- function(integration_res, harmonization_res, config, out_dir,
+                              kegg_sets = load_kegg_gene_sets(config)) {
+    force(kegg_sets)
     # Cleared up front, for both integrations: the method record will say
     # "gsea", so a previous run's files left behind by an integration that is
     # now absent, or by a failure further down, would be reported as current.
@@ -691,6 +700,7 @@ run_loadings_gsea <- function(integration_res, harmonization_res, config, out_di
     ctx <- list(
         harmonization_res = harmonization_res, config = config,
         kegg_org = get_kegg_organism(organism), org_db = get_organism_db(organism),
+        kegg_sets = kegg_sets,
         min_size = settings$min_size, max_size = settings$max_size,
         seed = settings$seed, exclude_classes = exclude_classes,
         cpd_pathways = cpd_pathways,

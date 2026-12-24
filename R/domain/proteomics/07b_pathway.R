@@ -217,7 +217,7 @@ prepare_proteomics_gene_sets <- function(de_tables, config) {
     # ------------------------------------------------------------------
     # Load gene sets (using SYMBOL keytype — proteomics IDs are gene symbols)
     # ------------------------------------------------------------------
-    databases <- pw_cfg$databases %||% c("GO", "KEGG", "Reactome")
+    databases <- resolve_pathway_databases(pw_cfg, "proteomics")
     # gmt_file may be a single path or a list of paths (e.g. GO + KEGG); resolve
     # each relative entry against the raw data dir, leave absolute ones as-is.
     gmt_file  <- pw_cfg$gmt_file
