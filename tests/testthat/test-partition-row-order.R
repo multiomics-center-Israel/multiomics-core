@@ -1,7 +1,8 @@
 # Row order of the partition heatmaps.
 #
 # Features are assigned to clusters on group means; inside each cluster the rows
-# follow a hierarchical clustering on the per-sample values. The combined
+# follow a hierarchical clustering on the per-sample values (1 - Pearson
+# correlation, Ward.D2). The combined
 # heatmap (report, Shiny payload), the per-cluster heatmaps and the Excel
 # Partition_Order must all show that one order. These tests read the order and
 # the gaps from the drawn grobs, not from the arguments. All data is synthetic.
@@ -140,9 +141,11 @@ test_that("in every omics module the combined heatmap stacks the per-cluster hea
         clusters <- res$objects$clusters
         expect_length(unique(clusters), 3)
 
-        # Reference: pheatmap's own clustering of each cluster's features.
+        # Reference: pheatmap's own correlation distance and Ward.D2.
         reference <- unlist(lapply(1:3, function(ci) {
             ph <- pheatmap::pheatmap(m[names(clusters)[clusters == ci], ], scale = "row",
+                                     clustering_distance_rows = "correlation",
+                                     clustering_method = "ward.D2",
                                      cluster_cols = FALSE, silent = TRUE)
             ph$tree_row$labels[ph$tree_row$order]
         }))
@@ -194,13 +197,33 @@ test_that("rows that cannot be drawn move neither the order nor the gaps, in eve
     }
 })
 
+test_that("rows are ordered by the shape of the profile, not by its Euclidean distance", {
+    # Expected heights by hand: with 1 - Pearson correlation, "a" and "b" (the
+    # same profile on another scale) are 0 apart and "c", the mirror of "a", is
+    # 2 from both. Ward.D2 then joins c to {a, b} at sqrt((4 * 2^2 - 0) / 3).
+    m <- rbind(a = c(1, 2, 3, 4), c = c(4, 3, 2, 1), b = c(10, 20, 30, 40))
+    colnames(m) <- paste0("S", 1:4)
+    tree <- build_partition_row_layout(m, c(a = 1L, c = 1L, b = 1L))$trees[["1"]]
+    expect_identical(tree$method, "ward.D2")
+    expect_equal(tree$height, c(0, sqrt(16 / 3)))
+})
+
+test_that("a missing value is left out of the correlation, not read as no correlation", {
+    m <- rbind(a = c(1, 2, 3, 4, 5), b = c(2, 4, NA, 8, 10), c = c(5, 1, 4, 2, 3))
+    colnames(m) <- paste0("S", 1:5)
+    tree <- build_partition_row_layout(m, c(a = 1L, b = 1L, c = 1L))$trees[["1"]]
+    # a and b agree on every sample they share.
+    expect_equal(tree$height[1], 0)
+    expect_setequal(tree$labels[-tree$merge[1, ]], c("a", "b"))
+})
+
 test_that("tied distances and identical profiles are drawn in one order", {
     skip_if_not_installed("pheatmap")
     x <- pro_edge_case()
     tied <- names(x$clusters)[x$clusters == 2]
-    d <- stats::dist(zscore_rows(x$m[tied, ]))
+    d <- signif(zapsmall(stats::as.dist(1 - stats::cor(t(x$m[tied, ])))), 8)
     expect_gt(sum(d == 0), 1)
-    expect_gt(sum(duplicated(signif(d[d > 0], 8))), 1)
+    expect_gt(sum(duplicated(d[d > 0])), 1)
 
     # Whatever order the assignments arrive in, the two views agree.
     for (ids in list(tied, rev(tied), sort(tied))) {

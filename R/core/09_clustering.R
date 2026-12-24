@@ -983,11 +983,14 @@ compute_cluster_gaps <- function(clusters_ordered) {
 #' Lay out the rows of the combined partition heatmap
 #'
 #' Clusters are stacked in cluster order. Within each cluster the features are
-#' hierarchically clustered on their row-scaled values per sample (Euclidean
-#' distance, complete linkage: what pheatmap does by default). Rows a heatmap
-#' cannot draw ([heatmap_drawable_rows()]) are left out before the trees and the
-#' gaps are computed, so both refer to the rows on the page. The cluster
-#' assignments themselves are not changed.
+#' hierarchically clustered on their values per sample, with 1 - Pearson
+#' correlation as the distance and Ward.D2 linkage. Rows a heatmap cannot draw
+#' ([heatmap_drawable_rows()]) are left out before the trees and the gaps are
+#' computed, so both refer to the rows on the page. The cluster assignments
+#' themselves are not changed.
+#'
+#' A correlation uses the samples both features were observed in. Where that
+#' leaves it undefined, the tree of that cluster cannot be computed.
 #'
 #' @param expr_mat features x samples expression matrix.
 #' @param clusters Named vector of cluster numbers (names = feature IDs).
@@ -1023,8 +1026,14 @@ build_partition_row_layout <- function(expr_mat, clusters) {
     }
     if (length(feats) >= 2) {
       tree <- tryCatch(
-        stats::hclust(stats::dist(zscore_rows(mat[feats, , drop = FALSE])),
-                      method = "complete"),
+        {
+          # Not build_clustering_distance(): it reads an undefined correlation
+          # as 0, so one missing value would set a feature apart from all others.
+          # The warning (no variance in the shared samples) ends in the message below.
+          cors <- suppressWarnings(stats::cor(t(mat[feats, , drop = FALSE]),
+                                              use = "pairwise.complete.obs"))
+          stats::hclust(stats::as.dist(1 - cors), method = "ward.D2")
+        },
         error = function(e) {
           message(sprintf(
             "[partition heatmap] cluster %s (%d features): ordered by feature ID, hierarchical clustering failed: %s",

@@ -130,8 +130,7 @@ The pipeline is the single source of this order (ADR 0015). The rows of
 `clust_heatmap_partition_fig`, the per-cluster heatmap files and, where the
 workbook has it, `Partition_Order` all follow it. Clusters come one after the
 other by ascending number. Within a cluster, features follow a hierarchical
-clustering (Euclidean distance, complete linkage) of their row-scaled values
-per sample.
+clustering of their values per sample (1 - Pearson correlation, Ward.D2).
 
 `clust_partition` is not affected: it keeps its names, values and order, and
 still lists every assigned feature.
@@ -139,10 +138,10 @@ still lists every assigned feature.
 | Case | In `clust_partition_order` |
 |---|---|
 | Zero or undefined variance (fewer than two observed values) | absent; the feature keeps its cluster in `clust_partition` |
-| Missing values, distances computable | present, at its place in the tree. The tree uses the observed values, before any display fill |
+| Missing values, correlations computable | present, at its place in the tree. Each correlation uses the samples both features were observed in, before any display fill |
 | Cluster with one drawn feature | present once, at the cluster's place |
 | Cluster with no drawn feature | the cluster is absent |
-| Tree not computable (for example, two features with no sample in common) | the cluster's features are present in feature-ID order. Only the pipeline log says so |
+| Tree not computable (for example, two features with fewer than two samples in common) | the cluster's features are present in feature-ID order. Only the pipeline log says so |
 | Partition clustering did not run | `NULL`, also when `clust_partition` holds the cut hierarchical tree |
 | Older payload | the key is missing |
 
