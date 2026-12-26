@@ -148,6 +148,22 @@ test_that("each layer's pathway databases resolve with that layer's default", {
     expect_length(resolve_pathway_databases(list(databases = list()), "rna"), 0)
 })
 
+test_that("the all shorthand expands as load_gene_sets() expands it", {
+    expect_equal(resolve_pathway_databases(list(databases = list("all")), "rna"),
+                 c("GO", "KEGG", "Reactome"))
+    expect_equal(resolve_pathway_databases(list(databases = list("GO", "all")),
+                                           "proteomics"),
+                 c("GO", "KEGG", "Reactome"))
+})
+
+test_that("a layer asking for all is flagged as downloading KEGG", {
+    cfg <- layer_config(rna_pathway = list(databases = list("all")),
+                        prot_pathway = list(databases = list("GO")))
+    expect_equal(layers_with_kegg_download(cfg, c("transcriptomics", "proteomics")),
+                 "transcriptomics")
+    expect_error(assert_layer_kegg_local(cfg, "transcriptomics"), "all")
+})
+
 test_that("layers left on the default or naming KEGG are flagged", {
     cfg <- layer_config(rna_pathway = list(),
                         prot_pathway = list(databases = list("GO", "KEGG")))
