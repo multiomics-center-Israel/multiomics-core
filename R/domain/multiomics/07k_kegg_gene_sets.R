@@ -195,8 +195,8 @@ assert_layer_kegg_local <- function(config, omics_type) {
     key <- c(transcriptomics = "rna", proteomics = "proteomics")[[omics_type]]
     stop("modes.multiomics.enrichment.kegg_gmt is set, but the ", omics_type,
          " pathway results that cross-omics enrichment reuses were scored on the ",
-         "online KEGG download (modes.", key, ".pathway.databases includes KEGG, ",
-         "or defaults to it). Remove KEGG from that list and give the KEGG GMT as ",
+         "online KEGG download (modes.", key, ".pathway.databases includes KEGG or ",
+         "\"all\", or defaults to it). List the collections without KEGG and give the KEGG GMT as ",
          "modes.", key, ".pathway.gmt_file, so every layer uses the same release; ",
          "or remove kegg_gmt to keep the download everywhere.", call. = FALSE)
 }
