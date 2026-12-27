@@ -164,6 +164,9 @@ modes:
         # harmonization: false           # "Data Harmonization" section, heading included
         # sample_concordance: false      # "Sample Concordance Across Omics" section
         # mechanistic: false             # "Mechanistic & Causal Inference" section
+        # compound_enrichment: false     # metabolomics compound ORA and GSEA sections
+        # loadings_enrichment: false     # "Loadings-Based Pathway Enrichment" section
+        # consensus: false               # "Consensus Analysis" section
 
     # --- Feature selection for integration ---
     feature_selection:

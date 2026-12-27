@@ -13,7 +13,7 @@ Which route runs depends on the config. The two are never mixed: a bundle-mode c
 | Config | `modes.multiomics` **plus** at least two single-omics modes in the same file | `modes.multiomics.bundles` (one bundle directory per omics, given by path), **no** single-omics modes |
 | Input | This run's single-omics targets (`rna_pre`, `prot_de_res`, …); RNA-seq, proteomics, metabolomics | Finished, checksummed bundles from earlier single-omics runs; RNA-seq, proteomics, metabolomics and lipidomics |
 | Samples | Harmonised MAE, samples common to all omics | Union-sample MAE linked by canonical IDs; each engine applies its own sample rule |
-| Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; no report yet |
+| Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; then the RNA-protein comparison, the pathway steps (opt-in) and the report |
 | Feature selection | `variance`, `de` or `combined` | `variance` only, so labels are never used |
 | MOFA2 | Missing values set to 0 (issue #477); may fall back to basilisk | Missing values kept as NA; needs `RETICULATE_PYTHON` ([MOFA2 setup](../../../docs/mofa2_setup.md)); never basilisk |
 | Defined in | `pipe_multiomics()`, `mod_multiomics_integration()` | `pipe_multiomics_bundle_inputs()`, `00b_bundle_inputs.R`, `04c_engine_inputs.R`, `mod_multiomics_engine()` |
@@ -29,7 +29,16 @@ modes:
       proteomics:   "/abs/path/outputs/bundles/proteomics/<bundle_id>"
       metabolomics: "/abs/path/outputs/bundles/metabolomics/<bundle_id>"
     # optional: samples (file, biological), contrasts, organism, integration (methods, mofa2, diablo, snf)
+    # optional, pathway steps and RNA-protein comparison:
+    gene_protein_mapping_file: "/abs/path/gene_protein_mapping.csv"   # gene_id, protein_id[, gene_symbol]
+    rna_protein_correlation: { pathway_gmt: "/abs/path/KEGG.gmt" }    # scatter by pathway
+    enrichment:
+      run_enrichment: true             # cross-enrichment, MultiGSEA, Multi-ORA
+      kegg_gmt: "/abs/path/KEGG.gmt"   # local KEGG sets; without it KEGG is downloaded
+      pathview: { run_pathview: true, top_n: 5 }   # maps are always downloaded
 ```
+
+**Pathway steps, RNA-protein comparison and report** use the legacy route's functions; `00c_bundle_analysis_inputs.R` builds their inputs from the bundles, and nothing is refitted. Each layer's stored pathway tables are reused when its bundle has a pathway part, otherwise KEGG is scored from its DE table. Protein log2FC is the stored unrounded value, and hits follow each layer's own cut-offs in the RNA-protein comparison (Multi-ORA keeps its own rule: adjusted p < 0.05, or raw p < 0.05 when fewer than 5 pass). Lipids take no part in these steps, because lipid names are not KEGG compounds. Loadings enrichment, consensus, foundational and mechanistic steps run on the legacy route only.
 
 A lipidomics bundle (`lipidomics: "<path>"`) is selected like the others. Three things differ from the other omics, all decided by the bundle rather than guessed:
 
@@ -55,6 +64,7 @@ R/pipeline/multiomics/ → {targets} orchestration
 |------|---------|
 | `00_inputs.R` | Load preprocessed data from single-omics pipelines (legacy route) |
 | `00b_bundle_inputs.R` | Bundle route: load and validate bundles, link samples, pair contrasts, build the union MAE |
+| `00c_bundle_analysis_inputs.R` | Bundle route: legacy-shaped inputs for the pathway, RNA-protein and report steps |
 | `01_id_mapping.R` | Gene-protein ID mapping via symbols or custom file |
 | `02_mae.R` | MultiAssayExperiment construction & feature harmonization |
 | `03_feature_selection.R` | Select informative features for integration (DE/variance-based) |
@@ -76,6 +86,7 @@ R/pipeline/multiomics/ → {targets} orchestration
 | `03_mod_concordance.R` | Concordance analysis across omics |
 | `04_mod_enrichment.R` | Cross-omics pathway meta-analysis |
 | `05_mod_report.R` | Generate final integration report |
+| `10_mod_bundle_analyses.R` | Bundle route: analysis inputs, MultiGSEA + Multi-ORA, RNA-protein comparison |
 
 ## Pipeline Orchestration (R/pipeline/multiomics/)
 

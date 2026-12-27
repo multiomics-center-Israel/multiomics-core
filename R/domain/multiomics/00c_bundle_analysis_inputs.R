@@ -205,7 +205,9 @@ bundle_analysis_config <- function(loaded, contrast_names, config) {
     out$modes$multiomics$gene_protein_mapping_file <-
         resolve_input_path(config, config$modes$multiomics$gene_protein_mapping_file)
     # Legacy-route steps bundle mode does not run: no empty sections for them.
-    off <- list(mechanistic = FALSE, sample_concordance = FALSE)
+    off <- list(mechanistic = FALSE, sample_concordance = FALSE, consensus = FALSE,
+                loadings_enrichment = FALSE)
+    if (!"metabolomics" %in% names(loaded$bundles)) off$compound_enrichment <- FALSE
     out$modes$multiomics$report$sections <-
         utils::modifyList(config$modes$multiomics$report$sections %||% list(), off)
     out

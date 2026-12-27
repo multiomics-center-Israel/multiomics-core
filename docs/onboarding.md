@@ -202,7 +202,7 @@ rebuilds only what your changes affect. Some exceptions:
   the template default) it builds no preprocessed data or DE for integration.
 - **When a `multiomics:` block is present (legacy route),** the single-omics modes skip their QC,
   reports and exports. They still build inputs, preprocessing, DE and some enrichment: RNA-seq and proteomics pathway enrichment, and metabolomics feature selection, enrichment and, when enabled, mummichog.
-- **Bundle mode** (`modes.multiomics.bundles`) is the other route: it reads finished bundles from earlier single-omics runs, so the config holds no single-omics modes (the plan stops if it does). It runs MOFA2, DIABLO and SNF as separate targets, each recording `ok`, `skipped` or `failed` with a reason in `integration/<engine>/engine_status.csv`. It has no HTML report yet. See [the two routes](../R/domain/multiomics/README.md#two-input-routes) and, for MOFA2, [MOFA2 setup](mofa2_setup.md).
+- **Bundle mode** (`modes.multiomics.bundles`) is the other route: it reads finished bundles from earlier single-omics runs, so the config holds no single-omics modes (the plan stops if it does). It runs MOFA2, DIABLO and SNF as separate targets, each recording `ok`, `skipped` or `failed` with a reason in `integration/<engine>/engine_status.csv`. It then compares RNA and protein log2FC, runs the pathway steps when `enrichment.run_enrichment` is true, and writes `report_multiomics.html`. See [the two routes](../R/domain/multiomics/README.md#two-input-routes) and, for MOFA2, [MOFA2 setup](mofa2_setup.md).
 
 To build one mode, filter by target prefix:
 
