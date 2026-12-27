@@ -443,6 +443,23 @@ validate_multiomics_bundle_config <- function(multiomics_cfg) {
         }
     }
 
+    enr <- multiomics_cfg$enrichment
+    assert_known_keys(enr, .BUNDLE_ENRICHMENT_KEYS, "config$modes$multiomics$enrichment",
+                      hint = "Loadings enrichment and enzyme-metabolite pairs run on the legacy route only.")
+    flag <- function(x, at) {
+        if (!is.null(x) && !(is.logical(x) && length(x) == 1 && !is.na(x))) {
+            fail(at, " must be true or false.")
+        }
+    }
+    flag(enr$run_enrichment, "enrichment$run_enrichment")
+    flag(enr$multigsea$run_multigsea, "enrichment$multigsea$run_multigsea")
+    flag(enr$pathview$run_pathview, "enrichment$pathview$run_pathview")
+    flag(multiomics_cfg$require_one_to_one_mapping, "require_one_to_one_mapping")
+    map_file <- multiomics_cfg$gene_protein_mapping_file
+    if (!is.null(map_file) && !one_string(map_file)) {
+        fail("gene_protein_mapping_file must be one path.")
+    }
+
     if (!is.null(multiomics_cfg$organism) && !one_string(multiomics_cfg$organism)) {
         fail("organism must be one name.")
     }

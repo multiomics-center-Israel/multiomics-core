@@ -1461,6 +1461,10 @@ compute_group_stat_columns <- function(expr, sample_meta, sample_id_col,
     meta_grp <- as.character(sample_meta[[factor_col]])
     col_grp  <- meta_grp[match(colnames(expr), meta_ids)]
 
+    # The sample order of the table, so the group columns read like the sample
+    # columns beside them; groups without samples come last.
+    groups <- c(intersect(unique(col_grp), groups), setdiff(groups, col_grp))
+
     stat_list <- lapply(groups, function(g) {
         cols <- which(col_grp == g)
         if (length(cols) == 0L) {

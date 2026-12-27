@@ -98,6 +98,10 @@ load_selected_bundles <- function(config) {
         parts <- lapply(stats::setNames(need, need), function(nm) {
             readRDS(file.path(p, m$parts[[nm]]$file))
         })
+        # Optional: only runs with a pathway step write this part.
+        if (!is.null(m$parts$pathway)) {
+            parts$pathway <- readRDS(file.path(p, m$parts$pathway$file))
+        }
         bundles[[om]] <- c(list(manifest = m, path = p), parts)
     }
     provenance <- do.call(rbind, lapply(names(bundles), function(om) {

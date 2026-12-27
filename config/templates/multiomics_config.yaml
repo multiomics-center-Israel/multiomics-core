@@ -144,6 +144,15 @@ modes:
     # Require 1:1 gene-protein mapping (removes ambiguous mappings)
     require_one_to_one_mapping: false
 
+    # --- Per-pathway RNA vs protein log2FC scatter ---
+    # Optional. One GMT whose pathways the report offers in an interactive
+    # RNA log2FC vs protein log2FC scatter, ordered by within-pathway Pearson r
+    # (pathways with at least min_pairs mapped pairs). Joined on gene symbol, so the
+    # GMT must list symbols. Unset = the view is not produced.
+    # rna_protein_correlation:
+    #   pathway_gmt: "proteomics/kegg_hsa.gmt"   # relative to paths.raw
+    #   min_pairs: 11                            # pairs a pathway needs; default 11 (>10)
+
     # --- Report sections ---
     # Optional per-section switches, for dropping a section a project cannot
     # interpret without editing the shared template. Every section is ON unless
@@ -151,11 +160,13 @@ modes:
     # does) renders the report exactly as before.
     report:
       sections:
-        # translation_efficiency: false  # protein log2FC - RNA log2FC panels
         # group_distance: true           # per-sample within vs cross-group distance (off unless true)
         # harmonization: false           # "Data Harmonization" section, heading included
         # sample_concordance: false      # "Sample Concordance Across Omics" section
         # mechanistic: false             # "Mechanistic & Causal Inference" section
+        # compound_enrichment: false     # metabolomics compound ORA and GSEA sections
+        # loadings_enrichment: false     # "Loadings-Based Pathway Enrichment" section
+        # consensus: false               # "Consensus Analysis" section
 
     # --- Feature selection for integration ---
     feature_selection:
@@ -207,6 +218,21 @@ modes:
       #   - "Circulatory system"      # one subcategory, keeping the rest
       # Empty by default: nothing is excluded unless a project asks.
       exclude_pathway_classes: []
+
+      # --- KEGG gene sets from a local file instead of the KEGG API ---
+      # One GMT of KEGG pathways (members as gene symbols or NCBI gene ids;
+      # symbols are translated through the organism's OrgDb). When set,
+      # multi-ORA, the loadings ORA/GSEA and the cross-omics KEGG enrichment
+      # computed here use it. Cross-omics enrichment reuses the RNA and
+      # proteomics layers' own pathway results when they exist, all their
+      # collections included, and does not rescore them; those follow each
+      # layer's pathway config. So the run stops if such a layer still requests
+      # built-in KEGG (pathway.databases includes "KEGG", the default): give the
+      # layer the KEGG GMT as pathway.gmt_file and leave KEGG out of databases.
+      # Relative paths resolve against paths.raw. A path that does not exist
+      # stops the run. null keeps the online download. Pathway maps (pathview)
+      # and compound pathways are not affected.
+      kegg_gmt: null
 
       # --- Top pathways of one layer, looked up in another ---
       # Exploratory, off by default. For every pair of layers, both

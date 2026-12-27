@@ -7,15 +7,26 @@
 #' This module provides:
 #'   1. Per-gene expression correlation (abundance vs abundance)
 #'   2. Differential concordance (log2FC vs log2FC)
-#'   3. Translation efficiency analysis
 #'
 #' @name rna_protein_correlation
 NULL
 
 
+#' Delete the RNA-protein outputs of an earlier run
+#'
+#' @param out_dir The \code{rna_protein_correlation} directory, or NULL.
+#' @return Invisibly TRUE.
+clear_rna_protein_outputs <- function(out_dir) {
+    if (is.null(out_dir)) return(invisible(TRUE))
+    unlink(file.path(out_dir, c("plots", "tables", "per_contrast")), recursive = TRUE)
+    invisible(TRUE)
+}
+
+
 #' Run RNA-protein correlation analysis
 #'
-#' @param mae MultiAssayExperiment object with aligned samples
+#' @param mae MultiAssayExperiment object with aligned samples, or NULL to
+#'   compare the DE results only
 #' @param de_results Named list of DE results per omics (requires transcriptomics and proteomics)
 #' @param gene_protein_mapping Data frame mapping genes to proteins (must have columns:
 #'   omics, feature_id, gene_symbol)
@@ -28,8 +39,13 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     message("Running RNA-Protein correlation analysis...")
 
+    # The report finds these files by name, so a run that ends early must not
+    # leave the previous run's to be shown as current.
+    clear_rna_protein_outputs(out_dir)
+
     # Convert MAE to legacy format for easier access
-    mae_data <- .mae_to_legacy(mae, de_results, gene_protein_mapping)
+    # Without a MAE (bundle mode) only the DE comparison below runs.
+    mae_data <- if (!is.null(mae)) .mae_to_legacy(mae, de_results, gene_protein_mapping)
 
     # Create output directories if specified
     if (!is.null(out_dir)) {
@@ -128,37 +144,19 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
             message("  Skipping expression correlation: features not harmonized and no gene mapping")
         }
 
-        # Save results and plots if correlations were computed
         if (exists("correlations") && length(correlations) > 0) {
+            # Only the summary scalar is kept, for the foundational summary.
+            # The per-gene histogram is no longer drawn: with no pairing term
+            # it mostly tracks between-sample differences (e.g. cell line)
+            # shared by both layers, not the contrast, and it read as RNA-protein
+            # agreement where the log2FC comparison showed none. The checkable
+            # artifact is tables/rna_protein_log2FC_pairs.csv, written after the
+            # DE join.
             cor_df <- data.frame(
                 gene_symbol = names(correlations),
                 correlation = correlations,
                 stringsAsFactors = FALSE
             )
-
-            if (!is.null(out_dir)) {
-                # The per-gene across-sample correlation is deliberately NOT
-                # written any more. Its feature ids are the harmonized MAE
-                # rownames (GENE_1, GENE_2, ...), which trace back to neither a
-                # gene nor a protein, and with the samples paired arbitrarily
-                # across omics the per-gene coefficient is not interpretable.
-                # The summary scalar is still computed below for the
-                # foundational summary. The checkable artifact is
-                # tables/rna_protein_log2FC_pairs.csv, written after the DE join.
-                p <- ggplot2::ggplot(cor_df, ggplot2::aes(x = correlation)) +
-                    ggplot2::geom_histogram(bins = 50, fill = "steelblue",
-                                            color = "white", alpha = 0.7) +
-                    ggplot2::geom_vline(xintercept = 0, color = "red", linetype = "dashed") +
-                    ggplot2::theme_minimal() +
-                    ggplot2::labs(
-                        title = "RNA-Protein Expression Correlation Distribution",
-                        x = "Pearson Correlation",
-                        y = "Count"
-                    )
-                ggplot2::ggsave(file.path(out_dir, "plots", "rna_protein_concordance.png"),
-                                p, width = 8, height = 6, dpi = 150)
-            }
-
             summary_stats$n_genes <- length(correlations)
             summary_stats$mean_cor <- mean(correlations)
             summary_stats$median_cor <- median(correlations)
@@ -178,9 +176,21 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     de_concordance_list <- list()
 
-    # Load all precomputed DE tables (one per contrast)
-    rna_de_tables <- .load_all_precomputed_de(config, "rna")
-    prot_de_tables <- .load_all_precomputed_de(config, "proteomics")
+    # The layers' own DE results come first: they hold every contrast, whether
+    # the layer fitted its model or loaded stored tables. Reading files.de_table
+    # here instead saw only one-file-per-contrast CSVs, so a wide summary table
+    # (or a TSV) fell through to the first-contrast fallback below.
+    rna_de_tables <- .de_tables_by_contrast(de_results$transcriptomics, "rna", config)
+    prot_de_tables <- .de_tables_by_contrast(de_results$proteomics, "proteomics", config)
+    # Per layer: one layer without usable DE results must not discard the other's.
+    if (length(rna_de_tables) == 0) {
+        message("  DE concordance: RNA DE results not usable; RNA hits fall back to padj < 0.05 alone")
+        rna_de_tables <- .load_all_precomputed_de(config, "rna")
+    }
+    if (length(prot_de_tables) == 0) {
+        message("  DE concordance: protein DE results not usable; protein hits fall back to padj < 0.05 alone")
+        prot_de_tables <- .load_all_precomputed_de(config, "proteomics")
+    }
 
     # Fall back to extracted single-table if precomputed not available.
     # The label comes from the design rather than a literal "contrast_1", which
@@ -201,7 +211,33 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
         }
     }
 
-    # Match RNA and protein DE tables by position (contrast order from config)
+    # Pair contrasts on normalize_contrast_key(), the key the other cross-layer
+    # steps use, since the layers may spell one comparison differently and list
+    # contrasts in different orders. Named tables that share no key are not
+    # paired at all: pairing them by position would correlate one comparison
+    # with another under the first one's name. Position is kept only for
+    # unnamed tables.
+    rna_nm <- names(rna_de_tables)
+    prot_nm <- names(prot_de_tables)
+    if (!is.null(rna_nm) && !is.null(prot_nm)) {
+        rna_key <- normalize_contrast_key(rna_nm)
+        prot_key <- normalize_contrast_key(prot_nm)
+        twice <- c(rna_nm[rna_key %in% rna_key[duplicated(rna_key)]],
+                   prot_nm[prot_key %in% prot_key[duplicated(prot_key)]])
+        if (length(twice) > 0) {
+            stop("RNA-protein DE concordance: contrast names of one layer cannot be told ",
+                 "apart after normalisation: ", paste(twice, collapse = ", "), call. = FALSE)
+        }
+        shared <- intersect(rna_key, prot_key)
+        unpaired <- c(rna_nm[!rna_key %in% shared], prot_nm[!prot_key %in% shared])
+        if (length(unpaired) > 0) {
+            warning("RNA-protein DE concordance: contrasts in only one layer, not compared: ",
+                    paste(unpaired, collapse = ", "), call. = FALSE)
+        }
+        rna_de_tables <- rna_de_tables[match(shared, rna_key)]
+        prot_de_tables <- setNames(prot_de_tables[match(shared, prot_key)],
+                                   names(rna_de_tables))
+    }
     n_contrasts <- min(length(rna_de_tables), length(prot_de_tables))
 
     # The wide gene_protein_mapping, not the long-form gene_mapping built by
@@ -243,7 +279,18 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
         # Also save a combined summary plot to the main plots dir
         if (length(de_concordance_list) > 0 && !is.null(out_dir)) {
             .save_combined_de_scatter(de_concordance_list, out_dir)
-            .write_log2fc_pairs_table(de_concordance_list, out_dir)
+            .write_de_correlation_summary(de_concordance_list, out_dir)
+            pairs_file <- .write_log2fc_pairs_table(de_concordance_list, out_dir)
+            # Read back the written table so the pathway view is built from
+            # exactly the pairs a reader can check.
+            if (!is.null(pairs_file)) {
+                tryCatch(
+                    write_pathway_rna_protein_correlation(
+                        read.csv(pairs_file, stringsAsFactors = FALSE), config, out_dir),
+                    error = function(e) warning("Pathway RNA-protein correlation failed: ",
+                                                conditionMessage(e), call. = FALSE)
+                )
+            }
         }
     } else {
         message("  Skipping DE concordance: missing DE tables or gene mapping")
@@ -276,7 +323,7 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 #' @param out_dir Directory whose tables/ subdirectory receives the file.
 #' @return Invisibly the path written, or NULL when there is nothing to write.
 .write_log2fc_pairs_table <- function(de_concordance_list, out_dir) {
-    cols <- c("gene_id", "protein_id", "rna_log2FC", "rna_padj",
+    cols <- c("gene_id", "protein_id", "gene_symbol", "rna_log2FC", "rna_padj",
               "protein_log2FC", "protein_padj", "concordant")
     parts <- lapply(names(de_concordance_list), function(cname) {
         d <- de_concordance_list[[cname]]
@@ -313,6 +360,121 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
     nm <- if (is.list(first)) (first$name %||% first[[1]]) else first
     nm <- as.character(nm)[1]
     if (is.na(nm) || !nzchar(nm)) "contrast_1" else nm
+}
+
+
+#' Per-contrast DE tables from one layer's DE result
+#'
+#' RNA results carry one table per contrast (\code{$tables}); proteomics
+#' results one wide \code{summary_df} with contrast-suffixed columns. Each
+#' returned table holds feature_id, log2FC, padj and sig, where sig is the
+#' layer's own hit call: the proteomics \code{pass.imputs.<contrast>} flag
+#' (which carries the multi-imputation vote), and for RNA the rule
+#' \code{build_rnaseq_summary_df()} writes to \code{<contrast>_pass}.
+#'
+#' @param de_obj DE result of one layer, or NULL.
+#' @param omics_type "rna" or "proteomics".
+#' @param config Full config object.
+#' @return Named list of data frames, one per contrast; empty when the result
+#'   has neither shape.
+.de_tables_by_contrast <- function(de_obj, omics_type, config) {
+    if (is.null(de_obj)) return(list())
+
+    if (omics_type == "rna" && is.list(de_obj$tables) && length(de_obj$tables) > 0) {
+        de_cfg <- config$modes$rna$de %||% list()
+        p_cut <- as.numeric(de_cfg$p_cutoff %||% de_cfg$padj_cutoff %||% 0.05)
+        lfc_cut <- log2(as.numeric(de_cfg$linear_fc_cutoff %||% 1.5))
+        return(lapply(de_obj$tables, function(tbl) {
+            tbl <- .normalize_de_columns(tbl)
+            lfc <- as.numeric(tbl$log2FC %||% rep(NA_real_, nrow(tbl)))
+            padj <- as.numeric(tbl$padj %||% rep(NA_real_, nrow(tbl)))
+            # Same rule as build_rnaseq_summary_df() (R/domain/rnaseq/04_de_summary.R)
+            sig <- !is.na(padj) & padj <= p_cut & !is.na(lfc) & abs(lfc) >= lfc_cut
+            data.frame(feature_id = as.character(tbl$feature_id), log2FC = lfc,
+                       padj = padj, sig = sig, stringsAsFactors = FALSE)
+        }))
+    }
+
+    if (omics_type == "proteomics" && is.data.frame(de_obj$summary_df)) {
+        df <- de_obj$summary_df
+        id_col <- intersect(c(config$modes$proteomics$de_table$id_col, "FeatureID", "ID"),
+                            names(df))[1]
+        if (is.na(id_col)) return(list())
+        contrasts <- sub("^padj\\.imputs\\.", "",
+                         grep("^padj\\.imputs\\.", names(df), value = TRUE))
+        out <- lapply(contrasts, function(cn) {
+            pass <- df[[paste0("pass.imputs.", cn)]] %||% rep(NA, nrow(df))
+            data.frame(feature_id = as.character(df[[id_col]]),
+                       log2FC = resolve_log2fc(df, cn),
+                       padj = as.numeric(df[[paste0("padj.imputs.", cn)]]),
+                       sig = !is.na(pass) & pass == 1,
+                       stringsAsFactors = FALSE)
+        })
+        return(setNames(out, contrasts))
+    }
+
+    list()
+}
+
+
+#' Pearson and Spearman correlation of two log2FC vectors
+#'
+#' @param x,y Numeric vectors of equal length.
+#' @return One-row data frame: n, pearson_r, pearson_p, spearman_rho,
+#'   spearman_p (NA statistics when fewer than 3 complete pairs).
+.log2fc_cor <- function(x, y) {
+    ok <- is.finite(x) & is.finite(y)
+    out <- data.frame(n = sum(ok), pearson_r = NA_real_, pearson_p = NA_real_,
+                      spearman_rho = NA_real_, spearman_p = NA_real_)
+    if (sum(ok) < 3) return(out)
+    pr <- stats::cor.test(x[ok], y[ok], method = "pearson")
+    # exact = FALSE: fold changes tie, and the exact test is undefined with ties.
+    sr <- suppressWarnings(stats::cor.test(x[ok], y[ok], method = "spearman", exact = FALSE))
+    out$pearson_r <- unname(pr$estimate)
+    out$pearson_p <- pr$p.value
+    out$spearman_rho <- unname(sr$estimate)
+    out$spearman_p <- sr$p.value
+    out
+}
+
+
+#' Write per-contrast RNA-protein log2FC correlations
+#'
+#' One row per contrast and subset: all pairs, pairs where either layer is a
+#' hit, where RNA is, where the protein is, and where both are. The hit subsets select on
+#' the fold changes being correlated, so their r is not comparable with the
+#' all-pairs r.
+#'
+#' @param de_concordance_list Named list of per-contrast concordance tables
+#'   from \code{compute_de_concordance()}.
+#' @param out_dir Directory whose tables/ subdirectory receives the file.
+#' @return Invisibly the summary data frame, or NULL when there is nothing to write.
+.write_de_correlation_summary <- function(de_concordance_list, out_dir) {
+    rows <- list()
+    for (cname in names(de_concordance_list)) {
+        d <- de_concordance_list[[cname]]
+        if (!all(c("rna_sig", "protein_sig") %in% names(d))) next
+        subsets <- list(all_pairs = rep(TRUE, nrow(d)),
+                        either_hit = d$rna_sig | d$protein_sig,
+                        rna_hit = d$rna_sig,
+                        protein_hit = d$protein_sig,
+                        both_hit = d$rna_sig & d$protein_sig)
+        for (s in names(subsets)) {
+            keep <- subsets[[s]]
+            rows[[length(rows) + 1]] <- cbind(
+                data.frame(contrast = cname, subset = s, stringsAsFactors = FALSE),
+                .log2fc_cor(d$rna_log2FC[keep], d$protein_log2FC[keep]),
+                n_genes = length(unique(d$gene_id[keep])),
+                n_protein_groups = length(unique(d$protein_id[keep])))
+        }
+    }
+    if (length(rows) == 0) return(invisible(NULL))
+
+    tbl <- do.call(rbind, rows)
+    dir.create(file.path(out_dir, "tables"), recursive = TRUE, showWarnings = FALSE)
+    write.csv(tbl, file.path(out_dir, "tables", "rna_protein_de_correlation_summary.csv"),
+              row.names = FALSE)
+    invisible(tbl)
 }
 
 
@@ -393,6 +555,31 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 }
 
 
+#' Label the RNA vs protein log2FC correlation over all and significant pairs
+#'
+#' One line per subset: every joined pair, and pairs that are a hit in RNA or in
+#' protein (each layer's own call, the union drawn in colour on the scatter). The union
+#' filters one axis at a time, so unlike the both-significant same-sign
+#' "concordant" set it does not force a positive r.
+#'
+#' @param rna_log2FC,protein_log2FC Numeric log2FC per joined pair.
+#' @param is_sig_union Logical, TRUE where the pair is significant in either layer.
+#' @return Character vector of two lines; a subset with fewer than 4 complete
+#'   pairs reads "n < 4".
+rna_protein_fc_cor_lines <- function(rna_log2FC, protein_log2FC, is_sig_union) {
+    one <- function(keep, label) {
+        ok <- keep & is.finite(rna_log2FC) & is.finite(protein_log2FC)
+        n <- sum(ok)
+        if (n < 4) return(sprintf("%s: n < 4", label))
+        cs <- .log2fc_cor(rna_log2FC[ok], protein_log2FC[ok])
+        sprintf("%s (n = %d): Pearson r = %.3f (p = %.2g) \u00b7 Spearman's \u03c1 = %.3f (p = %.2g)",
+                label, n, cs$pearson_r, cs$pearson_p, cs$spearman_rho, cs$spearman_p)
+    }
+    c(one(rep(TRUE, length(rna_log2FC)), "All pairs"),
+      one(is_sig_union %in% TRUE, "Hit in RNA or protein"))
+}
+
+
 #' Save a combined DE scatter plot showing all contrasts as facets
 .save_combined_de_scatter <- function(de_concordance_list, out_dir) {
     # Combine all concordance data frames with a contrast column
@@ -406,14 +593,16 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     # Compute per-contrast correlations for subtitles
     cor_labels <- sapply(split(combined, combined$contrast), function(d) {
-        r <- cor(d$rna_log2FC, d$protein_log2FC, use = "complete.obs")
         n_conc <- sum(d$concordant, na.rm = TRUE)
-        sprintf("r=%.3f, %d/%d concordant", r, n_conc, nrow(d))
+        paste(c(rna_protein_fc_cor_lines(d$rna_log2FC, d$protein_log2FC,
+                                         d$category != "Non-sig"),
+                sprintf("same sign: %d/%d", n_conc, nrow(d))),
+              collapse = "\n")
     })
 
     # Add correlation info to contrast labels
-    combined$contrast_label <- paste0(combined$contrast, "\n(",
-                                       cor_labels[combined$contrast], ")")
+    combined$contrast_label <- paste0(combined$contrast, "\n",
+                                       cor_labels[combined$contrast])
 
     custom_colors <- c(
         "Non-sig" = "gray80",
@@ -441,42 +630,6 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     ggplot2::ggsave(file.path(out_dir, "plots", "rna_protein_de_scatter.png"),
                     p, width = 14, height = 7, dpi = 300)
-
-    # Combined TE histogram
-    p_te <- ggplot2::ggplot(combined, ggplot2::aes(x = te_log2FC)) +
-        ggplot2::geom_histogram(bins = 40, fill = "darkcyan", color = "white", alpha = 0.8) +
-        ggplot2::geom_vline(xintercept = 0, linetype = "dashed", color = "red") +
-        ggplot2::facet_wrap(~ contrast, scales = "free_y") +
-        ggplot2::theme_minimal() +
-        ggplot2::labs(
-            title = "Translation Efficiency Changes by Contrast",
-            subtitle = "log2(TE) = log2(Protein FC) - log2(RNA FC)",
-            x = "TE log2 Fold Change",
-            y = "Count"
-        )
-    ggplot2::ggsave(file.path(out_dir, "plots", "translation_efficiency_hist.png"),
-                    p_te, width = 14, height = 6)
-
-    # Combined TE scatter
-    p_te2 <- ggplot2::ggplot(combined, ggplot2::aes(x = rna_log2FC, y = protein_log2FC,
-                                                     color = te_log2FC)) +
-        ggplot2::geom_hline(yintercept = 0, color = "gray90") +
-        ggplot2::geom_vline(xintercept = 0, color = "gray90") +
-        ggplot2::geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey50") +
-        ggplot2::geom_point(alpha = 0.7, size = 1.5) +
-        ggplot2::scale_color_gradient2(
-            low = "blue", mid = "grey90", high = "red",
-            midpoint = 0, name = "log2(TE)"
-        ) +
-        ggplot2::facet_wrap(~ contrast, scales = "free") +
-        ggplot2::theme_minimal() +
-        ggplot2::labs(
-            title = "Translation Efficiency by Contrast",
-            x = "RNA log2 Fold Change",
-            y = "Protein log2 Fold Change"
-        )
-    ggplot2::ggsave(file.path(out_dir, "plots", "translation_efficiency_scatter.png"),
-                    p_te2, width = 14, height = 7, dpi = 300)
 }
 
 
@@ -484,8 +637,7 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 #'
 #' Pairs the two layers with \code{build_rna_protein_pairs()}, the single join
 #' shared with \code{analyze_rna_protein_concordance()}, then adds the
-#' significance category, sign agreement and translation-efficiency columns this
-#' path reports.
+#' significance category and sign agreement columns this path reports.
 #'
 #' @param rna_de RNA DE table (must have feature_id and log2FC columns).
 #' @param prot_de Protein DE/DA table (must have feature_id and log2FC columns).
@@ -494,7 +646,7 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 #' @param out_dir Output directory; NULL writes nothing.
 #' @param contrast_label Contrast name used in plot titles.
 #' @return Data frame with gene_id, protein_id, both log2FCs and padj values,
-#'   category, concordant and te_log2FC; NULL when nothing joins.
+#'   category and concordant; NULL when nothing joins.
 compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
                                    contrast_label = NULL) {
 
@@ -531,15 +683,19 @@ compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
 
     message("  Computing DE concordance for ", nrow(de_merged), " genes...")
 
-    # Define significance categories (FDR < 0.05)
-    rna_p <- de_merged$rna_padj
-    rna_p[is.na(rna_p)] <- 1
-
-    prot_p <- de_merged$protein_padj
-    prot_p[is.na(prot_p)] <- 1
-
-    is_sig_rna <- rna_p < 0.05
-    is_sig_prot <- prot_p < 0.05
+    # Hits are each layer's own call (padj and fold-change cut-offs) when the
+    # tables carry one (.de_tables_by_contrast()); padj < 0.05 alone otherwise.
+    .hit <- function(de, ids, padj) {
+        if ("sig" %in% names(de)) {
+            s <- de$sig[match(ids, as.character(de$feature_id))]
+            return(!is.na(s) & s)
+        }
+        !is.na(padj) & padj < 0.05
+    }
+    is_sig_rna <- .hit(rna_de, de_merged$gene_id, de_merged$rna_padj)
+    is_sig_prot <- .hit(prot_de, de_merged$protein_id, de_merged$protein_padj)
+    de_merged$rna_sig <- is_sig_rna
+    de_merged$protein_sig <- is_sig_prot
 
     de_merged$category <- "Non-sig"
     de_merged$category[is_sig_rna & !is_sig_prot] <- "Sig RNA (Gold)"
@@ -571,20 +727,11 @@ compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
     # Compute correlations
     is_sig_union <- is_sig_rna | is_sig_prot
 
-    cor_all <- cor(de_merged$rna_log2FC, de_merged$protein_log2FC, use = "complete.obs")
+    cor_lines <- rna_protein_fc_cor_lines(
+        de_merged$rna_log2FC, de_merged$protein_log2FC, is_sig_union)
 
-    cor_sig <- NA
-    if (sum(is_sig_union) > 3) {
-        cor_sig <- cor(de_merged$rna_log2FC[is_sig_union],
-                       de_merged$protein_log2FC[is_sig_union],
-                       use = "complete.obs")
-    }
-
-    # Translation efficiency
-    de_merged$te_log2FC <- de_merged$protein_log2FC - de_merged$rna_log2FC
-
-    message("  DE concordance: r = ", round(cor_all, 3),
-            ", ", sum(de_merged$concordant), "/", nrow(de_merged), " concordant")
+    message("  DE concordance: ", paste(cor_lines, collapse = "; "),
+            "; same sign ", sum(de_merged$concordant), "/", nrow(de_merged))
 
     # Save results and plots
     if (!is.null(out_dir)) {
@@ -598,10 +745,6 @@ compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
                   file.path(out_dir, "tables", "rna_protein_de_concordance.csv"),
                   row.names = FALSE)
 
-        write.csv(de_merged[, c("gene_symbol", "rna_log2FC", "protein_log2FC", "te_log2FC", "category")],
-                  file.path(out_dir, "tables", "translation_efficiency.csv"),
-                  row.names = FALSE)
-
         # Scatter plot
         custom_colors <- c(
             "Non-sig" = "gray80",
@@ -610,10 +753,7 @@ compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
             "Sig Both (Red)" = "red"
         )
 
-        subtitle_text <- paste0("All genes: r = ", round(cor_all, 3))
-        if (!is.na(cor_sig)) {
-            subtitle_text <- paste0(subtitle_text, " | Sig. Union (FDR<0.05): r = ", round(cor_sig, 3))
-        }
+        subtitle_text <- paste(cor_lines, collapse = "\n")
 
         p1 <- ggplot2::ggplot(de_merged, ggplot2::aes(x = rna_log2FC, y = protein_log2FC)) +
             ggplot2::geom_vline(xintercept = 0, color = "gray90") +
@@ -635,47 +775,6 @@ compute_de_concordance <- function(rna_de, prot_de, mapping, out_dir = NULL,
 
         ggplot2::ggsave(file.path(out_dir, "plots", "rna_protein_de_scatter.png"),
                         p1, width = 8, height = 7, dpi = 300)
-
-        # TE histogram
-        p2 <- ggplot2::ggplot(de_merged, ggplot2::aes(x = te_log2FC)) +
-            ggplot2::geom_histogram(bins = 40, fill = "darkcyan", color = "white", alpha = 0.8) +
-            ggplot2::geom_vline(xintercept = 0, linetype = "dashed", color = "red") +
-            ggplot2::theme_minimal() +
-            ggplot2::labs(
-                title = paste0("Distribution of Translation Efficiency Changes",
-                               if (!is.null(contrast_label)) paste0(" (", contrast_label, ")") else ""),
-                subtitle = "log2(TE) = log2(Protein FC) - log2(RNA FC)",
-                x = "TE log2 Fold Change",
-                y = "Count"
-            )
-        ggplot2::ggsave(file.path(out_dir, "plots", "translation_efficiency_hist.png"),
-                        p2, width = 8, height = 6)
-
-        # TE scatter
-        te_cor <- cor(de_merged$rna_log2FC, de_merged$protein_log2FC, use = "complete.obs")
-        te_subtitle <- paste0(
-            "r = ", round(te_cor, 3),
-            " | Red = protein > RNA (high TE), Blue = protein < RNA (low TE)"
-        )
-
-        p3 <- ggplot2::ggplot(de_merged, ggplot2::aes(x = rna_log2FC, y = protein_log2FC, color = te_log2FC)) +
-            ggplot2::geom_hline(yintercept = 0, color = "gray90") +
-            ggplot2::geom_vline(xintercept = 0, color = "gray90") +
-            ggplot2::geom_abline(slope = 1, intercept = 0, linetype = "dashed", color = "grey50") +
-            ggplot2::geom_point(alpha = 0.7, size = 1.5) +
-            ggplot2::scale_color_gradient2(
-                low = "blue", mid = "grey90", high = "red",
-                midpoint = 0, name = "log2(TE)\n(Prot FC - RNA FC)"
-            ) +
-            ggplot2::theme_minimal() +
-            ggplot2::labs(
-                title = "Translation Efficiency: RNA vs Protein log2FC",
-                subtitle = te_subtitle,
-                x = "RNA log2 Fold Change",
-                y = "Protein log2 Fold Change"
-            )
-        ggplot2::ggsave(file.path(out_dir, "plots", "translation_efficiency_scatter.png"),
-                        p3, width = 8, height = 7, dpi = 300)
     }
 
     de_merged

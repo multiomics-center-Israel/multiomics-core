@@ -65,7 +65,11 @@ test_that("each whole-section switch is read and gates its heading", {
 test_that("RNA-protein tabs appear only with results, otherwise one top-level note", {
     src <- template_lines()
     headings <- static_headings(src)
-    for (h in c("Concordance Distribution", "DE Scatter (All Contrasts)",
+    # The per-gene expression-correlation histogram is not shown: it tracks
+    # between-sample differences rather than the contrast.
+    expect_false(any(grepl("Concordance Distribution", src, fixed = TRUE)))
+    expect_false(any(grepl("rna_protein_concordance.png", src, fixed = TRUE)))
+    for (h in c("DE Scatter (All Contrasts)",
                 "Per-Contrast DE Details", "Top Proteins by RNA Agreement")) {
         expect_false(any(grepl(h, headings, fixed = TRUE)), info = h)
         # Per-contrast details need a contrast with files, the rest the results.
@@ -73,8 +77,9 @@ test_that("RNA-protein tabs appear only with results, otherwise one top-level no
         expect_true(any(grepl(sprintf('`r if (%s) "## %s', gate, h), src,
                               fixed = TRUE)), info = h)
     }
-    expect_true(any(grepl('`r if (has_rna_prot && show_translation_eff) "## Translation Efficiency',
-                          src, fixed = TRUE)))
+    # protein log2FC - RNA log2FC was labelled "translation efficiency"; removed.
+    expect_false(any(grepl("Translation Efficiency", src, fixed = TRUE)))
+    expect_false(any(grepl("translation_efficiency", src, fixed = TRUE)))
     # Without results: the same top-level heading, no tabset, and one note that
     # says whether the RNA layer is missing or the analysis produced nothing.
     expect_true(any(grepl(paste0('`r if (has_rna_prot) "# RNA-Protein Correlation {.tabset}" ',
@@ -584,7 +589,9 @@ test_that("every legend with text from outside its call is checked", {
         # worst case checked in test-enzyme-metabolite-pairs.R
         "describe_enzyme_metabolite_table", "enzyme_metabolite_config", "em", "cfg",
         # evaluated from the template below
-        "loadings_gsea_legend", "diablo_loadings_caveat")
+        "loadings_gsea_legend", "diablo_loadings_caveat",
+        # the pathway-scatter legend: one GMT path and one integer
+        "pw_stats", "gmt_file", "min_pairs")
     used <- unique(unlist(strsplit(dyn$dynamic, ",", fixed = TRUE)))
     expect_identical(setdiff(used, known), character(0))
     # A name-filled legend leaves room for a name of three words.

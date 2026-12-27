@@ -145,7 +145,8 @@ list(
              "Remove them, or remove 'bundles' to use the legacy input route.",
              call. = FALSE)
       }
-      mode_targets <- c(mode_targets, pipe_multiomics_bundle_inputs())
+      mode_targets <- c(mode_targets, pipe_multiomics_bundle_inputs(),
+                        pipe_multiomics_bundle_analyses())
     }
 
     # Single-omics pipelines — when multiomics is active, only run core

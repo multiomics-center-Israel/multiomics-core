@@ -129,6 +129,21 @@ pipe_multiomics <- function() {
             }
         ),
 
+        # Local KEGG gene sets (enrichment.kegg_gmt). A file target, so a GMT
+        # replaced or deleted at the same path reruns every KEGG consumer below;
+        # character(0) when none is configured. Outside the consumers' error
+        # handlers, so a bad GMT stops the run instead of reading as "nothing
+        # enriched".
+        tar_target(
+            multiomics_kegg_gmt_file,
+            kegg_gmt_path(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_kegg_sets,
+            load_kegg_gene_sets(config, gmt_file = multiomics_kegg_gmt_file)
+        ),
+
         # Cross-omics enrichment
         tar_target(
             multiomics_cross_enrichment,
@@ -138,7 +153,8 @@ pipe_multiomics <- function() {
                     de_results = multiomics_de_results,
                     harmonization_res = multiomics_harmonization,
                     config = config,
-                    out_dir = file.path(multiomics_out_dir, "cross_enrichment")
+                    out_dir = file.path(multiomics_out_dir, "cross_enrichment"),
+                    kegg_sets = multiomics_kegg_sets
                 )
             }
         ),
@@ -164,8 +180,10 @@ pipe_multiomics <- function() {
         tar_target(
             multiomics_rna_protein_corr,
             {
+                rna_prot_dir <- file.path(multiomics_out_dir, "rna_protein_correlation")
                 if (is.null(multiomics_harmonization)) {
                     message("Skipping RNA-protein correlation: harmonization failed")
+                    clear_rna_protein_outputs(rna_prot_dir)
                     return(NULL)
                 }
 
@@ -175,10 +193,11 @@ pipe_multiomics <- function() {
                         de_results = multiomics_de_results,
                         gene_protein_mapping = multiomics_harmonization$gene_protein_mapping,
                         config = config,
-                        out_dir = file.path(multiomics_out_dir, "rna_protein_correlation")
+                        out_dir = rna_prot_dir
                     )
                 }, error = function(e) {
                     warning("RNA-protein correlation failed: ", e$message)
+                    clear_rna_protein_outputs(rna_prot_dir)
                     NULL
                 })
             }
@@ -202,7 +221,8 @@ pipe_multiomics <- function() {
                         integration_res = multiomics_integration,
                         harmonization_res = multiomics_harmonization,
                         config = config,
-                        out_dir = loadings_dir
+                        out_dir = loadings_dir,
+                        kegg_sets = multiomics_kegg_sets
                     )
                 }, error = function(e) {
                     warning("Loadings enrichment failed: ", e$message)
@@ -250,7 +270,8 @@ pipe_multiomics <- function() {
                         # This run's own enrichment state, so the no-OrgDb
                         # pathview fallback selects pathways from it rather
                         # than from enrichment CSVs an earlier run left behind.
-                        per_omics_enrichment = multiomics_cross_enrichment$per_omics
+                        per_omics_enrichment = multiomics_cross_enrichment$per_omics,
+                        kegg_sets = multiomics_kegg_sets
                     )
                 }, error = function(e) {
                     warning("Multi-ORA failed: ", e$message)
@@ -408,6 +429,93 @@ pipe_multiomics_bundle_inputs <- function() {
             standardize_bundle_de(multiomics_bundles, multiomics_contrasts)
         )
     ), pipe_multiomics_bundle_engines())
+}
+
+
+#' Pathway, RNA-protein and report targets in bundle mode
+#'
+#' The same analysis functions as the legacy route, fed from the bundles by
+#' \code{build_bundle_analysis_inputs()}
+#' (\code{R/domain/multiomics/00c_bundle_analysis_inputs.R}). Cross-omics
+#' enrichment, MultiGSEA and Multi-ORA run only with
+#' \code{modes.multiomics.enrichment.run_enrichment: true}; the RNA-protein
+#' comparison runs when both layers are selected. Added by \code{_targets.R}
+#' beside \code{pipe_multiomics_bundle_inputs()}, whose targets it reads.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_analyses <- function() {
+    list(
+        # The gene-protein mapping and the per-pathway scatter's GMT.
+        tar_target(
+            multiomics_analysis_files,
+            bundle_analysis_files(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_analysis_inputs,
+            {
+                multiomics_analysis_files
+                mod_multiomics_bundle_inputs(multiomics_bundles, multiomics_sample_links,
+                                             multiomics_contrasts, config, multiomics_out_dir)
+            }
+        ),
+        tar_target(
+            multiomics_kegg_gmt_file,
+            kegg_gmt_path(config),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_kegg_sets,
+            load_kegg_gene_sets(multiomics_analysis_inputs$config,
+                                gmt_file = multiomics_kegg_gmt_file)
+        ),
+        tar_target(
+            multiomics_cross_enrichment,
+            mod_multiomics_enrichment(
+                enrichment_results = multiomics_analysis_inputs$enrichment_results,
+                de_results = multiomics_analysis_inputs$de_results,
+                harmonization_res = multiomics_analysis_inputs$harmonization,
+                config = multiomics_analysis_inputs$config,
+                out_dir = file.path(multiomics_out_dir, "cross_enrichment"),
+                kegg_sets = multiomics_kegg_sets)
+        ),
+        tar_target(
+            multiomics_multigsea,
+            mod_multiomics_multigsea(
+                cross_enrichment = multiomics_cross_enrichment,
+                de_results = multiomics_analysis_inputs$de_results,
+                harmonization_res = multiomics_analysis_inputs$harmonization,
+                config = multiomics_analysis_inputs$config,
+                out_dir = file.path(multiomics_out_dir, "multigsea"),
+                kegg_sets = multiomics_kegg_sets)
+        ),
+        tar_target(
+            multiomics_rna_protein_corr,
+            {
+                multiomics_analysis_files
+                mod_multiomics_bundle_rna_protein(
+                    multiomics_analysis_inputs,
+                    file.path(multiomics_out_dir, "rna_protein_correlation"))
+            }
+        ),
+        # Reads the output files, so it waits for every step that writes them.
+        # An engine that failed blocks it until that engine is fixed or left
+        # out of integration.methods.
+        tar_target(
+            multiomics_report,
+            {
+                force(multiomics_mofa)
+                force(multiomics_diablo)
+                force(multiomics_snf)
+                force(multiomics_multigsea)
+                force(multiomics_rna_protein_corr)
+                mod_multiomics_report(run_dir = multiomics_out_dir,
+                                      config = multiomics_analysis_inputs$config,
+                                      config_file = config_file)
+            },
+            format = "file"
+        )
+    )
 }
 
 

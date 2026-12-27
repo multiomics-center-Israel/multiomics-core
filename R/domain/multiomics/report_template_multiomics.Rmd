@@ -99,7 +99,6 @@ multi_cfg <- cfg$modes$multiomics
 section_cfg <- (multi_cfg$report %||% list())$sections %||% list()
 show_section <- function(name) !identical(section_cfg[[name]], FALSE)
 
-show_translation_eff    <- show_section("translation_efficiency")
 # Per-sample within vs cross-group distance: OFF unless a project sets
 # `group_distance: true`. Mean Euclidean distances on whole layers mostly
 # restate how far apart the groups sit, and labelled points read as
@@ -111,6 +110,20 @@ show_group_distance     <- isTRUE(section_cfg[["group_distance"]])
 show_harmonization      <- show_section("harmonization")
 show_sample_concordance <- show_section("sample_concordance")
 show_mechanistic        <- show_section("mechanistic")
+show_compound           <- show_section("compound_enrichment")
+show_loadings_enrich    <- show_section("loadings_enrichment")
+show_consensus          <- show_section("consensus")
+
+# Why an integration engine did not run, from the engine_status.csv bundle mode
+# writes; NA when it ran or left no record (legacy route).
+engine_skip_reason <- function(engine_dir) {
+    f <- file.path(engine_dir, "engine_status.csv")
+    if (!file.exists(f)) return(NA_character_)
+    st <- read.csv(f, stringsAsFactors = FALSE)
+    if (st$status[1] == "ok") NA_character_ else paste0(st$status[1], ": ", st$reason[1])
+}
+engine_dirs <- c(DIABLO = diablo_dir, SNF = snf_dir, MOFA2 = mofa_dir)
+not_run <- names(engine_dirs)[!is.na(vapply(engine_dirs, engine_skip_reason, ""))]
 
 # Detect which sections have data
 has_diablo      <- dir.exists(diablo_dir) && length(list.files(diablo_dir, "\\.png$")) > 0
@@ -239,6 +252,13 @@ omics_tbl <- data.frame(
 kable(omics_tbl, col.names = c("Omics Layer", "Configured"))
 ```
 
+```{r params-bundles, eval=file.exists(file.path(run_dir, "bundles_used.csv"))}
+bundles_used <- read.csv(file.path(run_dir, "bundles_used.csv"), stringsAsFactors = FALSE)
+kable(bundles_used[, c("omics", "analysis_round", "bundle_id", "created_at_utc")],
+      col.names = c("Omics Layer", "Analysis Round", "Bundle", "Created (UTC)"),
+      caption = "Finished single-omics runs this report reads; nothing was refitted.")
+```
+
 ---
 
 `r if (has_rna_prot) "# RNA-Protein Correlation {.tabset}" else "# RNA-Protein Correlation"`
@@ -247,23 +267,10 @@ kable(omics_tbl, col.names = c("Omics Layer", "Configured"))
 if (!has_transcriptomics) {
     cat("*Not run: this study has no RNA-seq layer, and the RNA-protein analyses",
         "(concordance, DE scatter, per-contrast DE details, top proteins by RNA",
-        "agreement, translation efficiency) need one.*\n")
+        "agreement) need one.*\n")
 } else {
     cat("*No RNA-protein correlation results found. This analysis requires both transcriptomics and proteomics data.*\n")
 }
-```
-
-`r if (has_rna_prot) "## Concordance Distribution"`
-
-```{r rna-prot-concordance, eval=has_transcriptomics && has_rna_prot, results='asis'}
-p <- file.path(rna_prot_dir, "plots", "rna_protein_concordance.png")
-if (file.exists(p)) {
-    knitr::include_graphics(p)
-}
-```
-
-```{r rna-prot-concordance-legend, eval=has_transcriptomics && has_rna_prot, results='asis'}
-figure_legend("Distribution of per-gene RNA-protein Pearson correlations across samples. The histogram shows how well transcript levels predict protein abundance for individual genes.")
 ```
 
 `r if (has_rna_prot) "## DE Scatter (All Contrasts)"`
@@ -281,14 +288,114 @@ if (file.exists(p)) {
 figure_legend("RNA vs protein differential expression scatter plot per contrast. Each point is a gene/protein pair. Diagonal concordance indicates matching fold-change direction; off-diagonal points suggest post-transcriptional regulation.")
 ```
 
+```{r rna-prot-de-cor-summary, eval=has_transcriptomics && has_rna_prot && file.exists(file.path(rna_prot_dir, "tables", "rna_protein_de_correlation_summary.csv")), results='asis'}
+cs <- read.csv(file.path(rna_prot_dir, "tables", "rna_protein_de_correlation_summary.csv"))
+cs$pearson_r <- round(cs$pearson_r, 3)
+cs$spearman_rho <- round(cs$spearman_rho, 3)
+cs$pearson_p <- signif(cs$pearson_p, 2)
+cs$spearman_p <- signif(cs$spearman_p, 2)
+print(kable(cs[, c("contrast", "subset", "n", "pearson_r", "pearson_p", "spearman_rho", "spearman_p")],
+            col.names = c("Contrast", "Pairs", "n", "Pearson r", "p", "Spearman's rho", "p")))
+cat("\n\nRNA log2FC vs protein log2FC per contrast (tables/rna_protein_de_correlation_summary.csv).",
+    "Hits use each layer's own adjusted-p and fold-change cut-offs where the layers' DE results",
+    "were available (otherwise adjusted p < 0.05 alone, as the run log says). The hit subsets are",
+    "selected on the fold changes being correlated, so their r is not comparable with the all-pairs r.",
+    "n and p count gene-protein pairs: a protein group mapped to several genes enters once per gene",
+    "(n_genes and n_protein_groups in the table).\n\n")
+```
+
+```{r rna-prot-pathway-setup, include=FALSE}
+# Written by write_pathway_rna_protein_correlation() (06c) only when
+# modes$multiomics$rna_protein_correlation$pathway_gmt is set.
+pw_stats_csv   <- file.path(rna_prot_dir, "tables", "rna_protein_pathway_correlation.csv")
+pw_members_csv <- file.path(rna_prot_dir, "tables", "rna_protein_pathway_members.csv")
+pw_pairs_csv   <- file.path(rna_prot_dir, "tables", "rna_protein_log2FC_pairs.csv")
+has_pw_scatter <- has_rna_prot && file.exists(pw_stats_csv) &&
+    file.exists(pw_members_csv) && file.exists(pw_pairs_csv)
+```
+
+`r if (has_pw_scatter) "## log2FC Scatter by Pathway"`
+
+```{r rna-prot-pathway-scatter, eval=has_pw_scatter}
+pw_stats   <- read.csv(pw_stats_csv, stringsAsFactors = FALSE)
+pw_members <- read.csv(pw_members_csv, stringsAsFactors = FALSE)
+pw_pairs   <- read.csv(pw_pairs_csv, stringsAsFactors = FALSE)
+pw_pairs   <- pw_pairs[is.finite(pw_pairs$rna_log2FC) & is.finite(pw_pairs$protein_log2FC), , drop = FALSE]
+pw_pairs$label <- if ("gene_symbol" %in% names(pw_pairs)) pw_pairs$gene_symbol else pw_pairs$gene_id
+for (col in c("rna_padj", "protein_padj")) {
+    if (!col %in% names(pw_pairs)) pw_pairs[[col]] <- NA_real_
+}
+
+pw_hover <- function(d) {
+    sprintf("%s<br>gene %s | protein %s<br>RNA log2FC %.3f (padj %s)<br>protein log2FC %.3f (padj %s)",
+            d$label, d$gene_id, d$protein_id, d$rna_log2FC, signif(d$rna_padj, 3),
+            d$protein_log2FC, signif(d$protein_padj, 3))
+}
+
+# One widget per contrast. The table is already ordered by pearson_r, highest
+# first; the dropdown keeps that order.
+pw_widgets <- lapply(unique(pw_stats$contrast), function(cname) {
+    st  <- pw_stats[pw_stats$contrast == cname, , drop = FALSE]
+    all <- pw_pairs[pw_pairs$contrast == cname, , drop = FALSE]
+    p <- plotly::plot_ly()
+    p <- plotly::add_markers(p, data = all, x = ~rna_log2FC, y = ~protein_log2FC,
+                             text = pw_hover(all), hoverinfo = "text",
+                             marker = list(color = "rgba(160,160,160,0.35)", size = 5),
+                             name = "all pairs")
+    for (i in seq_len(nrow(st))) {
+        m <- pw_members[pw_members$contrast == cname & pw_members$pathway_id == st$pathway_id[i], ,
+                        drop = FALSE]
+        d <- merge(all, m[, c("gene_id", "protein_id")], by = c("gene_id", "protein_id"))
+        p <- plotly::add_markers(p, data = d, x = ~rna_log2FC, y = ~protein_log2FC,
+                                 text = pw_hover(d), hoverinfo = "text",
+                                 marker = list(color = "#1f77b4", size = 8,
+                                               line = list(color = "white", width = 0.5)),
+                                 name = st$pathway_id[i], visible = i == 1)
+    }
+    btn_label <- sprintf("%s %s | r = %.2f, rho = %.2f, n = %d",
+                         st$pathway_id, substr(sub(" - .*$", "", st$pathway_name), 1, 45),
+                         st$pearson_r, st$spearman_rho, st$n_pairs)
+    buttons <- lapply(seq_len(nrow(st)), function(i) {
+        list(method = "restyle", label = btn_label[i],
+             args = list("visible", as.list(c(TRUE, seq_len(nrow(st)) == i))))
+    })
+    plotly::layout(p,
+        title = list(text = cname, x = 0.02, font = list(size = 14)),
+        xaxis = list(title = "RNA log2FC", zeroline = TRUE),
+        yaxis = list(title = "protein log2FC", zeroline = TRUE),
+        showlegend = FALSE, height = 600, margin = list(t = 90),
+        updatemenus = list(list(type = "dropdown", buttons = buttons,
+                                x = 0, xanchor = "left", y = 1.12, yanchor = "top")))
+})
+htmltools::tagList(pw_widgets)
+```
+
+```{r rna-prot-pathway-legend, eval=has_pw_scatter, results='asis'}
+figure_legend(sprintf(paste(
+    "RNA log2FC vs protein log2FC, one point per gene-protein pair (grey); the pathway chosen",
+    "in the menu is drawn on top. Pathways from %s with at least %d mapped pairs in the contrast,",
+    "listed by Pearson r of the two log2FCs within the pathway, highest first. Spearman's rho and",
+    "n pairs are shown beside it; p-values are per pathway and not adjusted across pathways, and",
+    "pathways share genes. Source: rna_protein_pathway_correlation.csv and",
+    "rna_protein_log2FC_pairs.csv."),
+    pw_stats$gmt_file[1], pw_stats$min_pairs[1]))
+```
+
+```{r rna-prot-pathway-table, eval=has_pw_scatter}
+pw_show <- pw_stats[, c("contrast", "pathway_id", "pathway_name", "n_pairs", "pearson_r",
+                        "pearson_p", "spearman_rho", "spearman_p", "same_sign_frac")]
+num <- vapply(pw_show, is.numeric, logical(1)) & names(pw_show) != "n_pairs"
+pw_show[num] <- lapply(pw_show[num], signif, 3)
+make_dt(pw_show, caption = "Per-pathway RNA-protein log2FC correlation (rna_protein_pathway_correlation.csv)",
+        pageLength = 10)
+```
+
 ```{r rna-prot-per-contrast-setup, include=FALSE}
 # A contrast that joined nothing writes no files, and per_contrast/ exists only
 # for successful DE joins. One predicate decides both which contrasts get a tab
 # and whether the tabset's heading appears at all, so it never stands empty.
 rna_prot_contrast_files <- function(cdir) {
     c(file.path(cdir, "plots", "rna_protein_de_scatter.png"),
-      file.path(cdir, "plots", "translation_efficiency_hist.png"),
-      file.path(cdir, "plots", "translation_efficiency_scatter.png"),
       file.path(cdir, "tables", "rna_protein_de_concordance.csv"))
 }
 rna_prot_pc_dir <- file.path(rna_prot_dir, "per_contrast")
@@ -313,22 +420,6 @@ for (cdir in rna_prot_contrast_dirs) {
         cat(knitr::knit_child(text = sprintf(
             '```{r rna-prot-scatter-%s, echo=FALSE}\nknitr::include_graphics("%s")\n```\n',
             gsub("[^a-zA-Z0-9]", "", cname), de_scatter
-        ), quiet = TRUE))
-    }
-
-    te_hist <- file.path(cdir, "plots", "translation_efficiency_hist.png")
-    if (show_translation_eff && file.exists(te_hist)) {
-        cat(knitr::knit_child(text = sprintf(
-            '```{r rna-prot-te-%s, echo=FALSE}\nknitr::include_graphics("%s")\n```\n',
-            gsub("[^a-zA-Z0-9]", "", cname), te_hist
-        ), quiet = TRUE))
-    }
-
-    te_scatter <- file.path(cdir, "plots", "translation_efficiency_scatter.png")
-    if (show_translation_eff && file.exists(te_scatter)) {
-        cat(knitr::knit_child(text = sprintf(
-            '```{r rna-prot-tes-%s, echo=FALSE}\nknitr::include_graphics("%s")\n```\n',
-            gsub("[^a-zA-Z0-9]", "", cname), te_scatter
         ), quiet = TRUE))
     }
 
@@ -510,34 +601,6 @@ figure_legend(paste(
     "hypergeometric p. Protein is the limma log2FC and RNA the DESeq2",
     "log2FC, so this shows agreement of direction, not size. Unmapped proteins are",
     "absent. Source: rna_protein_log2FC_pairs.csv. Hypothesis-generating."))
-```
-
-`r if (has_rna_prot && show_translation_eff) "## Translation Efficiency (All Contrasts)"`
-
-```{r rna-prot-te-hist, eval=has_transcriptomics && has_rna_prot && show_translation_eff, results='asis'}
-p <- file.path(rna_prot_dir, "plots", "translation_efficiency_hist.png")
-if (file.exists(p)) {
-    knitr::include_graphics(p)
-} else {
-    cat("*Not produced for this run.*\n\n")
-}
-```
-
-```{r rna-prot-te-hist-legend, eval=has_transcriptomics && has_rna_prot && show_translation_eff && file.exists(file.path(rna_prot_dir, "plots", "translation_efficiency_hist.png")), results='asis'}
-figure_legend("Distribution of translation efficiency changes per contrast (protein log2FC - RNA log2FC). Values near 0 indicate transcriptional control; large positive/negative values suggest post-transcriptional regulation.")
-```
-
-```{r rna-prot-te-scatter, eval=has_transcriptomics && has_rna_prot && show_translation_eff, results='asis'}
-p <- file.path(rna_prot_dir, "plots", "translation_efficiency_scatter.png")
-if (file.exists(p)) {
-    knitr::include_graphics(p)
-} else {
-    cat("*Not produced for this run.*\n\n")
-}
-```
-
-```{r rna-prot-te-scatter-legend, eval=has_transcriptomics && has_rna_prot && show_translation_eff && file.exists(file.path(rna_prot_dir, "plots", "translation_efficiency_scatter.png")), results='asis'}
-figure_legend("Translation efficiency scatter plot per contrast comparing RNA and protein fold-changes.")
 ```
 
 ---
@@ -783,9 +846,9 @@ if (metab_ora_by_contrast && "pvalue" %in% colnames(metab_df)) {
 }
 ```
 
-## Metabolomics Compound Enrichment {.unnumbered}
+`r if (show_compound) "## Metabolomics Compound Enrichment {.unnumbered}"`
 
-```{r metab-ora-note, eval=!has_metab_ora, results='asis'}
+```{r metab-ora-note, eval=show_compound && !has_metab_ora, results='asis'}
 cat("*No metabolomics compound ORA results found. Compound enrichment requires metabolomics DE results with KEGG compound ID mappings.*\n")
 ```
 
@@ -854,9 +917,9 @@ metab_gsea_df <- if (has_metab_gsea) {
 has_metab_gsea <- !is.null(metab_gsea_df) && nrow(metab_gsea_df) > 0
 ```
 
-## Metabolomics Compound GSEA {.unnumbered}
+`r if (show_compound) "## Metabolomics Compound GSEA {.unnumbered}"`
 
-```{r metab-gsea-note, eval=!has_metab_gsea, results='asis'}
+```{r metab-gsea-note, eval=show_compound && !has_metab_gsea, results='asis'}
 cat("*No metabolomics compound GSEA results found. Compound GSEA needs metabolomics DE results, KEGG compound ID mappings, and the compound-pathway table the compound ORA step caches.*\n")
 ```
 
@@ -1422,9 +1485,14 @@ figure_legend("Top metabolomics-enriched KEGG pathways. Compound nodes show meta
 ```
 
 ```{r per-omics-pathview-prot, eval=has_pv_prot, results='asis'}
-cat("\n## Top Proteomics Pathways (with Metabolomics Overlay) {.unnumbered}\n\n")
-cat("Top enriched proteomics KEGG pathways with enzyme/gene logFC (proteomics) and ",
-    "compound logFC (metabolomics) overlaid on the same pathway map.\n\n")
+if (has_metabolomics_layer) {
+    cat("\n## Top Proteomics Pathways (with Metabolomics Overlay) {.unnumbered}\n\n")
+    cat("Top enriched proteomics KEGG pathways with enzyme/gene logFC (proteomics) and ",
+        "compound logFC (metabolomics) overlaid on the same pathway map.\n\n")
+} else {
+    cat("\n## Top Proteomics Pathways {.unnumbered}\n\n")
+    cat("Top enriched proteomics KEGG pathways with enzyme/gene logFC (proteomics).\n\n")
+}
 cat(sprintf("[Download PDF](%s)\n\n", pv_prot_pdf))
 pv_prot <- pv_index[pv_index$set == "prot_top", ]
 for (i in seq_len(nrow(pv_prot))) {
@@ -1753,6 +1821,10 @@ figure_legend(paste(
 
 ## MOFA2
 
+```{r mofa-not-run, eval="MOFA2" %in% not_run, results='asis'}
+cat(sprintf("*%s*\n", engine_skip_reason(mofa_dir)))
+```
+
 ```{r mofa-variance, eval=has_mofa, results='asis'}
 p <- file.path(mofa_dir, "mofa_variance_heatmap.png")
 if (file.exists(p)) {
@@ -1845,9 +1917,9 @@ if (length(main_files) > 0) {
 }
 ```
 
-## Loadings-Based Pathway Enrichment {.tabset}
+`r if (show_loadings_enrich) "## Loadings-Based Pathway Enrichment {.tabset}"`
 
-```{r loadings-enrich-note, eval=!has_loadings_enrich, results='asis'}
+```{r loadings-enrich-note, eval=show_loadings_enrich && !has_loadings_enrich, results='asis'}
 cat("*No loadings-based enrichment results available. DIABLO/MOFA2 may not have been configured or enrichment may have failed.*\n")
 ```
 
@@ -2015,18 +2087,18 @@ if (file.exists(mofa_le_csv)) {
 
 ---
 
-# Consensus Analysis {.tabset}
+`r if (show_consensus) "# Consensus Analysis {.tabset}"`
 
 ```{r consensus-setup, include=FALSE}
 has_consensus <- dir.exists(consensus_dir) &&
     length(list.files(consensus_dir, "\\.png$|\\.csv$", recursive = TRUE)) > 0
 ```
 
-```{r consensus-note, eval=!has_consensus, results='asis'}
+```{r consensus-note, eval=show_consensus && !has_consensus, results='asis'}
 cat("*No consensus analysis results found. Requires >= 2 integration methods (e.g. DIABLO + MOFA2 + SNF).*\n")
 ```
 
-## Meta-Integration PCA {.tabset .unnumbered}
+`r if (show_consensus) "## Meta-Integration PCA {.tabset .unnumbered}"`
 
 ```{r consensus-meta-pca, eval=has_consensus, results='asis'}
 meta_pca_plot <- file.path(consensus_dir, "plots", "meta_integration_pca.png")
@@ -2062,7 +2134,7 @@ if (has_meta_pca || has_meta_pca_labeled) {
 # Removed: Method Agreement section was not informative
 ```
 
-## Feature Importance Correlation {.unnumbered}
+`r if (show_consensus) "## Feature Importance Correlation {.unnumbered}"`
 
 ```{r consensus-feature-corr, eval=has_consensus, results='asis'}
 feat_corr_plot <- file.path(consensus_dir, "plots", "feature_rank_correlation.png")
@@ -2075,7 +2147,7 @@ if (file.exists(feat_corr_plot)) {
 }
 ```
 
-## Top Robust Features Across Methods {.unnumbered}
+`r if (show_consensus) "## Top Robust Features Across Methods {.unnumbered}"`
 
 ```{r consensus-robust-features, eval=has_consensus, results='asis'}
 robust_plot <- file.path(consensus_dir, "plots", "robust_features.png")
@@ -2448,6 +2520,7 @@ cat("1. **Data Harmonization**: Individual omics layers (preprocessed by their r
     "were aligned to a common set of samples and assembled into a `MultiAssayExperiment` object.\n\n")
 
 methods <- multi_cfg$integration$methods %||% c("DIABLO", "SNF")
+methods <- setdiff(methods, not_run)
 step_num <- 2
 if ("DIABLO" %in% methods) {
     cat(sprintf("%d. **DIABLO (Data Integration Analysis for Biomarker discovery using Latent cOmponents)**: ", step_num),
