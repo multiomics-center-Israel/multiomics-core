@@ -41,16 +41,16 @@ test_that("more than one kegg_gmt is refused", {
 })
 
 test_that("an NCBI-gene-id GMT loads without an OrgDb", {
-    path <- write_gmt(c("xyz00001\tPath one - Some species (sp)\t101\t102",
-                        "xyz00002\tPath two - Some species (sp)\t102\t103"))
+    path <- write_gmt(c("map00001\tPath one - Some species (sp)\t101\t102",
+                        "map00002\tPath two - Some species (sp)\t102\t103"))
     sets <- load_kegg_gene_sets(gmt_config(path))
-    expect_setequal(sets$t2g$term, c("xyz00001", "xyz00002"))
+    expect_setequal(sets$t2g$term, c("map00001", "map00002"))
     expect_setequal(sets$t2g$gene, c("101", "102", "103"))
-    expect_equal(sets$t2n$name[sets$t2n$term == "xyz00001"], "Path one")
+    expect_equal(sets$t2n$name[sets$t2n$term == "map00001"], "Path one")
 })
 
 test_that("a symbol GMT with no OrgDb to translate it is refused", {
-    path <- write_gmt("xyz00001\tPath one\tGA\tGB")
+    path <- write_gmt("map00001\tPath one\tGA\tGB")
     expect_error(load_kegg_gene_sets(gmt_config(path)), "no OrgDb")
 })
 
@@ -58,14 +58,32 @@ test_that("a symbol GMT with no OrgDb to translate it is refused", {
 # ---- symbol translation ----------------------------------------------------
 
 test_that("symbols map to NCBI gene ids and unknown symbols are dropped", {
-    gs <- list(xyz00001 = c("GA", "GB", "GZ"), xyz00002 = c("GZ"))
-    attr(gs, "descriptions") <- c(xyz00001 = "Path one", xyz00002 = "Path two")
+    gs <- list(map00001 = c("GA", "GB", "GZ"), map00002 = c("GZ"))
+    attr(gs, "descriptions") <- c(map00001 = "Path one", map00002 = "Path two")
     expect_message(kegg_gmt_to_entrez_sets(gs, symbol_map), "1 of 3 gene symbols")
     sets <- suppressMessages(kegg_gmt_to_entrez_sets(gs, symbol_map))
     expect_equal(sort(sets$t2g$gene), c("101", "102"))
     # A set left with no genes is gone from both tables.
-    expect_false("xyz00002" %in% sets$t2g$term)
-    expect_false("xyz00002" %in% sets$t2n$term)
+    expect_false("map00002" %in% sets$t2g$term)
+    expect_false("map00002" %in% sets$t2n$term)
+})
+
+test_that("a GMT listing ids and symbols keeps its ids", {
+    # Each gene appears as its NCBI id and its symbol, as some KEGG exports
+    # write it. GZ has no id, but its numeric partner 109 must survive, and the
+    # loss count covers the symbols only.
+    gs <- list(map00001 = c("101", "GA", "109", "GZ"), map00002 = c("102", "GB"))
+    expect_message(kegg_gmt_to_entrez_sets(gs, symbol_map), "1 of 3 gene symbols")
+    sets <- suppressMessages(kegg_gmt_to_entrez_sets(gs, symbol_map))
+    got <- split(sets$t2g$gene, sets$t2g$term)
+    expect_setequal(got$map00001, c("101", "109"))
+    expect_setequal(got$map00002, "102")
+})
+
+test_that("a GMT whose set names are not KEGG accessions is refused", {
+    path <- write_gmt(c("map00001\tPath one\t101\t102",
+                        "KEGG_GLYCOLYSIS\tGlycolysis\t102\t103"))
+    expect_error(load_kegg_gene_sets(gmt_config(path)), "KEGG_GLYCOLYSIS")
 })
 
 test_that("only the trailing species suffix is stripped from names", {
@@ -194,7 +212,7 @@ test_that("reusing a layer scored on the download is refused", {
 
 test_that("kegg_gmt_path gives character(0) when unset, for the file target", {
     expect_identical(kegg_gmt_path(gmt_config(NULL)), character(0))
-    path <- write_gmt("xyz00001\tPath one\t101\t102")
+    path <- write_gmt("map00001\tPath one\t101\t102")
     expect_identical(kegg_gmt_path(gmt_config(path)), path)
 })
 

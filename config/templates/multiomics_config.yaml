@@ -210,7 +210,10 @@ modes:
 
       # --- KEGG gene sets from a local file instead of the KEGG API ---
       # One GMT of KEGG pathways (members as gene symbols or NCBI gene ids;
-      # symbols are translated through the organism's OrgDb). When set,
+      # symbols are translated through the organism's OrgDb). Set names must
+      # be KEGG accessions (hsa00010, map00010), as in KEGG's own export; a
+      # GMT named another way (e.g. MSigDB's KEGG_...) is refused, because
+      # exclude_pathway_classes finds KEGG terms by accession. When set,
       # multi-ORA, the loadings ORA/GSEA and the cross-omics KEGG enrichment
       # computed here use it. Cross-omics enrichment reuses the RNA and
       # proteomics layers' own pathway results when they exist, all their

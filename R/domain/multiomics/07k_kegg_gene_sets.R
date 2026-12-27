@@ -3,9 +3,10 @@
 #' The multiomics enrichment steps score KEGG pathways through clusterProfiler,
 #' which downloads the pathway-gene links on every R session because its cache
 #' lives in tempdir(). Setting \code{modes.multiomics.enrichment.kegg_gmt}
-#' points every one of those steps at a GMT on disk instead, so the run is
-#' repeatable and works offline. Unset, nothing changes: the online route runs
-#' exactly as before.
+#' points every one of those steps at a GMT on disk instead, so KEGG gene-set
+#' scoring no longer downloads and is repeatable. Pathway maps (pathview),
+#' compound pathways and the KEGG class table still go online. Unset, nothing
+#' changes: the online route runs exactly as before.
 #'
 #' Every function here works in NCBI gene id space, the space the multiomics
 #' steps already map features into, so a GMT keyed on gene symbols is
@@ -54,6 +55,12 @@ kegg_gmt_path <- function(config) {
 #' download would silently produce results from a different KEGG release than
 #' the one the config names.
 #'
+#' Set names must be KEGG pathway accessions ("hsa00010", "map00010" or a bare
+#' "00010"), as KEGG's own GMT export writes them. The pathway-class exclusion
+#' (\code{exclude_pathway_classes}) and the cross-layer join recognise KEGG
+#' terms by accession, so a GMT named some other way ("KEGG_GLYCOLYSIS...", as
+#' MSigDB writes it) would score but quietly escape both; it is refused.
+#'
 #' @param config Full pipeline config.
 #' @param organism Organism name as in \code{global.organism}; used to pick the
 #'   OrgDb that translates gene symbols.
@@ -71,6 +78,17 @@ load_kegg_gene_sets <- function(config, organism = config$global$organism,
     }
 
     gs <- read_gmt(gmt_abs)
+    kegg_org <- resolve_kegg_org_code(organism)
+    not_kegg <- names(gs)[!is_kegg_pathway_accession(names(gs), kegg_org)]
+    if (length(not_kegg) > 0) {
+        stop("The KEGG GMT names ", length(not_kegg), " of its ", length(gs),
+             " gene sets by something other than a KEGG pathway accession (e.g. \"",
+             not_kegg[[1]], "\"). Expected names like \"",
+             kegg_org %||% "map", "00010\" or \"map00010\", as in KEGG's own ",
+             "GMT export: pathway-class exclusion and the cross-layer join find ",
+             "KEGG terms by accession. Rename the sets, or give a GMT ",
+             "built from KEGG directly.", call. = FALSE)
+    }
     org_db <- get_organism_db(organism)
     map_symbols <- if (is.null(org_db)) NULL else function(symbols) {
         AnnotationDbi::mapIds(org_db, keys = symbols, keytype = "SYMBOL",
@@ -85,9 +103,11 @@ load_kegg_gene_sets <- function(config, organism = config$global$organism,
 
 #' Convert GMT gene sets to an NCBI-gene-id TERM2GENE / TERM2NAME pair
 #'
-#' A GMT whose members are all numeric is taken as NCBI gene ids already.
-#' Otherwise the members are gene symbols and \code{map_symbols} translates
-#' them; symbols it cannot place are dropped, and so is a set left empty.
+#' Numeric members are taken as NCBI gene ids already. The others are gene
+#' symbols and \code{map_symbols} translates them, so a GMT that lists both
+#' (each gene as its id and its symbol) keeps its ids even where a symbol
+#' cannot be placed. Symbols it cannot place are dropped, and so is a set left
+#' empty.
 #' The species suffix KEGG appends to pathway names
 #' ("Glycolysis / Gluconeogenesis - Homo sapiens (human)") is removed, so the
 #' names match those the online route reports.
@@ -108,18 +128,20 @@ kegg_gmt_to_entrez_sets <- function(gs, map_symbols) {
         stop("The KEGG GMT holds no gene sets.", call. = FALSE)
     }
     members <- unique(unlist(gs, use.names = FALSE))
-    if (all(grepl("^[0-9]+$", members))) {
-        to_id <- stats::setNames(members, members)
-    } else {
+    is_id <- grepl("^[0-9]+$", members)
+    to_id <- stats::setNames(ifelse(is_id, members, NA_character_), members)
+    symbols <- members[!is_id]
+    if (length(symbols) > 0) {
         if (is.null(map_symbols)) {
             stop("The KEGG GMT lists gene symbols, and there is no OrgDb for this ",
                  "organism to translate them to NCBI gene ids. Use a GMT keyed on ",
                  "NCBI gene ids instead.", call. = FALSE)
         }
-        to_id <- map_symbols(members)
-        n_lost <- sum(is.na(to_id[members]))
+        mapped <- map_symbols(symbols)
+        to_id[symbols] <- unname(mapped[symbols])
+        n_lost <- sum(is.na(to_id[symbols]))
         if (n_lost > 0) {
-            message("  KEGG GMT: ", n_lost, " of ", length(members),
+            message("  KEGG GMT: ", n_lost, " of ", length(symbols),
                     " gene symbols have no NCBI gene id and are left out")
         }
     }
