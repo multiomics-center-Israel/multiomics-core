@@ -184,3 +184,61 @@ test_that("correct_batch_combat rejects missing and non-finite values", {
     fx$expr[1, 1] <- NA
     expect_error(correct_batch_combat(fx$expr, fx$batch, fx$group), "finite")
 })
+
+# --- block_encoded_in_design(): the case limma zeroes the correlation for ---
+
+block_cases <- function() {
+    two <- rep(c("ctl", "trt"), each = 4)
+    list(
+        crossed      = list(group = two, block = rep(c("S1", "S2", "S3", "S4"), 2),
+                            encoded = FALSE),
+        one_per_cond = list(group = two, block = rep(c("S1", "S2"), each = 4),
+                            encoded = TRUE),
+        is_condition = list(group = two, block = two, encoded = TRUE),
+        nested       = list(group = two, block = rep(c("L1", "L2", "L3", "L4"), each = 2),
+                            encoded = FALSE),
+        some_crossed = list(group = c("ctl", "trt", "ctl", "trt", "ctl", "ctl", "trt", "trt"),
+                            block = c("L1", "L1", "L2", "L2", "L3", "L3", "L4", "L4"),
+                            encoded = FALSE),
+        single_block = list(group = two, block = rep("S1", 8), encoded = FALSE)
+    )
+}
+
+test_that("block_encoded_in_design flags exactly the encoded layouts", {
+    for (nm in names(block_cases())) {
+        case <- block_cases()[[nm]]
+        design <- stats::model.matrix(~ 0 + factor(case$group))
+        expect_identical(block_encoded_in_design(design, case$block), case$encoded,
+                         label = nm)
+    }
+})
+
+test_that("block_encoded_in_design is TRUE iff limma zeroes the correlation", {
+    # limma's own check (dups.R) warns "already encoded" and returns a
+    # consensus of exactly zero; the predicate must agree case by case.
+    skip_if_not_installed("limma")
+    expr <- withr::with_seed(7, matrix(rnorm(30 * 8), nrow = 30))
+    cases <- block_cases()
+    cases$single_block <- NULL  # limma needs two blocks
+    for (nm in names(cases)) {
+        case <- cases[[nm]]
+        design <- stats::model.matrix(~ 0 + factor(case$group))
+        warned <- FALSE
+        withCallingHandlers(
+            limma::duplicateCorrelation(expr, design, block = case$block),
+            warning = function(w) {
+                if (grepl("already encoded", conditionMessage(w))) warned <<- TRUE
+                invokeRestart("muffleWarning")
+            })
+        expect_identical(block_encoded_in_design(design, case$block), warned,
+                         label = nm)
+    }
+})
+
+test_that("block_encoded_in_design sees batch columns of the design", {
+    group <- rep(c("ctl", "trt"), times = 4)
+    batch <- rep(c("B1", "B2", "B3", "B4"), each = 2)
+    with_batch <- stats::model.matrix(~ 0 + factor(group) + factor(batch))
+    expect_true(block_encoded_in_design(with_batch, batch))
+    expect_false(block_encoded_in_design(stats::model.matrix(~ 0 + factor(group)), batch))
+})
