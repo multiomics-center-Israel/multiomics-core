@@ -148,3 +148,13 @@ test_that("an unmeasured arm propagates NA into log2FC_from_raw", {
     expect_true(is.na(fc[["trt_vs_ctl"]][1]))
     expect_equal(fc[["trt_vs_ctl"]][2], 0)
 })
+
+test_that("group columns follow the sample order, not the contrast order", {
+    expr <- matrix(1:4, 1, dimnames = list("g", c("a1", "b1", "c1", "d1")))
+    meta <- data.frame(id = colnames(expr), grp = c("no_4", "heme_4", "no_24", "heme_24"))
+    contrasts <- data.frame(Factor = "grp", Numerator = c("heme_4", "heme_24", "gone"),
+                            Denominator = c("no_4", "no_24", "no_4"))
+    out <- compute_group_stat_columns(expr, meta, "id", contrasts, rowMeans, "Mean.")
+    expect_identical(colnames(out), paste0("Mean.", c("no_4", "heme_4", "no_24", "heme_24", "gone")))
+    expect_equal(unlist(out[1, 1:4], use.names = FALSE), 1:4)
+})
