@@ -101,6 +101,40 @@ assert_batch_not_confounded <- function(batch_var, group_var = NULL,
   invisible(TRUE)
 }
 
+#' Does the design already tell the blocks apart?
+#'
+#' A random block (\code{limma::duplicateCorrelation()}) only means something
+#' when the design cannot separate the blocks on its own. When every block is
+#' made of whole cells of the design -- one subject per condition, or a block
+#' column that is the condition or batch itself -- the block indicators lie in
+#' the column space of the design, and limma then sets the correlation to zero
+#' with only a warning, so the fit silently becomes an unblocked one. This
+#' applies limma's own test, with its tolerance, so a caller can refuse the
+#' case before fitting. Blocks crossed with the design, and blocks nested in
+#' it with several per cell, are not encoded: limma estimates a correlation
+#' for both, and a correlation estimated as zero there is a result, not this
+#' case.
+#'
+#' @param design Design matrix that will be passed to
+#'   \code{limma::duplicateCorrelation()}, one row per sample.
+#' @param block Block label per design row (factor or vector).
+#' @return \code{TRUE} when the design already encodes the blocks;
+#'   \code{FALSE} otherwise, including when there is a single block.
+#' @examples
+#' design <- stats::model.matrix(~ 0 + factor(rep(c("A", "B"), each = 2)))
+#' block_encoded_in_design(design, c("S1", "S1", "S2", "S2"))  # TRUE
+#' block_encoded_in_design(design, c("S1", "S2", "S1", "S2"))  # FALSE
+block_encoded_in_design <- function(design, block) {
+  block <- factor(block)
+  if (nlevels(block) < 2) return(FALSE)
+  qr_design <- qr(design)
+  block_dummies <- stats::model.matrix(~ block)[, -1, drop = FALSE]
+  # Rows past the design's rank hold what the design cannot explain; limma
+  # uses the same 1e-8 tolerance.
+  residual <- qr.qty(qr_design, block_dummies)[-seq_len(qr_design$rank), , drop = FALSE]
+  length(residual) == 0 || max(abs(residual)) < 1e-8
+}
+
 #' Stop unless the matrix is complete and finite
 #' @noRd
 assert_batch_input_finite <- function(expr, method) {
