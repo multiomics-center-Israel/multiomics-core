@@ -11,11 +11,14 @@
 #' @param harmonization_res Harmonization result with MAE and pre-processing data
 #' @param config Full config object
 #' @param out_dir Output directory
+#' @param kegg_sets Local KEGG gene sets (\code{load_kegg_gene_sets()}); by
+#'   default read from \code{config}. NULL uses the KEGG REST API.
 #' @return List with: per_omics, cross_omics, plots
 mod_multiomics_enrichment <- function(enrichment_results = NULL,
                                        de_results = NULL,
                                        harmonization_res = NULL,
-                                       config, out_dir) {
+                                       config, out_dir,
+                                       kegg_sets = load_kegg_gene_sets(config)) {
 
     message("\n=== Cross-Omics Pathway Enrichment ===\n")
 
@@ -46,7 +49,8 @@ mod_multiomics_enrichment <- function(enrichment_results = NULL,
         de_results = de_results,
         harmonization_res = harmonization_res,
         config = config,
-        out_dir = out_dir
+        out_dir = out_dir,
+        kegg_sets = kegg_sets
     )
 
     # --- Compound GSEA (metabolomics) ---
