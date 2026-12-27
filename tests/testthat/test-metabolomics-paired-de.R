@@ -344,6 +344,67 @@ test_that("the dupcor engine stops when there is no correlation to estimate", {
                "every sample has the same subject ID")
 })
 
+test_that("the dupcor engine refuses subjects the conditions already separate", {
+  # One subject per condition: limma zeroes the correlation with a warning, and
+  # before this check the run went on as an unpaired fit reported as blocked.
+  mat <- withr::with_seed(3, matrix(rnorm(10 * 6), nrow = 10,
+                                    dimnames = list(paste0("f", 1:10), paste0("s", 1:6))))
+  cond <- rep(c("A", "B"), each = 3)
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, rep(c("S1", "S2"), each = 3),
+                                          "B - A", "B_vs_A"),
+               "already tell every subject apart")
+  # The pairing column set to the condition itself is the same case.
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, cond, "B - A", "B_vs_A"),
+               "already tell every subject apart")
+})
+
+test_that("dupcor estimates equal feature-wise GLS on unbalanced, partly missing data", {
+  # Unbalanced: S1-S3 in both groups, S4 a singleton in A, S5 twice in B only.
+  cond  <- c("A", "A", "A", "A", "B", "B", "B", "B", "B")
+  block <- c("S1", "S2", "S3", "S4", "S1", "S2", "S3", "S5", "S5")
+  n_feat <- 20
+  mat <- withr::with_seed(11, {
+    subj <- stats::rnorm(5)[match(block, paste0("S", 1:5))]
+    matrix(rep(subj, each = n_feat) + stats::rnorm(n_feat * 9) +
+             rep(ifelse(cond == "B", 0.8, 0), each = n_feat),
+           nrow = n_feat,
+           dimnames = list(paste0("f", seq_len(n_feat)), paste0("s", 1:9)))
+  })
+  mat["f2", "s1"] <- NA               # partly observed, still estimable
+  mat["f3", c(2:4, 6:9)] <- NA        # one sample per group: no residual df
+  res <- fit_dupcor_limma_contrasts(mat, cond, block, "B - A", "B_vs_A")
+  rho <- res$correlation$consensus
+  fit <- res$fits$B_vs_A
+  tbl <- res$de_tables$B_vs_A
+
+  # Independent generalized least squares with the recorded correlation.
+  x_all <- cbind(1, as.numeric(cond == "B"))
+  for (f in setdiff(rownames(mat), "f3")) {
+    obs <- !is.na(mat[f, ])
+    x <- x_all[obs, , drop = FALSE]
+    y <- mat[f, obs]
+    b <- block[obs]
+    v <- outer(b, b, function(i, j) ifelse(i == j, rho, 0))
+    diag(v) <- 1
+    vi <- solve(v)
+    xtvx_inv <- solve(t(x) %*% vi %*% x)
+    beta <- xtvx_inv %*% t(x) %*% vi %*% y
+    r <- y - x %*% beta
+    sigma <- sqrt(drop(t(r) %*% vi %*% r) / (length(y) - ncol(x)))
+    expect_equal(unname(fit$coefficients[f, 2]), beta[2], tolerance = 1e-8, info = f)
+    expect_equal(unname(fit$stdev.unscaled[f, 2] * fit$sigma[f]),
+                 sigma * sqrt(xtvx_inv[2, 2]), tolerance = 1e-8, info = f)
+    expect_equal(tbl$logFC[tbl$feature_id == f], beta[2], tolerance = 1e-8, info = f)
+  }
+
+  # No residual df: not tested, and left out of the BH adjustment.
+  expect_true(is.na(tbl$P.Value[tbl$feature_id == "f3"]))
+  expect_true(is.na(tbl$adj.P.Val[tbl$feature_id == "f3"]))
+  tested <- tbl$feature_id != "f3"
+  expect_equal(tbl$adj.P.Val[tested],
+               stats::p.adjust(tbl$P.Value[tested], method = "BH"))
+})
+
 test_that("the test name says which paired limma model ran", {
   expect_match(de_test_name("limma", paired = TRUE, model = "duplicate_correlation"),
                "random block")

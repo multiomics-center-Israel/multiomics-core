@@ -28,8 +28,11 @@
 #' Compared with the fixed-effect model, the residual degrees of freedom are
 #' those of \code{~ condition} (no parameter per subject), and samples of a
 #' subject seen in one group only still contribute. The price is the shared
-#' correlation: for a feature whose own within-subject correlation is lower
-#' than the consensus, the standard error is too small; higher, too large.
+#' correlation: a feature whose own within-subject correlation differs from
+#' the consensus gets a standard error that is off, in a direction set by the
+#' design. Where subjects are measured in both groups of a contrast, a
+#' consensus above the feature's own correlation makes it too small; where
+#' subjects sit in one group only (repeats nested in subject), too large.
 #' limma also treats the consensus as known, with no allowance for the
 #' uncertainty of estimating it from few subjects.
 #'
@@ -83,6 +86,17 @@ fit_dupcor_limma_contrasts <- function(mat, condition, block, contrasts, labels)
     }
 
     design0 <- stats::model.matrix(~ 0 + condition)
+    # limma would set the correlation to zero here with only a warning, and the
+    # finite-value check below would pass it: an unblocked fit reported as a
+    # random block.
+    if (block_encoded_in_design(design0, block)) {
+        stop("paired DE (duplicateCorrelation): the conditions already tell every ",
+             "subject apart (each subject is seen in a single condition, with no ",
+             "subject shared between conditions), so there is no within-subject ",
+             "correlation to estimate and limma would fit as if unpaired. Check ",
+             "that de$pairing_col holds the subject measured under the conditions ",
+             "compared, not the condition itself.", call. = FALSE)
+    }
     dc <- limma::duplicateCorrelation(mat, design0, block = block)
     rho <- dc$consensus.correlation
     if (!is.finite(rho)) {

@@ -97,6 +97,10 @@ within-subject correlation estimated by `limma::duplicateCorrelation()`
   `"duplicate_correlation"`.
 - Each contrast is read as a coefficient, as for the fixed effect, so features
   with missing values are tested exactly.
+- A pairing the conditions already separate (each subject in one condition
+  only, or the pairing column being the condition) stops before fitting,
+  through the core `block_encoded_in_design()`: limma would set the
+  correlation to zero and fit as if unpaired.
 - The run records the consensus correlation and the spread of the
   per-feature estimates (`de_res$pairing$correlation`), and the report states
   both with the assumption they rest on: one correlation for every feature,
