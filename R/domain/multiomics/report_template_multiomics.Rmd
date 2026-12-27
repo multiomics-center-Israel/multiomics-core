@@ -605,7 +605,7 @@ figure_legend(paste(
 
 ---
 
-`r if (show_compound) "# MultiGSEA, Multi-ORA and Compound Enrichment {.tabset}" else "# MultiGSEA and Multi-ORA {.tabset}"`
+# MultiGSEA, Multi-ORA and Compound Enrichment {.tabset}
 
 ```{r multigsea-pair-helpers, include=FALSE}
 # The pairwise MultiGSEA figures appear per contrast, and for a single-contrast
