@@ -98,7 +98,7 @@ test_that("per-contrast concordance pairs by name and keeps multi-gene groups", 
     expect_equal(all_c1$spearman_rho,
                  unname(cor(c1$rna_log2FC, c1$protein_log2FC, method = "spearman")),
                  tolerance = 1e-12)
-    expect_setequal(unique(summ$subset), c("all_pairs", "rna_hit", "protein_hit", "both_hit"))
+    expect_setequal(unique(summ$subset), c("all_pairs", "either_hit", "rna_hit", "protein_hit", "both_hit"))
 })
 
 test_that("contrasts pair on normalize_contrast_key, never by position across names", {
@@ -132,4 +132,41 @@ test_that("contrasts pair on normalize_contrast_key, never by position across na
     p2$summary_df <- respell(respell(p2$summary_df, "c1", "X vs Y"), "c2", "E vs F")
     expect_warning(res2 <- run(p2), "not compared")
     expect_null(res2$de_concordance)
+})
+
+test_that("one layer's fallback keeps the other layer's own tables", {
+    fx <- per_contrast_fixture()
+    dir <- withr::local_tempdir()
+    d <- fx$prot_res$summary_df
+    write.csv(data.frame(FeatureID = d$FeatureID, logFC = d$log2FC.imputs.c1,
+                         adj.P.Val = d$padj.imputs.c1),
+              file.path(dir, "p_c1.csv"), row.names = FALSE)
+    fx$config$project <- list(dir = dir)
+    fx$config$paths <- list(raw = ".")
+    fx$config$modes$proteomics <- list(files = list(de_table = "p_c1.csv"),
+                                       de = list(contrasts = list("c1")))
+    res <- suppressMessages(suppressWarnings(run_rna_protein_correlation(
+        mae = NULL, de_results = list(transcriptomics = fx$rna_res),
+        gene_protein_mapping = fx$mapping, config = fx$config, out_dir = NULL)))
+    expect_named(res$de_concordance, "c1")
+    # RNA hits are still the layer's own call: G04 is padj 0.01 but |0.3|.
+    c1 <- res$de_concordance$c1
+    expect_false(c1$rna_sig[c1$gene_id == "G04"])
+})
+
+test_that("contrast names one layer cannot tell apart are refused", {
+    fx <- per_contrast_fixture()
+    names(fx$rna_res$tables) <- c("A_vs_B", "A vs B")
+    expect_error(suppressMessages(run_rna_protein_correlation(
+        mae = NULL, de_results = list(transcriptomics = fx$rna_res, proteomics = fx$prot_res),
+        gene_protein_mapping = fx$mapping, config = fx$config, out_dir = NULL)),
+        "cannot be told apart")
+})
+
+test_that("the configured protein id column is read", {
+    fx <- per_contrast_fixture()
+    names(fx$prot_res$summary_df)[1] <- "Accession"
+    expect_length(.de_tables_by_contrast(fx$prot_res, "proteomics", fx$config), 0)
+    fx$config$modes$proteomics$de_table$id_col <- "Accession"
+    expect_length(.de_tables_by_contrast(fx$prot_res, "proteomics", fx$config), 2)
 })

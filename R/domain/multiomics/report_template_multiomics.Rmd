@@ -238,6 +238,13 @@ omics_tbl <- data.frame(
 kable(omics_tbl, col.names = c("Omics Layer", "Configured"))
 ```
 
+```{r params-bundles, eval=file.exists(file.path(run_dir, "bundles_used.csv"))}
+bundles_used <- read.csv(file.path(run_dir, "bundles_used.csv"), stringsAsFactors = FALSE)
+kable(bundles_used[, c("omics", "analysis_round", "bundle_id", "created_at_utc")],
+      col.names = c("Omics Layer", "Analysis Round", "Bundle", "Created (UTC)"),
+      caption = "Finished single-omics runs this report reads; nothing was refitted.")
+```
+
 ---
 
 `r if (has_rna_prot) "# RNA-Protein Correlation {.tabset}" else "# RNA-Protein Correlation"`

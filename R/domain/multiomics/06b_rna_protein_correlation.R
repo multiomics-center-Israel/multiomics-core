@@ -12,9 +12,21 @@
 NULL
 
 
+#' Delete the RNA-protein outputs of an earlier run
+#'
+#' @param out_dir The \code{rna_protein_correlation} directory, or NULL.
+#' @return Invisibly TRUE.
+clear_rna_protein_outputs <- function(out_dir) {
+    if (is.null(out_dir)) return(invisible(TRUE))
+    unlink(file.path(out_dir, c("plots", "tables", "per_contrast")), recursive = TRUE)
+    invisible(TRUE)
+}
+
+
 #' Run RNA-protein correlation analysis
 #'
-#' @param mae MultiAssayExperiment object with aligned samples
+#' @param mae MultiAssayExperiment object with aligned samples, or NULL to
+#'   compare the DE results only
 #' @param de_results Named list of DE results per omics (requires transcriptomics and proteomics)
 #' @param gene_protein_mapping Data frame mapping genes to proteins (must have columns:
 #'   omics, feature_id, gene_symbol)
@@ -27,8 +39,13 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     message("Running RNA-Protein correlation analysis...")
 
+    # The report finds these files by name, so a run that ends early must not
+    # leave the previous run's to be shown as current.
+    clear_rna_protein_outputs(out_dir)
+
     # Convert MAE to legacy format for easier access
-    mae_data <- .mae_to_legacy(mae, de_results, gene_protein_mapping)
+    # Without a MAE (bundle mode) only the DE comparison below runs.
+    mae_data <- if (!is.null(mae)) .mae_to_legacy(mae, de_results, gene_protein_mapping)
 
     # Create output directories if specified
     if (!is.null(out_dir)) {
@@ -165,9 +182,13 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
     # (or a TSV) fell through to the first-contrast fallback below.
     rna_de_tables <- .de_tables_by_contrast(de_results$transcriptomics, "rna", config)
     prot_de_tables <- .de_tables_by_contrast(de_results$proteomics, "proteomics", config)
-    if (length(rna_de_tables) == 0 || length(prot_de_tables) == 0) {
-        message("  DE concordance: layer DE results not usable; hits fall back to padj < 0.05 alone")
+    # Per layer: one layer without usable DE results must not discard the other's.
+    if (length(rna_de_tables) == 0) {
+        message("  DE concordance: RNA DE results not usable; RNA hits fall back to padj < 0.05 alone")
         rna_de_tables <- .load_all_precomputed_de(config, "rna")
+    }
+    if (length(prot_de_tables) == 0) {
+        message("  DE concordance: protein DE results not usable; protein hits fall back to padj < 0.05 alone")
         prot_de_tables <- .load_all_precomputed_de(config, "proteomics")
     }
 
@@ -201,6 +222,12 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
     if (!is.null(rna_nm) && !is.null(prot_nm)) {
         rna_key <- normalize_contrast_key(rna_nm)
         prot_key <- normalize_contrast_key(prot_nm)
+        twice <- c(rna_nm[rna_key %in% rna_key[duplicated(rna_key)]],
+                   prot_nm[prot_key %in% prot_key[duplicated(prot_key)]])
+        if (length(twice) > 0) {
+            stop("RNA-protein DE concordance: contrast names of one layer cannot be told ",
+                 "apart after normalisation: ", paste(twice, collapse = ", "), call. = FALSE)
+        }
         shared <- intersect(rna_key, prot_key)
         unpaired <- c(rna_nm[!rna_key %in% shared], prot_nm[!prot_key %in% shared])
         if (length(unpaired) > 0) {
@@ -370,7 +397,8 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
     if (omics_type == "proteomics" && is.data.frame(de_obj$summary_df)) {
         df <- de_obj$summary_df
-        id_col <- intersect(c("FeatureID", "ID"), names(df))[1]
+        id_col <- intersect(c(config$modes$proteomics$de_table$id_col, "FeatureID", "ID"),
+                            names(df))[1]
         if (is.na(id_col)) return(list())
         contrasts <- sub("^padj\\.imputs\\.", "",
                          grep("^padj\\.imputs\\.", names(df), value = TRUE))
@@ -412,8 +440,8 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
 #' Write per-contrast RNA-protein log2FC correlations
 #'
-#' One row per contrast and subset: all pairs, pairs where RNA is a hit,
-#' where the protein is a hit, and where both are. The hit subsets select on
+#' One row per contrast and subset: all pairs, pairs where either layer is a
+#' hit, where RNA is, where the protein is, and where both are. The hit subsets select on
 #' the fold changes being correlated, so their r is not comparable with the
 #' all-pairs r.
 #'
@@ -427,6 +455,7 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
         d <- de_concordance_list[[cname]]
         if (!all(c("rna_sig", "protein_sig") %in% names(d))) next
         subsets <- list(all_pairs = rep(TRUE, nrow(d)),
+                        either_hit = d$rna_sig | d$protein_sig,
                         rna_hit = d$rna_sig,
                         protein_hit = d$protein_sig,
                         both_hit = d$rna_sig & d$protein_sig)
@@ -528,8 +557,8 @@ run_rna_protein_correlation <- function(mae, de_results = NULL,
 
 #' Label the RNA vs protein log2FC correlation over all and significant pairs
 #'
-#' One line per subset: every joined pair, and pairs significant in RNA or in
-#' protein (FDR < 0.05, the union drawn in colour on the scatter). The union
+#' One line per subset: every joined pair, and pairs that are a hit in RNA or in
+#' protein (each layer's own call, the union drawn in colour on the scatter). The union
 #' filters one axis at a time, so unlike the both-significant same-sign
 #' "concordant" set it does not force a positive r.
 #'
@@ -542,13 +571,12 @@ rna_protein_fc_cor_lines <- function(rna_log2FC, protein_log2FC, is_sig_union) {
         ok <- keep & is.finite(rna_log2FC) & is.finite(protein_log2FC)
         n <- sum(ok)
         if (n < 4) return(sprintf("%s: n < 4", label))
-        pe <- suppressWarnings(stats::cor.test(rna_log2FC[ok], protein_log2FC[ok], method = "pearson"))
-        sp <- suppressWarnings(stats::cor.test(rna_log2FC[ok], protein_log2FC[ok], method = "spearman", exact = FALSE))
+        cs <- .log2fc_cor(rna_log2FC[ok], protein_log2FC[ok])
         sprintf("%s (n = %d): Pearson r = %.3f (p = %.2g) \u00b7 Spearman's \u03c1 = %.3f (p = %.2g)",
-                label, n, pe$estimate, pe$p.value, sp$estimate, sp$p.value)
+                label, n, cs$pearson_r, cs$pearson_p, cs$spearman_rho, cs$spearman_p)
     }
     c(one(rep(TRUE, length(rna_log2FC)), "All pairs"),
-      one(is_sig_union %in% TRUE, "RNA or protein FDR<0.05"))
+      one(is_sig_union %in% TRUE, "Hit in RNA or protein"))
 }
 
 

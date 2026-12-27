@@ -377,10 +377,10 @@ test_that("the scatter labels report r over all pairs and over the significant u
     out <- rna_protein_fc_cor_lines(x, y, sig)
     expect_length(out, 2)
     expect_match(out[1], "^All pairs \\(n = 16\\): Pearson r = ")
-    expect_match(out[2], "^RNA or protein FDR<0.05 \\(n = 10\\): Pearson r = 0\\.99")
+    expect_match(out[2], "^Hit in RNA or protein \\(n = 10\\): Pearson r = 0\\.99")
     expect_match(out[2], "Spearman's ρ = ")
     expect_match(rna_protein_fc_cor_lines(x, y, c(TRUE, TRUE, TRUE, rep(FALSE, 13)))[2],
-                 "RNA or protein FDR<0.05: n < 4")
+                 "Hit in RNA or protein: n < 4")
     # NA significance counts as not significant, as the category column does.
     expect_match(rna_protein_fc_cor_lines(x, y, c(rep(NA, 6), rep(TRUE, 10)))[2],
                  "\\(n = 10\\)")
