@@ -13,7 +13,7 @@ circos_mae <- function() {
         SummarizedExperiment::SummarizedExperiment(
             list(expr = m),
             rowData = S4Vectors::DataFrame(
-                original_id = sprintf("%s with quite a long name", rownames(m)),
+                original_id = sprintf("a name that differs at its end only %s", rownames(m)),
                 row.names = rownames(m)))
     })
     MultiAssayExperiment::MultiAssayExperiment(
@@ -45,13 +45,24 @@ test_that("the circos plot is drawn for the top features in the condition colour
     # mixOmics colours the lines by levels(Y).
     colors <- stats::setNames(scales::hue_pal()(3), c("control", "mock", "treated"))
     expect_identical(args$color.Y, unname(colors[levels(args$object$Y)]))
-    expect_true(all(nchar(unlist(args$var.names)) <= 24))
 
     # The heatmap's features, with the similarities of the full model.
     top <- unlist(lapply(res$top_features[c("l1", "l2", "l3")], function(x) {
         utils::head(x$feature[x$component == "comp1"], 15)
     }))
     expect_setequal(rownames(similarity), top)
+
+    # Every label leads back to its feature ID through the exported table.
+    suppressMessages(write_diablo_results(res, dir))
+    for (i in 1:3) {
+        ids <- rownames(args$object$loadings[[i]])
+        label <- args$var.names[[i]][ids %in% top]
+        ids <- ids[ids %in% top]
+        expect_true(all(nchar(label) <= 24))
+        expect_identical(anyDuplicated(label), 0L)
+        table <- utils::read.csv(file.path(dir, sprintf("diablo_top_features_l%d.csv", i)))
+        expect_identical(table$feature[as.integer(sub(".* #", "", label))], ids)
+    }
     full <- args$object
     full$loadings <- res$loadings
     grDevices::pdf(NULL)
@@ -60,4 +71,17 @@ test_that("the circos plot is drawn for the top features in the condition colour
     expect_identical(nrow(everything), 60L)
     expect_equal(similarity, everything[rownames(similarity), colnames(similarity)],
                  tolerance = 1e-12)
+})
+
+test_that("circos labels are short and unique, and mark only names that need it", {
+    long <- "a name that differs at its end only"
+    expect_identical(
+        diablo_circos_labels(c("TP53", "ACTB", "TP53", paste(long, 1), paste(long, 2)),
+                             c(4, 2, 12, 1, 15)),
+        c("TP53 #4", "ACTB", "TP53 #12", "a name that differ... #1", "a name that diffe... #15"))
+    # At the limit a unique name stays whole; a repeated one makes room.
+    edge <- strrep("x", 24)
+    expect_identical(diablo_circos_labels(edge, 1), edge)
+    expect_identical(diablo_circos_labels(c(edge, edge), 1:2),
+                     paste0(strrep("x", 18), "... #", 1:2))
 })

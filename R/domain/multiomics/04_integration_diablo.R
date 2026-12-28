@@ -210,11 +210,9 @@ plot_diablo_circos <- function(diablo_model, path, top_features, labels, cutoff,
         # mixOmics leaves out features whose loadings are all zero.
         dropped <- !rownames(diablo_model$loadings[[om]]) %in% top
         diablo_model$loadings[[om]][dropped, ] <- 0
+        rank <- match(rownames(diablo_model$loadings[[om]]), top)
+        labels[[om]][!dropped] <- diablo_circos_labels(labels[[om]][!dropped], rank[!dropped])
     }
-    # Longer names would run off the image.
-    labels <- lapply(labels, function(x) {
-        ifelse(nchar(x) > 24, paste0(substr(x, 1, 21), "..."), x)
-    })
     conditions <- levels(diablo_model$Y)
 
     grDevices::png(path, width = 10, height = 10, units = "in", res = 200)
@@ -224,6 +222,24 @@ plot_diablo_circos <- function(diablo_model, path, top_features, labels, cutoff,
                          color.Y = unname(cond_colors[match(conditions, names(cond_colors))]),
                          var.names = unname(labels), size.variables = 0.7)
     invisible(path)
+}
+
+
+#' Labels that fit the circos plot and still identify their feature
+#'
+#' Names over 24 characters would run off the image, so they are cut; a cut or
+#' repeated name ends in "#" and the feature's rank. That is its row in
+#' \code{diablo_top_features_<layer>.csv}, which holds the feature ID.
+#'
+#' @param names Display names of one layer's features.
+#' @param rank Rank of each feature by absolute loading on component 1.
+#' @return Character vector of unique labels, at most 24 characters each.
+diablo_circos_labels <- function(names, rank) {
+    marked <- nchar(names) > 24 | names %in% names[duplicated(names)]
+    suffix <- paste0(" #", rank)
+    room <- 24 - nchar(suffix)
+    short <- ifelse(nchar(names) > room, paste0(substr(names, 1, room - 3), "..."), names)
+    ifelse(marked, paste0(short, suffix), names)
 }
 
 
