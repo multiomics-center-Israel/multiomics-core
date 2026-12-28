@@ -210,10 +210,12 @@ build_rnaseq_summary_df <- function(de_tables, de_cfg) {
     fc_col <- paste0("linearFC.", cn)
     summary_df[[fc_col]] <- rounded_fc
     
-    # The test statistic is what GSEA ranks on; without it a run that reloads
-    # this export (files$de_table) falls back to a p-value ranking and gets a
-    # different enrichment from the same DE. [[ ]] rather than $, which would
-    # partially match another column. A table without one writes no column.
+    # Online preranked enrichment (.build_fgsea_ranks()) prefers the test
+    # statistic; without it a run that reloads this export (files$de_table)
+    # falls back to a p-value ranking there. Offline GSEA builds its rankings
+    # from p-values and fold changes and never reads it. [[ ]] rather than $,
+    # which would partially match another column. A table without one writes no
+    # column.
     summary_df[[paste0("stat.", cn)]] <- tab[["stat"]][idx]
     summary_df[[paste0("pvalue.", cn)]] <- tab$pvalue[idx]
     summary_df[[paste0("padj.", cn)]] <- tab$padj[idx]
@@ -597,11 +599,11 @@ load_precomputed_rna_de <- function(config, contrasts_df = NULL) {
         base_col <- cn[cn %in% c("baseMean", "AveExpr", "logCPM")][1]
         base_vals <- if (!is.na(base_col)) as.numeric(raw[[base_col]]) else NA_real_
 
-        # stat -- what fgsea ranks on. Our own summary export suffixes it
-        # (stat.<contrast>), so a bare-name lookup missed it and left the column
-        # NA; .build_fgsea_ranks() then ranked by sign(log2FC) * -log10(p),
-        # which weights the top genes far more heavily than the Wald statistic
-        # and gives a different, sparser GSEA from the same DE.
+        # stat -- the preferred ranking source of online preranked enrichment.
+        # Our own summary export suffixes it (stat.<contrast>), so a bare-name
+        # lookup missed it and left the column NA; .build_fgsea_ranks() then
+        # ranked by sign(log2FC) * -log10(p), whose different weights can change
+        # the pathway scores obtained from the same DE.
         # When the fold change matched this contrast by name, the statistic
         # must too: the resolver's lone-contrast fallback would otherwise hand
         # this contrast another contrast's stat whenever only one other carries
@@ -625,10 +627,12 @@ load_precomputed_rna_de <- function(config, contrasts_df = NULL) {
             stat_col <- NA_character_
         }
         stat_vals <- if (!is.na(stat_col)) as.numeric(raw[[stat_col]]) else NA_real_
-        if (is.na(stat_col)) {
-            message("  No test statistic column for ", label, " in ",
-                    basename(abs_path), "; GSEA will rank by ",
-                    "sign(log2FC) * -log10(pvalue), not by the statistic.")
+        # Tested on values, as .build_fgsea_ranks() does: an all-NA column is no
+        # more usable than a missing one.
+        if (!any(is.finite(stat_vals))) {
+            message("  No usable test statistic for ", label, " in ",
+                    basename(abs_path),
+                    " (column missing or without finite values).")
         }
 
         tab <- data.frame(

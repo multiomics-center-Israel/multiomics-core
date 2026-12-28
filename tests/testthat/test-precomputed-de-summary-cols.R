@@ -239,8 +239,9 @@ test_that("the RNA loader splits one wide summary into a table per contrast", {
 })
 
 test_that("the RNA loader reads each contrast's suffixed statistic", {
-    # fgsea ranks on `stat`. A bare-name lookup missed stat.<contrast>, left the
-    # column NA, and GSEA silently fell back to a p-value ranking.
+    # Online preranked enrichment prefers `stat`. A bare-name lookup missed
+    # stat.<contrast>, left the column NA, and the ranking silently fell back to
+    # p-values.
     dir <- withr::local_tempdir()
     write_tsv_fixture(
         data.frame(Gene = c("g1", "g2"),
@@ -277,7 +278,26 @@ test_that("a summary without a statistic loads with NA stat and says so", {
             rna_cfg(dir, "old_summary.tsv"),
             contrasts_df = data.frame(Contrast_name = "A_vs_B",
                                       stringsAsFactors = FALSE)),
-        "No test statistic column for A_vs_B")
+        "No usable test statistic for A_vs_B")
+    expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
+})
+
+test_that("an all-NA statistic column is reported like a missing one", {
+    dir <- withr::local_tempdir()
+    write_tsv_fixture(
+        data.frame(Gene = c("g1", "g2"),
+                   log2FC.A_vs_B = c(1.5, -2),
+                   stat.A_vs_B   = c(NA_real_, NA_real_),
+                   pvalue.A_vs_B = c(0.01, 0.2),
+                   padj.A_vs_B   = c(0.03, 0.4)),
+        dir, "na_stat.tsv")
+
+    expect_message(
+        res <- load_precomputed_rna_de(
+            rna_cfg(dir, "na_stat.tsv"),
+            contrasts_df = data.frame(Contrast_name = "A_vs_B",
+                                      stringsAsFactors = FALSE)),
+        "No usable test statistic for A_vs_B")
     expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
 })
 
@@ -303,7 +323,7 @@ test_that("a statistic for other contrasts only falls back instead of aborting",
             rna_cfg(dir, "partial.tsv"),
             contrasts_df = data.frame(Contrast_name = c("A_vs_B", "C_vs_D", "E_vs_F"),
                                       stringsAsFactors = FALSE)),
-        "No test statistic column for A_vs_B")
+        "No usable test statistic for A_vs_B")
     expect_true(all(is.na(res$tables[["A_vs_B"]]$stat)))
     expect_equal(res$tables[["C_vs_D"]]$stat, c(2.2, -0.7))
 })
