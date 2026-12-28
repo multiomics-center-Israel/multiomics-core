@@ -8,7 +8,37 @@
 # symbols do not depend on pathway enrichment being enabled or on which
 # enrichment route ran.
 #
-# Reuses: %||%, strip_ensembl_version(), ensure_dir().
+# The same file fills feature_annot in the Shiny payload, through
+# prepare_rna_feature_annot().
+#
+# Reuses: %||%, strip_ensembl_version(), ensure_dir(), build_feature_annot().
+
+#' Annotation file columns for a configured annotation source
+#'
+#' @param source The configured \code{annotation.source}.
+#' @return list(gene_id, symbol, description) of column names, or NULL for a
+#'   source whose columns are not fixed.
+#' @keywords internal
+rna_annotation_columns <- function(source) {
+    switch(source %||% "",
+        Ensembl = list(gene_id = "Ensembl_ID", symbol = "Gene_Symbol",
+                       description = "Gene_Title"),
+        Generic = list(gene_id = "Gene", symbol = "gene_name",
+                       description = c("description", "protein_name")),
+        NULL
+    )
+}
+
+
+#' Which ids are Ensembl gene ids, with or without a version suffix
+#'
+#' @param ids Character vector.
+#' @return Logical vector.
+#' @keywords internal
+is_ensembl_gene_id <- function(ids) {
+    grepl("^ENS[A-Z]*G[0-9]+(\\.[0-9]+)?$", ids)
+}
+
 
 #' Reduce the loaded RNA annotation to gene id, symbol and description
 #'
@@ -33,13 +63,7 @@ rna_annotation_lookup <- function(annot, source) {
     if (is.null(annot)) return(NULL)
     source <- source %||% ""
 
-    wanted <- switch(source,
-        Ensembl = list(gene_id = "Ensembl_ID", symbol = "Gene_Symbol",
-                       description = "Gene_Title"),
-        Generic = list(gene_id = "Gene", symbol = "gene_name",
-                       description = c("description", "protein_name")),
-        NULL
-    )
+    wanted <- rna_annotation_columns(source)
     if (is.null(wanted)) {
         message("[annotation] gene symbols are read for annotation.source ",
                 "'Ensembl' or 'Generic' only (configured: '", source,
@@ -120,18 +144,16 @@ build_rna_gene_annotation <- function(feature_ids, lookup) {
     ids <- unique(sub("^Gene:", "", as.character(feature_ids)))
     ids <- ids[!is.na(ids) & nzchar(ids)]
 
-    ensembl_gene <- "^ENS[A-Z]*G[0-9]+(\\.[0-9]+)?$"
-
     exact <- .unambiguous_annotation(lookup, lookup$gene_id)
     hit <- match(ids, exact$table$key)
     symbol      <- exact$table$symbol[hit]
     description <- exact$table$description[hit]
     ambiguous   <- ids %in% exact$ambiguous
 
-    retry <- is.na(hit) & !ambiguous & grepl(ensembl_gene, ids)
+    retry <- is.na(hit) & !ambiguous & is_ensembl_gene_id(ids)
     n_fallback <- 0L
     if (any(retry)) {
-        from_ensembl <- lookup[grepl(ensembl_gene, lookup$gene_id), , drop = FALSE]
+        from_ensembl <- lookup[is_ensembl_gene_id(lookup$gene_id), , drop = FALSE]
         unversioned <- .unambiguous_annotation(
             from_ensembl, strip_ensembl_version(from_ensembl$gene_id))
         base <- strip_ensembl_version(ids[retry])
@@ -212,4 +234,76 @@ write_rna_gene_annotation <- function(de_res, annot, config, out_dir,
     utils::write.csv(table, anno_file, row.names = FALSE)
     message("[annotation] Saved gene annotation to: ", anno_file)
     anno_file
+}
+
+
+#' Build the payload's feature_annot from the annotation file
+#'
+#' Puts the annotation rows in the order of the payload's genes and hands them
+#' to \code{build_feature_annot()}, so the row names are the gene ids of
+#' \code{expr_norm}. The gene id column is the one \code{annotation.source}
+#' fixes, else the configured \code{id_columns$gene_id}; it is never guessed.
+#'
+#' Genes are matched as in \code{build_rna_gene_annotation()}: exactly, then for
+#' Ensembl gene ids without the version suffix. A gene with no annotation row,
+#' or with several that differ, keeps its row with \code{NA} values.
+#'
+#' @param annot Annotation data.frame from \code{load_and_process_annotation()}.
+#' @param feature_ids Row names of \code{expr_norm}.
+#' @param source The configured \code{annotation.source}.
+#' @param gene_id_col The configured \code{id_columns$gene_id}.
+#' @return Data frame with one row per feature id, in the order given; or NULL,
+#'   with a warning, when no id column is found or no gene matches.
+#' @examples
+#' annot <- data.frame(Gene = c("g1", "g2"), gene_name = c("ABC1", "XYZ2"))
+#' prepare_rna_feature_annot(annot, c("g2", "g1", "g3"), "Generic")
+prepare_rna_feature_annot <- function(annot, feature_ids, source, gene_id_col = NULL) {
+    # read.delim() made the file's headers syntactic, so the configured name is
+    # also looked up in that form.
+    candidates <- unique(c(rna_annotation_columns(source)$gene_id, gene_id_col,
+                           make.names(gene_id_col %||% character(0))))
+    id_col <- intersect(candidates, colnames(annot))[1]
+    if (is.na(id_col)) {
+        warning("[annotation] the annotation file has no gene id column (looked for ",
+                paste0("'", candidates, "'", collapse = " / "),
+                "); it is not used for feature_annot in the Shiny payload.",
+                call. = FALSE)
+        return(NULL)
+    }
+
+    annot[[id_col]] <- trimws(as.character(annot[[id_col]]))
+    has_id <- !is.na(annot[[id_col]]) & nzchar(annot[[id_col]])
+    annot <- unique(annot[has_id, , drop = FALSE])
+    keys <- annot[[id_col]]
+    ids <- sub("^Gene:", "", feature_ids)
+
+    hit <- match(ids, keys)
+    ambiguous <- ids %in% keys[duplicated(keys)]
+    retry <- is.na(hit) & is_ensembl_gene_id(ids)
+    if (any(retry)) {
+        base_keys <- ifelse(is_ensembl_gene_id(keys), strip_ensembl_version(keys), NA)
+        base <- strip_ensembl_version(ids[retry])
+        hit[retry] <- match(base, base_keys)
+        ambiguous[retry] <- base %in% base_keys[duplicated(base_keys)]
+    }
+    if (all(is.na(hit))) {
+        warning("[annotation] none of the ids in annotation column '", id_col,
+                "' match the genes of this run; the file is not used for ",
+                "feature_annot in the Shiny payload.", call. = FALSE)
+        return(NULL)
+    }
+    if (any(ambiguous)) {
+        warning(sprintf(
+            paste0("[annotation] %d gene(s) match several different annotation ",
+                   "rows (for example '%s'). They are left without annotation in ",
+                   "the Shiny payload; keep one row per gene to resolve them."),
+            sum(ambiguous), feature_ids[ambiguous][1]), call. = FALSE)
+        hit[ambiguous] <- NA
+    }
+    message(sprintf("[annotation] feature_annot: %d of %d genes annotated",
+                    sum(!is.na(hit)), length(ids)))
+
+    aligned <- annot[hit, , drop = FALSE]
+    aligned[[id_col]] <- feature_ids
+    build_feature_annot(aligned, id_col)
 }

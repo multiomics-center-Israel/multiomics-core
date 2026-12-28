@@ -20,7 +20,7 @@
 #' @param config Full config object
 #' @param pca_res Optional: pre-computed PCA results
 #' @param clustering_res Optional: pre-computed clustering results
-#' @param annot Optional: external annotation data.frame
+#' @param annot Optional: annotation table from \code{load_and_process_annotation()}
 #' @param trinotate_main Optional: Trinotate annotation data.frame (for legacy compatibility)
 #' @param batch_qc Optional: the `batch_qc` block from
 #'   `mod_rnaseq_batch_qc_payload()`; NULL (default) when no correction ran.
@@ -75,13 +75,18 @@ build_shiny_payload_rnaseq <- function(
     payload["contrasts"] <- list(inputs$contrasts)
 
     # feature_annot: Feature annotations (gene symbols, descriptions).
-    # An explicit `annot` arg overrides; otherwise derive from pre$row_data via
-    # the shared helper so future annotation columns flow through automatically.
-    payload["feature_annot"] <- list(if (!is.null(annot)) {
-        annot
-    } else {
-        build_feature_annot(pre$row_data, rna_cfg$id_columns$gene_id)
-    })
+    # The annotation file (`annot`) is used when it can be keyed by gene id;
+    # otherwise derive from pre$row_data via the shared helper so future
+    # annotation columns flow through automatically.
+    feature_annot <- if (!is.null(annot)) {
+        prepare_rna_feature_annot(annot, rownames(pre$expr_work),
+                                  source = rna_cfg$annotation$source,
+                                  gene_id_col = rna_cfg$id_columns$gene_id)
+    }
+    if (is.null(feature_annot)) {
+        feature_annot <- build_feature_annot(pre$row_data, rna_cfg$id_columns$gene_id)
+    }
+    payload["feature_annot"] <- list(feature_annot)
 
     # ============================================================
     # EXPRESSION DATA
