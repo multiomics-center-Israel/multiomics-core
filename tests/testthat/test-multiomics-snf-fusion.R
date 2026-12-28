@@ -253,3 +253,18 @@ test_that("identical affinities still give a drawable colour scale", {
     withr::defer(grDevices::dev.off())
     expect_no_error(plot_snf_network_heatmap(flat, c(a = 1, b = 2, c = 1)))
 })
+
+test_that("other open devices are neither drawn on nor closed", {
+    skip_without_snf_plots()
+    # A gap in the device numbers, which ComplexHeatmap alone does not survive.
+    for (i in 1:3) grDevices::pdf(NULL)
+    mine <- utils::tail(grDevices::dev.list(), 3)
+    withr::defer(for (d in intersect(mine, grDevices::dev.list())) grDevices::dev.off(d))
+    grDevices::dev.off(mine[[1]])
+    others <- grDevices::dev.list()
+    dir <- withr::local_tempdir()
+    suppressMessages(run_snf_integration(snf_mixed_mae(), snf_cfg(), dir))
+    expect_identical(grDevices::dev.list(), others)
+    expect_true(all(file.exists(file.path(dir, c("snf_network_heatmap.png",
+                                                 "snf_silhouette.png")))))
+})

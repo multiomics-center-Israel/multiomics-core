@@ -189,3 +189,20 @@ test_that("long sample IDs get the room they need", {
     grDevices::dev.off()
     expect_gte(dims(long)[1] - 8 * 150, needed * 150)
 })
+
+test_that("a gap in the open devices' numbers does not divert the drawing", {
+    skip_without_heatmap_pkgs()
+    for (i in 1:3) grDevices::pdf(NULL)
+    mine <- utils::tail(grDevices::dev.list(), 3)
+    withr::defer(for (d in intersect(mine, grDevices::dev.list())) grDevices::dev.off(d))
+    grDevices::dev.off(mine[[1]])
+    grDevices::dev.set(mine[[2]])
+    others <- grDevices::dev.list()
+
+    dir <- hm_dir()
+    real_draw <- ComplexHeatmap::draw
+    hm_run(dir, function(...) real_draw(...))
+    expect_identical(grDevices::dev.list(), others)
+    expect_identical(unname(grDevices::dev.cur()), unname(mine[[2]]))
+    expect_gt(file.size(file.path(dir, "diablo_feature_heatmap.png")), 0)
+})

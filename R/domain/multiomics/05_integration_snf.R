@@ -105,18 +105,13 @@ run_snf_integration <- function(mae, config, out_dir = NULL, cond_colors = NULL)
         plots$network_heatmap <- file.path(out_dir, "snf_network_heatmap.png")
         n <- length(clusters)
         labels_in <- label_width_inches(names(clusters), 8)
-        png(plots$network_heatmap, width = max(5, n * 0.14) + labels_in + 2.5,
-            height = max(5, n * 0.14) + labels_in + 1.2, units = "in", res = 120)
-        tryCatch({
+        draw_heatmap_png(
+            plots$network_heatmap, width = max(5, n * 0.14) + labels_in + 2.5,
+            height = max(5, n * 0.14) + labels_in + 1.2, res = 120,
             plot_snf_network_heatmap(
                 fused_network, clusters,
                 conditions = multiomics_sample_conditions(mae, config),
-                cond_colors = cond_colors %||% multiomics_condition_colors(mae, config))
-        }, error = function(e) {
-            plot.new()
-            text(0.5, 0.5, paste("Heatmap failed:", e$message), cex = 1.2)
-        })
-        dev.off()
+                cond_colors = cond_colors %||% multiomics_condition_colors(mae, config)))
 
         # Silhouette plot
         plots$silhouette_plot <- file.path(out_dir, "snf_silhouette.png")

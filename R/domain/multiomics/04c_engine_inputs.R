@@ -109,15 +109,52 @@ multiomics_condition_colors <- function(mae, config) {
 
 #' Room a set of labels needs, in inches
 #'
-#' An estimate from the character count (0.6 em per character, wide enough for
-#' a proportional font), so that an image can be sized before its graphics
-#' device is open.
+#' An estimate from the character count (0.7 em per character, the average
+#' capital of a proportional font), so that an image can be sized before its
+#' graphics device is open.
 #'
 #' @param labels Character vector.
 #' @param fontsize Font size in points.
 #' @return Width of the longest label in inches.
 label_width_inches <- function(labels, fontsize) {
-    max(nchar(labels), 0) * 0.6 * fontsize / 72
+    max(nchar(labels), 0) * 0.7 * fontsize / 72
+}
+
+
+#' Draw a ComplexHeatmap into a PNG, leaving other graphics devices alone
+#'
+#' While a heatmap is built and drawn, ComplexHeatmap opens throwaway devices
+#' and afterwards goes back to the device numbered just below, not to the one
+#' it came from. With a gap in the numbers of the open devices, that is another
+#' plot's device: it is drawn on and closed, and the PNG stays open. Filling
+#' the gaps first makes the PNG the highest device, so the one below a
+#' throwaway device is the PNG.
+#'
+#' @param path PNG path.
+#' @param width,height Size in inches.
+#' @param res Resolution in dpi.
+#' @param expr Code that builds and draws the heatmap, evaluated once the
+#'   device is open. An error is written into the image instead of being raised.
+#' @return Invisibly, \code{path}.
+draw_heatmap_png <- function(path, width, height, res, expr) {
+    caller <- grDevices::dev.cur()
+    opened <- integer(0)
+    on.exit({
+        for (d in rev(opened)) grDevices::dev.off(d)
+        if (caller > 1) grDevices::dev.set(caller)
+    })
+    # Device numbers start at 2; a new device takes the lowest free one.
+    while (length(grDevices::dev.list()) < max(grDevices::dev.list(), 1) - 1) {
+        grDevices::pdf(NULL)
+        opened <- c(opened, grDevices::dev.cur())
+    }
+    grDevices::png(path, width = width, height = height, units = "in", res = res)
+    opened <- c(opened, grDevices::dev.cur())
+    tryCatch(expr, error = function(e) {
+        graphics::plot.new()
+        graphics::text(0.5, 0.5, paste("Heatmap failed:", e$message), cex = 1.2)
+    })
+    invisible(path)
 }
 
 

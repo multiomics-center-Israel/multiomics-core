@@ -488,6 +488,30 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
                             display_names)
     rownames(combined_z) <- display_names
 
+    n_features <- nrow(combined_z)
+    plot_height <- max(8, 3 + n_features * 0.18) + label_width_inches(sample_ids, 8)
+    plot_width <- max(12, 6 + length(sample_ids) * 0.14)
+    out_png <- file.path(diablo_dir, "diablo_feature_heatmap.png")
+    draw_heatmap_png(out_png, plot_width, plot_height, res = 150,
+                     draw_diablo_feature_heatmap(
+                         combined_z, omics_labels, conditions,
+                         cond_colors %||% multiomics_condition_colors(mae, config)))
+    message("DIABLO feature heatmap saved: ", out_png)
+
+    out_png
+}
+
+
+#' Draw the DIABLO feature heatmap on the open device
+#'
+#' @param combined_z Z-scores, features x samples, with display names and
+#'   sample IDs as dimnames.
+#' @param omics_labels Omics layer of each row.
+#' @param conditions Condition of each column.
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}.
+#' @return Invisibly, the drawn ComplexHeatmap object.
+draw_diablo_feature_heatmap <- function(combined_z, omics_labels, conditions, cond_colors) {
     # Color palette
     col_fun <- circlize::colorRamp2(
         c(-2, 0, 2), c("navy", "white", "firebrick3")
@@ -506,7 +530,6 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
     )
 
     # Condition annotation (top)
-    cond_colors <- cond_colors %||% multiomics_condition_colors(mae, config)
     top_ha <- ComplexHeatmap::HeatmapAnnotation(
         Condition = conditions,
         col = list(Condition = cond_colors),
@@ -515,7 +538,7 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
 
     # Rows and columns are clustered by Euclidean distance on the z-scores;
     # ComplexHeatmap moves the sample labels and the annotation with the columns
-    label_size <- 8
+    label_gp <- grid::gpar(fontsize = 8)
     ht <- ComplexHeatmap::Heatmap(
         combined_z,
         name = "Z-score",
@@ -523,9 +546,9 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
         cluster_rows = TRUE,
         cluster_columns = TRUE,
         show_column_names = TRUE,
-        column_names_gp = grid::gpar(fontsize = label_size),
+        column_names_gp = label_gp,
         column_names_max_height = ComplexHeatmap::max_text_width(
-            sample_ids, gp = grid::gpar(fontsize = label_size)),
+            colnames(combined_z), gp = label_gp),
         row_names_side = "right",
         row_names_gp = grid::gpar(fontsize = 7),
         left_annotation = row_ha,
@@ -535,22 +558,7 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
         heatmap_legend_param = list(title = "Z-score"),
       rect_gp = grid::gpar(col = NA)
     )
-
-    n_features <- nrow(combined_z)
-    plot_height <- max(8, 3 + n_features * 0.18) + label_width_inches(sample_ids, label_size)
-    plot_width <- max(12, 6 + length(sample_ids) * 0.14)
-    out_png <- file.path(diablo_dir, "diablo_feature_heatmap.png")
-    png(out_png, width = plot_width, height = plot_height, units = "in", res = 150)
-    tryCatch({
-        ComplexHeatmap::draw(ht, merge_legend = TRUE)
-    }, error = function(e) {
-        plot.new()
-        text(0.5, 0.5, paste("Heatmap failed:", e$message), cex = 1.2)
-    })
-    dev.off()
-    message("DIABLO feature heatmap saved: ", out_png)
-
-    out_png
+    invisible(ComplexHeatmap::draw(ht, merge_legend = TRUE))
 }
 
 
