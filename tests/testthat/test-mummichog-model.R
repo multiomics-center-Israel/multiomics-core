@@ -1,8 +1,8 @@
 # tests/testthat/test-mummichog-model.R
 #
 # Unit tests for the mummichog model-selection layer (06d): sha256-verified
-# fetch + cache (mmc_resolve_model) and the model_ref > model_json > human_mfn
-# precedence with the human-only organism guard (mmc_select_model).
+# fetch + cache (mmc_resolve_model) and the model_ref > model_json precedence,
+# with no built-in fallback (mmc_select_model).
 #
 # All tests are NETWORK-FREE: mmc_resolve_model takes an injectable downloader,
 # and the model_ref precedence cases are served from a pre-warmed cache so the
@@ -85,20 +85,13 @@ test_that("mmc_resolve_model rejects a malformed model_ref", {
                                  cache_dir = cache, downloader = dl), "hex")
 })
 
-test_that("mmc_select_model precedence: model_ref > model_json > human_mfn", {
+test_that("mmc_select_model precedence: model_ref > model_json", {
   cache <- withr::local_tempdir()
 
-  # model_json beats the built-in fallback (returned as-is, non-human organism)
+  # model_json is returned as given
   expect_identical(
-    mmc_select_model(list(model_json = "/custom/model.json"),
-                     organism = "Mus musculus", cache_dir = cache),
+    mmc_select_model(list(model_json = "/custom/model.json"), cache_dir = cache),
     "/custom/model.json"
-  )
-
-  # no model + human organism -> the built-in model
-  expect_identical(
-    mmc_select_model(list(), organism = "Homo sapiens", cache_dir = cache),
-    "human_mfn"
   )
 
   # model_ref beats model_json (served from a pre-warmed cache -> no network)
@@ -108,42 +101,21 @@ test_that("mmc_select_model precedence: model_ref > model_json > human_mfn", {
   out <- mmc_select_model(
     list(model_ref  = list(url = "https://x/m.json", sha256 = sha),
          model_json = "/ignored.json"),
-    organism = "Mus musculus", cache_dir = cache
+    cache_dir = cache
   )
   expect_match(out, paste0(sha, "\\.json$"))
 })
 
-test_that("mmc_select_model refuses a non-human organism with no custom model", {
-  expect_error(
-    mmc_select_model(list(), organism = "Mus musculus",
-                     cache_dir = withr::local_tempdir()),
-    "non-human"
-  )
-  # the legacy mummichog.organisms key is honoured too
-  expect_error(
-    mmc_select_model(list(organisms = "mmu"), organism = NULL,
-                     cache_dir = withr::local_tempdir()),
-    "non-human"
-  )
+test_that("mmc_select_model needs a model: there is no built-in one", {
+  for (cfg in list(list(), list(organisms = "hsa"), list(enabled = TRUE))) {
+    err <- tryCatch(mmc_select_model(cfg, cache_dir = withr::local_tempdir()),
+                    error = conditionMessage)
+    expect_match(err, "needs a metabolic model", fixed = TRUE)
+    expect_match(err, "human_mfn", fixed = TRUE)
+  }
 })
 
-test_that("model_json: human_mfn on a non-human organism is still guarded", {
-  # The guard keys on the RESOLVED model, so naming the built-in model
-  # explicitly via model_json must not smuggle it past the check.
-  expect_error(
-    mmc_select_model(list(model_json = "human_mfn"), organism = "Mus musculus",
-                     cache_dir = withr::local_tempdir()),
-    "non-human"
-  )
-  # ...but human_mfn on a human organism is fine
-  expect_identical(
-    mmc_select_model(list(model_json = "human_mfn"), organism = "Homo sapiens",
-                     cache_dir = withr::local_tempdir()),
-    "human_mfn"
-  )
-})
-
-test_that("a model_ref supplies a real model, so a non-human organism passes", {
+test_that("a model_ref from a YAML config block resolves to the cached model", {
   skip_if_not_installed("yaml")
   cache   <- withr::local_tempdir()
   content <- '{"model":"cre-kegg"}'
@@ -160,7 +132,6 @@ test_that("a model_ref supplies a real model, so a non-human organism passes", {
     sep = "\n"), sha)
   cfg <- yaml::yaml.load(yml)
 
-  out <- mmc_select_model(cfg$mummichog, organism = "Caenorhabditis elegans",
-                          cache_dir = cache)
+  out <- mmc_select_model(cfg$mummichog, cache_dir = cache)
   expect_match(out, paste0(sha, "\\.json$"))
 })

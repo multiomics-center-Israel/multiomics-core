@@ -1,0 +1,238 @@
+# tests/testthat/test-metabolomics-paired-de.R
+#
+# Paired differential analysis in metabolomics (run_metabolomics_de() with
+# de$paired, metab_de_pairing() in R/domain/metabolomics/03d_de_pairing.R).
+# See ADR 0014. All data is synthetic and seeded.
+#
+# What these protect:
+#   - pairing is switched on only by de$paired, and an unpaired run is
+#     unchanged, including the fields it returns;
+#   - a paired run pairs the biological samples by de$pairing_col, keeps the
+#     contrasts' own names, and takes its fold changes from the tested log2
+#     matrix (model coefficient for limma, mean within-pair difference for
+#     the paired tests), never from expr_filt;
+#   - a paired run records no de_model: no single fit stands in for the
+#     per-contrast blocked fits;
+#   - mummichog's own feature population is tested with the same design;
+#   - every paired method needs log2, t_test_equal has no paired form, and a
+#     missing column, a missing subject ID or pre-computed tables stop instead
+#     of running unpaired.
+
+# Six subjects (Pair_no 1-6, numeric as in a sample sheet) measured in A, B and
+# C, a strong subject effect, m1-m3 raised in B and C, and two QC samples
+# without a Pair_no. Columns are shuffled, so position says nothing about the
+# pairing.
+paired_metab_pre <- function(transform = "log2", n_subjects = 6, seed = 7) {
+  groups <- c("A", "B", "C")
+  n_feat <- 10
+  subject <- rep(seq_len(n_subjects), length(groups))
+  grp     <- rep(groups, each = n_subjects)
+  withr::with_seed(seed, {
+    subject_effect <- matrix(stats::rnorm(n_feat * n_subjects, sd = 1.5), nrow = n_feat)
+    bio <- 12 + subject_effect[, subject, drop = FALSE] +
+      outer(c(rep(1, 3), rep(0, n_feat - 3)), (grp == "B") + 2 * (grp == "C")) +
+      matrix(stats::rnorm(n_feat * length(grp), sd = 0.2), nrow = n_feat)
+    qc <- matrix(stats::rnorm(n_feat * 2, mean = 12, sd = 0.2), nrow = n_feat)
+    shuffled <- sample(length(grp) + 2)
+  })
+  ids <- c(sprintf("S%02d", seq_along(grp)), "QC1", "QC2")
+  mat <- cbind(bio, qc)
+  dimnames(mat) <- list(sprintf("m%d", seq_len(n_feat)), ids)
+  meta <- data.frame(sample_id = ids, grp = c(grp, "QC", "QC"),
+                     Pair_no = c(subject, NA, NA), stringsAsFactors = FALSE)
+  mat <- mat[, shuffled, drop = FALSE]
+  list(expr_unscaled = mat, expr_work = mat, expr_filt = 2^mat, expr_raw = 2^mat,
+       meta = meta,
+       info = list(normalization = list(transform = transform, scaling = "none")))
+}
+
+paired_metab_config <- function(method = "t_test", paired = TRUE, pairing_col = "Pair_no",
+                                transform = "log2") {
+  de <- list(method = method, condition_column = "grp",
+             p_cutoff = 0.05, linear_fc_cutoff = 1.5)
+  de$paired      <- paired
+  de$pairing_col <- pairing_col
+  list(modes = list(metabolomics = list(
+    preprocessing = list(chosen_norm = "pqn", transform = transform, scaling = "none"),
+    effects       = list(samples = "sample_id", color = "grp"),
+    qc            = list(qc_flag_column = "grp", qc_flag_value = "QC"),
+    de            = de,
+    excel         = list(group_cv = FALSE)
+  )))
+}
+
+# Contrast names that make_contrast_label() would not produce, so a result
+# keyed by them shows the names were kept as given.
+paired_contrasts <- data.frame(
+  Factor        = "grp",
+  Numerator     = c("B", "C"),
+  Denominator   = c("A", "A"),
+  Contrast_name = c("week4_vs_base", "week8_vs_base"),
+  stringsAsFactors = FALSE
+)
+paired_expressions <- c("B - A", "C - A")
+
+run_paired_metab <- function(config, pre = paired_metab_pre()) {
+  suppressMessages(run_metabolomics_de(pre, config, paired_contrasts))
+}
+
+# The biological samples of `pre` in matrix order, as the engines see them.
+paired_metab_bio <- function(pre) {
+  meta <- pre$meta[match(colnames(pre$expr_unscaled), pre$meta$sample_id), ]
+  keep <- meta$grp != "QC"
+  list(mat       = pre$expr_unscaled[, keep, drop = FALSE],
+       condition = factor(meta$grp[keep]),
+       block     = meta$Pair_no[keep])
+}
+
+# One feature's value per subject in one group, ordered by subject.
+paired_metab_by_subject <- function(pre, group, feature) {
+  meta <- pre$meta[pre$meta$grp == group, ]
+  meta <- meta[order(meta$Pair_no), ]
+  unname(pre$expr_unscaled[feature, meta$sample_id])
+}
+
+
+# ---- an unpaired run --------------------------------------------------------
+
+test_that("an unpaired run is unchanged by the pairing keys", {
+  for (method in c("limma", "t_test")) {
+    base <- run_paired_metab(paired_metab_config(method, paired = NULL, pairing_col = NULL))
+    off  <- run_paired_metab(paired_metab_config(method, paired = FALSE))
+    expect_equal(off, base, info = method)
+    expect_null(base[["paired"]], info = method)
+    expect_null(base[["pairing"]], info = method)
+  }
+  # The unpaired t-test still takes its fold changes from expr_filt.
+  base <- run_paired_metab(paired_metab_config("t_test", paired = NULL, pairing_col = NULL))
+  expect_identical(base$de_input$fold_change_from, "expr_filt")
+})
+
+
+# ---- paired runs ------------------------------------------------------------
+
+test_that("a paired t-test pairs the biological samples by subject, under the contrasts' own names", {
+  pre <- paired_metab_pre()
+  res <- run_paired_metab(paired_metab_config("t_test"), pre)
+  b   <- paired_metab_bio(pre)
+
+  expect_identical(names(res$de_tables), paired_contrasts$Contrast_name)
+  for (i in seq_along(paired_expressions)) {
+    expect_equal(res$de_tables[[i]],
+                 de_paired_t_test(b$mat, b$condition, paired_expressions[i], b$block),
+                 info = paired_expressions[i])
+  }
+
+  # Against stats::t.test() on values paired by hand, and the fold change as
+  # the mean within-subject log2 difference of the tested matrix.
+  after  <- paired_metab_by_subject(pre, "B", "m1")
+  before <- paired_metab_by_subject(pre, "A", "m1")
+  tbl <- res$de_tables$week4_vs_base
+  expect_equal(tbl$P.Value[tbl$feature_id == "m1"],
+               stats::t.test(after, before, paired = TRUE)$p.value)
+  expect_equal(tbl$logFC[tbl$feature_id == "m1"], mean(after - before))
+
+  expect_true(res$paired)
+  expect_identical(res$pairing$column, "Pair_no")
+  expect_identical(res$pairing$per_contrast$contrast, paired_contrasts$Contrast_name)
+  expect_identical(res$pairing$per_contrast$subjects_in_both, c(6L, 6L))
+  expect_identical(res$de_input$fold_change_from, "expr_unscaled")
+  expect_false(any(c("QC1", "QC2") %in% res$de_input$samples))
+  expect_null(res$de_model)
+  expect_identical(res$contrasts$label, paired_contrasts$Contrast_name)
+})
+
+test_that("paired limma is the fixed-subject model, with no single model handed on", {
+  pre <- paired_metab_pre()
+  res <- run_paired_metab(paired_metab_config("limma"), pre)
+  b   <- paired_metab_bio(pre)
+
+  expected <- fit_blocked_limma_contrasts(b$mat, b$condition, b$block,
+                                          paired_expressions,
+                                          paired_contrasts$Contrast_name)$de_tables
+  expect_equal(res$de_tables, expected)
+  expect_null(res$de_model)
+  expect_true(res$paired)
+  expect_identical(res$de_input$fold_change_from, "expr_unscaled")
+})
+
+test_that("the paired tests share one fold change: the mean within-pair log2 difference", {
+  pre <- paired_metab_pre()
+  tt  <- run_paired_metab(paired_metab_config("t_test"), pre)
+  wx  <- run_paired_metab(paired_metab_config("wilcoxon"), pre)
+  expect_identical(names(wx$de_tables), paired_contrasts$Contrast_name)
+  for (lab in paired_contrasts$Contrast_name) {
+    expect_equal(wx$de_tables[[lab]]$logFC, tt$de_tables[[lab]]$logFC, info = lab)
+  }
+})
+
+test_that("mummichog's own feature population is tested with the same paired design", {
+  pre    <- paired_metab_pre()
+  config <- paired_metab_config("t_test")
+  own    <- pre
+  own$info$main_population <- list(levels = NULL, source_files = NULL,
+                                   unlevelled_files = NULL)
+  res <- suppressMessages(mod_mummichog_population_de(
+    own, de_res = list(), config = config,
+    inputs = list(contrasts = paired_contrasts)))
+
+  expect_true(res$paired)
+  expect_identical(res$pairing$column, "Pair_no")
+  expect_equal(res$de_tables, run_paired_metab(config, pre)$de_tables)
+})
+
+
+# ---- refusals ---------------------------------------------------------------
+
+test_that("a paired run that cannot be carried out stops instead of running unpaired", {
+  expect_error(run_paired_metab(paired_metab_config("t_test", pairing_col = "Subject")),
+               "'Subject' is not a column of the sample metadata")
+  expect_error(run_paired_metab(paired_metab_config("t_test_equal")), "no paired form")
+  expect_error(run_paired_metab(paired_metab_config("t_test", pairing_col = NULL)),
+               "pairing_col must name")
+
+  log10_pre <- paired_metab_pre(transform = "log10")
+  expect_error(run_paired_metab(paired_metab_config("t_test"), log10_pre),
+               "paired 't_test' needs preprocessing\\$transform 'log2'")
+  expect_error(run_paired_metab(paired_metab_config("wilcoxon"), log10_pre),
+               "paired 'wilcoxon' needs preprocessing\\$transform 'log2'")
+  expect_error(run_paired_metab(paired_metab_config("limma"), log10_pre),
+               "paired limma needs preprocessing\\$transform 'log2'")
+
+  # A biological sample without a subject ID; the QC samples have none and
+  # need none.
+  missing_id <- paired_metab_pre()
+  missing_id$meta$Pair_no[missing_id$meta$sample_id == "S01"] <- NA
+  expect_error(run_paired_metab(paired_metab_config("t_test"), missing_id),
+               "have no subject ID")
+  expect_error(run_paired_metab(paired_metab_config("limma"), missing_id),
+               "have no subject ID")
+})
+
+test_that("pre-computed DE tables cannot be paired", {
+  cfg <- paired_metab_config("t_test")$modes$metabolomics
+  cfg$files <- list(de_table = list("de_B_vs_A.tsv"))
+  expect_error(metab_de_pairing(cfg, "log2"), "pre-computed DE tables")
+  cfg$de$paired <- FALSE
+  expect_null(metab_de_pairing(cfg, "log2"))
+})
+
+test_that("config validation applies the pairing rules with the preprocessing's default transform", {
+  cfg <- list(
+    input = list(format = "processed_wide"),
+    files = list(data = "data.csv"),
+    qc = list(qc_flag_column = NULL, qc_flag_value = NULL),
+    preprocessing = list(chosen_norm = "pqn"),
+    de = list(method = "wilcoxon", paired = TRUE, pairing_col = "Pair_no")
+  )
+  # No transform configured: the preprocessing default, log2.
+  expect_silent(validate_metabolomics_config(cfg))
+
+  cfg$preprocessing$transform <- "glog10"
+  expect_error(validate_metabolomics_config(cfg),
+               "paired 'wilcoxon' needs preprocessing\\$transform 'log2'")
+
+  cfg$preprocessing$transform <- "log2"
+  cfg$files$de_table <- "de_B_vs_A.tsv"
+  expect_error(validate_metabolomics_config(cfg), "pre-computed DE tables")
+})

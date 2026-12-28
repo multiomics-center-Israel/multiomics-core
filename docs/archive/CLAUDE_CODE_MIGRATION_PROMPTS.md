@@ -18,7 +18,7 @@ Agent 3 depends on functions created by Agents 1 and 2. Running them simultaneou
 2. **Agent 2 SECOND** — Creates foundational/mechanistic analysis (after Agent 1 completes)
 3. **Agent 3 LAST** — Wires pipeline targets that call functions from Agents 1 & 2
 
-Open Claude Code in `/home/ozsol/multiomics-core/` and run each agent's prompt in sequence.
+Open Claude Code in `<multiomics-core>/` and run each agent's prompt in sequence.
 
 ---
 
@@ -27,8 +27,8 @@ Open Claude Code in `/home/ozsol/multiomics-core/` and run each agent's prompt i
 ```
 You are migrating code from a standalone multi-omics pipeline into the multiomics-core R project.
 
-SOURCE REPO: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/
-DESTINATION REPO: /home/ozsol/multiomics-core/
+SOURCE REPO: <legacy-repo>/src/pipelines/multiomics_pipeline/
+DESTINATION REPO: <multiomics-core>/
 
 === CONTEXT: multiomics-core Architecture ===
 
@@ -54,13 +54,13 @@ Data is stored as formal MultiAssayExperiment objects (NOT custom lists).
 - R/modules/multiomics/02_mod_integration.R    — Integration module (ADD MOFA2 block here)
 - R/pipeline/multiomics/00_pipe_multiomics.R   — Pipeline DAG (ADD new targets here)
 - R/domain/multiomics/90_config_validate.R     — Config validation (ADD MOFA2 validation here)
-- config/multiomics_GT15_test.yaml             — Test config (ADD new sections here)
+- config/multiomics_test.yaml             — Test config (ADD new sections here)
 
 === YOUR TASKS ===
 
 TASK 1: Create R/domain/multiomics/04b_integration_mofa.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/06_mofa.R (~419 lines)
-         /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/mofa_wrapper.R (~316 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/06_mofa.R (~419 lines)
+         <legacy-repo>/src/pipelines/multiomics_pipeline/R/mofa_wrapper.R (~316 lines)
 
   Read these source files carefully. Port them into a SINGLE file following multiomics-core conventions:
 
@@ -95,12 +95,12 @@ TASK 1: Create R/domain/multiomics/04b_integration_mofa.R
   i) Follow the pattern of 04_integration_diablo.R for function documentation and structure.
 
 TASK 2: Copy scripts/run_mofa.py
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/scripts/run_mofa.py
-  Destination: /home/ozsol/multiomics-core/scripts/run_mofa.py
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/scripts/run_mofa.py
+  Destination: <multiomics-core>/scripts/run_mofa.py
   Copy as-is with no changes.
 
 TASK 3: Create R/domain/multiomics/07b_multigsea_plots.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/13_multigsea_plots.R (~401 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/13_multigsea_plots.R (~401 lines)
 
   Port with these changes:
   a) Replace config$enrichment$multigsea$* with config$modes$multiomics$enrichment$multigsea$*
@@ -111,7 +111,7 @@ TASK 3: Create R/domain/multiomics/07b_multigsea_plots.R
   f) Also port run_multigsea_pathview() from same source file.
 
 TASK 4: Create R/domain/multiomics/07c_kegg_pathview.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/15_kegg_pathview.R (~770 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/15_kegg_pathview.R (~770 lines)
 
   Port with these changes:
   a) Remove install_load_packages() function — packages managed externally in multiomics-core
@@ -195,7 +195,7 @@ TASK 6: Update R/domain/multiomics/90_config_validate.R
   Also add validation for new config sections (foundational, consensus, stability, enrichment$multigsea)
   with sensible defaults following the existing pattern.
 
-TASK 7: Update config/multiomics_GT15_test.yaml
+TASK 7: Update config/multiomics_test.yaml
   Read the existing file first. Add these sections under modes.multiomics.
 
   The current file has this structure under integration:
@@ -281,7 +281,7 @@ After finishing all tasks and passing syntax checks, output this status update:
   - Copied: scripts/run_mofa.py
   - Updated: R/modules/multiomics/02_mod_integration.R (added MOFA2)
   - Updated: R/domain/multiomics/90_config_validate.R
-  - Updated: config/multiomics_GT15_test.yaml
+  - Updated: config/multiomics_test.yaml
   - Syntax checks: PASSED
 → Agent 2 can now start.
 ```
@@ -293,8 +293,8 @@ After finishing all tasks and passing syntax checks, output this status update:
 ```
 You are migrating code from a standalone multi-omics pipeline into the multiomics-core R project.
 
-SOURCE REPO: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/
-DESTINATION REPO: /home/ozsol/multiomics-core/
+SOURCE REPO: <legacy-repo>/src/pipelines/multiomics_pipeline/
+DESTINATION REPO: <multiomics-core>/
 
 === CONTEXT: multiomics-core Architecture ===
 
@@ -368,7 +368,7 @@ mae_data$harmonized_omics$*$normalized_matrix pattern — MINIMAL code changes.
 === YOUR TASKS ===
 
 TASK 1: Create R/domain/multiomics/06b_rna_protein_correlation.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/14_rna_protein_correlation.R (~343 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/14_rna_protein_correlation.R (~343 lines)
 
   Port the rna_protein_correlation() function with these changes:
   a) New signature: run_rna_protein_correlation(mae, de_results = NULL, gene_protein_mapping = NULL, config, out_dir = NULL)
@@ -379,7 +379,7 @@ TASK 1: Create R/domain/multiomics/06b_rna_protein_correlation.R
   f) Keep ALL plotting code (histogram, scatter, etc.) — just change save path
 
 TASK 2: Create R/domain/multiomics/09_foundational_correlations.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/05b_foundational_correlations.R (~1,880 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/05b_foundational_correlations.R (~1,880 lines)
 
   This is the LARGEST file. Port it with these changes:
   a) New main function signature: run_foundational_analysis(mae, config, gene_protein_mapping = NULL, out_dir = NULL)
@@ -414,7 +414,7 @@ TASK 2: Create R/domain/multiomics/09_foundational_correlations.R
      With:    fc <- config$modes$multiomics$foundational %||% list()
 
 TASK 3: Create R/domain/multiomics/12_mechanistic_inference.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/05c_mechanistic_inference.R (~1,403 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/05c_mechanistic_inference.R (~1,403 lines)
 
   Port with these changes:
   a) New main function: run_mechanistic_analysis(mae, foundational_results = NULL, config, gene_protein_mapping = NULL, out_dir = NULL)
@@ -542,8 +542,8 @@ After finishing all tasks and passing syntax checks, output this status update:
 ```
 You are migrating code from a standalone multi-omics pipeline into the multiomics-core R project.
 
-SOURCE REPO: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/
-DESTINATION REPO: /home/ozsol/multiomics-core/
+SOURCE REPO: <legacy-repo>/src/pipelines/multiomics_pipeline/
+DESTINATION REPO: <multiomics-core>/
 
 === CONTEXT: multiomics-core Architecture ===
 
@@ -607,7 +607,7 @@ These return results used by the pipeline. Read them to understand the data flow
 === YOUR TASKS ===
 
 TASK 1: Create R/domain/multiomics/10_integration_consensus.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/09b_integration_consensus.R (~1,041 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/09b_integration_consensus.R (~1,041 lines)
 
   Port with these changes:
   a) New main function: run_integration_consensus(integration_results, mae, config, gene_protein_mapping = NULL, out_dir = NULL)
@@ -631,7 +631,7 @@ TASK 1: Create R/domain/multiomics/10_integration_consensus.R
      - save_consensus_outputs(), all plot_*() functions
 
 TASK 2: Create R/domain/multiomics/11_stability_analysis.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/09c_stability_analysis.R (~1,096 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/09c_stability_analysis.R (~1,096 lines)
 
   Port with these changes:
   a) New main function: run_stability_analysis(mae, feature_selection, integration_results, config, out_dir = NULL)
@@ -655,8 +655,8 @@ TASK 2: Create R/domain/multiomics/11_stability_analysis.R
      - create_stability_summary(), save_stability_outputs()
 
 TASK 3: Create R/domain/multiomics/13_commentary.R
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/11_commentary.R (~670 lines)
-  Source: /home/ozsol/multiomics/src/pipelines/multiomics_pipeline/R/11b_commentary_fallbacks.R (~512 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/11_commentary.R (~670 lines)
+  Source: <legacy-repo>/src/pipelines/multiomics_pipeline/R/11b_commentary_fallbacks.R (~512 lines)
 
   ⚠️ IMPORTANT: multiomics-core already has R/services/12_commentary.R for single-omics commentary.
   READ THAT FILE FIRST to check for existing function names and avoid collisions.
@@ -907,7 +907,7 @@ After finishing all tasks and passing syntax/pipeline checks, output this status
 | **Domain files** | 04b_integration_mofa, 07b_multigsea, 07c_pathview | 06b_rna_protein_corr, 09_foundational, 12_mechanistic | 10_consensus, 11_stability, 13_commentary, 13b_fallbacks |
 | **Module files** | — | 06_mod_foundational, 08_mod_mechanistic | 07_mod_consensus |
 | **Pipeline file** | — | — | 00_pipe_multiomics.R (sole owner) |
-| **Config updates** | 90_config_validate.R, multiomics_GT15_test.yaml | — | — |
+| **Config updates** | 90_config_validate.R, multiomics_test.yaml | — | — |
 | **Integration module** | 02_mod_integration.R (add MOFA2) | — | — |
 | **Scripts** | scripts/run_mofa.py | — | — |
 
@@ -927,7 +927,7 @@ When completing major steps, agents should post a brief status update to a share
   - Copied: scripts/run_mofa.py
   - Updated: R/modules/multiomics/02_mod_integration.R (added MOFA2)
   - Updated: R/domain/multiomics/90_config_validate.R
-  - Updated: config/multiomics_GT15_test.yaml
+  - Updated: config/multiomics_test.yaml
   - Syntax checks: PASSED
 → Agent 2 can now start.
 ```
@@ -990,7 +990,7 @@ Rscript -e 'library(targets); source("R/pipeline/multiomics/00_pipe_multiomics.R
 
 After **ALL agents** complete:
 ```bash
-cd /home/ozsol/multiomics-core
+cd <multiomics-core>
 Rscript -e 'targets::tar_visnetwork()'  # Verify DAG structure
 Rscript -e 'targets::tar_destroy(); targets::tar_make()'  # Full pipeline run
 ```

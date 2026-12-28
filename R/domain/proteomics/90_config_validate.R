@@ -1,3 +1,19 @@
+#' Keys the pipeline reads under \code{modes$proteomics$de}
+#'
+#' \code{validate_proteomics_config()} refuses any other key: an unread key is
+#' otherwise dropped without a word, and a run that looks configured one way is
+#' fitted another. A new \code{de} setting must be added here in the same
+#' change that first reads it. \code{use_adj} and \code{use_adjusted_pval} are
+#' left out on purpose; they get their own message naming the proteomics key.
+PROTEOMICS_DE_KEYS <- c(
+    "method", "control_condition", "p_cutoff", "linear_fc_cutoff",
+    "p_adjust_method", "fdrtool_correction", "paired", "pairing_col",
+    "block_col", "volcano_n_label", "use_adj_for_pass1", "use_fdr_for_pass1",
+    # Read outside the DE fit: multiomics precomputed-DE loader, Shiny payload
+    # cutoff, effect-size reference level.
+    "contrasts", "condition_column", "padj_cutoff", "reference_level"
+)
+
 #' Validate Proteomics Configuration
 validate_proteomics_config <- function(cfg) {
     assert_named_list(cfg, "modes$proteomics")
@@ -112,6 +128,22 @@ validate_proteomics_config <- function(cfg) {
 
     # 4. de Settings
     if (!is.null(cfg$de)) {
+        # Removed option. Failing rather than ignoring: a project that asked for
+        # fdrtool expects its p-values, and silently giving BH ones instead would
+        # change the results under the same config. false is accepted, since it
+        # asked for what still happens.
+        if (isTRUE(cfg$de$fdrtool_correction)) {
+            stop(paste0(
+                "de$fdrtool_correction was removed and can no longer be set to true.\n",
+                "  fdrtool re-estimates the null distribution from the t-statistics ",
+                "themselves; when they are narrower than expected (for example an ",
+                "unmodelled pairing) it calls proteins whose p-values are far from ",
+                "significant.\n",
+                "  Delete the key (or set it to false) to use limma p-values with ",
+                "de$p_adjust_method. If the t-statistics look miscalibrated, fix the ",
+                "design (de$block_col, de$paired) rather than the null."
+            ), call. = FALSE)
+        }
         if (!is.null(cfg$de$method)) {
             assert_one_of(cfg$de$method, "de$method", c("limma", "limma_percontrast", "ttest", "welch", "anova"), allow_null = TRUE)
         }
@@ -162,6 +194,11 @@ validate_proteomics_config <- function(cfg) {
                 "Use de$use_adj_for_pass1 to choose the pass-1 p-value."),
                 other_mode[[1]]), call. = FALSE)
         }
+        assert_known_keys(cfg$de, PROTEOMICS_DE_KEYS, "modes$proteomics$de",
+                          hint = paste(
+                              "The pipeline does not read such a key, so the run would",
+                              "not be fitted as configured. Check the spelling, or",
+                              "remove the key."))
         has_canon <- "use_adj_for_pass1" %in% de_keys
         has_alias <- "use_fdr_for_pass1" %in% de_keys
         if (has_canon) assert_scalar_bool(cfg$de[["use_adj_for_pass1"]], "de$use_adj_for_pass1")
@@ -178,6 +215,59 @@ validate_proteomics_config <- function(cfg) {
             warning("de$use_fdr_for_pass1 is deprecated; it is read as ",
                     "de$use_adj_for_pass1. Rename the key.", call. = FALSE)
         }
+    }
+
+    # 4a. Batch in the DE model. The resolver aborts on an unknown de_mode and
+    # defaults it to "covariate" whenever a correction runs. Only the pooled
+    # limma fit can carry the batch term; any other method would fit as if
+    # batch did not exist, so it needs an explicit legacy_corrected instead.
+    bc <- get_proteomics_batch_config(cfg)
+    de_tables <- unlist(cfg$files$de_table)
+    precomputed <- length(de_tables) > 0 && all(nzchar(de_tables))
+    if (precomputed) {
+        # No model is fitted, so a resolved default means nothing; only an
+        # explicit request to model batch is a contradiction.
+        if (bc$de_mode_explicit && identical(bc$de_mode, "covariate")) {
+            stop("batch_correction$de_mode is 'covariate' but files$de_table supplies ",
+                 "precomputed DE results, so no model is fitted here.\n",
+                 "  Remove de_mode, or remove files$de_table to fit the model in the pipeline.",
+                 call. = FALSE)
+        }
+    } else if (identical(bc$de_mode, "covariate")) {
+        de_method <- cfg$de$method %||% "limma"
+        if (!identical(de_method, "limma")) {
+            stop(if (bc$de_mode_explicit) {
+                     "batch_correction$de_mode is 'covariate'"
+                 } else {
+                     paste0("Batch correction is enabled, so batch is modelled in DE ",
+                            "(batch_correction$de_mode defaults to 'covariate')")
+                 },
+                 ", but de$method is '", de_method, "'.\n",
+                 "  Batch can enter the model only with de$method 'limma'. Switch to it, ",
+                 "or set batch_correction$de_mode: 'legacy_corrected' to fit '", de_method,
+                 "' on batch-corrected values (p-values may be anti-conservative).",
+                 call. = FALSE)
+        }
+        if (is.null(bc$batch_col) || !nzchar(bc$batch_col)) {
+            stop("batch_correction$de_mode is 'covariate' but no batch column is set.\n",
+                 "  Set batch_correction$batch_col (or qc$batch_col).", call. = FALSE)
+        }
+        if (identical(cfg$de$block_col, bc$batch_col)) {
+            stop("'", bc$batch_col, "' is both de$block_col and the batch covariate. ",
+                 "Keep it as one or the other.", call. = FALSE)
+        }
+    } else if (identical(bc$de_mode, "legacy_corrected")) {
+        if (!bc$corrects) {
+            stop("batch_correction$de_mode is 'legacy_corrected' but no batch correction ",
+                 "is configured, so there are no corrected values to fit on.\n",
+                 "  Set batch_correction$method, or use de_mode 'covariate' or 'none'.",
+                 call. = FALSE)
+        }
+        warning("batch_correction$de_mode 'legacy_corrected' fits DE on batch-corrected ",
+                "values, which treats the removed batch variation as free: p-values can ",
+                "be anti-conservative, especially when conditions are unevenly spread ",
+                "over batches. Prefer de_mode 'covariate' with de$method 'limma'.",
+                call. = FALSE)
     }
 
     # 4b. Pathway Settings
@@ -220,9 +310,15 @@ validate_proteomics_config <- function(cfg) {
         }
     }
 
-    # 4d. Domain analysis validation
-    if (!is.null(cfg$domain_analysis)) {
-        assert_scalar_bool(cfg$domain_analysis$enabled, "domain_analysis$enabled", allow_null = TRUE)
+    # 4d. Protein domain analysis was removed. A config that asked for it would
+    # otherwise run without it and without a word. A warning, not an error: no
+    # other result depends on the key.
+    if (isTRUE(cfg[["domain_analysis"]][["enabled"]])) {
+        warning("proteomics: domain_analysis$enabled is set to true, but protein ",
+                "domain analysis has been removed from the pipeline. No domain ",
+                "enrichment or UniProt feature table is produced and the report ",
+                "has no domain section. Delete the 'domain_analysis' block from ",
+                "the config to silence this warning.", call. = FALSE)
     }
 
     # 5. PPI validation
@@ -276,6 +372,16 @@ validate_proteomics_config <- function(cfg) {
                            "advanced_stats$compute_effect_size_ci", allow_null = TRUE)
         assert_scalar_bool(cfg$advanced_stats$run_robust_regression,
                            "advanced_stats$run_robust_regression", allow_null = TRUE)
+    }
+
+    # 9a. Heatmap sample annotation (get_proteomics_sample_annotation_cols()).
+    #     Columns missing from the metadata are warned about at run time, as
+    #     in RNA-seq; here only the type is checked.
+    ha <- (cfg$effects %||% list())[["heatmap_annotations"]]
+    if (!is.null(ha) && !(is.character(unlist(ha)) && length(unlist(ha)) > 0 &&
+                          !anyNA(unlist(ha)) && all(nzchar(unlist(ha))))) {
+        stop("effects$heatmap_annotations must be a list of sample-metadata column names, ",
+             "for example heatmap_annotations: [\"time\", \"treatment\"].", call. = FALSE)
     }
 
     # 10. QC Settings (optional)

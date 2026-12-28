@@ -99,6 +99,11 @@ run_foundational_analysis <- function(mae, de_results = NULL,
 }
 
 #' Get foundational analysis configuration with defaults
+#'
+#' \code{seed} (foundational$seed, else params$seed, else 42) seeds the
+#' permutation test and k-means in the sample-concordance step, so reruns give
+#' the same p-values and clusters.
+#'
 #' @param config Full config object
 #' @return List of foundational config parameters
 get_foundational_config <- function(config) {
@@ -113,7 +118,8 @@ get_foundational_config <- function(config) {
         fdr_threshold = fc$fdr_threshold %||% 0.05,
         module_detection = fc$module_detection %||% TRUE,
         min_common_features = fc$min_common_features %||% 50,
-        top_variable_features = fc$top_variable_features %||% 2000
+        top_variable_features = fc$top_variable_features %||% 2000,
+        seed = fc$seed %||% config$params$seed %||% 42
     )
 }
 
@@ -590,7 +596,7 @@ compute_sample_concordance <- function(harmonized, metadata, fc, config, out_dir
 
     # 3. Within-condition vs between-condition similarity
     if (!is.null(metadata)) {
-        condition_col <- config$design$condition_column %||% "condition"
+        condition_col <- resolve_multiomics_condition_column(config)
         if (condition_col %in% colnames(metadata)) {
             results$condition_similarity <- tryCatch(
                 compute_condition_similarity(harmonized, common_samples, metadata, condition_col, fc),
@@ -675,10 +681,10 @@ compute_sample_rank_correlations <- function(harmonized, common_samples, fc) {
 
         # Permutation test for significance
         n_s <- ncol(mat1)
-        perm_r <- vapply(seq_len(n_perm), function(i) {
+        perm_r <- withr::with_seed(fc$seed %||% 42, vapply(seq_len(n_perm), function(i) {
             idx <- sample(n_s)
             cor(as.vector(dist1), as.vector(dist2[idx, idx]), method = fc$correlation_method)
-        }, numeric(1))
+        }, numeric(1)))
         p_value <- (sum(perm_r >= obs_r) + 1) / (n_perm + 1)
 
         list(
@@ -729,7 +735,7 @@ compute_clustering_consistency <- function(harmonized, common_samples, metadata,
         # K-means clustering
         k <- 3
         if (!is.null(metadata)) {
-            condition_col <- config$design$condition_column %||% "condition"
+            condition_col <- resolve_multiomics_condition_column(config)
             if (condition_col %in% colnames(metadata)) {
                 k <- length(unique(metadata[[condition_col]]))
             }
@@ -737,7 +743,8 @@ compute_clustering_consistency <- function(harmonized, common_samples, metadata,
         k <- min(k, floor(length(common_samples) / 2))
         k <- max(k, 2)
 
-        km <- kmeans(pca$x[, 1:min(5, ncol(pca$x))], centers = k, nstart = 25)
+        km <- withr::with_seed(fc$seed %||% 42,
+                               kmeans(pca$x[, 1:min(5, ncol(pca$x))], centers = k, nstart = 25))
 
         list(
             clusters = km$cluster,
@@ -786,57 +793,6 @@ compute_clustering_consistency <- function(harmonized, common_samples, metadata,
         cluster_results = cluster_results,
         details = ari_nmi
     )
-}
-
-#' Compute Adjusted Rand Index
-compute_ari <- function(c1, c2) {
-    if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::ARI(c1, c2))
-    }
-
-    # Simple implementation
-    n <- length(c1)
-    tab <- table(c1, c2)
-
-    sum_comb_a <- sum(choose(rowSums(tab), 2))
-    sum_comb_b <- sum(choose(colSums(tab), 2))
-    sum_comb <- sum(choose(tab, 2))
-
-    expected <- (sum_comb_a * sum_comb_b) / choose(n, 2)
-    max_index <- 0.5 * (sum_comb_a + sum_comb_b)
-
-    if (max_index == expected) return(1)
-
-    (sum_comb - expected) / (max_index - expected)
-}
-
-#' Compute Normalized Mutual Information
-compute_nmi <- function(c1, c2) {
-    if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::NMI(c1, c2))
-    }
-
-    # Simple implementation
-    tab <- table(c1, c2)
-    n <- sum(tab)
-
-    # Joint entropy
-    p_joint <- tab / n
-    p_joint <- p_joint[p_joint > 0]
-    h_joint <- -sum(p_joint * log(p_joint))
-
-    # Marginal entropies
-    p1 <- table(c1) / n
-    p2 <- table(c2) / n
-    h1 <- -sum(p1 * log(p1))
-    h2 <- -sum(p2 * log(p2))
-
-    # Mutual information
-    mi <- h1 + h2 - h_joint
-
-    # Normalized
-    if (h1 + h2 == 0) return(0)
-    2 * mi / (h1 + h2)
 }
 
 #' Compute within-condition vs between-condition similarity

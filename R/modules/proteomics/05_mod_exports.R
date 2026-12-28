@@ -19,6 +19,8 @@
 #' @param qc_pre_obj QC pre-processing results (with PCA)
 #' @param clustering_res Clustering results
 #' @param out_dir Output directory
+#' @param batch_qc The Shiny payload's `batch_qc` block from
+#'   `mod_proteomics_batch_qc_payload()`; NULL (default) when no correction ran.
 #'
 #' @return List with:
 #'   - files: character vector of all written file paths
@@ -33,7 +35,8 @@ mod_proteomics_exports <- function(
     config,
     qc_pre_obj = NULL,
     clustering_res = NULL,
-    out_dir
+    out_dir,
+    batch_qc = NULL
 ) {
     files <- character(0)
     dirs <- create_legacy_output_dirs(out_dir)
@@ -67,6 +70,27 @@ mod_proteomics_exports <- function(
                 dirs = dirs
             ))
         }
+    }
+
+    # =========================================================================
+    # 3b. Batch design diagnostics (batch modelled in limma). The report shows
+    #     these files; removing them when batch is not modelled keeps a previous
+    #     run's tables from reading as this run's.
+    # =========================================================================
+    bd_cells_path     <- file.path(dirs$datasets, "batch_design_cells.tsv")
+    bd_contrasts_path <- file.path(dirs$datasets, "batch_design_contrasts.tsv")
+    bd <- de_res$batch_design
+    if (is.null(bd)) {
+        unlink(c(bd_cells_path, bd_contrasts_path))
+    } else {
+        # Design-level notes ride along as rows with Contrast "(design)".
+        bd_rows <- rbind(bd$contrasts, if (length(bd$notes) > 0) {
+            data.frame(Contrast = "(design)", Shared_batches = NA_character_,
+                       SE_inflation = NA_real_, Note = bd$notes, stringsAsFactors = FALSE)
+        })
+        files <- c(files,
+                   save_tsv(bd$cells, dirs$datasets, basename(bd_cells_path)),
+                   save_tsv(bd_rows, dirs$datasets, basename(bd_contrasts_path)))
     }
 
     # =========================================================================
@@ -152,7 +176,13 @@ mod_proteomics_exports <- function(
             # NULL unless this run pooled two or more imputed DE fits, which is
             # the only case where the reported fold change is not simply the
             # coefficient of the model the workbook already describes.
-            de_reconciliation = build_de_reconciliation_proteomics(de_res, config)
+            de_reconciliation = build_de_reconciliation_proteomics(de_res, config),
+            # The workbook's notes on scale are written by the shared export
+            # layer, which does not read proteomics settings; it is told here.
+            # Whether the statistics were imported is read from the DE result,
+            # not the config: that is what records which path actually ran.
+            vsn = proteomics_uses_vsn(config),
+            precomputed_de = identical(de_res$method, "precomputed")
         )
         files <- c(files, excel_files)
     }
@@ -173,7 +203,8 @@ mod_proteomics_exports <- function(
         # the payload as raw bytes through xlsx_files.
         final_results = final_results,
         xlsx_files = excel_files,
-        out_dir = out_dir
+        out_dir = out_dir,
+        batch_qc = batch_qc
     )
 
     saveRDS(shiny_payload, shiny_payload_file)

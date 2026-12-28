@@ -993,18 +993,25 @@ run_camerapr <- function(ranks, sets, inter_gene_cor = 0.01, use_ranks = FALSE) 
 #' @param n_perm_simple Number of permutations for the initial simple step.
 #' @param bpparam Optional BiocParallel backend passed to fgsea; NULL keeps
 #'   fgsea's default.
+#' @param leading_edge_sep Separator used to collapse each leading edge into
+#'   one string. The default is the comma the gene-based callers expect; a
+#'   caller whose ids are listed with another separator passes it here rather
+#'   than splitting the collapsed string again.
 #' @return data.frame with fgsea's columns (pathway, pval, padj, log2err, ES,
-#'   NES, size, leadingEdge), leadingEdge collapsed to a comma-separated
-#'   string; zero rows when no set passes the size limits.
+#'   NES, size, leadingEdge), leadingEdge collapsed to a
+#'   `leading_edge_sep`-separated string; zero rows when no set passes the
+#'   size limits.
 run_fgsea_core <- function(ranks, gene_sets, min_size = 10, max_size = 500,
-                           seed = 1L, n_perm_simple = 10000L, bpparam = NULL) {
+                           seed = 1L, n_perm_simple = 10000L, bpparam = NULL,
+                           leading_edge_sep = ",") {
     args <- list(pathways = gene_sets, stats = ranks, minSize = min_size,
                  maxSize = max_size, nPermSimple = n_perm_simple)
     if (!is.null(bpparam)) args$BPPARAM <- bpparam
     res <- withr::with_seed(seed, do.call(fgsea::fgsea, args))
     df <- as.data.frame(res)
     if (nrow(df) > 0) {
-        df$leadingEdge <- vapply(df$leadingEdge, paste, character(1), collapse = ",")
+        df$leadingEdge <- vapply(df$leadingEdge, paste, character(1),
+                                 collapse = leading_edge_sep)
     }
     df
 }
@@ -1194,6 +1201,44 @@ run_pathway_analysis <- function(de_tables,
     }
 
     pathway_results
+}
+
+#' Remove the pathway files an earlier run left in an Enrichment directory
+#'
+#' save_pathway_results() and generate_pathway_plots() write only the
+#' collections that have results and never delete anything. A collection that
+#' fails this run (a KEGG download error, say) or comes back empty would keep
+#' the previous run's CSV and dotplot, and the report, which lists the
+#' directory, would present them as this run's results. Call this before
+#' writing, so the directory holds only what the current run produced.
+#'
+#' Only the files those two writers (and the RNA module's pathway-volcano
+#' tables) produce are removed; subdirectories such as the offline route's
+#' \code{ORA/} and \code{GSEA/} trees are left alone. \code{gene_annotation.csv}
+#' is left too: it is not a pathway output. For RNA it belongs to
+#' \code{write_rna_gene_annotation()}, which removes a stale copy itself.
+#'
+#' @param enrich_dir The Enrichment directory, e.g. \code{<out_dir>/Enrichment}.
+#' @return The removed paths, invisibly (empty when there was nothing to remove).
+#' @examples
+#' d <- file.path(tempdir(), "Enrichment")
+#' dir.create(d, showWarnings = FALSE)
+#' file.create(file.path(d, "pathway_A_vs_B_KEGG_fgsea.csv"))
+#' clear_pathway_outputs(d)
+#' @export
+clear_pathway_outputs <- function(enrich_dir) {
+    if (!dir.exists(enrich_dir)) return(invisible(character()))
+    old <- c(
+        list.files(enrich_dir, pattern = "^pathway_.*\\.csv$", full.names = TRUE),
+        list.files(file.path(enrich_dir, "plots"), pattern = "^pathway_.*\\.png$",
+                   full.names = TRUE)
+    )
+    old <- old[file.exists(old)]
+    if (length(old) > 0) {
+        unlink(old)
+        message("Removed ", length(old), " pathway file(s) left by an earlier run in ", enrich_dir)
+    }
+    invisible(old)
 }
 
 #' Save pathway results to CSV files
@@ -1455,13 +1500,82 @@ cluster_enrichment_terms <- function(enrichment_df,
     result
 }
 
+#' Dotplot of the top pathways for one contrast and one analysis
+#'
+#' cameraPR results (\code{PValue}, \code{Direction}) are drawn against
+#' -log10(p-value) and coloured by direction, since cameraPR has no enrichment
+#' score. GSEA results (with an NES column) are drawn against NES, with red
+#' dashed lines at \code{nes_lines}; ORA results against -log10(p-value).
+#'
+#' @param top_pathways Data frame of the pathways to show, with \code{pathway_label}.
+#' @param contrast_name Contrast, used in the title.
+#' @param analysis_name Collection and method, used as the subtitle.
+#' @param nes_lines NES values to mark; NULL draws none.
+#' @return A ggplot object.
+pathway_dotplot <- function(top_pathways, contrast_name, analysis_name, nes_lines = c(-2, 2)) {
+    if (all(c("PValue", "Direction") %in% colnames(top_pathways))) {
+        # cameraPR has no enrichment score: plot significance, with the
+        # direction of the set's mean statistic as colour.
+        p <- ggplot2::ggplot(top_pathways,
+                             ggplot2::aes(x = -log10(PValue),
+                                          y = reorder(pathway_label, -log10(PValue)))) +
+            ggplot2::geom_point(ggplot2::aes(size = NGenes, color = Direction)) +
+            ggplot2::scale_color_manual(values = c(Up = "#b2182b", Down = "#2166ac"),
+                                        name = "Direction") +
+            ggplot2::labs(
+                title = paste("Top Pathways:", contrast_name),
+                subtitle = analysis_name,
+                x = "-log10(p-value)",
+                y = "",
+                size = "Gene Set Size"
+            ) +
+            ggplot2::theme_minimal() +
+            ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
+    } else if ("NES" %in% colnames(top_pathways)) {
+        p <- ggplot2::ggplot(top_pathways,
+                             ggplot2::aes(x = NES, y = reorder(pathway_label, NES))) +
+            (if (length(nes_lines) > 0)
+                ggplot2::geom_vline(xintercept = nes_lines, linetype = "dashed",
+                                    colour = "red", linewidth = 0.4)) +
+            ggplot2::geom_point(ggplot2::aes(size = size, color = -log10(padj))) +
+            ggplot2::scale_color_gradient(low = "blue", high = "red", name = "-log10(padj)") +
+            ggplot2::labs(
+                title = paste("Top Pathways:", contrast_name),
+                subtitle = analysis_name,
+                x = "Normalized Enrichment Score",
+                y = "",
+                size = "Gene Set Size"
+            ) +
+            ggplot2::theme_minimal() +
+            ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
+    } else {
+        p <- ggplot2::ggplot(top_pathways,
+                             ggplot2::aes(x = -log10(pvalue),
+                                          y = reorder(pathway_label, -log10(pvalue)))) +
+            ggplot2::geom_point(ggplot2::aes(size = overlap, color = -log10(padj))) +
+            ggplot2::scale_color_gradient(low = "blue", high = "red", name = "-log10(padj)") +
+            ggplot2::labs(
+                title = paste("Top Pathways:", contrast_name),
+                subtitle = analysis_name,
+                x = "-log10(p-value)",
+                y = "",
+                size = "Overlap"
+            ) +
+            ggplot2::theme_minimal() +
+            ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
+    }
+    p
+}
+
 #' Generate pathway visualization dotplots
 #'
 #' @param pathway_results Output of run_pathway_analysis()
 #' @param output_dir Directory for PNG files
+#' @param nes_lines NES values marked with red dashed vertical lines on GSEA
+#'   (NES) dotplots, to set off the more pronounced enrichments. NULL draws none.
 #' @return Named list of plot file paths
 #' @export
-generate_pathway_plots <- function(pathway_results, output_dir) {
+generate_pathway_plots <- function(pathway_results, output_dir, nes_lines = c(-2, 2)) {
 
     dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
     plot_files <- list()
@@ -1493,54 +1607,7 @@ generate_pathway_plots <- function(pathway_results, output_dir) {
             # Truncate long names for display (max 60 characters)
             top_pathways$pathway_label <- substr(top_pathways[[label_col]], 1, 60)
 
-            if (all(c("PValue", "Direction") %in% colnames(top_pathways))) {
-                # cameraPR has no enrichment score: plot significance, with the
-                # direction of the set's mean statistic as colour.
-                p <- ggplot2::ggplot(top_pathways,
-                                     ggplot2::aes(x = -log10(PValue),
-                                                  y = reorder(pathway_label, -log10(PValue)))) +
-                    ggplot2::geom_point(ggplot2::aes(size = NGenes, color = Direction)) +
-                    ggplot2::scale_color_manual(values = c(Up = "#b2182b", Down = "#2166ac"),
-                                                name = "Direction") +
-                    ggplot2::labs(
-                        title = paste("Top Pathways:", contrast_name),
-                        subtitle = analysis_name,
-                        x = "-log10(p-value)",
-                        y = "",
-                        size = "Gene Set Size"
-                    ) +
-                    ggplot2::theme_minimal() +
-                    ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
-            } else if ("NES" %in% colnames(top_pathways)) {
-                p <- ggplot2::ggplot(top_pathways,
-                                     ggplot2::aes(x = NES, y = reorder(pathway_label, NES))) +
-                    ggplot2::geom_point(ggplot2::aes(size = size, color = -log10(padj))) +
-                    ggplot2::scale_color_gradient(low = "blue", high = "red", name = "-log10(padj)") +
-                    ggplot2::labs(
-                        title = paste("Top Pathways:", contrast_name),
-                        subtitle = analysis_name,
-                        x = "Normalized Enrichment Score",
-                        y = "",
-                        size = "Gene Set Size"
-                    ) +
-                    ggplot2::theme_minimal() +
-                    ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
-            } else {
-                p <- ggplot2::ggplot(top_pathways,
-                                     ggplot2::aes(x = -log10(pvalue),
-                                                  y = reorder(pathway_label, -log10(pvalue)))) +
-                    ggplot2::geom_point(ggplot2::aes(size = overlap, color = -log10(padj))) +
-                    ggplot2::scale_color_gradient(low = "blue", high = "red", name = "-log10(padj)") +
-                    ggplot2::labs(
-                        title = paste("Top Pathways:", contrast_name),
-                        subtitle = analysis_name,
-                        x = "-log10(p-value)",
-                        y = "",
-                        size = "Overlap"
-                    ) +
-                    ggplot2::theme_minimal() +
-                    ggplot2::theme(axis.text.y = ggplot2::element_text(size = 8))
-            }
+            p <- pathway_dotplot(top_pathways, contrast_name, analysis_name, nes_lines)
 
             plot_file <- file.path(output_dir,
                                    paste0("pathway_", clean_contrast, "_", clean_analysis, ".png"))
@@ -1672,6 +1739,36 @@ generate_clustered_dotplots <- function(clustered_dir, output_dir) {
     x
 }
 
+#' Load the local TERM2GENE / TERM2NAME tables of an annotation directory
+#'
+#' Each database is a fixed pair of tab-separated files with a header row:
+#' \code{KEGG_pathway2gene.tab} + \code{KEGG_pathway2name.tab}, and
+#' \code{GO2gene_<BP|MF|CC>.tab} + \code{GO2name_<BP|MF|CC>.tab}. Only the first
+#' two columns are read (term and gene, term and name). The tables are used as
+#' they are: GO tables are expected to be propagated to ancestor terms already,
+#' and gene ids must be the ids the analysis tests on.
+#'
+#' One database failing does not stop the others. A database whose files are
+#' missing, cannot be read, have fewer than two columns, or hold no usable row
+#' in either table is skipped with a warning that names the file. What happened
+#' to every requested database is returned in the \code{coverage} attribute, so
+#' a caller can tell a resource that is missing or invalid from a valid one
+#' that shares no id with the data.
+#'
+#' Repeated term-gene rows are reported and left in place: removing them here
+#' would change what the enrichment functions receive.
+#'
+#' @param annotation_dir Directory holding the tables.
+#' @param databases Databases to load: any of "KEGG", "GO_BP", "GO_MF", "GO_CC".
+#' @param feature_ids Optional feature ids of the analysis. When given, the
+#'   number of them found in each TERM2GENE table is counted and reported.
+#' @return Named list, one element per loaded database, each a list of
+#'   \code{TERM2GENE} (columns term, gene) and \code{TERM2NAME} (term, name).
+#'   Its \code{coverage} attribute is a data frame with one row per requested
+#'   database: \code{database}, \code{status} ("loaded", "unknown_database",
+#'   "missing_file", "unreadable" or "invalid"), \code{n_pairs}, \code{n_terms},
+#'   \code{n_duplicate_pairs}, \code{n_features} and \code{n_overlap} (NA where
+#'   not applicable).
 load_local_pathway_tables <- function(annotation_dir,
                                       databases = c("KEGG", "GO_BP", "GO_MF", "GO_CC"),
                                       feature_ids = NULL) {
@@ -1689,11 +1786,29 @@ load_local_pathway_tables <- function(annotation_dir,
     )
 
     result <- list()
+    coverage <- list()
+    has_features <- !is.null(feature_ids) && length(feature_ids) > 0
+    record <- function(db, status, n_pairs = NA_integer_, n_terms = NA_integer_,
+                       n_duplicate_pairs = NA_integer_, n_overlap = NA_integer_) {
+        data.frame(database = db, status = status, n_pairs = n_pairs,
+                   n_terms = n_terms, n_duplicate_pairs = n_duplicate_pairs,
+                   n_features = if (has_features) length(feature_ids) else NA_integer_,
+                   n_overlap = n_overlap, stringsAsFactors = FALSE)
+    }
+    # A file read.delim cannot parse is one database's problem, not the run's.
+    read_or_null <- function(path, db) {
+        tryCatch(.read_term_table(path), error = function(e) {
+            warning(db, ": could not read ", path, " (", conditionMessage(e),
+                    ") — skipping", call. = FALSE)
+            NULL
+        })
+    }
 
     for (db in databases) {
         if (!db %in% names(file_map)) {
             warning("Unknown database '", db, "' — skipping. ",
                     "Valid: ", paste(names(file_map), collapse = ", "))
+            coverage[[db]] <- record(db, "unknown_database")
             next
         }
 
@@ -1703,26 +1818,34 @@ load_local_pathway_tables <- function(annotation_dir,
 
         if (!file.exists(gene_file)) {
             warning("TERM2GENE file not found for ", db, ": ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "missing_file")
             next
         }
         if (!file.exists(name_file)) {
             warning("TERM2NAME file not found for ", db, ": ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "missing_file")
             next
         }
 
         # Read two-column tab files. Header-carrying is the documented format;
         # .read_term_table() also tolerates a genuinely headerless file (which
         # would otherwise silently drop its first mapping row).
-        term2gene <- .read_term_table(gene_file)
-        term2name <- .read_term_table(name_file)
+        term2gene <- read_or_null(gene_file, db)
+        term2name <- if (!is.null(term2gene)) read_or_null(name_file, db)
+        if (is.null(term2gene) || is.null(term2name)) {
+            coverage[[db]] <- record(db, "unreadable")
+            next
+        }
 
         # Validate column count
         if (ncol(term2gene) < 2) {
             warning(db, " TERM2GENE file has fewer than 2 columns: ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
         if (ncol(term2name) < 2) {
             warning(db, " TERM2NAME file has fewer than 2 columns: ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
 
@@ -1740,11 +1863,24 @@ load_local_pathway_tables <- function(annotation_dir,
 
         if (nrow(term2gene) == 0) {
             warning(db, " TERM2GENE table is empty after cleaning: ", gene_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
+            next
+        }
+        if (nrow(term2name) == 0) {
+            warning(db, " TERM2NAME table is empty after cleaning: ", name_file, " — skipping")
+            coverage[[db]] <- record(db, "invalid")
             next
         }
 
+        n_dup <- sum(duplicated(term2gene))
+        if (n_dup > 0) {
+            message("  ", db, ": ", n_dup, " repeated term-gene row(s) in ",
+                    gene_file, " (left in place)")
+        }
+
         # Overlap check against pipeline feature IDs
-        if (!is.null(feature_ids) && length(feature_ids) > 0) {
+        overlap <- NA_integer_
+        if (has_features) {
             genes_in_db <- unique(term2gene$gene)
             overlap <- length(intersect(genes_in_db, feature_ids))
             pct <- round(100 * overlap / length(feature_ids), 1)
@@ -1760,6 +1896,9 @@ load_local_pathway_tables <- function(annotation_dir,
                     length(unique(term2gene$term)), " terms")
         }
 
+        coverage[[db]] <- record(db, "loaded", n_pairs = nrow(term2gene),
+                                 n_terms = length(unique(term2gene$term)),
+                                 n_duplicate_pairs = n_dup, n_overlap = overlap)
         result[[db]] <- list(TERM2GENE = term2gene, TERM2NAME = term2name)
     }
 
@@ -1767,6 +1906,11 @@ load_local_pathway_tables <- function(annotation_dir,
         warning("No local pathway tables loaded from: ", annotation_dir)
     }
 
+    attr(result, "coverage") <- if (length(coverage) > 0) {
+        do.call(rbind, unname(coverage))
+    } else {
+        record("", "")[0, , drop = FALSE]
+    }
     result
 }
 
@@ -2693,6 +2837,131 @@ write_ora_unit_tree <- function(ora_result, ora_root, db_name, collection, round
              })
 }
 
+#' Format a duration in seconds for the GSEA progress lines
+#'
+#' @param sec Duration in seconds (NA allowed).
+#' @return Character scalar: "42s", "12m 05s" or "2h 03m"; "NA" when unknown.
+#' @noRd
+.format_gsea_duration <- function(sec) {
+    if (length(sec) != 1 || is.na(sec)) return("NA")
+    sec <- round(sec)
+    if (sec < 100) return(sprintf("%ds", sec))
+    if (sec < 3600) return(sprintf("%dm %02ds", sec %/% 60, sec %% 60))
+    sprintf("%dh %02dm", sec %/% 3600, (sec %% 3600) %/% 60)
+}
+
+#' Time a GSEA worker and announce each finished job to the main process
+#'
+#' Wraps a `function(job)` worker without touching what it computes: the
+#' wrapped worker's result is returned as is, plus `duration_sec` and `status`
+#' ("ok", or "failed" for a caught `gsea_error` / a missing result — the same
+#' two cases run_gsea_all() reports as technical failures).
+#'
+#' After each job it signals a `gsea_job_done` condition. The condition also
+#' has class `immediateCondition`, which `future` relays from a multisession
+#' worker to the main process straight away, while the rest of that worker's
+#' chunk is still running — a worker `message()` would only arrive when the
+#' whole chunk is done. With no handler registered the signal does nothing.
+#' Neither the timing nor the signal draws from the RNG, so the per-job
+#' streams set by `future.seed` are unaffected.
+#'
+#' Built by a factory, like .make_gsea_worker(), so the closure captures only
+#' `worker`.
+#'
+#' @param worker A function(job) -> list(ranking_method, contrast, db_name,
+#'   gsea_result), e.g. the output of .make_gsea_worker().
+#' @return A function(job) returning the worker's list plus `duration_sec`
+#'   and `status`.
+#' @noRd
+.with_gsea_job_timing <- function(worker) {
+    force(worker)
+    function(job) {
+        started <- proc.time()[["elapsed"]]
+        out <- worker(job)
+        out$duration_sec <- proc.time()[["elapsed"]] - started
+        failed <- is.null(out$gsea_result) || inherits(out$gsea_result, "gsea_error")
+        out$status <- if (failed) "failed" else "ok"
+        signalCondition(structure(
+            class = c("gsea_job_done", "immediateCondition", "condition"),
+            list(message        = "GSEA job done",
+                 call           = NULL,
+                 contrast       = out$contrast,
+                 db_name        = out$db_name,
+                 ranking_method = out$ranking_method,
+                 duration_sec   = out$duration_sec,
+                 status         = out$status)
+        ))
+        out
+    }
+}
+
+#' Build the main-process handler that prints GSEA progress
+#'
+#' Returns a handler for the `gsea_job_done` condition signalled by
+#' .with_gsea_job_timing(). It runs in the main R process, so its `message()`
+#' reaches the console directly (RStudio, Rscript and `tar_make()` alike)
+#' instead of waiting for worker output to be collected. It prints one block
+#' every `every` finished jobs and one for the last job, naming the job that
+#' just finished:
+#'
+#' ```
+#' [GSEA] 10/93 (10.8%) | elapsed: 12m 04s
+#'   Completed: TP1_T_vs_C | GO_BP | fc | 42s
+#' ```
+#'
+#' @param total Number of jobs dispatched.
+#' @param every Report every this many finished jobs.
+#' @param clock Function returning the current time in seconds; replaceable
+#'   so tests do not depend on wall-clock time.
+#' @return A function(cond), called for its side effect.
+#' @noRd
+.make_gsea_progress_handler <- function(total, every = 5L,
+                                        clock = function() proc.time()[["elapsed"]]) {
+    force(total); force(every); force(clock)
+    started <- clock()
+    seen <- character(0)
+    function(cond) {
+        # A backend may hand the same condition over again when it collects a
+        # finished future; count each job once.
+        key <- paste(cond$contrast, cond$db_name, cond$ranking_method, sep = "\r")
+        if (key %in% seen) return(invisible(NULL))
+        seen <<- c(seen, key)
+        done <- length(seen)
+        if (done %% every != 0 && done != total) return(invisible(NULL))
+        message(sprintf("\n[GSEA] %d/%d (%.1f%%) | elapsed: %s\n  Completed: %s | %s | %s | %s%s",
+                        done, total, 100 * done / total,
+                        .format_gsea_duration(clock() - started),
+                        cond$contrast, cond$db_name, cond$ranking_method,
+                        .format_gsea_duration(cond$duration_sec),
+                        if (identical(cond$status, "failed")) " | FAILED" else ""))
+        invisible(NULL)
+    }
+}
+
+#' Write the per-job GSEA timing table
+#'
+#' One row per dispatched job, in job order, for spotting unusually slow
+#' jobs. Durations differ from run to run, so this file is a diagnostic and
+#' is not part of any result.
+#'
+#' @param job_results List of results from the timed GSEA worker.
+#' @param path File to write (tab-separated).
+#' @return `path`, invisibly.
+#' @noRd
+.write_gsea_job_timings <- function(job_results, path) {
+    field <- function(name) vapply(job_results, function(jr) as.character(jr[[name]]), character(1))
+    timings <- data.frame(
+        contrast       = field("contrast"),
+        database       = field("db_name"),
+        ranking_method = field("ranking_method"),
+        duration_sec   = round(vapply(job_results, function(jr) jr$duration_sec, numeric(1)), 2),
+        status         = field("status"),
+        stringsAsFactors = FALSE
+    )
+    utils::write.table(timings, path, sep = "\t", quote = FALSE, row.names = FALSE)
+    invisible(path)
+}
+
 #' Run GSEA across all ranking methods, contrasts, and databases
 #'
 #' Orchestrator that runs GSEA for every combination of ranking method x
@@ -2833,7 +3102,27 @@ run_gsea_all <- function(ranked_genes,
     # layer. Assembly + all file I/O happen serially below (deterministic).
     # `seed` (the project's params$seed) fixes the per-job RNG streams so GSEA
     # is reproducible across worker counts and independent rebuilds.
-    job_results <- run_enrichment_jobs(jobs, run_one_gsea_job, workers, seed = seed)
+    # The timing wrapper adds each job's duration and announces it as it
+    # finishes; the handler below prints those announcements from the main
+    # process, so progress shows while the workers are still busy.
+    compute_started <- proc.time()[["elapsed"]]
+    job_results <- withCallingHandlers(
+        run_enrichment_jobs(jobs, .with_gsea_job_timing(run_one_gsea_job),
+                            workers, seed = seed),
+        gsea_job_done = .make_gsea_progress_handler(length(jobs))
+    )
+    n_failed <- sum(vapply(job_results, function(jr) identical(jr$status, "failed"),
+                           logical(1)))
+    message("\n  GSEA computations complete: ", length(jobs), " jobs in ",
+            .format_gsea_duration(proc.time()[["elapsed"]] - compute_started),
+            if (n_failed > 0) paste0(" (", n_failed, " failed)"),
+            ". Now writing results and generating plots...")
+    if (!is.null(output_dir)) {
+        # Written before the serial stage so the timings exist even if
+        # writing or plotting is interrupted.
+        .write_gsea_job_timings(job_results,
+                                file.path(output_dir, "gsea_job_timings.tsv"))
+    }
 
     # ------------------------------------------------------------------
     # 3. Assemble results and write files (serial, deterministic)

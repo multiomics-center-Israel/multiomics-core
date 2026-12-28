@@ -11,8 +11,18 @@ NULL
 #' @param mae MultiAssayExperiment object with aligned samples
 #' @param config Full config object
 #' @param out_dir Output directory for plots and results
+#' @param keep_missing FALSE (legacy): a value missing after centring is set to
+#'   0, as before. TRUE (bundle mode): it stays NA, which MOFA2 models as
+#'   missing; the MAE is then expected to hold the union of samples, NA where
+#'   an omics did not measure one.
+#' @param hdf5_path Where the trained model is written; NULL (legacy) writes a
+#'   temporary file.
+#' @param allow_basilisk TRUE (legacy): when training through reticulate fails,
+#'   retry through basilisk, which may build a Python environment. FALSE
+#'   (bundle mode): the reticulate error stands; nothing is provisioned.
 #' @return List with: model, factors, weights, variance_explained, top_features, plots, config
-run_mofa2_integration <- function(mae, config, out_dir = NULL) {
+run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FALSE,
+                                  hdf5_path = NULL, allow_basilisk = TRUE) {
 
     if (!requireNamespace("MOFA2", quietly = TRUE)) {
         stop(
@@ -76,11 +86,7 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL) {
 
         message("  ", omic, ": ", nrow(mat), " features x ", ncol(mat), " samples")
 
-        # Center features (MOFA2 expects centered data for Gaussian likelihood)
-        mat_centered <- t(scale(t(mat), center = TRUE, scale = FALSE))
-        # Handle remaining NAs
-        mat_centered[is.na(mat_centered)] <- 0
-        mofa_data[[omic]] <- mat_centered
+        mofa_data[[omic]] <- .mofa_center_view(mat, keep_missing)
     }
 
     # Create MOFA object
@@ -121,24 +127,13 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL) {
     if (is.null(mofa_obj)) return(NULL)
 
     # Run MOFA — use explicit outfile so we can re-load with all factors
-    mofa_hdf5 <- tempfile(pattern = "mofa_", fileext = ".hdf5")
+    mofa_hdf5 <- hdf5_path %||% tempfile(pattern = "mofa_", fileext = ".hdf5")
     message("Training MOFA2 model with ", model_opts$num_factors, " factors...")
     message("  Convergence mode: ", convergence_mode)
     message("  Max iterations: ", train_opts$iter)
     message("  Random seed: ", seed)
 
-    mofa_trained <- tryCatch({
-        MOFA2::run_mofa(mofa_obj, outfile = mofa_hdf5, use_basilisk = FALSE)
-    }, error = function(e) {
-        message("Error training MOFA model without basilisk: ", e$message)
-        message("  Retrying with basilisk environment...")
-        tryCatch({
-            MOFA2::run_mofa(mofa_obj, outfile = mofa_hdf5, use_basilisk = TRUE)
-        }, error = function(e2) {
-            message("MOFA training failed with basilisk: ", e2$message)
-            return(NULL)
-        })
-    })
+    mofa_trained <- .mofa_train(mofa_obj, mofa_hdf5, allow_basilisk)
 
     if (is.null(mofa_trained)) return(NULL)
 
@@ -186,6 +181,49 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL) {
 }
 
 
+#' Train a prepared MOFA2 object
+#'
+#' Through reticulate (\code{use_basilisk = FALSE}). The legacy route, when
+#' that fails, retries through basilisk; bundle mode does not, so an
+#' unattended run never builds a Python environment.
+#'
+#' @param mofa_obj Prepared MOFA object.
+#' @param outfile HDF5 path for the trained model.
+#' @param allow_basilisk Retry through basilisk when reticulate fails.
+#' @return The trained model, or NULL with the error in a message.
+.mofa_train <- function(mofa_obj, outfile, allow_basilisk = TRUE) {
+    tryCatch({
+        MOFA2::run_mofa(mofa_obj, outfile = outfile, use_basilisk = FALSE)
+    }, error = function(e) {
+        message("Error training MOFA model without basilisk: ", e$message)
+        if (!allow_basilisk) return(NULL)
+        message("  Retrying with basilisk environment...")
+        tryCatch({
+            MOFA2::run_mofa(mofa_obj, outfile = outfile, use_basilisk = TRUE)
+        }, error = function(e2) {
+            message("MOFA training failed with basilisk: ", e2$message)
+            return(NULL)
+        })
+    })
+}
+
+
+#' Centre one MOFA2 view
+#'
+#' Centres each feature (MOFA2's Gaussian likelihood expects centred data);
+#' the means ignore missing values.
+#'
+#' @param mat Features x samples matrix.
+#' @param keep_missing FALSE sets missing values to 0 after centring (the
+#'   legacy behaviour, kept unchanged there); TRUE leaves them NA for MOFA2.
+#' @return The centred matrix.
+.mofa_center_view <- function(mat, keep_missing = FALSE) {
+    centered <- t(scale(t(mat), center = TRUE, scale = FALSE))
+    if (!keep_missing) centered[is.na(centered)] <- 0
+    centered
+}
+
+
 #' Extract results from trained MOFA model
 #'
 #' @param mofa_model Trained MOFA model object
@@ -206,7 +244,7 @@ extract_mofa_results <- function(mofa_model, metadata, config) {
     # Variance explained
     var_explained <- MOFA2::get_variance_explained(mofa_model)
 
-    # Per factor per view
+    # Per factor per view (factors x views, as MOFA2 returns it)
     r2_per_factor <- var_explained$r2_per_factor[[1]]
 
     # Total per view
@@ -222,9 +260,7 @@ extract_mofa_results <- function(mofa_model, metadata, config) {
     factor_df <- factor_df[, c("sample_id", setdiff(colnames(factor_df), "sample_id"))]
 
     # Add metadata
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
     if (condition_col %in% colnames(metadata)) {
         factor_df[[condition_col]] <- metadata[factor_df$sample_id, condition_col]
     }
@@ -300,9 +336,7 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
                               feature_name_map = NULL, gene_symbol_map = NULL) {
     message("Creating MOFA2 plots...")
 
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     plots <- list()
 
@@ -404,13 +438,15 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
 
 #' Plot variance explained heatmap
 #'
-#' @param r2_matrix Variance explained matrix (views x factors)
+#' @param r2_matrix Variance explained matrix as MOFA2 returns it (factors in
+#'   rows, views in columns), e.g. \code{r2_per_factor} from
+#'   \code{extract_mofa_results()}
 #' @return ggplot object
 plot_mofa_variance_heatmap <- function(r2_matrix) {
     # Convert to long format
     df <- as.data.frame(r2_matrix)
-    df$view <- rownames(df)
-    df_long <- tidyr::pivot_longer(df, -view, names_to = "factor", values_to = "r2")
+    df$factor <- rownames(df)
+    df_long <- tidyr::pivot_longer(df, -factor, names_to = "view", values_to = "r2")
 
     ggplot2::ggplot(df_long, ggplot2::aes(x = factor, y = view, fill = r2)) +
         ggplot2::geom_tile() +
@@ -614,9 +650,7 @@ test_mofa_factor_associations <- function(mofa_results, metadata, config, out_di
     message("Testing MOFA factor associations with phenotypes...")
 
     factors <- mofa_results$factors
-    condition_col <- config$modes$multiomics$condition_column %||%
-                     config$design$condition_column %||%
-                     "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     results <- list()
 

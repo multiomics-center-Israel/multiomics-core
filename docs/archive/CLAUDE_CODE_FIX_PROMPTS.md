@@ -56,7 +56,7 @@ config contrast name *without* stripping spaces, producing lookups like
 ### Validation Prompt (use after the fix to confirm)
 
 ```text
-Run tar_make() for the GT15 config and verify that the proteomics export
+Run tar_make() for a project config and verify that the proteomics export
 step completes without "Missing required columns" errors. Check that:
 1. summary_df column names match what get_contrast_cols() constructs
 2. The Excel export (build_final_results_generic) finds all expected columns

@@ -24,6 +24,12 @@
 #' @param final_results Optional: the final-results data.frame (as built by
 #'   \code{build_final_results_proteomics()}), the source of \code{de_final_table}.
 #'   NULL leaves \code{de_final_table} NULL.
+#' @param xlsx_files Optional: paths of the final-results workbooks, embedded as
+#'   raw bytes (\code{all_final_xlsx}, \code{de_final_xlsx}).
+#' @param out_dir Optional: output directory for \code{de_summary_counts.tsv}.
+#' @param batch_qc Optional: the \code{batch_qc} block from
+#'   \code{mod_proteomics_batch_qc_payload()}; NULL (default) when no
+#'   correction ran.
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus any omics-specific extension keys.
 #'
@@ -38,7 +44,8 @@ build_shiny_payload_proteomics <- function(
     final_results = NULL,
     xlsx_files = NULL,
     out_dir = NULL,
-    annot = NULL)
+    annot = NULL,
+    batch_qc = NULL)
   {
     # ============================================================
     # Initialize canonical payload structure
@@ -117,6 +124,12 @@ build_shiny_payload_proteomics <- function(
         payload["samples_hm_w_na"] <- list(pca_res$plots$dist_heatmap_na)
 
     }
+
+    # batch_qc: before/after batch-correction figures, built upstream by
+    # mod_proteomics_batch_qc_payload() (NULL when no correction ran). The keys
+    # above are left as they are: after a correction they are the corrected
+    # side, and batch_qc carries the uncorrected one.
+    payload["batch_qc"] <- list(batch_qc)
 
     # ============================================================
     # DE RESULTS
@@ -364,33 +377,3 @@ build_de_summary_counts_proteomics <- function(de_stats, contrasts, out_dir = NU
 
     result
 }
-
-
-#' Build DE contrast summary (proteomics-specific)
-#'
-#' @param de_stats DE statistics data.frame
-#' @return data.frame with contrast summary
-#' @keywords internal
-build_de_contrast_summary <- function(de_stats) {
-    if (is.null(de_stats)) return(NULL)
-
-    # Find pass columns
-    pass_cols <- grep("^pass_", names(de_stats), value = TRUE)
-    pass_cols <- setdiff(pass_cols, "pass_any_contrast")
-
-    if (length(pass_cols) == 0) return(NULL)
-
-    summaries <- lapply(pass_cols, function(col) {
-        contrast_name <- sub("^pass_", "", col)
-        sig_count <- sum(!is.na(de_stats[[col]]) & de_stats[[col]] == 1, na.rm = TRUE)
-
-        data.frame(
-            Name = contrast_name,
-            any = sig_count,
-            stringsAsFactors = FALSE
-        )
-    })
-
-    do.call(rbind, summaries)
-}
-

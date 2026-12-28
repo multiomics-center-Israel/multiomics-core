@@ -55,6 +55,16 @@ test_that("lipidomics: preprocessing produces the `pre` contract", {
   expect_gt(nrow(pre$expr_filt), 0)
   expect_equal(ncol(pre$expr_work), nrow(pre$meta))
   expect_true("lipid_class" %in% names(pre$row_data))
+
+  # The input name is kept beside the display column, and survives annotation.
+  expect_true(all(c("shorthand_name", "original_name", "bond_type") %in% names(pre$row_data)))
+  expect_identical(pre$row_data$original_name, pre$row_data$shorthand_name)
+  annotated <- annotate_lipid_row_data(pre$row_data)
+  expect_identical(annotated$original_name, pre$row_data$original_name)
+  expect_identical(annotated$Name, annotated$display_name)
+  expect_false(anyDuplicated(annotated$display_name) > 0)
+  # This fixture holds no ether lipid, and every name parses.
+  expect_true(all(pre$row_data$bond_type == "Acyl"))
 })
 
 test_that("lipidomics: QC and DE modules run and the DE result is well-formed", {
@@ -119,7 +129,7 @@ test_that("lipidomics: feature selection returns real results for each installed
   }
 })
 
-test_that("lipidomics: lipid-class analysis computes class composition", {
+test_that("lipidomics: lipid-class analysis computes class abundance and chains", {
   skip_if_not_installed("ggplot2")
 
   config  <- lipid_config_fast()
@@ -127,13 +137,16 @@ test_that("lipidomics: lipid-class analysis computes class composition", {
   pre     <- preprocess_lipidomics(load_lipidomics_inputs(config), config)
   de_res  <- mod_lipidomics_de(pre, config, out_dir)
 
-  # Class composition is computed from the lipid_class column parsed at
-  # preprocessing, so it must be present for this fixture (the module otherwise
-  # swallows per-computation errors and still returns a list).
+  # The module no longer swallows per-analysis errors: a failure here is a
+  # failure of the call. The fixture names two ceramides by their chains, so
+  # the chain-level analyses have something to work on.
   class_res <- mod_lipidomics_class_analysis(pre, de_res, config, out_dir)
   expect_type(class_res, "list")
-  expect_false(is.null(class_res$class_comp))
-  expect_false(is.null(class_res$class_comp$class_norm))
+  expect_gt(nrow(class_res$abundance$totals), 1L)
+  expect_identical(nrow(class_res$class_summary), nrow(class_res$abundance$totals))
+  expect_gt(class_res$coverage$n_contributing, 0L)
+  expect_lte(class_res$coverage$n_contributing, class_res$coverage$n_resolved)
+  expect_true(all(file.exists(class_res$files)))
 })
 
 test_that("lipidomics: HTML report renders", {
@@ -174,4 +187,85 @@ test_that("lipidomics: HTML report renders", {
   )
   expect_true(file.exists(report_path))
   expect_gt(file.info(report_path)$size, 0)
+
+  # Whitespace collapsed: pandoc wraps prose, so a phrase can straddle a line.
+  html <- gsub("[[:space:]]+", " ", paste(readLines(report_path, warn = FALSE), collapse = " "))
+
+  # Explanation boxes: present, and collapsed until clicked (no `open`).
+  boxes <- regmatches(html, gregexpr("<details class=\"rpt-info\"[^>]*>", html))[[1]]
+  expect_gte(length(boxes), 8)
+  expect_false(any(grepl("open", boxes, fixed = TRUE)))
+  # Only for what ran: biomarker and pathway are off in this fixture.
+  expect_match(html, "Principal component analysis (PCA)", fixed = TRUE)
+  expect_no_match(html, "marked as candidates", fixed = TRUE)
+  expect_no_match(html, "built-in reaction table", fixed = TRUE)
+
+  # Executive Summary: the configured rule and the pipeline's own counts,
+  # static (no span for the interactive cutoff panel to rewrite).
+  de_counts <- lipid_de_counts(de_res)
+  expect_match(html, "Significance rule of this run", fixed = TRUE)
+  expect_match(html, "Biological samples", fixed = TRUE)
+  expect_match(html, "Lipid features analysed", fixed = TRUE)
+  expect_no_match(html, "class=\"cutoff-de-count\"", fixed = TRUE)
+  for (i in seq_len(nrow(de_counts$per_contrast))) {
+    row <- de_counts$per_contrast[i, ]
+    expect_match(html, sprintf("<strong>%s</strong>: %s (", row$contrast,
+                               format(row$total, big.mark = ",")), fixed = TRUE)
+  }
+  # The pipeline summary counts the same flags, each feature once.
+  stats <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, de_res, feature_sel_res = NULL, class_res = class_res))
+  expect_identical(stats$de$total, de_counts$n_unique)
+  expect_identical(stats$de$total,
+                   sum(de_res$summary_df$pass_any_contrast == 1, na.rm = TRUE))
+
+  expect_true(stats$de$ran)
+
+  # Zero significant features is a result; DE not run is not one.
+  zero <- de_res
+  zero$summary_df[grep("^pass", names(zero$summary_df))] <- 0L
+  zero_stats <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, zero, feature_sel_res = NULL, class_res = class_res))
+  expect_true(zero_stats$de$ran)
+  expect_identical(zero_stats$de$total, 0L)
+  expect_identical(zero_stats$overview$n_de_features_fmt, "0")
+  expect_match(generate_lipid_summary_body_r(zero_stats), "differential expression test", fixed = TRUE)
+
+  not_run <- suppressMessages(collect_lipid_pipeline_stats(
+    config, pre, list(summary_df = NULL, method = NULL),
+    feature_sel_res = NULL, class_res = class_res))
+  expect_false(not_run$de$ran)
+  expect_true(is.na(not_run$de$total))
+  expect_identical(not_run$overview$n_de_features_fmt, "not run")
+  not_run_body <- generate_lipid_summary_body_r(not_run)
+  expect_match(not_run_body, "Differential analysis was not run", fixed = TRUE)
+  expect_no_match(not_run_body, "differential expression test", fixed = TRUE)
+  expect_no_match(not_run_body, "DE lipids", fixed = TRUE)
+  expect_match(generate_lipid_flowchart_html(not_run), "not run", fixed = TRUE)
+  expect_no_match(generate_lipid_flowchart_html(not_run), "DE features", fixed = TRUE)
+
+  # The banner links to the guide, and the guide has its seven tabs.
+  expect_match(html, "id=\"lipid-nomenclature-guide\"", fixed = TRUE)
+  expect_match(html, "href=['\"]#lipid-nomenclature-guide['\"]")
+  for (tab in c("Symbols", "Backbone structures", "Ether vs plasmalogen",
+                "Sphingoid bases \\(m/d/t\\)", "Head groups", "Annotation syntax",
+                "Lipid classes")) {
+    expect_match(html, paste0(tab, "</h2>"), info = tab)
+  }
+
+  # Self-contained: nothing is loaded from the network.
+  expect_no_match(html, "<(script|link|img)[^>]*(src|href)=[\"']https?://")
+
+  # The glossary counts the population the report and the class analysis use.
+  analysed <- pre$row_data[as.character(pre$row_data$feature_id) %in% rownames(pre$expr_work), ,
+                           drop = FALSE]
+  gl <- lipid_class_glossary_counts(analysed)
+  expect_identical(gl$n_features, nrow(pre$expr_work))
+  expect_identical(gl$n_matched + gl$n_unmatched, gl$n_features)
+  by_class <- rbind(gl$glossary[gl$glossary$n_lipids > 0, c("lipid_class", "n_lipids")],
+                    gl$unmatched)
+  by_class <- by_class[order(by_class$lipid_class), ]
+  from_class_analysis <- class_res$class_summary[order(class_res$class_summary$lipid_class), ]
+  expect_identical(by_class$lipid_class, as.character(from_class_analysis$lipid_class))
+  expect_identical(by_class$n_lipids, as.integer(from_class_analysis$n_lipids))
 })

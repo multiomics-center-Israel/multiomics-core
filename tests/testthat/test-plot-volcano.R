@@ -123,3 +123,64 @@ test_that("pvalue_type='pval' errors on an all-NA P.Value column (RNA fallback)"
         "entirely NA"
     )
 })
+
+test_that("p-values below 1e-300 sit at the cap as triangles and are named in the caption", {
+    de <- make_de_tbl()
+    de$adj.P.Val[1:2] <- c(0, 1e-320)
+    p <- plot_volcano(de, volcano_cfg, title = "x", pvalue_type = "padj")
+    built <- ggplot2::ggplot_build(p)$data[[1]]
+
+    expect_equal(max(built$y), 300)
+    expect_equal(sum(built$y == 300), 2)
+    expect_setequal(built$shape[built$y == 300], 17)
+    expect_setequal(built$shape[built$y < 300], 16)
+    expect_match(p$labels$y, "capped at 300")
+    expect_match(p$labels$caption, "^2 features")
+})
+
+test_that("a volcano with no capped p-value has no cap note", {
+    p <- plot_volcano(make_de_tbl(), volcano_cfg, title = "x", pvalue_type = "padj")
+    expect_false(grepl("capped", p$labels$y))
+    expect_null(p$labels$caption)
+})
+
+test_that("plot_ma still builds (it shares the point layer's look, not the cap)", {
+    de <- make_de_tbl()
+    de$AveExpr <- c(5, 6, 7, 8)
+    de$adj.P.Val[1] <- 0
+    p <- plot_ma(de, volcano_cfg, title = "x")
+    expect_s3_class(ggplot2::ggplot_build(p), "ggplot_built")
+})
+
+
+# ---- the fold-change cutoff follows the DE step's resolver (#525) -----------
+
+test_that("static volcano and MA plots use the mode's resolved fold-change cutoff", {
+    # F1 has |log2FC| = 0.8: above log2(1.5) but below logfc_cutoff = 1.
+    de <- data.frame(FeatureID = c("F1", "F2", "F3"),
+                     logFC     = c(0.8, -2.0, 0.1),
+                     AveExpr   = c(10, 10, 10),
+                     P.Value   = c(1e-4, 1e-4, 1e-4),
+                     adj.P.Val = c(1e-3, 1e-3, 1e-3),
+                     stringsAsFactors = FALSE)
+    cfg <- list(de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5, logfc_cutoff = 1))
+    dir_of <- function(p) {
+        d <- p$data
+        stats::setNames(as.character(d$.direction), d$FeatureID)[c("F1", "F2", "F3")]
+    }
+
+    # Metabolomics and lipidomics DE flag with logfc_cutoff, and so do their plots.
+    for (mode in c("metabolomics", "lipidomics")) {
+        expect_identical(unname(dir_of(plot_volcano(de, cfg, mode = mode))), c("NS", "Down", "NS"),
+                         info = mode)
+        expect_identical(unname(dir_of(plot_ma(de, cfg, mode = mode))), c("NS", "Down", "NS"),
+                         info = mode)
+    }
+    # Without a mode (RNA, proteomics) the plots read linear_fc_cutoff, as before.
+    expect_identical(unname(dir_of(plot_volcano(de, cfg))), c("Up", "Down", "NS"))
+    expect_identical(unname(dir_of(plot_ma(de, cfg))), c("Up", "Down", "NS"))
+    # A linear-only config draws the same plot with or without a mode.
+    lin <- list(de = list(p_cutoff = 0.05, linear_fc_cutoff = 1.5))
+    expect_identical(dir_of(plot_volcano(de, lin, mode = "metabolomics")),
+                     dir_of(plot_volcano(de, lin)))
+})

@@ -170,8 +170,10 @@ e2e_stage_rna <- function(seed = 1L) {
 #' @param config_fixture Basename of a YAML fixture under tests/testthat/fixtures/.
 #' @param stage_fn Function `(raw_dir, repo_root)` that populates the raw data dir.
 #' @param target_names Character vector of target names to build and read back.
+#' @param config_edit Optional function(config) -> config, applied after
+#'   project$dir is set, for values only known at run time.
 #' @return list(values = named list of target values, proj, out_dir, config_path).
-run_omic_e2e <- function(config_fixture, stage_fn, target_names) {
+run_omic_e2e <- function(config_fixture, stage_fn, target_names, config_edit = NULL) {
   testthat::skip_if_not_installed("targets")
   testthat::skip_if_not_installed("yaml")
   testthat::skip_if_not_installed("withr")
@@ -201,6 +203,8 @@ run_omic_e2e <- function(config_fixture, stage_fn, target_names) {
 
   cfg <- yaml::read_yaml(fixture_path)
   cfg$project$dir <- proj
+  # Values only known at run time (e.g. paths of bundles built earlier).
+  if (!is.null(config_edit)) cfg <- config_edit(cfg)
   cfg_path <- file.path(proj, "config.yaml")
   yaml::write_yaml(cfg, cfg_path)
 
@@ -229,6 +233,64 @@ run_omic_e2e <- function(config_fixture, stage_fn, target_names) {
 
   list(values = values, proj = proj, out_dir = out_dir,
        config_path = cfg_path, config = cfg)
+}
+
+#' Call a {targets} function inside the sandbox of an earlier run_omic_e2e()
+#'
+#' Same working directory, config and private store as that run, so the plan
+#' is the one it built.
+#'
+#' @param res Result of \code{run_omic_e2e()}.
+#' @param fn function(store) calling {targets} against \code{store}.
+#' @return What \code{fn} returns.
+e2e_in_sandbox <- function(res, fn) {
+  withr::with_dir(res$proj, {
+    withr::local_envvar(c(MULTIOMICS_CONFIG = res$config_path))
+    fn(file.path(res$proj, "_targets_store"))
+  })
+}
+
+#' Rerun tar_make() unchanged on an earlier run_omic_e2e() store
+#'
+#' The evidence that a cached rerun executed nothing is the rerun's own
+#' progress record: every target it visited reads "skipped".
+#'
+#' @param res Result of \code{run_omic_e2e()}.
+#' @param target_names Targets to make, as in the first run.
+#' @return data.frame(name, progress) from \code{targets::tar_progress()} for
+#'   the rerun.
+e2e_rerun <- function(res, target_names) {
+  e2e_in_sandbox(res, function(store) {
+    suppressMessages(targets::tar_make(
+      names          = tidyselect::all_of(target_names),
+      store          = store,
+      callr_function = NULL,
+      reporter       = "silent"
+    ))
+    as.data.frame(targets::tar_progress(store = store))
+  })
+}
+
+#' Check that an unchanged rerun executed nothing and kept its bundle
+#'
+#' @param res Result of \code{run_omic_e2e()} that built \code{bundle_target}.
+#' @param bundle_target Name of the bundle target (e.g. "metab_bundle").
+#' @param omics Bundle omics name, for \code{list_omics_bundles()}.
+#' @param upstream Targets the bundle is built from (its scientific inputs and
+#'   the output-folder target), which must be among those the rerun visited,
+#'   and skipped.
+#' @return The rerun's progress record, invisibly.
+e2e_expect_cached_rerun <- function(res, bundle_target, omics, upstream) {
+  first <- res$values[[bundle_target]]
+  prog  <- e2e_rerun(res, bundle_target)
+  testthat::expect_true(all(c(bundle_target, upstream) %in% prog$name))
+  executed <- prog$name[prog$progress != "skipped"]
+  testthat::expect_identical(executed, character(0))
+  now <- e2e_in_sandbox(res, function(store) targets::tar_read_raw(bundle_target, store = store))
+  testthat::expect_identical(now, first)
+  testthat::expect_identical(
+    nrow(list_omics_bundles(file.path(res$proj, res$config$paths$out), omics = omics)), 1L)
+  invisible(prog)
 }
 
 #' Extract the feature-id column from a DE summary_df, tolerating naming

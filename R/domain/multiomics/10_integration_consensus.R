@@ -84,13 +84,9 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
     plots_dir <- file.path(out_dir, "plots")
     dir.create(plots_dir, showWarnings = FALSE)
 
-    # Convert MAE to legacy format for compatibility
-    mae_data <- .mae_to_legacy_consensus(mae, config)
-
     # 1. Sample clustering comparison
     sample_comparison <- compare_sample_clustering(
         integration_results = integration_results,
-        mae_data = mae_data,
         output_dir = out_dir
     )
 
@@ -135,7 +131,6 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
         meta_integration <- tryCatch(
             run_meta_integration(
                 integration_results = integration_results,
-                mae_data = mae_data,
                 config = config,
                 output_dir = out_dir
             ),
@@ -177,37 +172,15 @@ run_integration_consensus <- function(integration_results, mae, config, out_dir)
 }
 
 # -----------------------------------------------------------------------------
-# MAE to Legacy Adapter
-# -----------------------------------------------------------------------------
-
-#' Convert MAE to legacy format for consensus analysis
-#' @param mae MultiAssayExperiment object
-#' @return Legacy-format list
-.mae_to_legacy_consensus <- function(mae, config = NULL) {
-    metadata <- as.data.frame(MultiAssayExperiment::colData(mae))
-    common_samples <- colnames(mae)
-
-    condition_col <- config$design$condition_column %||% "condition"
-
-    list(
-        mae = mae,
-        metadata = metadata,
-        common_samples = common_samples,
-        config = list(design = list(condition_column = condition_col))
-    )
-}
-
-# -----------------------------------------------------------------------------
 # Sample Clustering Comparison
 # -----------------------------------------------------------------------------
 
 #' Compare Sample Clustering Across Methods
 #'
 #' @param integration_results Integration results list
-#' @param mae_data MAE data object
 #' @param output_dir Output directory
 #' @return List with clustering comparison metrics
-compare_sample_clustering <- function(integration_results, mae_data, output_dir) {
+compare_sample_clustering <- function(integration_results, output_dir) {
     message("Comparing sample clustering across methods...")
 
     # Check for aricode package
@@ -275,28 +248,6 @@ compare_sample_clustering <- function(integration_results, mae_data, output_dir)
     diag(ari_matrix) <- 1
     diag(nmi_matrix) <- 1
 
-    # Compare with ground truth (condition labels)
-    ground_truth <- NULL
-    condition_ari <- NULL
-    condition_nmi <- NULL
-
-    if (!is.null(mae_data$metadata)) {
-        condition_col <- mae_data$config$design$condition_column %||% "condition"
-        if (condition_col %in% colnames(mae_data$metadata)) {
-            ground_truth <- mae_data$metadata[[condition_col]][match(common_samples, rownames(mae_data$metadata))]
-
-            if (!all(is.na(ground_truth))) {
-                condition_ari <- sapply(aligned_clusters, function(clust) {
-                    compute_ari(clust, ground_truth)
-                })
-
-                condition_nmi <- sapply(aligned_clusters, function(clust) {
-                    compute_nmi(clust, ground_truth)
-                })
-            }
-        }
-    }
-
     # Compute consensus clustering
     consensus_clusters <- compute_consensus_clustering(aligned_clusters)
 
@@ -317,8 +268,6 @@ compare_sample_clustering <- function(integration_results, mae_data, output_dir)
         consensus = consensus_clusters,
         ari_matrix = ari_matrix,
         nmi_matrix = nmi_matrix,
-        condition_ari = condition_ari,
-        condition_nmi = condition_nmi,
         common_samples = common_samples
     ))
 }
@@ -474,6 +423,10 @@ compute_ari <- function(clust1, clust2) {
     expected <- (sum_rows * sum_cols) / choose(n, 2)
     max_index <- (sum_rows + sum_cols) / 2
 
+    # Same rule as aricode::ARI() (1.0.3): identical one-cluster labellings
+    # agree perfectly instead of dividing 0 by 0.
+    if (expected == max_index && sum_comb != 0) return(1)
+
     ari <- (sum_comb - expected) / (max_index - expected)
     return(ari)
 }
@@ -481,7 +434,7 @@ compute_ari <- function(clust1, clust2) {
 #' Compute Normalized Mutual Information
 compute_nmi <- function(clust1, clust2) {
     if (requireNamespace("aricode", quietly = TRUE)) {
-        return(aricode::NMI(clust1, clust2))
+        return(aricode::NMI(clust1, clust2, variant = "max"))
     }
 
     # Base R implementation
@@ -507,7 +460,9 @@ compute_nmi <- function(clust1, clust2) {
     h_i <- -sum(p_i[p_i > 0] * log(p_i[p_i > 0]))
     h_j <- -sum(p_j[p_j > 0] * log(p_j[p_j > 0]))
 
-    nmi <- 2 * mi / (h_i + h_j)
+    # aricode::NMI(variant = "max"): MI normalized by the larger entropy.
+    # unname(): p_i[i] carries its cluster label into mi; aricode returns none.
+    nmi <- unname(mi / max(h_i, h_j))
     return(nmi)
 }
 
@@ -882,11 +837,10 @@ identify_method_specific_patterns <- function(feature_comparison, config, output
 #' Run Meta-Integration Analysis
 #'
 #' @param integration_results Integration results list
-#' @param mae_data MAE data object
 #' @param config Pipeline configuration
 #' @param output_dir Output directory
 #' @return Meta-integration results
-run_meta_integration <- function(integration_results, mae_data, config, output_dir) {
+run_meta_integration <- function(integration_results, config, output_dir) {
     message("Running meta-integration...")
 
     # Combine latent factors from all methods
@@ -987,21 +941,6 @@ run_meta_integration <- function(integration_results, mae_data, config, output_d
     }
     meta_clusters <- kmeans(meta_factors, centers = best_k, nstart = 25)$cluster
 
-    # Association with condition
-    condition_assoc <- NULL
-    if (!is.null(mae_data$metadata)) {
-        condition_col <- mae_data$config$design$condition_column %||% "condition"
-        if (condition_col %in% colnames(mae_data$metadata)) {
-            condition <- mae_data$metadata[[condition_col]][match(common_samples, rownames(mae_data$metadata))]
-
-            # Test each meta-factor for association
-            condition_assoc <- sapply(1:ncol(meta_factors), function(i) {
-                anova_test <- aov(meta_factors[, i] ~ factor(condition))
-                summary(anova_test)[[1]]["Pr(>F)"][1, 1]
-            })
-        }
-    }
-
     # Save results
     meta_df <- data.frame(
         sample_id = common_samples,
@@ -1014,8 +953,7 @@ run_meta_integration <- function(integration_results, mae_data, config, output_d
     return(list(
         factors = meta_factors,
         clusters = meta_clusters,
-        pca = meta_pca,
-        condition_association = condition_assoc
+        pca = meta_pca
     ))
 }
 

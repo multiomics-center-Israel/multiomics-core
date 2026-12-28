@@ -60,7 +60,7 @@ plot_dir <- file.path(opts$out, "plots")
 dir.create(plot_dir, showWarnings = FALSE)
 
 # Same load order as _targets.R, without the pipeline layer.
-for (layer in c("core", "services", "domain", "modules")) {
+for (layer in c("core", "domain", "modules")) {
     for (f in sort(list.files(file.path("R", layer), pattern = "\\.R$", full.names = TRUE,
                               recursive = TRUE))) {
         source(f)

@@ -1,0 +1,26 @@
+# ==============================================================================
+# End-to-end fixture -- multi-omics bundle mode (MVP WP3)
+# `project.dir` and the bundle paths are placeholders: the test builds a
+# proteomics and a metabolomics bundle from the shipped synthetic data first,
+# then fills them in through run_omic_e2e(config_edit = ...).
+# The metabolomics fixture records no organism, so it is declared here.
+# ==============================================================================
+
+project:
+  dir: "__OVERRIDDEN_BY_HELPER__"
+  name: "e2e_multiomics_bundles"
+  analysis_round: "T01"
+
+paths:
+  raw: "data"
+  out: "outputs"
+
+params:
+  seed: 1
+
+modes:
+  multiomics:
+    bundles:
+      proteomics: "__SET_BY_TEST__"
+      metabolomics: "__SET_BY_TEST__"
+    organism: "Homo sapiens"

@@ -15,6 +15,8 @@
 #' @param contrast_labels Character vector of contrast labels.
 #' @param row_data Optional feature annotation data.frame. Defaults to pre$row_data.
 #' @param feature_id_col Name of ID column (default "feature_id").
+#' @param mode Mode whose DE column naming \code{summary_df} follows:
+#'   "metabolomics" (default) or "lipidomics", which shares it.
 #' @return A data.frame matching the proteomics final_results structure.
 build_final_results_metabolomics <- function(
     pre,
@@ -23,7 +25,8 @@ build_final_results_metabolomics <- function(
     row_data       = NULL,
     feature_id_col = "feature_id",
     cv_contrasts_df = NULL,
-    config          = NULL
+    config          = NULL,
+    mode            = "metabolomics"
 ) {
     # Wrap contrast labels into contrasts_df for the generic API
     contrasts_df <- data.frame(
@@ -58,7 +61,7 @@ build_final_results_metabolomics <- function(
         annot_cols     = annot_cols,
         row_data       = rd,
         fc_is_signed   = TRUE,
-        mode           = "metabolomics",
+        mode           = mode,
         cv_cols        = cv_cols
     )
 }
@@ -192,6 +195,29 @@ write_metabolomics_outputs <- function(pre, config, out_dir) {
 }
 
 
+#' Make the metabolomics final-results TSV safe for line-oriented readers.
+#'
+#' Chemical annotations can contain literal CR/LF/tab characters. The default
+#' unquoted TSV writer emits them as row/column delimiters, making one feature
+#' look like multiple records. Clean only a copy for TSV: the original table,
+#' including full annotations and numeric values, is retained for Excel.
+sanitize_metabolomics_tsv_records <- function(df) {
+    text_cols <- vapply(df, function(x) is.character(x) || is.factor(x),
+                        logical(1))
+    for (j in which(text_cols)) {
+        df[[j]] <- gsub("[\\r\\n\\t]+", " ", as.character(df[[j]]), perl = TRUE)
+    }
+    df
+}
+
+
+#' Export final results as a TSV with exactly one physical line per feature.
+write_metabolomics_final_results_tsv <- function(final_results, datasets_dir) {
+    save_tsv(sanitize_metabolomics_tsv_records(final_results), datasets_dir,
+             "Final_results_metabolomics.tsv")
+}
+
+
 #' Write metabolomics final results (TSV + Excel)
 #'
 #' Builds the final_results table from DE summary and exports:
@@ -236,8 +262,7 @@ write_metabolomics_final_results <- function(pre, de_res, config, out_dir,
     )
 
     # Write TSV
-    files <- c(files, save_tsv(final_results, dirs$datasets,
-                                "Final_results_metabolomics.tsv"))
+    files <- c(files, write_metabolomics_final_results_tsv(final_results, dirs$datasets))
 
     # Extract Excel config
     excel_cfg <- config$modes$metabolomics$excel %||% list()
