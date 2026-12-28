@@ -128,17 +128,17 @@ run_diablo_integration <- function(mae, config, out_dir = NULL, cond_colors = NU
     if (!is.null(out_dir)) {
         circos_path <- file.path(out_dir, "diablo_circos.png")
         tryCatch({
-            circos_cutoff <- cfg$circos_cutoff %||% 0.7
-            png(circos_path, width = 10, height = 10, units = "in", res = 200)
-            mixOmics::circosPlot(diablo_model, cutoff = circos_cutoff,
-                                 line = TRUE,
-                                 color.blocks = NULL,
-                                 size.variables = 0.5)
-            dev.off()
+            labels <- lapply(stats::setNames(omics, omics), function(om) {
+                resolve_feature_display_names(
+                    as.data.frame(SummarizedExperiment::rowData(mae[[om]])),
+                    rownames(loadings[[om]]), om, config)
+            })
+            plot_diablo_circos(diablo_model, circos_path, top_features, labels,
+                               cutoff = cfg$circos_cutoff %||% 0.7,
+                               cond_colors = cond_colors)
             plots$circos <- circos_path
             message("  DIABLO circos plot saved")
         }, error = function(e) {
-            tryCatch(dev.off(), error = function(e2) NULL)
             warning("DIABLO circos plot failed: ", e$message)
             if (file.exists(circos_path)) file.remove(circos_path)
         })
@@ -182,6 +182,64 @@ diablo_sample_plot_size <- function(blocks, conditions) {
     panel <- max(2.8, label_width_inches(paste("Block:", blocks), 12) + 0.3)
     c(width = n_cols * panel + label_width_inches(conditions, 11) + 1.2,
       height = n_rows * 2.8 + 1.2)
+}
+
+
+#' Draw the DIABLO circos plot of the top features
+#'
+#' The model is not sparse, so mixOmics would draw every feature. Only the ones
+#' the DIABLO feature heatmap shows are kept: the top of each layer by absolute
+#' loading on component 1. The similarities drawn are those of the full model.
+#'
+#' @param diablo_model Fitted block.plsda object.
+#' @param path PNG path.
+#' @param top_features Output of \code{extract_diablo_top_features()}.
+#' @param labels Named list, per layer, of a display name for every feature in
+#'   the order of the model's loadings.
+#' @param cutoff Smallest absolute similarity drawn as a link.
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}.
+#' @param top_n Number of features per layer.
+#' @return Invisibly, \code{path}.
+plot_diablo_circos <- function(diablo_model, path, top_features, labels, cutoff,
+                               cond_colors, top_n = 15) {
+    blocks <- names(labels)
+    for (om in blocks) {
+        top <- top_features[[om]]
+        top <- utils::head(top$feature[top$component == "comp1"], top_n)
+        # mixOmics leaves out features whose loadings are all zero.
+        dropped <- !rownames(diablo_model$loadings[[om]]) %in% top
+        diablo_model$loadings[[om]][dropped, ] <- 0
+        rank <- match(rownames(diablo_model$loadings[[om]]), top)
+        labels[[om]][!dropped] <- diablo_circos_labels(labels[[om]][!dropped], rank[!dropped])
+    }
+    conditions <- levels(diablo_model$Y)
+
+    grDevices::png(path, width = 10, height = 10, units = "in", res = 200)
+    device <- grDevices::dev.cur()
+    on.exit(grDevices::dev.off(device))
+    mixOmics::circosPlot(diablo_model, cutoff = cutoff, line = TRUE,
+                         color.Y = unname(cond_colors[match(conditions, names(cond_colors))]),
+                         var.names = unname(labels), size.variables = 0.7)
+    invisible(path)
+}
+
+
+#' Labels that fit the circos plot and still identify their feature
+#'
+#' Names over 24 characters would run off the image, so they are cut; a cut or
+#' repeated name ends in "#" and the feature's rank. That is its row in
+#' \code{diablo_top_features_<layer>.csv}, which holds the feature ID.
+#'
+#' @param names Display names of one layer's features.
+#' @param rank Rank of each feature by absolute loading on component 1.
+#' @return Character vector of unique labels, at most 24 characters each.
+diablo_circos_labels <- function(names, rank) {
+    marked <- nchar(names) > 24 | names %in% names[duplicated(names)]
+    suffix <- paste0(" #", rank)
+    room <- 24 - nchar(suffix)
+    short <- ifelse(nchar(names) > room, paste0(substr(names, 1, room - 3), "..."), names)
+    ifelse(marked, paste0(short, suffix), names)
 }
 
 

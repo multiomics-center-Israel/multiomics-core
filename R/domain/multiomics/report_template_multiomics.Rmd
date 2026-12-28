@@ -1576,7 +1576,7 @@ if (file.exists(circos_path)) {
 
 ```{r diablo-circos-legend, eval=has_diablo, results='asis'}
 if (file.exists(file.path(diablo_dir, "diablo_circos.png"))) {
-    figure_legend("DIABLO circos plot of cross-omics associations. Sectors represent omics layers; the outer lines show each feature's mean value per group. Chords join feature pairs whose similarity, computed by mixOmics from their correlations with the DIABLO components, exceeds the cutoff in absolute value. Red chords are positive and blue negative; intensity and width scale with the similarity. These are component-derived associations, not direct pairwise Pearson correlations, and they do not show regulatory or causal relationships.")
+    figure_legend("DIABLO circos plot of cross-omics associations. Sectors are omics layers with their top features (up to 15) by absolute loading on component 1; #n after a shortened or repeated name is the feature's row in the layer's diablo_top_features CSV. Outer lines show each feature's mean value per group. Chords join feature pairs whose similarity, computed by mixOmics from their correlations with the DIABLO components, exceeds the cutoff in absolute value: red positive, blue negative, wider and more intense when stronger. These are component-derived associations, not direct pairwise Pearson correlations, and they do not show regulatory or causal relationships.")
 }
 ```
 
