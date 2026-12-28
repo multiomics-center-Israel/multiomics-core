@@ -6,8 +6,10 @@
 #' @param mae MultiAssayExperiment object with aligned samples
 #' @param config Full config object
 #' @param out_dir Output directory for plots
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}; NULL builds it from \code{mae}.
 #' @return List with: model, loadings, sample_scores, plots, performance
-run_diablo_integration <- function(mae, config, out_dir = NULL) {
+run_diablo_integration <- function(mae, config, out_dir = NULL, cond_colors = NULL) {
 
     if (!requireNamespace("mixOmics", quietly = TRUE)) {
         stop(
@@ -95,12 +97,17 @@ run_diablo_integration <- function(mae, config, out_dir = NULL) {
 
         # Sample plot (scores on first 2 components)
         plots$sample_plot <- file.path(out_dir, "diablo_sample_plot.png")
-        png(plots$sample_plot, width = 800, height = 600, res = 120)
+        cond_colors <- cond_colors %||% multiomics_condition_colors(mae, config)
+        size <- diablo_sample_plot_size(omics, levels(Y))
+        png(plots$sample_plot, width = size[["width"]], height = size[["height"]],
+            units = "in", res = 120)
         tryCatch({
             mixOmics::plotIndiv(diablo_model, comp = c(1, 2), group = Y,
                                 ind.names = FALSE, legend = TRUE,
                                 title = "DIABLO Sample Scores",
-                                cex = 2)
+                                cex = 2,
+                                col = unname(cond_colors[match(levels(Y), names(cond_colors))]),
+                                size.subtitle = ggplot2::rel(1.1))
         }, error = function(e) {
             plot.new()
             text(0.5, 0.5, paste("Plot failed:", e$message), cex = 1.2)
@@ -156,6 +163,25 @@ run_diablo_integration <- function(mae, config, out_dir = NULL) {
         design = design,
         config = cfg
     )
+}
+
+
+#' Image size at which the DIABLO sample plot shows its labels in full
+#'
+#' \code{mixOmics::plotIndiv()} draws one panel per block, in two columns (three
+#' above six blocks), with "Block: <name>" above each and the conditions in a
+#' legend on the right.
+#'
+#' @param blocks Block names.
+#' @param conditions Condition names.
+#' @return Named numeric: width and height in inches.
+diablo_sample_plot_size <- function(blocks, conditions) {
+    n_rows <- min(3, ceiling(length(blocks) / 2))
+    n_cols <- min(3, ceiling(length(blocks) / n_rows))
+    # The header is bold 12 pt, the legend text 11 pt.
+    panel <- max(2.8, label_width_inches(paste("Block:", blocks), 12) + 0.3)
+    c(width = n_cols * panel + label_width_inches(conditions, 11) + 1.2,
+      height = n_rows * 2.8 + 1.2)
 }
 
 
@@ -362,8 +388,11 @@ recover_metabolomics_hmdb_ids <- function(config) {
 #' @param diablo_dir Directory containing diablo_top_features_*.csv files
 #' @param config Full pipeline config
 #' @param top_n Number of top features per omics to include
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}; NULL builds it from \code{mae}.
 #' @return Path to the saved PNG, or NULL on failure
-plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
+plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15,
+                                        cond_colors = NULL) {
 
     if (!requireNamespace("ComplexHeatmap", quietly = TRUE)) {
         warning("ComplexHeatmap not available — skipping DIABLO feature heatmap")
@@ -381,9 +410,6 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
         message("No DIABLO top_features CSVs found — skipping heatmap")
         return(NULL)
     }
-
-    # Extract condition column name
-    condition_col <- resolve_multiomics_condition_column(config)
 
     # Collect top features per omics and build expression matrix
     all_expr <- list()
@@ -427,6 +453,11 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
         rd <- as.data.frame(SummarizedExperiment::rowData(mae[[omics_name]]))
         display <- resolve_feature_display_names(rd, avail, omics_name, config)
         rownames(sub_mat) <- paste0("[", omics_name, "] ", display)
+        # rbind() below joins the layers by position, so each is put on the
+        # first one's samples by ID.
+        if (length(all_expr) > 0) {
+            sub_mat <- sub_mat[, colnames(all_expr[[1]]), drop = FALSE]
+        }
         all_expr[[omics_name]] <- sub_mat
         omics_labels <- c(omics_labels, rep(omics_name, nrow(sub_mat)))
     }
@@ -447,8 +478,8 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     colnames(combined_z) <- colnames(combined)
 
     # Annotations
-    coldata <- as.data.frame(SummarizedExperiment::colData(mae))
-    conditions <- coldata[[condition_col]]
+    sample_ids <- colnames(combined_z)
+    conditions <- unname(multiomics_sample_conditions(mae, config)[sample_ids])
 
     # Shorten long feature names for display
     display_names <- rownames(combined_z)
@@ -475,25 +506,26 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     )
 
     # Condition annotation (top)
-    cond_levels <- unique(conditions)
-    cond_colors <- setNames(
-        scales::hue_pal()(length(cond_levels)),
-        cond_levels
-    )
+    cond_colors <- cond_colors %||% multiomics_condition_colors(mae, config)
     top_ha <- ComplexHeatmap::HeatmapAnnotation(
         Condition = conditions,
         col = list(Condition = cond_colors),
         show_annotation_name = FALSE
     )
 
-    # Rows and columns are clustered by Euclidean distance on the z-scores
+    # Rows and columns are clustered by Euclidean distance on the z-scores;
+    # ComplexHeatmap moves the sample labels and the annotation with the columns
+    label_size <- 8
     ht <- ComplexHeatmap::Heatmap(
         combined_z,
         name = "Z-score",
         col = col_fun,
         cluster_rows = TRUE,
         cluster_columns = TRUE,
-        show_column_names = FALSE,
+        show_column_names = TRUE,
+        column_names_gp = grid::gpar(fontsize = label_size),
+        column_names_max_height = ComplexHeatmap::max_text_width(
+            sample_ids, gp = grid::gpar(fontsize = label_size)),
         row_names_side = "right",
         row_names_gp = grid::gpar(fontsize = 7),
         left_annotation = row_ha,
@@ -505,9 +537,10 @@ plot_diablo_feature_heatmap <- function(mae, diablo_dir, config, top_n = 15) {
     )
 
     n_features <- nrow(combined_z)
-    plot_height <- max(8, 3 + n_features * 0.18)
+    plot_height <- max(8, 3 + n_features * 0.18) + label_width_inches(sample_ids, label_size)
+    plot_width <- max(12, 6 + length(sample_ids) * 0.14)
     out_png <- file.path(diablo_dir, "diablo_feature_heatmap.png")
-    png(out_png, width = 12, height = plot_height, units = "in", res = 150)
+    png(out_png, width = plot_width, height = plot_height, units = "in", res = 150)
     tryCatch({
         ComplexHeatmap::draw(ht, merge_legend = TRUE)
     }, error = function(e) {

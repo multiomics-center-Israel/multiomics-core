@@ -350,7 +350,7 @@ test_that("SNF runs seeded on complete cases, and stale files are cleared", {
     dir.create(file.path(out, "snf"))
     writeLines("old", file.path(out, "snf", "snf_clusters.csv"))
     seen <- NULL
-    stub("run_snf_integration", function(mae, config, out_dir) {
+    stub("run_snf_integration", function(mae, config, out_dir, ...) {
         seen <<- mae
         list(draw = sample.int(1e6, 1))
     })
@@ -378,7 +378,7 @@ test_that("DIABLO and SNF rank features on the complete cases they analyse", {
     mae[["proteomics"]] <- SummarizedExperiment::SummarizedExperiment(list(expr = x))
     out <- withr::local_tempdir()
     seen <- NULL
-    stub("run_snf_integration", function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) })
+    stub("run_snf_integration", function(mae, config, out_dir, ...) { seen <<- mae; list(ok = TRUE) })
     stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
     fs <- list(min_var_percentile = 0, per_omics = list(proteomics = 1))
     f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF", feature_selection = fs), out, available)
@@ -427,7 +427,7 @@ test_that("DIABLO and SNF drop features with a missing value, never imputing the
     for (engine in c("DIABLO", "SNF")) {
         out <- withr::local_tempdir()
         seen <- NULL
-        run <- function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) }
+        run <- function(mae, config, out_dir, ...) { seen <<- mae; list(ok = TRUE) }
         if (engine == "DIABLO") {
             stub("run_diablo_integration", run)
             stub("write_diablo_results", function(res, dir) writeLines("x", file.path(dir, "d.csv")))
@@ -517,7 +517,7 @@ test_that("an engine error or empty result is recorded as failed, then stops", {
                                                         out, available)), "boom")
     expect_match(status_in(out, "mofa")$reason, "Error creating MOFA object: boom")
     expect_identical(list.files(file.path(out, "mofa")), "engine_status.csv")
-    stub("run_snf_integration", function(mae, config, out_dir) {
+    stub("run_snf_integration", function(mae, config, out_dir, ...) {
         writeLines("plot", file.path(out_dir, "snf_network_heatmap.png"))
         stop("fusion exploded")
     })
@@ -580,7 +580,7 @@ test_that("constant features are dropped before DIABLO and SNF, and counted", {
 
     out <- withr::local_tempdir()
     seen <- NULL
-    stub("run_snf_integration", function(mae, config, out_dir) { seen <<- mae; list(ok = TRUE) })
+    stub("run_snf_integration", function(mae, config, out_dir, ...) { seen <<- mae; list(ok = TRUE) })
     stub("write_snf_results", function(res, dir) writeLines("x", file.path(dir, "snf_clusters.csv")))
     f <- mod_multiomics_engine("SNF", mae, engine_cfg("SNF"), out, available)
     # Selection orders features by variance, so compare as a set.

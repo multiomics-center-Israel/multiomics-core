@@ -73,6 +73,54 @@ align_mae_samples <- function(mae, samples = c("union", "complete")) {
 }
 
 
+#' Condition of each canonical sample
+#'
+#' @param mae MultiAssayExperiment.
+#' @param config Full config object, for the condition column.
+#' @return Named character vector, condition by canonical sample ID; NULL when
+#'   colData lacks the condition column.
+multiomics_sample_conditions <- function(mae, config) {
+    cd <- MultiAssayExperiment::colData(mae)
+    condition_col <- resolve_multiomics_condition_column(config)
+    if (!condition_col %in% colnames(cd)) return(NULL)
+    stats::setNames(as.character(cd[[condition_col]]), rownames(cd))
+}
+
+
+#' One colour per biological condition, shared by the engines' plots
+#'
+#' Depends only on the set of condition names, sorted in the C locale, so
+#' neither the sample order nor the machine's locale moves a colour. In bundle
+#' mode it is built from the MAE holding every canonical sample, before an
+#' engine drops any: a condition missing from one engine's samples must not
+#' shift the colours of the others.
+#'
+#' @param mae MultiAssayExperiment.
+#' @param config Full config object, for the condition column.
+#' @return Named character vector, colour by condition; NULL when there is no
+#'   condition to colour by.
+multiomics_condition_colors <- function(mae, config) {
+    conditions <- unique(stats::na.omit(multiomics_sample_conditions(mae, config)))
+    if (length(conditions) == 0) return(NULL)
+    conditions <- sort(conditions, method = "radix")
+    stats::setNames(scales::hue_pal()(length(conditions)), conditions)
+}
+
+
+#' Room a set of labels needs, in inches
+#'
+#' An estimate from the character count (0.6 em per character, wide enough for
+#' a proportional font), so that an image can be sized before its graphics
+#' device is open.
+#'
+#' @param labels Character vector.
+#' @param fontsize Font size in points.
+#' @return Width of the longest label in inches.
+label_width_inches <- function(labels, fontsize) {
+    max(nchar(labels), 0) * 0.6 * fontsize / 72
+}
+
+
 #' Usable MOFA2 views on the union of samples
 #'
 #' A feature is usable when it has at least \code{min_obs} observed values and a
