@@ -133,6 +133,67 @@ test_that("contrasts, clust_patterns_list and clust_heatmap_partition_fig are ca
     }
 })
 
+# --- clust_partition_order ------------------------------------------------------
+
+test_that("clust_partition_order is optional and carried through beside clust_partition", {
+    expect_true("clust_partition_order" %in% get_optional_keys())
+    clusters <- c(f1 = 2L, f2 = 1L, f3 = 1L, f4 = 2L)
+    # f4 was not drawn.
+    cl <- list(objects = list(clusters = clusters, partition_order = c("f3", "f2", "f1")))
+    for (omics in omics_types) {
+        p <- build_min_payload(omics, clustering_res = cl)
+        expect_identical(p$clust_partition_order, c("f3", "f2", "f1"), info = omics)
+        expect_identical(p$clust_partition, clusters, info = omics)
+
+        # A clustering result saved before the order existed: present and NULL.
+        cl_old <- list(objects = list(clusters = clusters))
+        p <- build_min_payload(omics, clustering_res = cl_old)
+        expect_true("clust_partition_order" %in% names(p), info = omics)
+        expect_null(p$clust_partition_order, info = omics)
+        expect_identical(p$clust_partition, clusters, info = omics)
+    }
+})
+
+# Warnings of the contract check that mention clust_partition_order.
+order_warnings <- function(p) {
+    warnings <- testthat::capture_warnings(assert_shiny_payload_contract(p))
+    grep("clust_partition_order", warnings, value = TRUE)
+}
+
+test_that("a payload written before clust_partition_order existed is valid", {
+    p <- build_min_payload("rnaseq")
+    p["clust_partition"] <- list(c(f1 = 1L, f2 = 2L))
+    p$clust_partition_order <- NULL # removes the key, as in an older payload
+    expect_false("clust_partition_order" %in% names(p))
+    expect_length(order_warnings(p), 0)
+})
+
+test_that("the contract check flags an invalid clust_partition_order", {
+    p <- build_min_payload("rnaseq")
+    # Two-digit numbers: compared as text, 10 would come before 2.
+    p$clust_partition <- c(f1 = 10L, f2 = 2L, f3 = 2L, f4 = 1L)
+    with_order <- function(x) {
+        p["clust_partition_order"] <- list(x)
+        p
+    }
+    expect_length(order_warnings(with_order(c("f4", "f3", "f2", "f1"))), 0)
+    expect_length(order_warnings(with_order(c("f4", "f2"))), 0)
+
+    expect_match(order_warnings(with_order(1:4)), "non-empty character vector")
+    expect_match(order_warnings(with_order(character(0))), "non-empty character vector")
+    expect_match(order_warnings(with_order(c("f4", NA))), "contains NA")
+    expect_match(order_warnings(with_order(c("f4", "f4"))), "duplicated")
+    expect_match(order_warnings(with_order(c("f4", "f9"))), "not in clust_partition")
+    # A split cluster, and clusters in text order.
+    expect_match(order_warnings(with_order(c("f2", "f4", "f3"))), "one after the other")
+    expect_match(order_warnings(with_order(c("f4", "f1", "f2"))), "one after the other")
+
+    p["clust_partition"] <- list(NULL)
+    expect_match(order_warnings(with_order("f4")), "not in clust_partition")
+    expect_error(assert_shiny_payload_contract(with_order("f4"), strict = TRUE),
+                 "clust_partition_order")
+})
+
 # --- batch_qc -------------------------------------------------------------------
 
 test_that("batch_qc is a registered optional key, present as NULL in every builder by default", {

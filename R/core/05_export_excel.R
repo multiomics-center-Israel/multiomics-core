@@ -968,13 +968,20 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
             if (!is.null(excel_ord$partition_clusters)) {
                 pc <- excel_ord$partition_clusters
                 de_df$Partition_Cluster_ID <- pc[match(de_df[[id_col]], names(pc))]
-                # Partition_Order: rank features by cluster ID, then Hierarchical_Order within
-                sort_key <- order(
-                    ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
-                    ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
-                )
-                de_df$Partition_Order <- NA_integer_
-                de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                if (!is.null(excel_ord$partition_order)) {
+                    # Row position in the combined partition heatmap; NA for a
+                    # feature the heatmap could not draw.
+                    de_df$Partition_Order <- match(de_df[[id_col]], excel_ord$partition_order)
+                } else {
+                    # Clustering results saved before partition_order existed:
+                    # rank by cluster ID, then Hierarchical_Order within.
+                    sort_key <- order(
+                        ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
+                        ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
+                    )
+                    de_df$Partition_Order <- NA_integer_
+                    de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                }
             }
 
             # 4. Binary pattern columns

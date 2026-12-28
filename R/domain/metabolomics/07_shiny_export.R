@@ -428,6 +428,7 @@ build_shiny_payload_metabolomics <- function(
 
         val <- src$clusters %||% src$New_clusters
         if (!is.null(val)) payload$clust_partition <- val
+        payload["clust_partition_order"] <- list(src$partition_order)
         if (!is.null(src$patterns)) {
             payload$clust_patterns <- src$patterns
             # List-style assignment keeps the key present when the value is NULL.
