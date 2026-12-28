@@ -313,6 +313,9 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     }
     status$package_version <- software$version
 
+    # From every canonical sample, before this engine drops any, so that each
+    # engine's target resolves the same colours.
+    cond_colors <- multiomics_condition_colors(mae, config)
     aligned <- align_mae_samples(mae, status$sample_rule)
     al <- S4Vectors::metadata(aligned)$alignment
     status$n_samples_union <- al$n_union
@@ -395,9 +398,10 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
         switch(engine,
             MOFA2  = run_mofa2_integration(aligned, config, dir, keep_missing = TRUE,
                                            hdf5_path = file.path(dir, "mofa_model.hdf5"),
-                                           allow_basilisk = FALSE),
-            DIABLO = run_diablo_integration(aligned, config, dir),
-            SNF    = run_snf_integration(aligned, config, dir)),
+                                           allow_basilisk = FALSE,
+                                           cond_colors = cond_colors),
+            DIABLO = run_diablo_integration(aligned, config, dir, cond_colors = cond_colors),
+            SNF    = run_snf_integration(aligned, config, dir, cond_colors = cond_colors)),
         message = function(m) msgs <<- c(msgs, trimws(conditionMessage(m))))),
         error = function(e) structure(list(message = conditionMessage(e)),
                                       class = "engine_error"))
@@ -418,7 +422,7 @@ mod_multiomics_engine <- function(engine, mae, config, out_dir,
     }, error = function(e) conditionMessage(e))
     if (!isTRUE(written)) return(finish("failed", paste0("writing results failed: ", written)))
     if (engine == "DIABLO") {
-        tryCatch(plot_diablo_feature_heatmap(aligned, dir, config),
+        tryCatch(plot_diablo_feature_heatmap(aligned, dir, config, cond_colors = cond_colors),
                  error = function(e) warning("DIABLO feature heatmap failed: ", e$message))
     }
     notes <- character(0)

@@ -20,9 +20,12 @@ NULL
 #' @param allow_basilisk TRUE (legacy): when training through reticulate fails,
 #'   retry through basilisk, which may build a Python environment. FALSE
 #'   (bundle mode): the reticulate error stands; nothing is provisioned.
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}; NULL builds it from \code{mae}.
 #' @return List with: model, factors, weights, variance_explained, top_features, plots, config
 run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FALSE,
-                                  hdf5_path = NULL, allow_basilisk = TRUE) {
+                                  hdf5_path = NULL, allow_basilisk = TRUE,
+                                  cond_colors = NULL) {
 
     if (!requireNamespace("MOFA2", quietly = TRUE)) {
         stop(
@@ -143,6 +146,11 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FA
     meta_df <- as.data.frame(metadata)
     meta_df$sample <- rownames(meta_df)
     meta_df$group <- "group1"
+    # Conditions coded as numbers are groups too, not a colour gradient
+    condition_col <- resolve_multiomics_condition_column(config)
+    if (condition_col %in% colnames(meta_df)) {
+        meta_df[[condition_col]] <- as.factor(meta_df[[condition_col]])
+    }
     MOFA2::samples_metadata(mofa_trained) <- meta_df
 
     # Extract results
@@ -160,7 +168,9 @@ run_mofa2_integration <- function(mae, config, out_dir = NULL, keep_missing = FA
         dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
         plots <- create_mofa_plots(mofa_trained, mofa_results, metadata, config,
                                     out_dir, feature_name_map = feature_name_map,
-                                    gene_symbol_map = gene_symbol_map)
+                                    gene_symbol_map = gene_symbol_map,
+                                    cond_colors = cond_colors %||%
+                                        multiomics_condition_colors(mae, config))
     }
 
     # Drop the raw MOFA model object — it contains an HDF5 external pointer
@@ -331,14 +341,24 @@ extract_top_mofa_features <- function(weights, n_top = 50) {
 #' @param metadata Sample metadata
 #' @param config Full config object
 #' @param out_dir Output directory
+#' @param feature_name_map,gene_symbol_map Named vectors, display name by
+#'   feature ID
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}
 #' @return List of plot file paths
 create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_dir,
-                              feature_name_map = NULL, gene_symbol_map = NULL) {
+                              feature_name_map = NULL, gene_symbol_map = NULL,
+                              cond_colors = NULL) {
     message("Creating MOFA2 plots...")
 
     condition_col <- resolve_multiomics_condition_column(config)
 
     plots <- list()
+
+    # MOFA2's scatter plots colour by fill
+    cond_scale <- if (!is.null(cond_colors)) {
+        ggplot2::scale_fill_manual(values = cond_colors, na.value = "grey70")
+    }
 
     # 1. Variance explained heatmap
     tryCatch({
@@ -359,7 +379,7 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
                 color_by = condition_col,
                 dot_size = 3,
                 alpha = 0.8
-            )
+            ) + cond_scale
             plots$factors_1_2 <- p
             ggplot2::ggsave(
                 file.path(out_dir, "mofa_factors_1_2.png"),
@@ -368,7 +388,8 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
 
             # Labeled version with sample names
             p_labeled <- plot_mofa_factors(factors, metadata, condition_col,
-                                           factor_idx = c(1, 2))
+                                           factor_idx = c(1, 2),
+                                           cond_colors = cond_colors)
             plots$factors_1_2_labeled <- p_labeled
             ggplot2::ggsave(
                 file.path(out_dir, "mofa_factors_1_2_labeled.png"),
@@ -381,7 +402,7 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
                 color_by = condition_col,
                 dot_size = 3,
                 alpha = 0.8
-            )
+            ) + cond_scale
             plots$factors_1_3 <- p
             ggplot2::ggsave(
                 file.path(out_dir, "mofa_factors_1_3.png"),
@@ -471,8 +492,14 @@ plot_mofa_variance_heatmap <- function(r2_matrix) {
 #' @param metadata Sample metadata
 #' @param condition_col Condition column name
 #' @param factor_idx Vector of two factor indices to plot
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}; NULL keeps ggplot2's default colours
 #' @return ggplot object
-plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1, 2)) {
+plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1, 2),
+                              cond_colors = NULL) {
+    cond_scale <- if (!is.null(cond_colors)) {
+        ggplot2::scale_color_manual(values = cond_colors, na.value = "grey70")
+    }
     f1 <- factor_idx[1]
     f2 <- factor_idx[2]
 
@@ -488,7 +515,7 @@ plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1
             stringsAsFactors = FALSE
         )
         if (!is.null(condition_col) && condition_col %in% colnames(metadata)) {
-            df$condition <- metadata[df$sample_id, condition_col]
+            df$condition <- as.factor(metadata[df$sample_id, condition_col])
         } else {
             df$condition <- "All"
         }
@@ -502,7 +529,8 @@ plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1
                 x = condition_col,
                 y = paste0("Factor ", f1),
                 color = condition_col
-            )
+            ) +
+            cond_scale
 
         if (requireNamespace("ggrepel", quietly = TRUE)) {
             p <- p + ggrepel::geom_text_repel(
@@ -521,7 +549,7 @@ plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1
     )
 
     if (!is.null(condition_col) && condition_col %in% colnames(metadata)) {
-        df$condition <- metadata[df$sample_id, condition_col]
+        df$condition <- as.factor(metadata[df$sample_id, condition_col])
     } else {
         df$condition <- "All"
     }
@@ -534,7 +562,8 @@ plot_mofa_factors <- function(factors, metadata, condition_col, factor_idx = c(1
             x = paste0("Factor ", f1),
             y = paste0("Factor ", f2),
             color = condition_col
-        )
+        ) +
+        cond_scale
 
     # Add sample labels
     if (requireNamespace("ggrepel", quietly = TRUE)) {

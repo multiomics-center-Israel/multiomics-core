@@ -106,3 +106,165 @@ test_that("the SNF result keeps its fields", {
     expect_named(res$affinity_list, c("l1", "l2", "l3", "l4"))
     expect_identical(names(res$clusters), snf_ids)
 })
+
+
+# --- plots ---------------------------------------------------------------------------
+
+# Runs SNF with plots; keeps the Heatmap object handed to ComplexHeatmap::draw()
+# and the arguments of the barplot() that cluster draws the silhouette with.
+snf_plotted <- function(mae, dir = withr::local_tempdir(.local_envir = parent.frame())) {
+    seen <- list(dir = dir)
+    loadNamespace("ComplexHeatmap")
+    testthat::local_mocked_bindings(draw = function(object, ...) seen$ht <<- object,
+                                    .package = "ComplexHeatmap")
+    real_barplot <- graphics::barplot
+    testthat::local_mocked_bindings(barplot = function(height, ...) {
+        seen$bars <<- c(list(height = height), list(...))
+        real_barplot(height, ...)
+    }, .package = "cluster")
+    seen$res <- suppressMessages(run_snf_integration(mae, snf_cfg(), dir))
+    seen
+}
+
+snf_strip <- function(ht, name) {
+    as.vector(ht@top_annotation@anno_list[[name]]@fun@var_env$value)
+}
+
+# Conditions that do not follow the two sample groups, and interleaved samples.
+snf_mixed_mae <- function(ids = snf_ids) {
+    ord <- c(7, 1, 9, 2, 12, 3, 8, 4, 10, 5, 11, 6)
+    layers <- lapply(snf_layers()[1:3], function(m) {
+        colnames(m) <- ids
+        m[, ord]
+    })
+    MultiAssayExperiment::MultiAssayExperiment(
+        experiments = MultiAssayExperiment::ExperimentList(lapply(layers, function(m) {
+            SummarizedExperiment::SummarizedExperiment(list(expr = m))
+        })),
+        colData = S4Vectors::DataFrame(condition = rep(c("B", "A", "A"), 4), row.names = ids[ord]))
+}
+
+skip_without_snf_plots <- function() {
+    skip_without_snf()
+    for (p in c("ComplexHeatmap", "circlize", "RColorBrewer", "scales")) skip_if_not_installed(p)
+}
+
+test_that("the network heatmap shows the fused affinities themselves, by sample ID", {
+    skip_without_snf_plots()
+    mae <- snf_mixed_mae()
+    out <- snf_plotted(mae)
+    ht <- out$ht
+    expect_s4_class(ht, "Heatmap")
+    ids <- colnames(ht@matrix)
+    expect_identical(rownames(ht@matrix), ids)
+    expect_setequal(ids, snf_ids)
+    expect_identical(as.character(ht@row_names_param$labels), ids)
+    expect_identical(as.character(ht@column_names_param$labels), ids)
+
+    fused <- out$res$fused_network
+    off <- row(fused) != col(fused)
+    expect_identical(ht@matrix[off], fused[ids, ids][off])
+    expect_true(all(is.na(diag(ht@matrix))))
+    expect_identical(unname(diag(fused)), rep(0.5, 12))
+
+    # The legend spans the drawn values, and says the diagonal is left out.
+    at <- ht@matrix_legend_param$at
+    expect_equal(range(at), range(fused[off]))
+    expect_equal(as.numeric(ht@matrix_legend_param$labels), signif(at, 2))
+    expect_match(ht@column_title, "self-affinity, excluded from the color scale")
+
+    # Both strips belong to the sample below them; clusters are contiguous.
+    truth <- stats::setNames(mae$condition, rownames(MultiAssayExperiment::colData(mae)))
+    expect_identical(snf_strip(ht, "Condition"), unname(truth[ids]))
+    expect_identical(snf_strip(ht, "Cluster"), as.character(out$res$clusters[ids]))
+    expect_false(is.unsorted(out$res$clusters[ids]))
+})
+
+test_that("silhouette bars carry their sample's ID, width and cluster colour", {
+    skip_without_snf_plots()
+    out <- snf_plotted(snf_mixed_mae())
+    bars <- out$bars
+    ids <- bars$names.arg
+    expect_setequal(ids, snf_ids)
+    cl <- out$res$clusters
+    width <- stats::setNames(out$res$silhouette[, "sil_width"], names(cl))
+    expect_identical(unname(bars$height), unname(width[ids]))
+    # One colour per cluster, and never the same for two.
+    by_cluster <- tapply(bars$col, cl[ids], unique, simplify = FALSE)
+    expect_identical(as.vector(lengths(by_cluster)), c(1L, 1L))
+    expect_length(unique(unlist(by_cluster)), 2L)
+})
+
+test_that("cluster colours are not condition colours", {
+    clusters <- snf_cluster_colors(c(2, 1, 3, 1))
+    expect_named(clusters, c("1", "2", "3"))
+    rgb <- grDevices::col2rgb(clusters)
+    expect_true(all(rgb["red", ] == rgb["green", ] & rgb["green", ] == rgb["blue", ]))
+    expect_length(intersect(clusters, scales::hue_pal()(8)), 0L)
+})
+
+test_that("drawing and the condition labels change no result, and the CSVs keep their columns", {
+    skip_without_snf_plots()
+    mae <- snf_mixed_mae()
+    plain <- suppressMessages(run_snf_integration(mae, snf_cfg()))
+    out <- snf_plotted(mae)
+    other <- mae
+    other$condition <- rev(other$condition)
+    relabelled <- snf_plotted(other)
+    for (f in c("fused_network", "clusters", "silhouette_avg", "affinity_list")) {
+        expect_identical(out$res[[f]], plain[[f]], info = f)
+        expect_identical(relabelled$res[[f]], plain[[f]], info = f)
+    }
+    expect_identical(out$res$silhouette[, ], plain$silhouette[, ])
+    expect_identical(relabelled$ht@matrix, out$ht@matrix)
+
+    suppressMessages(write_snf_results(out$res, out$dir))
+    header <- function(f) names(utils::read.csv(file.path(out$dir, f), check.names = FALSE))
+    expect_identical(header("snf_silhouette_scores.csv"), c("cluster", "sil_width"))
+    expect_identical(header("snf_clusters.csv"), c("sample_id", "cluster"))
+})
+
+test_that("long sample IDs fit in both SNF images", {
+    skip_without_snf_plots()
+    skip_if_not_installed("png")
+    long <- sprintf("SYNTH_a_very_long_sample_identifier_%02d", 1:12)
+    size <- function(ids) {
+        d <- withr::local_tempdir()
+        suppressMessages(run_snf_integration(snf_mixed_mae(ids), snf_cfg(), d))
+        vapply(c("snf_network_heatmap.png", "snf_silhouette.png"), function(f) {
+            dim(png::readPNG(file.path(d, f)))[1:2]
+        }, numeric(2))
+    }
+    # Room added for the longer IDs covers their own extra width at 8 pt, 120 dpi.
+    grDevices::pdf(NULL)
+    width_px <- function(x) 120 * grid::convertWidth(ComplexHeatmap::max_text_width(
+        x, gp = grid::gpar(fontsize = 8)), "in", valueOnly = TRUE)
+    extra <- width_px(long) - width_px(snf_ids)
+    grDevices::dev.off()
+    grown <- size(long) - size(snf_ids)
+    expect_true(all(grown[, "snf_network_heatmap.png"] >= extra))
+    expect_gte(grown[2, "snf_silhouette.png"], extra)
+})
+
+test_that("identical affinities still give a drawable colour scale", {
+    skip_without_snf_plots()
+    flat <- matrix(0.1, 3, 3, dimnames = list(c("a", "b", "c"), c("a", "b", "c")))
+    grDevices::pdf(NULL)
+    withr::defer(grDevices::dev.off())
+    expect_no_error(plot_snf_network_heatmap(flat, c(a = 1, b = 2, c = 1)))
+})
+
+test_that("other open devices are neither drawn on nor closed", {
+    skip_without_snf_plots()
+    # A gap in the device numbers, which ComplexHeatmap alone does not survive.
+    for (i in 1:3) grDevices::pdf(NULL)
+    mine <- utils::tail(grDevices::dev.list(), 3)
+    withr::defer(for (d in intersect(mine, grDevices::dev.list())) grDevices::dev.off(d))
+    grDevices::dev.off(mine[[1]])
+    others <- grDevices::dev.list()
+    dir <- withr::local_tempdir()
+    suppressMessages(run_snf_integration(snf_mixed_mae(), snf_cfg(), dir))
+    expect_identical(grDevices::dev.list(), others)
+    expect_true(all(file.exists(file.path(dir, c("snf_network_heatmap.png",
+                                                 "snf_silhouette.png")))))
+})
