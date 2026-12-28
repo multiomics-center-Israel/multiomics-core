@@ -364,7 +364,8 @@ pipe_multiomics <- function() {
 #' selects finished bundles. Builds the inputs (MVP WP3) -- loaded and
 #' validated bundles, sample links, contrast correspondence, a union-sample
 #' MultiAssayExperiment and standardized DE tables -- then the data-driven
-#' engines (WP4a, \code{pipe_multiomics_bundle_engines()}). Domain logic:
+#' engines (WP4a, \code{pipe_multiomics_bundle_engines()}) and the report
+#' (\code{pipe_multiomics_bundle_report()}). Domain logic:
 #' \code{R/domain/multiomics/00b_bundle_inputs.R}, \code{04c_engine_inputs.R}.
 #'
 #' @return List of target objects.
@@ -407,7 +408,7 @@ pipe_multiomics_bundle_inputs <- function() {
             multiomics_de_std,
             standardize_bundle_de(multiomics_bundles, multiomics_contrasts)
         )
-    ), pipe_multiomics_bundle_engines())
+    ), pipe_multiomics_bundle_engines(), pipe_multiomics_bundle_report())
 }
 
 
@@ -484,6 +485,49 @@ pipe_multiomics_bundle_engines <- function() {
                                     file.path(multiomics_out_dir, "integration")),
             format = "file",
             error = "continue"
+        )
+    )
+}
+
+
+#' Data-driven integration report in bundle mode
+#'
+#' Reads what the inputs and engines left; no engine target depends on it. It
+#' depends on each engine's files, so new results rerender it, and on
+#' \code{multiomics_engine_records}, the status read from disk on every run:
+#' an engine that errors keeps its last successful value in {targets}, so
+#' without that a report of an earlier success would stay in place beside a
+#' failed engine. It renders whatever the engines' status, failed included.
+#'
+#' @return List of target objects.
+pipe_multiomics_bundle_report <- function() {
+    list(
+        tar_target(
+            multiomics_engine_records,
+            {
+                multiomics_engine_status
+                read_engine_records(file.path(multiomics_out_dir, "integration"))
+            },
+            cue = tar_cue(mode = "always")
+        ),
+        # Tracked, so a new version of the template rerenders the report.
+        tar_target(
+            multiomics_report_template,
+            file.path("R", "domain", "multiomics", .BUNDLE_REPORT_TEMPLATE),
+            format = "file"
+        ),
+        tar_target(
+            multiomics_report,
+            {
+                multiomics_report_template
+                multiomics_mofa
+                multiomics_diablo
+                multiomics_snf
+                mod_multiomics_bundle_report(multiomics_out_dir, config, multiomics_bundles,
+                                             multiomics_sample_links, multiomics_contrasts,
+                                             multiomics_mae, multiomics_engine_records)
+            },
+            format = "file"
         )
     )
 }
