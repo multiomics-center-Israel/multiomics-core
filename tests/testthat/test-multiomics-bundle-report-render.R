@@ -25,11 +25,20 @@ report_text <- function(x, run, env = parent.frame()) {
     gsub("\\s+", " ", paste(readLines(out, warn = FALSE, encoding = "UTF-8"), collapse = " "))
 }
 
+# Relative targets of the report's links to result files. The table's data are
+# JSON inside the page, so quotes and slashes are escaped there.
+linked_files <- function(txt) {
+    txt <- gsub("\\\\", "", gsub("\\\\u003c", "<", gsub("\\\\u003e", ">", txt)))
+    m <- regmatches(txt, gregexpr('<a href="integration/[^"]+"', txt))[[1]]
+    sub('"$', "", sub('<a href="', "", m, fixed = TRUE))
+}
+
 test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
     need_engines()
     for (n in 2:4) {
         x <- report_inputs(n)
-        txt <- report_text(x, run_engines(x))
+        run <- run_engines(x)
+        txt <- report_text(x, run)
         for (h in c("Executive Summary", "Analysis Parameters", "Integration Engine Status",
                     "Data Harmonization", "Integration Feature Selection", "Output Files",
                     "Methods", "Session Info")) expect_true(grepl(h, txt, fixed = TRUE), info = h)
@@ -37,6 +46,21 @@ test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
         expect_true(grepl("Ctl (5), Trt_x (5)", txt, fixed = TRUE))
         expect_identical(grepl("Lipidomics", txt), n == 4)
         expect_false(grepl("alert-warning'>|alert-warning\">", txt))
+        # Every result file is linked, and every link leads to a file.
+        links <- linked_files(txt)
+        expect_setequal(links, file.path("integration", list.files(file.path(run, "integration"),
+                                                                   recursive = TRUE)))
+        expect_true(grepl("Data-driven integration", txt, fixed = TRUE))
+        expect_false(grepl("Computational analysis: Not recorded", txt, fixed = TRUE))
+        expect_true(grepl("may use different subsets of the samples and features", txt, fixed = TRUE))
+        expect_true(grepl("in-sample latent scores", txt, fixed = TRUE))
+        expect_true(grepl("does not establish predictive performance", txt, fixed = TRUE))
+        expect_false(grepl("fitted values", txt, fixed = TRUE))
+        expect_true(grepl("do not explicitly model pairing", txt, fixed = TRUE))
+        expect_true(grepl("B_vs_A", txt, fixed = TRUE))
+        expect_false(grepl("bvsa", txt, fixed = TRUE))
+        # Self-contained: nothing is loaded from the web or from a file beside it.
+        expect_false(grepl('<(script|img)[^>]* src="(?!data:)', txt, perl = TRUE))
         # Nothing of the design mock-up or of the report's inner state leaks.
         expect_false(grepl("illustrative|mock-up|DEMO_|fictional|## Error|object '", txt,
                            ignore.case = TRUE))
@@ -59,7 +83,23 @@ test_that("skipped and failed engines show their reason, and stale files show no
     expect_true(grepl("DIABLO has\\s+no usable result", txt))
     expect_true(grepl("The DIABLO folder holds 1 other file(s)", txt, fixed = TRUE))
     expect_false(grepl("diablo_sample_plot|snf_clusters", txt))
+    expect_false(any(grepl("(diablo|snf)/(?!engine_status)", linked_files(txt), perl = TRUE)))
     expect_false(grepl("was fitted as a non-sparse", txt, fixed = TRUE))
+})
+
+test_that("missing files are named but not linked, and not applicable raises no warning", {
+    need_engines()
+    x <- report_inputs(2)
+    run <- run_engines(x, n_factors = 2)
+    txt <- report_text(x, run)
+    expect_true(grepl("Not applicable (only two factors)", txt, fixed = TRUE))
+    expect_false(grepl("output file(s) are missing", txt, fixed = TRUE))
+    file.remove(file.path(run, "integration", "snf", "snf_clusters.csv"))
+    writeLines("x", file.path(run, "integration", "snf", "old.csv"))
+    txt <- report_text(x, run)
+    expect_true(grepl("1 expected output file(s) are missing", txt, fixed = TRUE))
+    expect_true(grepl("snf_clusters.csv", txt, fixed = TRUE))
+    expect_false(any(grepl("snf_clusters|old.csv|factors_1_3", linked_files(txt))))
 })
 
 test_that("a run with no engine result and no status file still renders", {

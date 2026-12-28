@@ -20,33 +20,33 @@
     list("SNF", "snf", "T", "Fusion iterations (T)", 20),
     list("SNF", "snf", "n_clusters", "Number of clusters", 2))
 
-# Files an engine writes: name pattern, what it holds, and whether every
-# successful run writes it (plots can be absent for a data reason).
+# Files an engine writes: name pattern, what it holds, and, for a plot of two
+# factors, how many factors it needs.
 .ENGINE_FILES <- list(
     MOFA2 = list(
-        list("mofa_factors.csv", "Factor values per sample", TRUE),
-        list("mofa_variance_explained.csv", "Variance explained per layer and factor", TRUE),
-        list("mofa_weights_<layer>.csv", "Weights of every feature, per layer", TRUE),
-        list("mofa_top_features.csv", "Highest absolute weights per layer and factor", TRUE),
-        list("mofa_model.hdf5", "Trained model", TRUE),
-        list("mofa_variance_heatmap.png", "Variance explained heatmap", FALSE),
-        list("mofa_factors_1_2.png", "Factor 1 vs 2", FALSE),
-        list("mofa_factors_1_2_labeled.png", "Factor 1 vs 2 with sample names", FALSE),
-        list("mofa_factors_1_3.png", "Factor 1 vs 3", FALSE),
-        list("mofa_top_weights_<layer>.png", "Top weights per layer", FALSE)),
+        list("mofa_factors.csv", "Factor values per sample"),
+        list("mofa_variance_explained.csv", "Variance explained per layer and factor"),
+        list("mofa_weights_<layer>.csv", "Weights of every feature, per layer"),
+        list("mofa_top_features.csv", "Highest absolute weights per layer and factor"),
+        list("mofa_model.hdf5", "Trained model"),
+        list("mofa_variance_heatmap.png", "Variance explained heatmap"),
+        list("mofa_factors_1_2.png", "Factor 1 vs 2", 2),
+        list("mofa_factors_1_2_labeled.png", "Factor 1 vs 2 with sample names", 2),
+        list("mofa_factors_1_3.png", "Factor 1 vs 3", 3),
+        list("mofa_top_weights_<layer>.png", "Top weights per layer")),
     DIABLO = list(
-        list("diablo_scores_<layer>.csv", "Sample scores per layer", TRUE),
-        list("diablo_top_features_<layer>.csv", "Highest absolute loadings per layer", TRUE),
-        list("diablo_design_matrix.csv", "Between-layer design matrix", TRUE),
-        list("diablo_sample_plot.png", "Sample scores plot", FALSE),
-        list("diablo_feature_heatmap.png", "Feature heatmap", FALSE),
-        list("diablo_circos.png", "Circos plot", FALSE)),
+        list("diablo_scores_<layer>.csv", "Sample scores per layer"),
+        list("diablo_top_features_<layer>.csv", "Highest absolute loadings per layer"),
+        list("diablo_design_matrix.csv", "Between-layer design matrix"),
+        list("diablo_sample_plot.png", "Sample scores plot"),
+        list("diablo_feature_heatmap.png", "Feature heatmap"),
+        list("diablo_circos.png", "Circos plot")),
     SNF = list(
-        list("snf_clusters.csv", "Cluster of each sample", TRUE),
-        list("snf_silhouette_scores.csv", "Silhouette width of each sample", TRUE),
-        list("snf_fused_network.csv", "Fused similarity network", TRUE),
-        list("snf_network_heatmap.png", "Fused network heatmap", FALSE),
-        list("snf_silhouette.png", "Silhouette plot", FALSE)))
+        list("snf_clusters.csv", "Cluster of each sample"),
+        list("snf_silhouette_scores.csv", "Silhouette width of each sample"),
+        list("snf_fused_network.csv", "Fused similarity network"),
+        list("snf_network_heatmap.png", "Fused network heatmap"),
+        list("snf_silhouette.png", "Silhouette plot")))
 
 
 #' The engines' status records, one row per engine
@@ -203,38 +203,49 @@ engine_settings_table <- function(config, records, integration_dir, seeds) {
 
 #' The value of a setting an engine's result tables show
 #'
+#' @inheritParams engine_result_count
+#' @return One string, "Not recorded" when no result table shows it.
+engine_setting_used <- function(engine, key, integration_dir) {
+    n <- engine_result_count(engine, key, integration_dir)
+    if (n > 0) paste(n, "(counted in the results)") else .NOT_RECORDED
+}
+
+
+#' Factors, components or clusters counted in an engine's result tables
+#'
 #' @param engine Engine name.
 #' @param key Config key of the setting.
 #' @param integration_dir The run's \code{integration/} directory.
-#' @return One string, "Not recorded" when no result table shows it.
-engine_setting_used <- function(engine, key, integration_dir) {
+#' @return Integer; 0 when no result table shows the setting.
+engine_result_count <- function(engine, key, integration_dir) {
     dir <- file.path(integration_dir, .ENGINE_DIR[[engine]])
     header <- function(pattern) {
         f <- list.files(dir, pattern = pattern, full.names = TRUE)
         if (length(f) == 0) character(0) else names(utils::read.csv(f[1], nrows = 1))
     }
-    n <- switch(paste(engine, key),
+    switch(paste(engine, key),
         "MOFA2 num_factors" = sum(grepl("^Factor[0-9]+$", header("^mofa_factors\\.csv$"))),
         "DIABLO ncomp" = sum(grepl("^comp[0-9]+$", header("^diablo_scores_.*\\.csv$"))),
         "SNF n_clusters" = {
             f <- file.path(dir, "snf_clusters.csv")
             if (file.exists(f)) length(unique(utils::read.csv(f)$cluster)) else 0L
         }, 0L)
-    if (n > 0) paste(n, "(counted in the results)") else .NOT_RECORDED
 }
 
 
 #' Files of the integration run, by engine
 #'
-#' For a completed engine, every file in its folder, and each file it should
-#' have written and did not. For any other engine only its status record: files
-#' left in its folder are not results of this run, and are counted, not listed.
+#' For a completed engine, the files it writes, each present, missing, or not
+#' applicable to this run (a plot of a factor the model does not have). For any
+#' other engine only its status record: files left in its folder are not
+#' results of this run, and are counted, not listed.
 #'
 #' @param records Output of \code{read_engine_records()}.
 #' @param integration_dir The run's \code{integration/} directory.
 #' @return List: \code{files} (data frame: Engine, File, Contents,
-#'   Availability) and \code{ignored} (named integer: files not listed per
-#'   engine that did not complete; engines with none are left out).
+#'   Availability; "Written" marks the files that exist and belong to this
+#'   run) and \code{ignored} (named integer: files not listed per engine that
+#'   did not complete; engines with none are left out).
 engine_output_table <- function(records, integration_dir) {
     row <- function(engine, file, contents, available) {
         data.frame(Engine = engine, File = file, Contents = contents,
@@ -243,35 +254,49 @@ engine_output_table <- function(records, integration_dir) {
     as_regex <- function(name) {
         paste0("^", sub("<layer>", "\\w+", gsub(".", "\\.", name, fixed = TRUE), fixed = TRUE), "$")
     }
-    rows <- list(if (file.exists(file.path(integration_dir, "engine_status.csv"))) {
-        row("All", "integration/engine_status.csv", "Status record of every engine", "Written")
-    } else row("All", "integration/engine_status.csv", "Status record of every engine", "Missing"))
+    counts <- engine_feature_counts(records)
+    has_summary <- file.exists(file.path(integration_dir, "engine_status.csv"))
+    rows <- list(row("All", "integration/engine_status.csv", "Status record of every engine",
+                     if (has_summary) "Written" else "Missing"))
     ignored <- integer(0)
     for (e in records$engine) {
         sub_dir <- .ENGINE_DIR[[e]]
         dir <- file.path(integration_dir, sub_dir)
         files <- setdiff(basename(list.files(dir)), list.dirs(dir, FALSE, FALSE))
         shown <- function(f) file.path("integration", sub_dir, f)
-        if ("engine_status.csv" %in% files) {
+        if ("engine_status.csv" %in% files && records$status[records$engine == e] != "not recorded") {
             rows <- c(rows, list(row(e, shown("engine_status.csv"),
                                      "Status record of this engine", "Written")))
+            files <- setdiff(files, "engine_status.csv")
         }
-        files <- setdiff(files, "engine_status.csv")
         if (!e %in% engines_ok(records)) {
             if (length(files) > 0) ignored[e] <- length(files)
             next
         }
+        layers <- counts$assay[counts$engine == e & !is.na(counts$n_selected) & counts$n_selected > 0]
+        n_factors <- if (e == "MOFA2") engine_result_count(e, "num_factors", integration_dir) else 0L
         for (known in .ENGINE_FILES[[e]]) {
             hit <- grep(as_regex(known[[1]]), files, value = TRUE)
-            # mofa_factors_1_2.png and the like are exact names; a pattern
-            # with <layer> can match several files.
-            rows <- c(rows, list(if (length(hit) > 0) {
-                row(e, shown(hit), known[[2]], "Written")
-            } else row(e, shown(known[[1]]), known[[2]],
-                       if (known[[3]]) "Missing" else "Not written in this run")))
+            # One file per layer the engine used, so that a single missing
+            # layer is named; the pattern itself when the layers are unknown.
+            expected <- if (!grepl("<layer>", known[[1]], fixed = TRUE)) known[[1]] else
+                if (length(layers) > 0) {
+                    vapply(layers, function(l) sub("<layer>", l, known[[1]], fixed = TRUE), "",
+                           USE.NAMES = FALSE)
+                } else if (length(hit) == 0) known[[1]]
+            absent <- setdiff(expected, hit)
+            too_few <- length(known) == 3 && n_factors > 0 && n_factors < known[[3]]
+            if (length(hit) > 0) rows <- c(rows, list(row(e, shown(hit), known[[2]], "Written")))
+            if (length(absent) > 0) rows <- c(rows, list(row(e, shown(absent), known[[2]],
+                if (too_few) {
+                    sprintf("Not applicable (only %s)", if (n_factors == 1) "one factor" else "two factors")
+                } else "Missing")))
             files <- setdiff(files, hit)
         }
-        if (length(files) > 0) rows <- c(rows, list(row(e, shown(files), "Other output", "Written")))
+        # Not a file the engine is known to write, so not vouched for.
+        if (length(files) > 0) {
+            rows <- c(rows, list(row(e, shown(files), "Other file in the folder", "Not a known output")))
+        }
     }
     list(files = do.call(rbind, rows), ignored = ignored)
 }

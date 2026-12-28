@@ -173,25 +173,31 @@ stub_fn <- function(name, fn, env) {
     withr::defer(assign(name, old, envir = globalenv()), envir = env)
 }
 
-# Result tables of MOFA2's real shape, three factors, without training a model.
-fake_mofa <- function(mae, config, out_dir, keep_missing, hdf5_path, ...) {
+# Result tables of MOFA2's real shape, three factors (or `n`), without training
+# a model; the plots create_mofa_plots() writes for that many are empty files.
+fake_mofa <- function(mae, config, out_dir, keep_missing, hdf5_path, ..., n = 3) {
     ids <- rownames(MultiAssayExperiment::colData(mae))
-    f <- paste0("Factor", 1:3)
+    f <- paste0("Factor", seq_len(n))
+    file.create(file.path(out_dir, c(
+        "mofa_variance_heatmap.png", paste0("mofa_top_weights_", names(mae), ".png"),
+        if (n >= 2) c("mofa_factors_1_2.png", "mofa_factors_1_2_labeled.png"),
+        if (n >= 3) "mofa_factors_1_3.png")))
     writeLines("model", hdf5_path)
     ex <- MultiAssayExperiment::experiments(mae)
-    w <- lapply(ex, function(se) matrix(seq_len(3 * nrow(se)) / 10, ncol = 3,
+    w <- lapply(ex, function(se) matrix(seq_len(n * nrow(se)) / 10, ncol = n,
                                         dimnames = list(rownames(se), f)))
-    scores <- matrix(seq_len(3 * length(ids)) / 10, ncol = 3, dimnames = list(NULL, f))
+    scores <- matrix(seq_len(n * length(ids)) / 10, ncol = n, dimnames = list(NULL, f))
     list(factors = data.frame(sample_id = ids, scores, condition = "x"), weights = w,
-         variance_explained = data.frame(view = names(ex), Factor1 = 1, Factor2 = 1, Factor3 = 1),
+         variance_explained = data.frame(view = names(ex), matrix(1, length(ex), n,
+                                                                  dimnames = list(NULL, f))),
          top_features = extract_top_mofa_features(w, 5))
 }
 
 # Runs the three engines into <run>/integration; returns the run directory.
-run_engines <- function(x, env = parent.frame(), missing_software = character(0)) {
+run_engines <- function(x, env = parent.frame(), missing_software = character(0), n_factors = 3) {
     run <- withr::local_tempdir(.local_envir = env)
     integ <- file.path(run, "integration")
-    stub_fn("run_mofa2_integration", fake_mofa, env)
+    stub_fn("run_mofa2_integration", function(...) fake_mofa(..., n = n_factors), env)
     files <- lapply(names(.ENGINE_DIR), function(e) {
         sw <- list(problem = if (e %in% missing_software) paste("package for", e, "is not installed"),
                    version = "9.9.9")

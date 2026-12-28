@@ -245,11 +245,14 @@ multiomics/
 
 ### Bundle-mode report
 
-`multiomics_report` writes `multiomics/report_multiomics.html`: inputs, sample availability, engine status, selected features, output files, methods and provenance. The engines' own plots and result tables are not in it yet; they are listed with their paths.
+`multiomics_report` writes `multiomics/report_multiomics.html`: inputs, sample availability, engine status, selected features, output files, methods and provenance. The engines' own plots and result tables are not in it yet; they are listed and linked.
 
 - `integration/engine_status.csv` alone decides which engines have results. Files left in the folder of an engine that did not complete are counted, not listed.
 - The status is re-read on every run, so the report is written again after an engine fails and never keeps showing its earlier success.
 - No engine target depends on the report, so changing the report or its template reruns no engine.
+- An output of a completed engine is written, missing, or not applicable (a plot of a factor the model does not have). Only written ones are linked, relative to the report's folder; the report itself stays self-contained.
+- Contrasts are shown by their levels (`Trt_vs_Ctl`), not by the internal canonical key.
+- A layer's paired or blocked DE is reported as its own. The engines do not model pairing, and pairing across layers counts as compared only when its variable is declared in `samples.biological`.
 - Settings are shown as requested, and as used only where the run recorded it. Anything without a record is shown as "Not recorded".
 - Rendering needs pandoc, which RStudio includes. In a plain terminal, `rmarkdown::pandoc_available()` must return `TRUE`.
 

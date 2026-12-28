@@ -83,6 +83,66 @@ test_that("preprocessing and design come from the records, and gaps are named", 
           key = "proteomics"), "proteomics"), "'donor' requested \\(use not recorded\\)")
 })
 
+test_that("VST is called a transformation, not a normalization", {
+    lab <- bundle_preprocessing_label(list(pre = list(info = list(expr_work_method = "VST"))), "rnaseq")
+    expect_identical(lab, "Variance-stabilizing transformation (VST)")
+})
+
+test_that("the header holds only what is known", {
+    h <- bundle_report_header(list(name = "Demo", analyst = "Not recorded"))
+    expect_identical(h, list(title = "Multi-Omics Integration Report - Demo",
+                             byline = "Data-driven integration"))
+    expect_identical(bundle_report_header(list(name = "Not recorded", analyst = "A_B")),
+                     list(title = "Multi-Omics Integration Report",
+                          byline = "Data-driven integration | Computational analysis: A B"))
+})
+
+test_that("contrasts are named by their levels, a mapped name is kept, keys are untouched", {
+    x <- report_inputs(4)
+    expect_identical(unique(x$contrasts$canonical_key), "bvsa")
+    tab <- bundle_contrast_table(x$contrasts)
+    expect_identical(tab$Contrast, rep("B_vs_A", 4))
+    expect_identical(tab$`Label in the bundle`, x$contrasts$label)
+    named <- function(key, label, num, den) bundle_contrast_names(data.frame(
+        canonical_key = key, label = label, numerator = num, denominator = den))
+    # Spelled differently per layer: one name for one contrast.
+    expect_identical(named("x1.5vsy2", c("X1.5 vs. Y2", "X1.5 - Y2"), "X1.5", "Y2"),
+                     rep("X1.5_vs_Y2", 2))
+    # The label says more than the levels do, so it is not shortened to them.
+    expect_identical(named("bvsafemales", "B_vs_A_females", "B", "A"), "B_vs_A_females")
+    expect_identical(named("treatment_effect", "B_vs_A", "B", "A"), "treatment_effect")
+})
+
+test_that("pairing across layers is verified only when its variable was compared", {
+    # Metabolomics and proteomics record a pairing column; RNA a formula only.
+    lk <- function(biological, n_missing = 0) list(biological = biological, metadata_check = data.frame(
+        variable = names(biological), n_missing_in_one_omics = n_missing))
+    cond <- c(rnaseq = "group", proteomics = "Group", metabolomics = "condition")
+    b <- list(rnaseq = list(de = list(design = data.frame(engine = "deseq2", formula = "~donor + group"))),
+              proteomics = list(de = list(method = "limma"),
+                                config = list(modes = list(proteomics = list(de = list(block_col = "Donor"))))),
+              metabolomics = list(de = list(method = "t_test", paired = TRUE,
+                                            pairing = list(column = "subject"))))
+    loaded <- list(bundles = b)
+    r <- bundle_pairing_check(loaded, lk(list(condition = cond)))
+    expect_identical(r[["result"]], "Not verified")
+    expect_match(r[["basis"]], "proteomics: 'Donor', metabolomics: 'subject'")
+    donor <- c(rnaseq = "donor", proteomics = "Donor", metabolomics = "subject")
+    expect_identical(bundle_pairing_check(loaded, lk(list(condition = cond, donor = donor)))[["result"]],
+                     "Consistent")
+    expect_match(bundle_pairing_check(loaded, lk(list(condition = cond, donor = donor), c(0, 2)))[["result"]],
+                 "2 value\\(s\\) missing")
+    # A variable that covers another column does not count for this one.
+    donor["metabolomics"] <- "batch"
+    expect_identical(bundle_pairing_check(loaded, lk(list(donor = donor)))[["result"]], "Not verified")
+    # Nothing named: never presented as verified, nor as unpaired.
+    r <- bundle_pairing_check(list(bundles = b["rnaseq"]), lk(list(condition = cond)))
+    expect_identical(r[["result"]], "Not verified")
+    expect_match(r[["basis"]], "can hold one")
+    # No blocking requested: not a pairing column.
+    expect_null(bundle_pairing_column(list(de = list(method = "limma")), "proteomics"))
+})
+
 test_that("input checks never claim biological identity and name declared organisms", {
     x <- report_inputs(4)
     ch <- bundle_check_table(x$loaded, x$linked, x$contrasts, x$cfg)
@@ -169,17 +229,45 @@ test_that("an engine without a status record is not recorded, never completed", 
     expect_identical(out$ignored, c(SNF = 1L))
 })
 
-test_that("a missing artifact of a completed engine is named; an absent plot is not an error", {
+test_that("a missing artifact of a completed engine is named, down to one layer", {
     need_engines()
     x <- report_inputs(2)
     run <- run_engines(x)
     file.remove(file.path(run, "integration", "snf",
                           c("snf_silhouette_scores.csv", "snf_silhouette.png", "snf_clusters.csv")))
+    file.remove(file.path(run, "integration", "diablo", "diablo_scores_transcriptomics.csv"))
+    writeLines("x", file.path(run, "integration", "snf", "notes.txt"))
     f <- facts_of(x, run)
     at <- function(name) f$outputs$files$Availability[basename(f$outputs$files$File) == name]
     expect_identical(at("snf_silhouette_scores.csv"), "Missing")
-    expect_identical(at("snf_silhouette.png"), "Not written in this run")
+    expect_identical(at("snf_silhouette.png"), "Missing")
+    expect_identical(at("diablo_scores_transcriptomics.csv"), "Missing")
+    expect_identical(at("notes.txt"), "Not a known output")
     expect_identical(at("snf_fused_network.csv"), "Written")
     expect_identical(at("diablo_scores_proteomics.csv"), "Written")
     expect_identical(value_of(f$settings, "SNF", "Number of clusters"), "Not recorded")
+})
+
+test_that("a plot of a factor the model lacks is not applicable; with that factor it is missing", {
+    need_engines()
+    x <- report_inputs(2)
+    at <- function(run) {
+        o <- facts_of(x, run)$outputs$files
+        stats::setNames(o$Availability, basename(o$File))
+    }
+    two <- run_engines(x, n_factors = 2)
+    a <- at(two)
+    expect_identical(a[["mofa_factors_1_3.png"]], "Not applicable (only two factors)")
+    expect_identical(a[["mofa_factors_1_2.png"]], "Written")
+    expect_false("Missing" %in% a)
+    one <- at(run_engines(x, n_factors = 1))
+    expect_identical(unname(one[c("mofa_factors_1_2.png", "mofa_factors_1_2_labeled.png",
+                                  "mofa_factors_1_3.png")]),
+                     rep("Not applicable (only one factor)", 3))
+    three <- run_engines(x)
+    file.remove(file.path(three, "integration", "mofa", "mofa_factors_1_3.png"))
+    expect_identical(at(three)[["mofa_factors_1_3.png"]], "Missing")
+    # Without the factor table the number of factors is unknown, so not excused.
+    file.remove(file.path(two, "integration", "mofa", "mofa_factors.csv"))
+    expect_identical(at(two)[["mofa_factors_1_3.png"]], "Missing")
 })

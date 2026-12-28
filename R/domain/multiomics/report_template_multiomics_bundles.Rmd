@@ -1,7 +1,7 @@
 ---
-title: "`r paste('Multi-Omics Integration Report -', params$facts$project$name)`"
+title: "`r params$facts$header$title`"
 subtitle: "multiomics-core Pipeline"
-author: "`r paste('Computational analysis:', gsub('_', ' ', params$facts$project$analyst))`"
+author: "`r params$facts$header$byline`"
 date: "`r format(Sys.time(), '%B %d, %Y')`"
 output:
   html_document:
@@ -13,6 +13,7 @@ output:
     fig_width: 10
     fig_height: 7
     self_contained: true
+    mathjax: null
 params:
   facts: NULL
 ---
@@ -35,10 +36,13 @@ samples <- facts$samples
 is_ok   <- stats::setNames(records$status == "ok", records$engine)
 
 # Downloadable table (CSV/Excel), as in the other reports.
-make_dt <- function(df, caption, pageLength = 10) {
+# `html_cols` names columns that already hold escaped HTML; every other column
+# is escaped here.
+make_dt <- function(df, caption, pageLength = 10, html_cols = character(0)) {
   file <- gsub("[^a-zA-Z0-9]+", "_", caption)
   DT::datatable(
     df, caption = caption, extensions = "Buttons", rownames = FALSE,
+    escape = which(!names(df) %in% html_cols),
     class = "compact stripe hover",
     options = list(
       scrollX = TRUE, pageLength = pageLength, dom = "Bfrtip",
@@ -103,7 +107,8 @@ for (e in records$engine) {
 }
 ```
 
-The methods answer different questions on partly different samples and features. Agreement between
+The methods answer different questions and may use different subsets of the samples and features;
+the engine status and feature selection sections show which were used in this run. Agreement between
 them is descriptive. It is not independent validation, because they start from the same data.
 
 # Analysis Parameters {.tabset}
@@ -130,7 +135,8 @@ make_dt(facts$inputs, "Input bundles")
 ```
 
 Preprocessing and differential analysis were done in each layer's own run. The integration reads
-their results and does not repeat them. *Not recorded* means that the bundle holds no record of it.
+their results and does not repeat them. Pairing or blocking named under *Native DE design* belongs
+to that layer's own differential analysis; the integration engines do not model it. *Not recorded* means that the bundle holds no record of it.
 
 ## Pipeline Settings
 
@@ -258,17 +264,25 @@ if (nrow(facts$filtering) > 0) {
 # Output Files
 
 ```{r output-files}
-make_dt(facts$outputs$files, "Output files", pageLength = 15)
+files <- facts$outputs$files
+# Only files that exist and belong to this run are linked.
+written <- files$Availability == "Written"
+path <- htmltools::htmlEscape(files$File)
+files$File <- ifelse(written, sprintf("<a href=\"%s\" target=\"_blank\" rel=\"noopener\">%s</a>",
+                                      htmltools::htmlEscape(utils::URLencode(files$File), attribute = TRUE), path), path)
+make_dt(files, "Output files", pageLength = 15, html_cols = "File")
 ```
 
-Paths are relative to the run's `multiomics/` folder, which also holds this report
-(`report_multiomics.html`).
+Paths and links are relative to the run's `multiomics/` folder, which also holds this report
+(`report_multiomics.html`). The links work while the report stays in that folder; the report itself
+opens without the files. *Not applicable* marks a plot that this run's model cannot have.
+*Missing* marks an output that the engine writes and that is not there.
 
 ```{r output-notes, results='asis'}
 missing <- sum(facts$outputs$files$Availability == "Missing")
 if (missing > 0) {
   cat("<div class='alert alert-warning'>", missing,
-      " expected result file(s) are missing although the engine's record says it completed.</div>\n\n", sep = "")
+      " expected output file(s) are missing although the engine's record says it completed.</div>\n\n", sep = "")
 }
 ignored <- facts$outputs$ignored
 for (e in names(ignored)) {
@@ -294,6 +308,13 @@ Features were selected per layer and per engine by variance, without condition l
 differential-analysis results, after removing features the engine cannot use. MOFA2 selected on
 the union of the samples, DIABLO and SNF on the complete cases.
 
+## Paired designs
+
+A paired or blocked design is used only by the single-omics differential analysis that names it.
+MOFA2, DIABLO and SNF are given no pairing variable: they do not explicitly model pairing, and treat
+the samples as separate observations. Whether samples are paired in the same way in every layer is
+not verified, unless the row *Pairing across layers* under Input Checks says that it was compared.
+
 ## Integration methods
 
 ```{r methods-engines, results='asis'}
@@ -305,7 +326,7 @@ n_used <- stats::setNames(records$n_samples_used, records$engine)
 text <- list(
   MOFA2 = function() sprintf("**MOFA2** is an unsupervised factor analysis. It was trained on %d samples, keeping unmeasured values as missing. Number of factors in the results: %s. Seed: %s.",
                              n_used[["MOFA2"]], used("MOFA2", "Number of factors"), used("MOFA2", "Seed")),
-  DIABLO = function() sprintf("**DIABLO** was fitted as a non-sparse multi-block PLS-DA (mixOmics `block.plsda`) on %d complete cases, with the condition as outcome. Every selected feature enters the model. Number of components in the results: %s. Seed: %s. Sample scores are fitted values, so the separation they show is not predictive performance, and no performance estimate is reported.",
+  DIABLO = function() sprintf("**DIABLO** was fitted as a non-sparse multi-block PLS-DA (mixOmics `block.plsda`) on %d complete cases, with the condition as outcome. Every selected feature enters the model. Number of components in the results: %s. Seed: %s. Sample scores are in-sample latent scores: the model was fitted to separate the conditions of these same samples, so separation does not establish predictive performance. No performance estimate is reported.",
                               n_used[["DIABLO"]], used("DIABLO", "Number of components"), used("DIABLO", "Seed")),
   SNF = function() sprintf("**SNF** standardized each feature, turned the Euclidean distances between the %d complete cases into one similarity network per layer, fused the networks and grouped the samples by spectral clustering. Number of clusters in the results: %s. Seed: %s.",
                            n_used[["SNF"]], used("SNF", "Number of clusters"), used("SNF", "Seed")))
@@ -359,17 +380,3 @@ sessionInfo()
 ```
 
 </details>
-
-```{r dt-tab-fix, results='asis'}
-# Tables in a hidden tab have no width until the tab is shown.
-cat('
-<script>
-$(document).on("shown.bs.tab", function(e) {
-  $($(e.target).attr("href")).find(".datatables.html-widget").each(function() {
-    var widget = HTMLWidgets.find("#" + this.id);
-    if (widget && widget.table) widget.table.columns.adjust().draw(false);
-  });
-});
-</script>
-')
-```

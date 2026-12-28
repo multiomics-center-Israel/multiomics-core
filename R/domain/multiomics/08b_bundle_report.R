@@ -32,7 +32,8 @@
 #' @param seeds Named list, engine -> resolved seed.
 #' @param code Provenance of the code rendering the report
 #'   (\code{bundle_provenance()}).
-#' @return Named list of data frames and scalars: \code{project},
+#' @return Named list of data frames and scalars: \code{header} (see
+#'   \code{bundle_report_header()}), \code{project},
 #'   \code{samples} (see \code{bundle_sample_facts()}), \code{inputs},
 #'   \code{design}, \code{checks}, \code{contrasts} (table, excluded, absent),
 #'   \code{settings}, \code{records}, \code{features}, \code{filtering},
@@ -42,10 +43,12 @@ bundle_report_facts <- function(loaded, linked, contrasts, mae, records, config,
     samples <- bundle_sample_facts(linked, mae, config)
     n_input <- vapply(MultiAssayExperiment::experiments(mae), nrow, integer(1))
     features <- engine_feature_counts(records)
+    project <- list(name = .recorded(config$project$name),
+                    analysis_round = .recorded(config$project$analysis_round),
+                    analyst = .recorded(config$project$analyst))
     list(
-        project    = list(name = .recorded(config$project$name),
-                          analysis_round = .recorded(config$project$analysis_round),
-                          analyst = .recorded(config$project$analyst)),
+        header     = bundle_report_header(project),
+        project    = project,
         samples    = samples,
         inputs     = bundle_input_table(loaded, linked),
         design     = bundle_design_table(loaded, linked, samples, config),
@@ -60,6 +63,25 @@ bundle_report_facts <- function(loaded, linked, contrasts, mae, records, config,
         outputs    = engine_output_table(records, integration_dir),
         provenance = bundle_provenance_table(loaded),
         code       = code)
+}
+
+
+#' The report's title and byline
+#'
+#' Only what is known goes in the header; a missing name or analyst is listed
+#' as not recorded under Analysis Parameters, not here.
+#'
+#' @param project The \code{project} facts: \code{name}, \code{analyst}.
+#' @return List: \code{title}, \code{byline}.
+#' @examples
+#' bundle_report_header(list(name = "Demo", analyst = "Not recorded"))
+bundle_report_header <- function(project) {
+    known <- function(x) x != .NOT_RECORDED
+    list(title = paste(c("Multi-Omics Integration Report", if (known(project$name)) project$name),
+                       collapse = " - "),
+         byline = paste(c("Data-driven integration", if (known(project$analyst)) {
+             paste("Computational analysis:", gsub("_", " ", project$analyst))
+         }), collapse = " | "))
 }
 
 
@@ -128,7 +150,10 @@ bundle_preprocessing_label <- function(b, om) {
     if (om == "rnaseq") {
         m <- resolve_rna_norm_method(info, cfg$normalization)
         if (!m$recorded) return(.NOT_RECORDED)
-        return(paste("Normalization:", m$label))
+        # VST is not a normalization method: it transforms the counts, size
+        # factors included, to a scale of roughly constant variance.
+        return(if (m$method == "VST") "Variance-stabilizing transformation (VST)" else
+            paste("Normalization:", m$label))
     }
     if (om == "proteomics") {
         if (is.null(cfg)) return(.NOT_RECORDED)
@@ -185,6 +210,61 @@ bundle_de_design_label <- function(b, om) {
     label <- sub("^the ", "", label)
     if (paired) sprintf("%s, paired by '%s'", label, .recorded(de$pairing$column)) else
         paste0(label, ", unpaired")
+}
+
+
+#' The column one bundle's own DE paired or blocked its samples by
+#'
+#' @inheritParams bundle_preprocessing_label
+#' @return Column name, or NULL when no record names one. An RNA-seq design is
+#'   recorded as a formula, which does not say whether a term is a pairing.
+bundle_pairing_column <- function(b, om) {
+    de <- b$de
+    cfg <- b$config$modes$proteomics$de
+    col <- if (om %in% c("metabolomics", "lipidomics")) {
+        if (isTRUE(de$paired)) de$pairing$column
+    } else if (om == "proteomics") {
+        if (isTRUE(de$method %in% c("ttest", "welch"))) {
+            if (isTRUE(cfg$paired)) cfg$pairing_col
+        } else if (identical(de$method, "limma")) cfg$block_col
+    }
+    if (length(col) == 1 && !is.na(col) && nzchar(col)) col
+}
+
+
+#' Whether the samples' pairing was compared between layers
+#'
+#' It was only when every pairing column the bundles name belongs to one
+#' biological variable that \code{link_bundle_samples()} compared.
+#'
+#' @inheritParams bundle_report_facts
+#' @return Named character vector: \code{result}, \code{basis}.
+bundle_pairing_check <- function(loaded, linked) {
+    cols <- unlist(lapply(stats::setNames(nm = names(loaded$bundles)), function(om) {
+        bundle_pairing_column(loaded$bundles[[om]], om)
+    }))
+    if (length(cols) == 0) {
+        return(c(result = "Not verified", basis = paste0(
+            "No layer's record names a pairing variable.",
+            if ("rnaseq" %in% names(loaded$bundles)) {
+                " An RNA-seq design formula can hold one, but does not say so."
+            })))
+    }
+    named <- paste(sprintf("%s: '%s'", tolower(.LAYER_LABEL[names(cols)]), cols), collapse = ", ")
+    v <- names(linked$biological)[vapply(linked$biological, function(b) {
+        identical(unname(b[names(cols)]), unname(cols))
+    }, logical(1))]
+    if (length(v) == 0) {
+        return(c(result = "Not verified", basis = paste0(
+            "Pairing or blocking variable named by the layers' own analyses (", named,
+            "), not compared between layers.")))
+    }
+    md <- linked$metadata_check
+    n_missing <- md$n_missing_in_one_omics[md$variable == v[1]]
+    c(result = if (n_missing == 0) "Consistent" else
+          sprintf("No conflict; %d value(s) missing in one layer", n_missing),
+      basis = sprintf("Biological variable '%s' (%s), compared for samples present in more than one layer.",
+                      v[1], named))
 }
 
 
@@ -256,6 +336,7 @@ bundle_check_table <- function(loaded, linked, contrasts, config) {
     md <- linked$metadata_check
     n_missing <- sum(md$n_missing_in_one_omics)
     n_declared <- sum(contrasts$direction_source == "declared")
+    pairing <- bundle_pairing_check(loaded, linked)
     row <- function(check, result, basis) {
         data.frame(Check = check, Result = result, Basis = basis, stringsAsFactors = FALSE)
     }
@@ -275,6 +356,7 @@ bundle_check_table <- function(loaded, linked, contrasts, config) {
                 sprintf("No conflict; %d value(s) missing in one layer", n_missing),
             paste0("Compared for samples present in more than one layer: ",
                    paste(md$variable, collapse = ", "), ".")),
+        row("Pairing across layers", pairing[["result"]], pairing[["basis"]]),
         row("Contrast directions", "Consistent",
             if (n_declared == 0) "Numerator and denominator were recorded by every bundle." else
                 sprintf("%d of %d directions were declared in this run's config, not recorded by the bundle.",
@@ -285,12 +367,31 @@ bundle_check_table <- function(loaded, linked, contrasts, config) {
 }
 
 
+#' Readable name of each canonical contrast
+#'
+#' Without a contrast map the canonical key is a normalised string made for
+#' matching ("trtxvsctl"); it is shown as its recorded levels
+#' ("Trt_x_vs_Ctl"), else as the bundle's own label. A name chosen in the
+#' map is kept. Display only: the keys themselves are not changed.
+#'
+#' @param contrasts Output of \code{resolve_bundle_contrasts()}.
+#' @return Character vector, one per row; equal for the rows of one contrast.
+bundle_contrast_names <- function(contrasts) {
+    key <- contrasts$canonical_key
+    first <- match(key, key)
+    levels <- paste0(contrasts$numerator, "_vs_", contrasts$denominator)
+    label <- contrasts$label[first]
+    ifelse(key == normalize_contrast_key(levels), levels,
+           ifelse(key == normalize_contrast_key(label), label, key))
+}
+
+
 #' Contrast correspondence for display
 #'
 #' @param contrasts Output of \code{resolve_bundle_contrasts()}.
 #' @return Data frame, one row per canonical contrast and layer.
 bundle_contrast_table <- function(contrasts) {
-    data.frame(`Canonical contrast` = contrasts$canonical_key,
+    data.frame(Contrast = bundle_contrast_names(contrasts),
                `Omics layer` = unname(.LAYER_LABEL[contrasts$omics]),
                `Label in the bundle` = contrasts$label,
                Numerator = contrasts$numerator, Denominator = contrasts$denominator,
