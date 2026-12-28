@@ -8,7 +8,9 @@
 //     (the bug of #521: a pass-flag gate froze them);
 //   - a missing adjusted p-value is never replaced by the raw one, and the
 //     adjusted option is disabled when no plot has adjusted p-values;
-//   - a consensus flag (proteomics) still gates every setting;
+//   - a consensus flag (proteomics) still gates every setting, and with
+//     consensus_gate Reset keeps calls whose pooled fold change is under the
+//     cutoff;
 //   - nothing but the registered plots and the count beside Reset changes.
 //
 // Local only: this is not part of CI and adds nothing to renv.lock. It needs
@@ -208,6 +210,42 @@ async function open(browser, file) {
       assert.deepStrictEqual(gate.__errors, []);
     });
     await gate.close();
+
+    // ---- proteomics multiple imputation: Reset with consensus_gate ---------
+    const cons = await open(browser, "consensus_reset.html");
+    const fxCons = await cons.evaluate(() => window.__fixture);
+    await check("consensus Reset keeps calls whose pooled fold change is under the cutoff", async () => {
+      await reset(cons);
+      assertCalls(await calls(cons, "volcano_plot_cons"), fxCons.expected, "volcano, Reset");
+      assertCalls(await calls(cons, "ma_plot_cons"), fxCons.expected, "MA, Reset");
+      assert.match(await summary(cons), /^2 Up · 1 Down · 3 Total/);
+    });
+    await check("consensus: a stricter fold-change cutoff narrows on the pooled value", async () => {
+      await setBox(cons, "cp-lfc-num", 0.7);
+      const got = await calls(cons, "volcano_plot_cons");
+      assert.strictEqual(got.C1, "NS", "pooled |log2FC| 0.485 < 0.7");
+      assert.strictEqual(got.C4, "Up");
+      assert.strictEqual(got.C2, "Down");
+    });
+    await check("consensus: loosening or raw p never adds a protein that failed the vote", async () => {
+      await setBox(cons, "cp-lfc-num", 0);
+      await setBox(cons, "cp-pval-num", 0.9);
+      let got = await calls(cons, "volcano_plot_cons");
+      assert.strictEqual(got.C3, "NS");
+      assert.strictEqual(got.C1, "Up");
+      await setType(cons, "pval");
+      got = await calls(cons, "volcano_plot_cons");
+      assert.strictEqual(got.C3, "NS");
+    });
+    await check("consensus: Reset after exploring restores the initial calls and counts", async () => {
+      await setBox(cons, "cp-lfc-num", 2);
+      await reset(cons);
+      assertCalls(await calls(cons, "volcano_plot_cons"), fxCons.expected, "volcano");
+      assertCalls(await calls(cons, "ma_plot_cons"), fxCons.expected, "MA");
+      assert.match(await summary(cons), /^2 Up · 1 Down · 3 Total/);
+      assert.deepStrictEqual(cons.__errors, []);
+    });
+    await cons.close();
 
     // ---- adjusted-p run, adjusted column all missing ------------------------
     const padjna = await open(browser, "adjusted_all_missing.html");

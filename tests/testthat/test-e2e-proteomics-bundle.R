@@ -41,4 +41,11 @@ test_that("a single-omics proteomics run writes a valid bundle through tar_make(
   expect_false(".config_path" %in% names(b$parts$config))
   expect_identical(nrow(list_omics_bundles(file.path(res$proj, res$config$paths$out),
                                            omics = "proteomics")), 1L)
+
+  # An unchanged rerun of the same store executes nothing: the bundle and every
+  # input it is built from, the output-folder target included, are skipped, so
+  # no second bundle is written.
+  e2e_expect_cached_rerun(res, "prot_bundle", "proteomics",
+                          upstream = c("prot_out_dir", "prot_pre", "prot_de_res",
+                                       "prot_pathway_res", "prot_pathway_pooled_res"))
 })

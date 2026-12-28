@@ -244,7 +244,7 @@ extract_mofa_results <- function(mofa_model, metadata, config) {
     # Variance explained
     var_explained <- MOFA2::get_variance_explained(mofa_model)
 
-    # Per factor per view
+    # Per factor per view (factors x views, as MOFA2 returns it)
     r2_per_factor <- var_explained$r2_per_factor[[1]]
 
     # Total per view
@@ -438,13 +438,15 @@ create_mofa_plots <- function(mofa_model, mofa_results, metadata, config, out_di
 
 #' Plot variance explained heatmap
 #'
-#' @param r2_matrix Variance explained matrix (views x factors)
+#' @param r2_matrix Variance explained matrix as MOFA2 returns it (factors in
+#'   rows, views in columns), e.g. \code{r2_per_factor} from
+#'   \code{extract_mofa_results()}
 #' @return ggplot object
 plot_mofa_variance_heatmap <- function(r2_matrix) {
     # Convert to long format
     df <- as.data.frame(r2_matrix)
-    df$view <- rownames(df)
-    df_long <- tidyr::pivot_longer(df, -view, names_to = "factor", values_to = "r2")
+    df$factor <- rownames(df)
+    df_long <- tidyr::pivot_longer(df, -factor, names_to = "view", values_to = "r2")
 
     ggplot2::ggplot(df_long, ggplot2::aes(x = factor, y = view, fill = r2)) +
         ggplot2::geom_tile() +

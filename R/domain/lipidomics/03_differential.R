@@ -67,6 +67,9 @@ lipid_contrast_table <- function(cfg) {
 
 #' The significance rule of a run, as a phrase
 #'
+#' Kept under its lipidomics name for existing callers; the wording lives in
+#' \code{de_rule_label()}.
+#'
 #' @param thresholds Result of \code{lipid_de_thresholds()}.
 #' @param html Logical; TRUE writes the comparison signs as HTML entities.
 #' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
@@ -74,13 +77,7 @@ lipid_contrast_table <- function(cfg) {
 #' @examples
 #' lipid_de_rule_label(lipid_de_thresholds(list()))
 lipid_de_rule_label <- function(thresholds, html = FALSE) {
-    lt <- if (html) "&lt;" else "<"
-    ge <- if (html) "&ge;" else ">="
-    sprintf("%s p-value %s %s and |log2 fold change| %s %s (fold change %s %s)",
-            if (isTRUE(thresholds$use_adjusted_p)) "Benjamini-Hochberg adjusted" else "raw",
-            lt, format(thresholds$p_cutoff),
-            ge, format(signif(thresholds$log2fc_cutoff, 3)),
-            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+    de_rule_label(thresholds, html = html)
 }
 
 
@@ -265,10 +262,27 @@ lipid_de_heatmap_features <- function(summary_df, use_adjusted_p) {
 #' @param pre    List from preprocess_lipidomics() (pre contract).
 #' @param config Full pipeline config.
 #' @return list conforming to the DE contract:
-#'   summary_df, method, de_tables, de_model, plus \code{fold_change_from}
-#'   (\code{"limma_model"} or \code{"expr_norm_lin"}; paired:
-#'   \code{"limma_blocked_model"} or \code{"paired_expr_norm_lin"}). A paired
-#'   run adds \code{paired = TRUE} and \code{pairing}: list(column,
+#'   summary_df, method, de_tables, de_model, plus
+#'   \itemize{
+#'     \item \code{fold_change_from}: \code{"limma_model"} or
+#'       \code{"expr_norm_lin"}; paired: \code{"limma_blocked_model"} or
+#'       \code{"paired_expr_norm_lin"}.
+#'     \item \code{contrasts}: data.frame(label, expression,
+#'       condition_column), one row per contrast as it was tested: the
+#'       configured expression ("<numerator> - <denominator>"), the label its
+#'       table is stored under in \code{de_tables} (\code{make_contrast_label()})
+#'       and the condition column whose levels it compares.
+#'     \item \code{de_input}: list(matrix, samples): the name of the
+#'       \code{pre} matrix the tests ran on and its column names, i.e. the
+#'       samples handed to the model or test. These are the input, not the
+#'       observations behind each result: limma fits every input sample
+#'       (all groups) for each contrast; the two-group tests of a contrast use
+#'       the samples of its two groups; a missing value leaves its sample out
+#'       of that lipid's test; and a paired test uses only the complete pairs
+#'       of a lipid (\code{pairing$per_contrast} gives the subjects measured in
+#'       both groups and the lipids tested).
+#'   }
+#'   A paired run adds \code{paired = TRUE} and \code{pairing}: list(column,
 #'   per_contrast), see \code{run_lipid_paired_de()}.
 run_lipidomics_de <- function(pre, config) {
     cfg <- config$modes$lipidomics
@@ -286,10 +300,21 @@ run_lipidomics_de <- function(pre, config) {
     }
     if (is.list(contrasts)) contrasts <- unlist(contrasts)
 
-    mat  <- pre$expr_work
-    mat_for_test <- pre$expr_log %||% mat
+    # The tested matrix is named by the same decision that selects it, so the
+    # record cannot name a matrix other than the one tested.
+    de_matrix    <- if (!is.null(pre$expr_log)) "expr_log" else "expr_work"
+    mat_for_test <- pre[[de_matrix]]
     meta <- pre$meta
     assert_numeric_matrix(mat_for_test, "lipid_expr_for_test")
+    # What was tested, recorded as resolved here; the labels are the keys of
+    # de_tables below.
+    contrast_record <- data.frame(
+        label            = vapply(contrasts, make_contrast_label, character(1),
+                                  USE.NAMES = FALSE),
+        expression       = unname(as.character(contrasts)),
+        condition_column = condition_col,
+        stringsAsFactors = FALSE)
+    de_input <- list(matrix = de_matrix, samples = colnames(mat_for_test))
 
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
     condition <- factor(meta[[condition_col]])
@@ -330,6 +355,8 @@ run_lipidomics_de <- function(pre, config) {
             de_tables  = paired_res$de_tables,
             de_model   = paired_res$de_model,
             fold_change_from = if (fc_from_model) "limma_blocked_model" else "paired_expr_norm_lin",
+            contrasts  = contrast_record,
+            de_input   = de_input,
             paired     = TRUE,
             pairing    = list(column = pairing$column, per_contrast = paired_res$per_contrast)
         ))
@@ -367,6 +394,8 @@ run_lipidomics_de <- function(pre, config) {
         method     = method,
         de_tables  = de_tables,
         de_model   = de_model,
-        fold_change_from = if (fc_from_model) "limma_model" else "expr_norm_lin"
+        fold_change_from = if (fc_from_model) "limma_model" else "expr_norm_lin",
+        contrasts  = contrast_record,
+        de_input   = de_input
     )
 }

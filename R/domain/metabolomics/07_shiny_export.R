@@ -570,6 +570,33 @@ build_shiny_payload_metabolomics <- function(
     )
 
     # ============================================================
+    # DE RULE (extension key; same structure as lipidomics)
+    # ============================================================
+    # The rule pass.<contrast> was called with, resolved exactly as
+    # run_metabolomics_de() and load_precomputed_metabolomics_de() resolve it:
+    # de$p_cutoff (not the padj_cutoff alias the legacy key above also
+    # accepts), the fold-change cutoff from the same resolver, and only
+    # de$use_adjusted_pval, TRUE when absent and raw for anything but TRUE.
+    # de_uses_adjusted_p() is not used: it also reads use_adj and
+    # use_adj_for_pass1, which metabolomics DE ignores. NULL, with the key
+    # present, when DE did not run.
+    payload["de_rule"] <- list(if (ran_de) {
+        rule <- list(p_cutoff         = de_cfg$p_cutoff %||% 0.05,
+                     log2fc_cutoff    = fc_cut$log2fc_cutoff,
+                     linear_fc_cutoff = fc_cut$linear_fc_cutoff,
+                     use_adjusted_p   = isTRUE(de_cfg$use_adjusted_pval %||% TRUE))
+        # A precomputed table may bring its own adjusted p-values, whose
+        # method is not recorded, so the label must not call them BH.
+        adjusted_p <- if (any(de_res$padj_provenance$padj_source == "input")) {
+            paste("adjusted p-value (as given in the precomputed DE table,",
+                  "or Benjamini-Hochberg where it had none)")
+        } else {
+            "Benjamini-Hochberg adjusted p-value"
+        }
+        c(rule, list(label = de_rule_label(rule, adjusted_p = adjusted_p)))
+    })
+
+    # ============================================================
     # VALIDATION
     # ============================================================
 

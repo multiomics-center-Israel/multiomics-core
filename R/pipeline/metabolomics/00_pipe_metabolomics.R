@@ -67,14 +67,16 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   # BASE TARGETS — always included (both modes)
   # ==================================================================
   base_targets <- list(
+    # An ordinary value, not format = "file": the targets below write into
+    # this folder, so tracking its contents would rerun everything downstream
+    # on each run. A target's own output files are tracked by that target.
     tar_target(
       metab_out_dir,
       {
         d <- get_mode_out_dir(run_dir, "metabolomics")
         ensure_dir(d)
         d
-      },
-      format = "file"
+      }
     ),
     tar_target(
       metab_input_files,

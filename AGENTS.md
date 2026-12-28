@@ -35,6 +35,9 @@ Read these rather than duplicating their rules:
   using the underlying statistical package, a reference implementation, or a
   small example with known expected results. Do not rely exclusively on
   implementation-authored tests.
+- For bug fixes and changed expected test values, verify that the author provided
+  the evidence required by CLAUDE.md's "Regression tests" section. Report
+  missing or unconvincing evidence as a finding.
 - Distinguish static findings, experimentally verified results and checks
   not run. Limit conclusions to the tested scope. Passing tests alone do not
   establish scientific validity.

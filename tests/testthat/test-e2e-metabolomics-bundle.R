@@ -45,4 +45,26 @@ test_that("a single-omics metabolomics run writes a valid bundle through tar_mak
   expect_identical(b$parts$de$contrasts$label, names(de$de_tables))
   expect_identical(nrow(list_omics_bundles(file.path(res$proj, res$config$paths$out),
                                            omics = "metabolomics")), 1L)
+
+  # An unchanged rerun of the same store executes nothing: the bundle and every
+  # input it is built from, the output-folder target included, are skipped, so
+  # no second bundle is written. metab_de_res writes its plots into the output
+  # folder, which used to put it out of date on every rerun.
+  e2e_expect_cached_rerun(res, "metab_bundle", "metabolomics",
+                          upstream = c("metab_out_dir", "metab_pre", "metab_de_res",
+                                       "metab_enrichment_res"))
+
+  # An explicitly tracked output is still tracked: with the bundle folder moved
+  # away the bundle target is out of date, and with it back it is not.
+  outdated <- function() {
+    e2e_in_sandbox(res, function(store) {
+      targets::tar_outdated(names = tidyselect::all_of("metab_bundle"), store = store,
+                            callr_function = NULL)
+    })
+  }
+  moved <- paste0(path, "_moved")
+  expect_true(file.rename(path, moved))
+  expect_true("metab_bundle" %in% outdated())
+  expect_true(file.rename(moved, path))
+  expect_length(outdated(), 0L)
 })

@@ -235,6 +235,64 @@ run_omic_e2e <- function(config_fixture, stage_fn, target_names, config_edit = N
        config_path = cfg_path, config = cfg)
 }
 
+#' Call a {targets} function inside the sandbox of an earlier run_omic_e2e()
+#'
+#' Same working directory, config and private store as that run, so the plan
+#' is the one it built.
+#'
+#' @param res Result of \code{run_omic_e2e()}.
+#' @param fn function(store) calling {targets} against \code{store}.
+#' @return What \code{fn} returns.
+e2e_in_sandbox <- function(res, fn) {
+  withr::with_dir(res$proj, {
+    withr::local_envvar(c(MULTIOMICS_CONFIG = res$config_path))
+    fn(file.path(res$proj, "_targets_store"))
+  })
+}
+
+#' Rerun tar_make() unchanged on an earlier run_omic_e2e() store
+#'
+#' The evidence that a cached rerun executed nothing is the rerun's own
+#' progress record: every target it visited reads "skipped".
+#'
+#' @param res Result of \code{run_omic_e2e()}.
+#' @param target_names Targets to make, as in the first run.
+#' @return data.frame(name, progress) from \code{targets::tar_progress()} for
+#'   the rerun.
+e2e_rerun <- function(res, target_names) {
+  e2e_in_sandbox(res, function(store) {
+    suppressMessages(targets::tar_make(
+      names          = tidyselect::all_of(target_names),
+      store          = store,
+      callr_function = NULL,
+      reporter       = "silent"
+    ))
+    as.data.frame(targets::tar_progress(store = store))
+  })
+}
+
+#' Check that an unchanged rerun executed nothing and kept its bundle
+#'
+#' @param res Result of \code{run_omic_e2e()} that built \code{bundle_target}.
+#' @param bundle_target Name of the bundle target (e.g. "metab_bundle").
+#' @param omics Bundle omics name, for \code{list_omics_bundles()}.
+#' @param upstream Targets the bundle is built from (its scientific inputs and
+#'   the output-folder target), which must be among those the rerun visited,
+#'   and skipped.
+#' @return The rerun's progress record, invisibly.
+e2e_expect_cached_rerun <- function(res, bundle_target, omics, upstream) {
+  first <- res$values[[bundle_target]]
+  prog  <- e2e_rerun(res, bundle_target)
+  testthat::expect_true(all(c(bundle_target, upstream) %in% prog$name))
+  executed <- prog$name[prog$progress != "skipped"]
+  testthat::expect_identical(executed, character(0))
+  now <- e2e_in_sandbox(res, function(store) targets::tar_read_raw(bundle_target, store = store))
+  testthat::expect_identical(now, first)
+  testthat::expect_identical(
+    nrow(list_omics_bundles(file.path(res$proj, res$config$paths$out), omics = omics)), 1L)
+  invisible(prog)
+}
+
 #' Extract the feature-id column from a DE summary_df, tolerating naming
 #' differences across omics (metabolomics uses `feature_id`; rnaseq/proteomics
 #' use `FeatureID`).

@@ -2,15 +2,17 @@
 pipe_proteomics <- function(skip_outputs = FALSE) {
   # ---- Core targets — always needed (multiomics depends on these) ----
   targets <- list(
-    # ---- output dir (create once, targets tracks it as a file path) ----
+    # ---- output dir ----
+    # An ordinary value, not format = "file": the targets below write into
+    # this folder, so tracking its contents would rerun everything downstream
+    # on each run. A target's own output files are tracked by that target.
     tar_target(
       prot_out_dir,
       {
         d <- get_mode_out_dir(run_dir, "proteomics")
         ensure_dir(d)
         d
-      },
-      format = "file"
+      }
     ),
     
     # ---- declare input files as file targets (so changes retrigger) ----

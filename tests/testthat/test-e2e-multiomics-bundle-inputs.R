@@ -1,14 +1,17 @@
 # tests/testthat/test-e2e-multiomics-bundle-inputs.R
 #
-# End-to-end check of multi-omics bundle mode (MVP WP3): a proteomics and a
-# metabolomics bundle are built from the shipped synthetic data by two
-# single-omics runs, then a bundle-only multi-omics config selects them and
+# End-to-end check of multi-omics bundle mode (MVP WP3): a proteomics, a
+# metabolomics and a lipidomics bundle are built from the shipped synthetic
+# data by three single-omics runs, then a bundle-only multi-omics config
+# selects them and
 # tar_make() builds the inputs -- sample links, contrasts, the union MAE and
 # the standardized DE tables -- and runs the data-driven engines (WP4a), each
 # recording its status. This is an integration test, not an orchestration
 # one: at least one engine must actually integrate the real bundles; DIABLO
 # and SNF, when installed, must each do so; every other installed engine must
 # run or name a data reason for not running.
+# The WP3 inputs (links, contrasts, MAE, DE) are checked first and on their
+# own; an engine is validated only by an "ok" status, never by a skip.
 # Each engine's status is printed (synthetic shipped data only).
 #
 # Heavy + opt-in: set RUN_E2E_OMICS=1. Kept in its own file so it can be run
@@ -26,8 +29,12 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
   metab <- run_omic_e2e("e2e_metabolomics_config.yaml",
                         e2e_stage_shipped("example_metabolomics/metabolomics", "metabolomics"),
                         c("metab_bundle", "metab_de_res"))
+  lipid <- run_omic_e2e("e2e_lipidomics_config.yaml",
+                        e2e_stage_shipped("example_lipidomics/lipidomics", "lipidomics"),
+                        c("lipid_bundle", "lipid_de_res", "lipid_pre_bio"))
   paths <- c(proteomics = prot$values[["prot_bundle"]],
-             metabolomics = metab$values[["metab_bundle"]])
+             metabolomics = metab$values[["metab_bundle"]],
+             lipidomics = lipid$values[["lipid_bundle"]])
 
   res <- run_omic_e2e(
     "e2e_multiomics_bundles_config.yaml",
@@ -42,23 +49,40 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
 
   b <- res$values[["multiomics_bundles"]]
   expect_identical(b$provenance$bundle_id, basename(unname(paths)))
-  expect_identical(b$organism$per_omics$source, c("recorded", "declared"))
+  # A lipidomics run records no organism; the config declares it.
+  expect_identical(b$organism$per_omics$source, c("recorded", "declared", "declared"))
 
   # The shipped datasets name their samples alike, so they link without a map.
   links <- res$values[["multiomics_sample_links"]]$links
   expect_setequal(links$sample_id[links$omics == "proteomics"],
                   links$sample_id[links$omics == "metabolomics"])
+  # Lipidomics: its biological samples, every one of them, as their own
+  # canonical IDs; they include the samples the other omics measured.
+  lipid_pre <- lipid$values[["lipid_pre_bio"]]
+  li <- links[links$omics == "lipidomics", ]
+  expect_identical(li$sample_id, colnames(lipid_pre$expr_work))
+  expect_identical(li$canonical_id, li$sample_id)
+  expect_true(all(links$canonical_id[links$omics == "metabolomics"] %in% li$canonical_id))
 
   ct <- res$values[["multiomics_contrasts"]]
-  expect_identical(nrow(ct), 2L)
-  expect_identical(ct$direction_source, c("recorded", "recorded"))
+  expect_identical(nrow(ct), 3L)
+  expect_identical(ct$direction_source, c("recorded", "recorded", "recorded"))
   expect_length(unique(ct$numerator), 1L)
 
   mae <- res$values[["multiomics_mae"]]
   ex <- MultiAssayExperiment::experiments(mae)
-  expect_named(ex, c("proteomics", "metabolomics"))
+  expect_named(ex, c("proteomics", "metabolomics", "lipidomics"))
   expect_identical(nrow(as.data.frame(MultiAssayExperiment::sampleMap(mae))),
-                   ncol(ex$proteomics) + ncol(ex$metabolomics))
+                   ncol(ex$proteomics) + ncol(ex$metabolomics) + ncol(ex$lipidomics))
+  # The lipidomics assay is the exported matrix, missing values as they are,
+  # and each lipid keeps its own annotation.
+  expect_identical(SummarizedExperiment::assay(ex$lipidomics, "expr"),
+                   b$bundles$lipidomics$pre$expr_work)
+  rd <- as.data.frame(SummarizedExperiment::rowData(ex$lipidomics))
+  expect_identical(rownames(rd), as.character(lipid_pre$row_data$feature_id))
+  for (cn in c("feature_id", "Name", "lipid_class")) {
+    expect_identical(rd[[cn]], lipid_pre$row_data[[cn]], info = cn)
+  }
 
   de <- res$values[["multiomics_de_std"]]
   expect_length(de, 1L)
@@ -66,6 +90,14 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
   expect_identical(de[[1]]$proteomics$log2fc,
                    prot$values[["prot_de_res"]]$summary_df[[paste0("log2FC.imputs.", sfx)]][
                      !is.na(prot$values[["prot_de_res"]]$summary_df[[paste0("pvalue.imputs.", sfx)]])])
+  # Lipidomics DE exactly as its run stored it, untested lipids left out.
+  ltab <- lipid$values[["lipid_de_res"]]$de_tables[[ct$label[ct$omics == "lipidomics"]]]
+  tested <- !is.na(ltab$P.Value)
+  got <- de[[1]]$lipidomics
+  expect_identical(got$feature_id, ltab$feature_id[tested])
+  expect_identical(got$log2fc, ltab$logFC[tested])
+  expect_identical(got$pvalue, ltab$P.Value[tested])
+  expect_identical(got$padj, ltab$adj.P.Val[tested])
 
   # Engines: one status record each; skipped ones say why; MOFA2, when it ran,
   # kept every canonical sample and wrote its model file.

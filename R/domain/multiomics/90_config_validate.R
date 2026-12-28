@@ -294,7 +294,7 @@ validate_multiomics_config <- function(multiomics_cfg) {
 #' @param multiomics_cfg \code{config$modes$multiomics}.
 #' @return TRUE (invisibly); stops on the first problem.
 validate_multiomics_bundle_config <- function(multiomics_cfg) {
-    omics_names <- c("rnaseq", "proteomics", "metabolomics")
+    omics_names <- c("rnaseq", "proteomics", "metabolomics", "lipidomics")
     one_string <- function(x) is.character(x) && length(x) == 1 && !is.na(x) && nzchar(x)
     fail <- function(...) stop("config$modes$multiomics$", ..., call. = FALSE)
 

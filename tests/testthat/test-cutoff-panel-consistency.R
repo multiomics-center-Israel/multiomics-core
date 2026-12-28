@@ -141,6 +141,25 @@ test_that("p_strict sets the comparison and the label the summary line shows", {
                          strict, fixed = TRUE), loose)
 })
 
+test_that("consensus_gate changes one line, and only flagged points below the default", {
+    off <- cutoff_panel_html(default_lfc = log2(1.5))
+    on  <- cutoff_panel_html(default_lfc = log2(1.5), consensus_gate = TRUE)
+    expect_true(grepl("var CONSENSUS_GATE = false;", off, fixed = TRUE))
+    expect_true(grepl("var CONSENSUS_GATE = true;", on, fixed = TRUE))
+    # Reports that do not opt in (RNA-seq, metabolomics, lipidomics, one-run and
+    # precomputed proteomics) get the panel they had, byte for byte.
+    expect_identical(sub("var CONSENSUS_GATE = true;", "var CONSENSUS_GATE = false;",
+                         on, fixed = TRUE), off)
+    # The exemption needs the flag, and stops above the default cutoff; the
+    # gate before it still returns NS for every unflagged point.
+    expect_true(grepl(paste0("var lfcOk = Math.abs(logFC) >= lfcCut ||\n",
+                             "      (CONSENSUS_GATE && passFlag === 1 && lfcCut <= DEFAULT_LFC);"),
+                      on, fixed = TRUE))
+    expect_true(grepl("passesP(pval, pCut) && lfcOk", on, fixed = TRUE))
+    expect_true(grepl("if (passFlag !== undefined && passFlag !== 1) return \"NS\";", on,
+                      fixed = TRUE))
+})
+
 test_that("a missing adjusted p-value is never replaced by the raw one", {
     panel <- cutoff_panel_html()
     expect_true(grepl("return data.adjPval ? data.adjPval[idx] : null;", panel, fixed = TRUE))

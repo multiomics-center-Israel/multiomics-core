@@ -331,7 +331,9 @@ run_kegg_enrichment_for_omics <- function(de_data, omics_type, harmonization_res
 #' on the actual expression matrix instead.
 #'
 #' @param de_data DE result of one omics.
-#' @param omics_type "transcriptomics", "proteomics" or "metabolomics".
+#' @param omics_type "transcriptomics", "proteomics", "metabolomics" or
+#'   "lipidomics". Lipidomics DE comes from the metabolomics engines, so its
+#'   tables have the same columns and are read the same way.
 #' @param harmonization_res Harmonization result (proteomics ID map and limma
 #'   fallback), or NULL.
 #' @param ... Passed to \code{extract_proteomics_de_tables()} for proteomics;
@@ -367,7 +369,7 @@ extract_de_tables <- function(de_data, omics_type, harmonization_res = NULL, ...
         # Use precomputed DE from summary_df, mapping numeric IDs to UniProt
         tables <- extract_proteomics_de_tables(de_data, harmonization_res, ...)
 
-    } else if (omics_type == "metabolomics") {
+    } else if (omics_type %in% c("metabolomics", "lipidomics")) {
         # Which test produced `statistic` decides whether it can be carried at
         # all. limma and the two t-tests store a signed, zero-centred t; the
         # supported `wilcoxon` method stores wilcox.test()'s W, which is

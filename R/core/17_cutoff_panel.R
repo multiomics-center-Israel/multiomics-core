@@ -24,13 +24,22 @@
 #'                      p <= cutoff. The panel classifies, and labels its rule,
 #'                      with the same comparison so that its default state
 #'                      reproduces the pipeline exactly at the boundary.
+#' @param consensus_gate Logical; TRUE when the registered \code{passFlag} is
+#'                      a vote across imputation runs whose fold-change cutoff
+#'                      was applied within each run, never to the pooled log2FC
+#'                      the plots show (proteomics multiple imputation). A
+#'                      flagged point then passes the fold-change test at any
+#'                      cutoff up to the default, so the default state and
+#'                      Reset reproduce the pipeline's calls; a stricter cutoff
+#'                      still narrows on the pooled value. FALSE (the default)
+#'                      changes nothing.
 #' @return Raw HTML string (use cat(...) in an asis chunk)
 #' @examples
 #' html <- cutoff_panel_html(default_lfc = log2(1.5), default_p = 0.05,
 #'                           default_ptype = "padj", p_strict = TRUE)
 cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
                                default_ptype = "padj", note = NULL,
-                               p_strict = FALSE) {
+                               p_strict = FALSE, consensus_gate = FALSE) {
   note_html <- if (is.null(note)) {
     "Note: All primary analyses (DE tables, enrichment, exports) use the cutoffs configured at pipeline run-time. Adjusting the controls here only affects the interactive Volcano / MA plots and the live counts above."
   } else {
@@ -46,6 +55,7 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   lfc_js   <- cutoff_js_number(default_lfc)
   p_js     <- cutoff_js_number(default_p)
   strict_js <- if (isTRUE(p_strict)) "true" else "false"
+  consensus_js <- if (isTRUE(consensus_gate)) "true" else "false"
   ptype    <- match.arg(default_ptype, c("pval", "padj"))
   pval_checked <- if (ptype == "pval") "checked" else ""
   padj_checked <- if (ptype == "padj") "checked" else ""
@@ -164,6 +174,8 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   // p < cutoff (true) or p <= cutoff (false): the comparison of the pipeline
   // behind this report.
   var P_STRICT      = ', strict_js, ';
+  // The pass flag is a vote across imputation runs (see classify()).
+  var CONSENSUS_GATE = ', consensus_js, ';
   var currentLfc    = DEFAULT_LFC;
   var currentPval   = DEFAULT_PVAL;
   var currentPtype  = DEFAULT_PTYPE;  // "pval" or "padj"
@@ -290,10 +302,17 @@ cutoff_panel_html <- function(default_lfc = 1, default_p = 0.05,
   // means "did not pass". Treating null as "no flag available" let a feature
   // qualify on its p-value alone and made the live counts disagree with the
   // static table by one.
+  //
+  // Under a consensus gate the pipeline applied the fold-change cutoff within
+  // each imputation run, never to the pooled log2FC registered here. Up to the
+  // default cutoff a flagged point therefore passes that test, so the default
+  // state and Reset show the calls of the pipeline; a stricter cutoff narrows on
+  // the pooled value. The gate itself never opens.
   function classify(logFC, pval, lfcCut, pCut, passFlag) {
     if (passFlag !== undefined && passFlag !== 1) return "NS";
-    if (pval !== null && pval !== undefined && !isNaN(pval) && passesP(pval, pCut) &&
-        Math.abs(logFC) >= lfcCut) {
+    var lfcOk = Math.abs(logFC) >= lfcCut ||
+      (CONSENSUS_GATE && passFlag === 1 && lfcCut <= DEFAULT_LFC);
+    if (pval !== null && pval !== undefined && !isNaN(pval) && passesP(pval, pCut) && lfcOk) {
       // An exact zero is "Up", as the pipelines store it (signed linear FC +1).
       return logFC >= 0 ? "Up" : "Down";
     }

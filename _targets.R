@@ -168,8 +168,9 @@ list(
       mode_targets <- c(mode_targets, pipe_metabolomics(chosen_norm = met_chosen, skip_outputs = has_multiomics, mummichog_enabled = met_mcg, reference_files = met_refs))
     }
 
-    # Lipidomics is a standalone mode: it is not an input of the multi-omics
-    # integration, so it always runs in full.
+    # Lipidomics is a standalone mode: it is not an input of the legacy
+    # multi-omics route, so it always runs in full. Bundle mode reads its
+    # bundle in a separate run.
     if (!is.null(cfg_raw$modes$lipidomics))   mode_targets <- c(mode_targets, pipe_lipidomics())
 
     # Multi-omics integration pipeline (runs AFTER single-omics pipelines)

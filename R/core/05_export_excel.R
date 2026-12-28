@@ -103,6 +103,32 @@ de_fc_cutoff <- function(de_cfg, mode = NULL) {
     list(log2fc_cutoff = log2(linear_fc), linear_fc_cutoff = linear_fc)
 }
 
+#' The significance rule of a DE run, as a phrase
+#'
+#' Describes thresholds a DE step has already resolved; it decides nothing.
+#'
+#' @param thresholds list(p_cutoff, log2fc_cutoff, linear_fc_cutoff,
+#'   use_adjusted_p), e.g. \code{lipid_de_thresholds()}.
+#' @param html Logical; TRUE writes the comparison signs as HTML entities.
+#' @param adjusted_p Name of the adjusted p-value when \code{use_adjusted_p}
+#'   is TRUE. Pass another wording when the adjustment method is not known
+#'   to be Benjamini-Hochberg (e.g. p-values supplied by an input table).
+#' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
+#'   and |log2 fold change| >= 0.585 (fold change >= 1.5)".
+#' @examples
+#' de_rule_label(list(p_cutoff = 0.05, log2fc_cutoff = log2(1.5),
+#'                    linear_fc_cutoff = 1.5, use_adjusted_p = FALSE))
+de_rule_label <- function(thresholds, html = FALSE,
+                          adjusted_p = "Benjamini-Hochberg adjusted p-value") {
+    lt <- if (html) "&lt;" else "<"
+    ge <- if (html) "&ge;" else ">="
+    sprintf("%s %s %s and |log2 fold change| %s %s (fold change %s %s)",
+            if (isTRUE(thresholds$use_adjusted_p)) adjusted_p else "raw p-value",
+            lt, format(thresholds$p_cutoff),
+            ge, format(signif(thresholds$log2fc_cutoff, 3)),
+            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+}
+
 #' Drop worksheet relationships for parts openxlsx never writes
 #'
 #' \code{openxlsx::addWorksheet()} registers a drawing relationship, a

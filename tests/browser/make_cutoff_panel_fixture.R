@@ -123,6 +123,34 @@ write_page(
     sep = "\n"),
   list(note = "consensus gate"))
 
+# 3b. Proteomics multiple imputation (consensus_gate = TRUE). The fold-change
+#     cutoff was applied within each run, so a consensus call can show a
+#     pooled log2FC under the cutoff (C1: log2(1.4)); Reset must still call it.
+consensus <- data.frame(
+  name     = c("C1", "C2", "C3", "C4"),
+  logFC    = c(log2(1.4), -2, 2, 1),
+  avgExpr  = c(20, 21, 22, 23),
+  pval     = c(0.001, 0.005, 0.0001, 0.01),
+  adjPval  = c(0.01, 0.02, 0.001, 0.05),
+  passFlag = c(1, 1, NA, 1),
+  stringsAsFactors = FALSE)
+# C1  consensus call, pooled fold change under the cutoff
+# C2  consensus call, down
+# C3  failed the consensus: never significant, whatever the controls say
+# C4  consensus call, adjusted p exactly on the cutoff (p <= cutoff here)
+write_page(
+  "consensus_reset.html",
+  cutoff_panel_html(LFC_CUT, P_CUT, default_ptype = "padj", consensus_gate = TRUE),
+  paste(
+    "<div id=\"volcano_plot_cons\" class=\"js-plotly-plot\"></div>",
+    cutoff_register_plot("volcano_plot_cons", consensus[, c("name", "logFC", "pval", "adjPval",
+                                                           "passFlag")],
+                         "volcano", "Protein", "A_vs_B"),
+    "<div id=\"ma_plot_cons\" class=\"js-plotly-plot\"></div>",
+    cutoff_register_plot("ma_plot_cons", consensus, "ma", "Protein", "A_vs_B"),
+    sep = "\n"),
+  list(expected = list(C1 = "Up", C2 = "Down", C3 = "NS", C4 = "Up")))
+
 # 4. No adjusted p-values and a raw-p run: the adjusted option is disabled.
 write_page(
   "no_adjusted.html",
