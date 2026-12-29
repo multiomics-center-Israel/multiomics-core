@@ -188,8 +188,9 @@ fake_mofa <- function(mae, config, out_dir, keep_missing, hdf5_path, ..., n = 3)
                                         dimnames = list(rownames(se), f)))
     scores <- matrix(seq_len(n * length(ids)) / 10, ncol = n, dimnames = list(NULL, f))
     list(factors = data.frame(sample_id = ids, scores, condition = "x"), weights = w,
-         variance_explained = data.frame(view = names(ex), matrix(1, length(ex), n,
-                                                                  dimnames = list(NULL, f))),
+         # As extract_mofa_results() builds it: factors in rows, headed "view".
+         variance_explained = data.frame(view = f, matrix(seq_len(n * length(ex)), n,
+                                                          dimnames = list(NULL, names(ex)))),
          top_features = extract_top_mofa_features(w, 5))
 }
 
@@ -222,4 +223,18 @@ facts_of <- function(x, run) {
 need_engines <- function() {
     skip_if_not_installed("mixOmics")
     skip_if_not_installed("SNFtool")
+}
+
+# Leaves in a two-layer, two-factor run what an older run with four layers and
+# three factors would have written.
+add_stale_files <- function(run) {
+    at <- function(...) file.path(run, "integration", ...)
+    file.create(at("mofa", c("mofa_factors_1_3.png", "mofa_top_weights_lipidomics.png",
+                             "mofa_top_weights_metabolomics_genesymbol.png")))
+    writeLines("x", at("mofa", "mofa_weights_lipidomics.csv"))
+    # Sorts before the current layers' files, and has a third component.
+    utils::write.csv(data.frame(comp1 = 1, comp2 = 2, comp3 = 3, row.names = "OLD1"),
+                     at("diablo", "diablo_scores_lipidomics.csv"))
+    utils::write.csv(data.frame(feature = "OLDFEATURE", loading = 1, abs_loading = 1, component = "comp1"),
+                     at("diablo", "diablo_top_features_lipidomics.csv"), row.names = FALSE)
 }
