@@ -283,8 +283,8 @@ resolve_de_block <- function(meta_aligned, p_cfg, sample_col) {
 #' is the condition itself), the block adds nothing to the design and
 #' [limma::duplicateCorrelation()] sets the correlation to zero with only a
 #' warning. The fit then silently becomes an unblocked one while the run still
-#' reports blocking. This applies limma's own test (the block indicators lie in
-#' the column space of the design) before fitting, so the run stops instead.
+#' reports blocking. This applies limma's own test before fitting, through
+#' [block_encoded_in_design()], so the run stops instead.
 #' Blocks crossed with the design, and blocks nested in it with several per
 #' cell (technical replicates of several donors), pass: limma estimates a
 #' correlation for both.
@@ -295,14 +295,7 @@ resolve_de_block <- function(meta_aligned, p_cfg, sample_col) {
 #' @return `block`, invisibly, when it is not encoded in the design.
 assert_block_not_in_design <- function(design, block, block_col) {
     block <- factor(block)
-    if (nlevels(block) < 2) return(invisible(block))
-
-    qr_design <- qr(design)
-    block_dummies <- stats::model.matrix(~ block)[, -1, drop = FALSE]
-    # Rows past the design's rank hold what the design cannot explain; limma
-    # uses the same 1e-8 tolerance.
-    residual <- qr.qty(qr_design, block_dummies)[-seq_len(qr_design$rank), , drop = FALSE]
-    if (length(residual) == 0 || max(abs(residual)) < 1e-8) {
+    if (block_encoded_in_design(design, block)) {
         stop("de$block_col '", block_col, "' is already encoded in the design: the ",
              "conditions (and batch, if modelled) tell every block apart, e.g. one ",
              "block per condition.\n",
