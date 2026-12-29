@@ -15,6 +15,7 @@
     list("MOFA2", "mofa2", "scale_views", "Scale layers to unit variance", TRUE),
     list("DIABLO", "diablo", "ncomp", "Number of components", 2),
     list("DIABLO", "diablo", "design_matrix", "Between-layer design", "full"),
+    list("DIABLO", "diablo", "circos_cutoff", "Circos plot similarity cutoff", 0.7),
     list("SNF", "snf", "K", "Number of neighbors (K)", 20),
     list("SNF", "snf", "alpha", "Alpha", 0.5),
     list("SNF", "snf", "T", "Fusion iterations (T)", 20),

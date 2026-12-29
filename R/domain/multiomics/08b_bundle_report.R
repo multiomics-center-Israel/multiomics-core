@@ -4,7 +4,8 @@
 # and upstream records of the selected bundles, as plain tables. The template
 # (report_template_multiomics_bundles.Rmd) only displays them. Nothing here
 # recomputes a result or decides a rule; what a bundle did not record is
-# reported as not recorded. What the engines did is in 08c_engine_records.R.
+# reported as not recorded. What the engines did is in 08c_engine_records.R, and
+# their result tables in 08d_engine_results.R.
 
 .BUNDLE_REPORT_TEMPLATE <- "report_template_multiomics_bundles.Rmd"
 
@@ -37,7 +38,8 @@
 #'   \code{samples} (see \code{bundle_sample_facts()}), \code{inputs},
 #'   \code{design}, \code{checks}, \code{contrasts} (table, excluded, absent),
 #'   \code{settings}, \code{records}, \code{features}, \code{filtering},
-#'   \code{outputs}, \code{provenance} and \code{code}.
+#'   \code{outputs}, \code{run_dir}, \code{results}, \code{comparison},
+#'   \code{provenance} and \code{code}.
 bundle_report_facts <- function(loaded, linked, contrasts, mae, records, config,
                                 integration_dir, seeds, code = bundle_provenance()) {
     samples <- bundle_sample_facts(linked, mae, config)
@@ -61,6 +63,9 @@ bundle_report_facts <- function(loaded, linked, contrasts, mae, records, config,
         features   = selected_feature_table(features, records, linked, n_input),
         filtering  = features,
         outputs    = engine_output_table(records, integration_dir),
+        run_dir    = dirname(integration_dir),
+        results    = engine_result_tables(records, integration_dir, samples),
+        comparison = engine_comparison_table(records),
         provenance = bundle_provenance_table(loaded),
         code       = code)
 }

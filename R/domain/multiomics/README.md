@@ -67,6 +67,7 @@ R/pipeline/multiomics/ → {targets} orchestration
 | `08_report.R` | Multi-omics HTML report generation |
 | `08b_bundle_report.R` | Bundle route: facts for the report from the bundles, samples and contrasts |
 | `08c_engine_records.R` | Bundle route: what the engines recorded (status, features, settings, files) |
+| `08d_engine_results.R` | Bundle route: the completed engines' result tables, read for the report |
 | `report_template_multiomics_bundles.Rmd` | Bundle route: report template; displays the facts, computes nothing |
 | `90_config_validate.R` | Config validation for multi-omics mode |
 
@@ -245,12 +246,13 @@ multiomics/
 
 ### Bundle-mode report
 
-`multiomics_report` writes `multiomics/report_multiomics.html`: inputs, sample availability, engine status, selected features, output files, methods and provenance. The engines' own plots and result tables are not in it yet; they are listed and linked.
+`multiomics_report` writes `multiomics/report_multiomics.html`: inputs, sample availability, engine status, selected features, a results tab per engine (its own plots and tables), a descriptive cross-method summary, output files, methods and provenance.
 
 - `integration/engine_status.csv` alone decides which engines have results. Files left in the folder of an engine that did not complete are counted, not listed.
 - The status is re-read on every run, so the report is written again after an engine fails and never keeps showing its earlier success.
 - No engine target depends on the report, so changing the report or its template reruns no engine.
 - An output of a completed engine is written, missing, or not applicable (a plot of a factor the model does not have). Only written ones are linked, relative to the report's folder; the report itself stays self-contained.
+- Results are shown as the engines wrote them. The cross-method summary places the methods side by side; it computes no consensus, agreement score or test.
 - Contrasts are shown by their levels (`Trt_vs_Ctl`), not by the internal canonical key.
 - A layer's paired or blocked DE is reported as its own. The engines do not model pairing, and pairing across layers counts as compared only when its variable is declared in `samples.biological`.
 - Settings are shown as requested, and as used only where the run recorded it. Anything without a record is shown as "Not recorded".

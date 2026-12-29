@@ -188,8 +188,9 @@ fake_mofa <- function(mae, config, out_dir, keep_missing, hdf5_path, ..., n = 3)
                                         dimnames = list(rownames(se), f)))
     scores <- matrix(seq_len(n * length(ids)) / 10, ncol = n, dimnames = list(NULL, f))
     list(factors = data.frame(sample_id = ids, scores, condition = "x"), weights = w,
-         variance_explained = data.frame(view = names(ex), matrix(1, length(ex), n,
-                                                                  dimnames = list(NULL, f))),
+         # As extract_mofa_results() builds it: factors in rows, headed "view".
+         variance_explained = data.frame(view = f, matrix(seq_len(n * length(ex)), n,
+                                                          dimnames = list(NULL, names(ex)))),
          top_features = extract_top_mofa_features(w, 5))
 }
 

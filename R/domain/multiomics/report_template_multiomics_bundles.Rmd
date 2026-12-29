@@ -40,7 +40,9 @@ is_ok   <- stats::setNames(records$status == "ok", records$engine)
 # is escaped here.
 make_dt <- function(df, caption, pageLength = 10, html_cols = character(0)) {
   file <- gsub("[^a-zA-Z0-9]+", "_", caption)
-  DT::datatable(
+  decimals <- names(df)[vapply(df, is.double, logical(1))]
+  # Rounded on screen only: "export" makes the download take the full value.
+  DT::formatSignif(columns = decimals, digits = 4, table = DT::datatable(
     df, caption = caption, extensions = "Buttons", rownames = FALSE,
     escape = which(!names(df) %in% html_cols),
     class = "compact stripe hover",
@@ -48,9 +50,10 @@ make_dt <- function(df, caption, pageLength = 10, html_cols = character(0)) {
       scrollX = TRUE, pageLength = pageLength, dom = "Bfrtip",
       # Every page goes into the download, not only the one shown.
       buttons = lapply(c("csv", "excel"), function(type) {
-        list(extend = type, filename = file, exportOptions = list(modifier = list(page = "all")))
+        list(extend = type, filename = file, exportOptions = list(modifier = list(page = "all"),
+                                                                      orthogonal = "export"))
       }))
-  )
+  ))
 }
 
 # Small static table. Built as HTML with its text escaped, so a name holding
@@ -58,6 +61,35 @@ make_dt <- function(df, caption, pageLength = 10, html_cols = character(0)) {
 make_table <- function(df) {
   htmltools::HTML(knitr::kable(df, format = "html", escape = TRUE, row.names = FALSE,
                                table.attr = "class=\"table table-striped table-condensed\""))
+}
+
+# One engine plot, embedded, or why it is not there. The output table decides:
+# it lists files of completed engines only, and says which were written.
+show_plot <- function(file, legend) {
+  f <- facts$outputs$files
+  i <- match(file, basename(f$File))
+  state <- if (is.na(i)) "Missing" else f$Availability[i]
+  if (state == "Written") {
+    uri <- knitr::image_uri(file.path(facts$run_dir, f$File[i]))
+    cat(sprintf("<p class='text-center'><img src=\"%s\" alt=\"%s\" style=\"max-width:100%%\"></p>\n<p class='text-center text-muted'><em>%s</em></p>\n\n",
+                uri, f$Contents[i], legend))
+  } else if (state == "Missing") {
+    cat("<div class='alert alert-warning'>This plot is missing (<code>", htmltools::htmlEscape(file), "</code>), although the engine completed.</div>\n\n", sep = "")
+  } else cat("*", state, "*\n\n", sep = "")
+}
+
+show_table <- function(df, caption) {
+  if (!is.null(df)) return(make_dt(df, caption))
+  htmltools::div(class = "alert alert-warning", paste0(
+    caption, ": the result file is missing or cannot be read, although the engine completed."))
+}
+
+no_result <- function(engine) {
+  r <- records[records$engine == engine, ]
+  cat("<div class='alert alert-info'>", engine, " has no result in this run: ",
+      tolower(status_text(r$status)), ".",
+      if (!is.na(r$reason)) paste0(" Reason: ", htmltools::htmlEscape(r$reason), "."),
+      "</div>\n\n", sep = "")
 }
 
 or_not_recorded <- function(x) ifelse(is.na(x) | !nzchar(x), "Not recorded", x)
@@ -259,6 +291,253 @@ if (nrow(facts$filtering) > 0) {
 } else {
   cat("No engine recorded feature counts in this run.\n\n")
 }
+```
+
+# Integration Results {.tabset}
+
+```{r results-setup, include=FALSE}
+res <- facts$results
+```
+
+## MOFA2 {.tabset}
+
+```{r mofa-status, results='asis', eval=!is_ok[["MOFA2"]]}
+no_result("MOFA2")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+MOFA2 describes the samples with a few latent factors. A factor can be active in one layer or
+shared by several. The condition labels are not used in the fit; they only color the plots.
+
+### Variance explained
+```
+
+```{r mofa-variance, results='asis', eval=is_ok[["MOFA2"]]}
+show_plot("mofa_variance_heatmap.png", "Percentage of each layer's variance that each factor explains.")
+```
+
+```{r mofa-variance-table, eval=is_ok[["MOFA2"]]}
+show_table(res$MOFA2$variance, "MOFA2 variance explained (percent)")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+A factor with clear values in several layers describes variation they share. The percentages
+describe the fit to these samples. A high value does not say what causes the variation, or that it
+is related to the condition.
+
+### Factor plots {.tabset}
+
+#### Factor 1 vs 2
+```
+
+```{r mofa-f12, results='asis', eval=is_ok[["MOFA2"]]}
+show_plot("mofa_factors_1_2.png", "One point per canonical sample, colored by condition.")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+#### With sample names
+```
+
+```{r mofa-f12-names, results='asis', eval=is_ok[["MOFA2"]]}
+show_plot("mofa_factors_1_2_labeled.png", "The same scores, labeled with the canonical sample IDs.")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+#### Factor 1 vs 3
+```
+
+```{r mofa-f13, results='asis', eval=is_ok[["MOFA2"]]}
+show_plot("mofa_factors_1_3.png", "One point per canonical sample, colored by condition.")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+#### Factor values
+```
+
+```{r mofa-scores, eval=is_ok[["MOFA2"]]}
+show_table(res$MOFA2$scores, "MOFA2 factor values")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+A sample that a layer did not measure is placed by the layers that did measure it.
+
+### Weights {.tabset}
+```
+
+```{r mofa-weight-plots, results='asis', eval=is_ok[["MOFA2"]]}
+f <- facts$outputs$files
+for (file in basename(f$File[f$Engine == "MOFA2" & f$Contents == "Top weights per layer"])) {
+  layer <- sub("^mofa_top_weights_(.*)\\.png$", "\\1", file)
+  cat("#### ", sub("_genesymbol", " (gene symbols)", tools::toTitleCase(htmltools::htmlEscape(layer))), "\n\n", sep = "")
+  show_plot(file, "The 20 features with the highest absolute weight, for up to three factors. Red: positive weight; blue: negative.")
+}
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+#### Table of top weights
+```
+
+```{r mofa-weights-table, eval=is_ok[["MOFA2"]]}
+show_table(res$MOFA2$weights, "MOFA2 top weights")
+```
+
+```{asis, echo=is_ok[["MOFA2"]]}
+Up to 50 features per layer and factor, ranked by absolute weight. The weights of every feature
+are in the `mofa_weights_<layer>.csv` files under Output Files.
+
+**Reading weights.** A weight says how strongly a feature follows a factor. Features with the same
+sign change in the same direction along the factor, and features with opposite signs change in
+opposite directions. The sign of a whole factor is arbitrary: turning the factor and all its weights
+around gives the same model. Compare weights within one layer and factor, not between layers. A
+weight is not a fold change or a significance test.
+
+**Names.** Plots shorten long names; the table holds the full feature ID and name.
+```
+
+## DIABLO {.tabset}
+
+```{r diablo-status, results='asis', eval=!is_ok[["DIABLO"]]}
+no_result("DIABLO")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+DIABLO finds components that separate the conditions and are correlated between layers. The
+condition labels are part of the fit.
+
+### Sample scores
+```
+
+```{r diablo-scores-plot, results='asis', eval=is_ok[["DIABLO"]]}
+show_plot("diablo_sample_plot.png", "In-sample latent scores on components 1 and 2, one panel per layer, colored by condition.")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+The model was fitted to separate these samples by condition, so separation is expected here and
+does not establish predictive performance.
+```
+
+```{r diablo-scores-table, eval=is_ok[["DIABLO"]]}
+show_table(res$DIABLO$scores, "DIABLO sample scores")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+### Loadings
+```
+
+```{r diablo-loadings-table, eval=is_ok[["DIABLO"]]}
+show_table(res$DIABLO$loadings, "DIABLO top loadings")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+Up to 50 features per layer and component, ranked by absolute loading.
+
+**Reading loadings.** A loading is the feature's coefficient in the component of its layer. A
+feature with a high absolute loading contributes more to that component. The model is not sparse:
+every selected feature has a loading, and the ranking is not a feature selection. The sign gives the
+direction along the component, not an increase or decrease in one condition. A loading is not a
+significance test, evidence of differential abundance or a validated biomarker.
+
+### Feature heatmap
+```
+
+```{r diablo-heatmap, results='asis', eval=is_ok[["DIABLO"]]}
+show_plot("diablo_feature_heatmap.png", "Up to 15 features per layer with the highest absolute loading on component 1. Values are z-scores per feature; columns are the complete-case samples.")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+These features were ranked by a model that uses the condition labels, so a visible difference
+between conditions is expected. Long names are shortened; the full names are in the Loadings table.
+
+### Circos plot
+```
+
+```{r diablo-circos, results='asis', eval=is_ok[["DIABLO"]]}
+show_plot("diablo_circos.png", "The same top features, with one sector per layer. Links join features of different layers.")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
+**Reading the circos plot.** A link joins two features whose similarity is above the cutoff in
+absolute value: red is positive, blue is negative. The requested cutoff is listed under Pipeline
+Settings. mixOmics computes the similarity from the features' correlations with the DIABLO
+components. It is not the direct correlation of the two features, and it does not show regulation,
+physical interaction or cause. The outer lines show each feature's mean value per condition. No link
+means only that no similarity passed the cutoff.
+
+**Names.** In a shortened or repeated name, `#n` is the *Rank* of that feature for its layer and
+component `comp1` in the Loadings table, which holds its full ID and name.
+```
+
+## SNF {.tabset}
+
+```{r snf-status, results='asis', eval=!is_ok[["SNF"]]}
+no_result("SNF")
+```
+
+```{asis, echo=is_ok[["SNF"]]}
+SNF builds one sample-similarity network per layer, fuses them, and groups the samples in the fused
+network. The condition labels are not used; they are shown only for comparison.
+
+### Fused network
+```
+
+```{r snf-network, results='asis', eval=is_ok[["SNF"]]}
+show_plot("snf_network_heatmap.png", "Fused similarity between samples, ordered by cluster. A darker cell means more similar.")
+```
+
+```{asis, echo=is_ok[["SNF"]]}
+The diagonal, each sample with itself, is grey and left out of the color scale. The scale covers
+only this run's values, so colors cannot be compared between runs.
+
+### Silhouette
+```
+
+```{r snf-silhouette, results='asis', eval=is_ok[["SNF"]]}
+show_plot("snf_silhouette.png", "Silhouette width of each sample, grouped by cluster.")
+```
+
+```{asis, echo=is_ok[["SNF"]]}
+**Reading silhouette widths.** The width compares a sample's distance to its own cluster with its
+distance to the nearest other cluster. It lies between -1 and 1. A positive width means the sample
+is closer to its own cluster, a value near 0 that it lies between clusters, and a negative width
+that it is closer to another one. Distance here is 1 minus the fused similarity. Similarities
+between different samples are small in a fused network, so the distances are nearly equal and the
+widths are usually close to 0. General rules of thumb for "strong" or "weak" clusters therefore do
+not apply; compare widths within this run only.
+
+### Clusters
+```
+
+```{r snf-clusters, eval=is_ok[["SNF"]]}
+show_table(res$SNF$clusters, "SNF clusters")
+```
+
+```{r snf-no-widths, results='asis', eval=is_ok[["SNF"]] && !is.null(res$SNF$clusters) && !"Silhouette width" %in% names(res$SNF$clusters)}
+cat("Silhouette widths are not shown: their file is missing or does not match the cluster table.\n\n")
+```
+
+```{asis, echo=is_ok[["SNF"]]}
+The number of clusters is a setting, not something the method finds, so the samples are divided into
+that many groups even when they form no clear ones. Cluster numbers are arbitrary names. The silhouette uses the same network that
+defined the clusters, so it is not independent support for them.
+```
+
+# Cross-Method Summary
+
+```{r cross-method}
+make_table(facts$comparison)
+```
+
+The methods answer different questions, so their results are placed side by side and not combined.
+This report computes no consensus, no agreement score and no test between methods. Similar patterns
+in two methods are not independent confirmation, because both start from the same data.
+
+```{r cross-snf, results='asis', eval=!is.null(res$SNF$by_condition)}
+cat("Samples per condition and SNF cluster:\n\n")
+make_table(res$SNF$by_condition)
+```
+
+```{asis, echo=!is.null(res$SNF$by_condition)}
+This is a count of the complete-case samples, not a test. SNF did not use the conditions.
 ```
 
 # Output Files
