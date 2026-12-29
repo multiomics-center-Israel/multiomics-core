@@ -224,3 +224,17 @@ need_engines <- function() {
     skip_if_not_installed("mixOmics")
     skip_if_not_installed("SNFtool")
 }
+
+# Leaves in a two-layer, two-factor run what an older run with four layers and
+# three factors would have written.
+add_stale_files <- function(run) {
+    at <- function(...) file.path(run, "integration", ...)
+    file.create(at("mofa", c("mofa_factors_1_3.png", "mofa_top_weights_lipidomics.png",
+                             "mofa_top_weights_metabolomics_genesymbol.png")))
+    writeLines("x", at("mofa", "mofa_weights_lipidomics.csv"))
+    # Sorts before the current layers' files, and has a third component.
+    utils::write.csv(data.frame(comp1 = 1, comp2 = 2, comp3 = 3, row.names = "OLD1"),
+                     at("diablo", "diablo_scores_lipidomics.csv"))
+    utils::write.csv(data.frame(feature = "OLDFEATURE", loading = 1, abs_loading = 1, component = "comp1"),
+                     at("diablo", "diablo_top_features_lipidomics.csv"), row.names = FALSE)
+}

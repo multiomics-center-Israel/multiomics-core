@@ -60,6 +60,10 @@ test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
             expect_true(grepl(t, txt, fixed = TRUE), info = t)
         }
         expect_true(grepl("computes no consensus", txt, fixed = TRUE))
+        # Both cross-method tables are the downloadable kind.
+        for (t in c("Method_comparison", "Samples_per_condition_and_SNF_cluster")) {
+            expect_identical(lengths(regmatches(txt, gregexpr(sprintf('"filename":"%s"', t), txt))), 2L, info = t)
+        }
         # Every result file is linked, and every link leads to a file.
         links <- linked_files(txt)
         expect_setequal(links, file.path("integration", list.files(file.path(run, "integration"),
@@ -104,6 +108,35 @@ test_that("skipped and failed engines show their reason, and stale files show no
     expect_true(grepl("SNF has no result in this run: skipped", txt, fixed = TRUE))
     expect_true(grepl("MOFA2 factor values", txt, fixed = TRUE))
     expect_false(grepl("Circos plot<|Reading loadings|Silhouette<|SNF clusters|per condition and SNF cluster", txt))
+})
+
+test_that("older files of other factors and layers are neither embedded nor linked", {
+    need_engines()
+    x <- report_inputs(2)
+    run <- run_engines(x, n_factors = 2)
+    n_images <- function(txt) lengths(regmatches(txt, gregexpr("src=\"data:image/png;base64", txt)))
+    clean <- report_text(x, run)
+    add_stale_files(run)
+    txt <- report_text(x, run)
+    expect_identical(linked_files(txt), linked_files(clean))
+    expect_identical(n_images(txt), n_images(clean))
+    expect_false(grepl("OLD1|OLDFEATURE|output file\\(s\\) are missing", txt))
+    expect_true(grepl("Not from this run (layer not used)", txt, fixed = TRUE))
+})
+
+test_that("widths that cannot be matched to samples are left out, and the report says why", {
+    need_engines()
+    x <- report_inputs(2)
+    run <- run_engines(x)
+    path <- file.path(run, "integration", "snf", "snf_clusters.csv")
+    cl <- utils::read.csv(path)
+    expect_false(grepl("Silhouette widths per sample are not shown", report_text(x, run), fixed = TRUE))
+    # Two samples of one cluster swapped: the cluster columns still agree.
+    i <- which(cl$cluster == cl$cluster[duplicated(cl$cluster)][1])[1:2]
+    cl$sample_id[i] <- cl$sample_id[rev(i)]
+    utils::write.csv(cl, path, row.names = FALSE)
+    expect_true(grepl("not shown: the cluster table and the fused network do not list the same samples",
+                      report_text(x, run), fixed = TRUE))
 })
 
 test_that("missing files are named but not linked, and not applicable raises no warning", {

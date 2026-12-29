@@ -134,6 +134,20 @@ engine_feature_counts <- function(records) {
 }
 
 
+#' The layers an engine analysed, by its status record
+#'
+#' Files of any other layer in the engine's folder are not results of this run.
+#'
+#' @param records Output of \code{read_engine_records()}.
+#' @param engine Engine name.
+#' @return Character vector of assay names, in the engine's order; empty when
+#'   the record names none.
+engine_layers <- function(records, engine) {
+    n <- engine_feature_counts(records)
+    n$assay[n$engine == engine & !is.na(n$n_selected) & n$n_selected > 0]
+}
+
+
 #' Selected features per layer, one column per engine
 #'
 #' Only a completed engine analysed the features it selected; for any other
@@ -186,7 +200,7 @@ engine_settings_table <- function(config, records, integration_dir, seeds) {
     rows <- lapply(.ENGINE_SETTINGS, function(s) {
         done <- s[[1]] %in% engines_ok(records)
         used <- if (!done) paste("Engine", records$status[records$engine == s[[1]]]) else
-            engine_setting_used(s[[1]], s[[3]], integration_dir)
+            engine_setting_used(s[[1]], s[[3]], integration_dir, engine_layers(records, s[[1]]))
         row(s[[1]], s[[4]], mo$integration[[s[[2]]]][[s[[3]]]], s[[5]], used)
     })
     seed_rows <- lapply(records$engine, function(e) {
@@ -206,8 +220,8 @@ engine_settings_table <- function(config, records, integration_dir, seeds) {
 #'
 #' @inheritParams engine_result_count
 #' @return One string, "Not recorded" when no result table shows it.
-engine_setting_used <- function(engine, key, integration_dir) {
-    n <- engine_result_count(engine, key, integration_dir)
+engine_setting_used <- function(engine, key, integration_dir, layers) {
+    n <- engine_result_count(engine, key, integration_dir, layers)
     if (n > 0) paste(n, "(counted in the results)") else .NOT_RECORDED
 }
 
@@ -217,16 +231,19 @@ engine_setting_used <- function(engine, key, integration_dir) {
 #' @param engine Engine name.
 #' @param key Config key of the setting.
 #' @param integration_dir The run's \code{integration/} directory.
+#' @param layers Output of \code{engine_layers()}; DIABLO writes one score
+#'   table per layer.
 #' @return Integer; 0 when no result table shows the setting.
-engine_result_count <- function(engine, key, integration_dir) {
+engine_result_count <- function(engine, key, integration_dir, layers) {
     dir <- file.path(integration_dir, .ENGINE_DIR[[engine]])
-    header <- function(pattern) {
-        f <- list.files(dir, pattern = pattern, full.names = TRUE)
+    header <- function(files) {
+        f <- file.path(dir, files)
+        f <- f[file.exists(f)]
         if (length(f) == 0) character(0) else names(utils::read.csv(f[1], nrows = 1))
     }
     switch(paste(engine, key),
-        "MOFA2 num_factors" = sum(grepl("^Factor[0-9]+$", header("^mofa_factors\\.csv$"))),
-        "DIABLO ncomp" = sum(grepl("^comp[0-9]+$", header("^diablo_scores_.*\\.csv$"))),
+        "MOFA2 num_factors" = sum(grepl("^Factor[0-9]+$", header("mofa_factors.csv"))),
+        "DIABLO ncomp" = sum(grepl("^comp[0-9]+$", header(sprintf("diablo_scores_%s.csv", layers)))),
         "SNF n_clusters" = {
             f <- file.path(dir, "snf_clusters.csv")
             if (file.exists(f)) length(unique(utils::read.csv(f)$cluster)) else 0L
@@ -237,7 +254,9 @@ engine_result_count <- function(engine, key, integration_dir) {
 #' Files of the integration run, by engine
 #'
 #' For a completed engine, the files it writes, each present, missing, or not
-#' applicable to this run (a plot of a factor the model does not have). For any
+#' applicable to this run (a plot of a factor the model does not have). A file
+#' of a factor or layer this run does not have is an older one: it is listed,
+#' but never as "Written". For any
 #' other engine only its status record: files left in its folder are not
 #' results of this run, and are counted, not listed.
 #'
@@ -253,9 +272,8 @@ engine_output_table <- function(records, integration_dir) {
                    Availability = available, stringsAsFactors = FALSE)
     }
     as_regex <- function(name) {
-        paste0("^", sub("<layer>", "\\w+", gsub(".", "\\.", name, fixed = TRUE), fixed = TRUE), "$")
+        paste0("^", sub("<layer>", "(\\w+)", gsub(".", "\\.", name, fixed = TRUE), fixed = TRUE), "$")
     }
-    counts <- engine_feature_counts(records)
     has_summary <- file.exists(file.path(integration_dir, "engine_status.csv"))
     rows <- list(row("All", "integration/engine_status.csv", "Status record of every engine",
                      if (has_summary) "Written" else "Missing"))
@@ -274,24 +292,30 @@ engine_output_table <- function(records, integration_dir) {
             if (length(files) > 0) ignored[e] <- length(files)
             next
         }
-        layers <- counts$assay[counts$engine == e & !is.na(counts$n_selected) & counts$n_selected > 0]
-        n_factors <- if (e == "MOFA2") engine_result_count(e, "num_factors", integration_dir) else 0L
+        layers <- engine_layers(records, e)
+        n_factors <- if (e == "MOFA2") engine_result_count(e, "num_factors", integration_dir, layers) else 0L
         for (known in .ENGINE_FILES[[e]]) {
             hit <- grep(as_regex(known[[1]]), files, value = TRUE)
+            per_layer <- grepl("<layer>", known[[1]], fixed = TRUE)
             # One file per layer the engine used, so that a single missing
-            # layer is named; the pattern itself when the layers are unknown.
-            expected <- if (!grepl("<layer>", known[[1]], fixed = TRUE)) known[[1]] else
-                if (length(layers) > 0) {
-                    vapply(layers, function(l) sub("<layer>", l, known[[1]], fixed = TRUE), "",
-                           USE.NAMES = FALSE)
-                } else if (length(hit) == 0) known[[1]]
+            # layer is named; the pattern itself when no layer is recorded.
+            expected <- if (!per_layer) known[[1]] else if (length(layers) == 0) {
+                if (length(hit) == 0) known[[1]]
+            } else vapply(layers, function(l) sub("<layer>", l, known[[1]], fixed = TRUE), "",
+                          USE.NAMES = FALSE)
             absent <- setdiff(expected, hit)
-            too_few <- length(known) == 3 && n_factors > 0 && n_factors < known[[3]]
-            if (length(hit) > 0) rows <- c(rows, list(row(e, shown(hit), known[[2]], "Written")))
-            if (length(absent) > 0) rows <- c(rows, list(row(e, shown(absent), known[[2]],
-                if (too_few) {
-                    sprintf("Not applicable (only %s)", if (n_factors == 1) "one factor" else "two factors")
-                } else "Missing")))
+            if (length(known) == 3 && n_factors > 0 && n_factors < known[[3]]) {
+                # Also when the file is there: an older run had more factors.
+                rows <- c(rows, list(row(e, shown(known[[1]]), known[[2]], sprintf(
+                    "Not applicable (only %s)", if (n_factors == 1) "one factor" else "two factors"))))
+            } else {
+                # The gene-symbol weight plot belongs to its layer.
+                layer <- sub("_genesymbol$", "", sub(as_regex(known[[1]]), "\\1", hit))
+                state <- if (per_layer) ifelse(layer %in% layers, "Written", "Not from this run (layer not used)") else
+                    rep("Written", length(hit))
+                if (length(hit) > 0) rows <- c(rows, list(row(e, shown(hit), known[[2]], state)))
+                if (length(absent) > 0) rows <- c(rows, list(row(e, shown(absent), known[[2]], "Missing")))
+            }
             files <- setdiff(files, hit)
         }
         # Not a file the engine is known to write, so not vouched for.

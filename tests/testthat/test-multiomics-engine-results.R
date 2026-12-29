@@ -70,9 +70,34 @@ test_that("silhouette widths belong to the sample they are shown for", {
 test_that("widths that cannot be matched to samples are left out", {
     d <- withr::local_tempdir()
     write_table(data.frame(sample_id = c("007", "S2", "S3"), cluster = c(1, 2, 10)), d, "snf_clusters.csv")
-    write_table(data.frame(cluster = c(2, 1, 10), sil_width = c(.1, .2, .3)), d, "snf_silhouette_scores.csv")
-    r <- snf_result_tables(d, c("007" = "A", S2 = "B"))
-    expect_identical(names(r$clusters), c("Sample ID", "Condition", "Cluster"))
+    sil <- function(cluster) write_table(data.frame(cluster = cluster, sil_width = c(.1, .2, .3)),
+                                         d, "snf_silhouette_scores.csv")
+    net <- function(rows, cols = rows) utils::write.csv(
+        matrix(0.1, length(rows), length(cols), dimnames = list(rows, cols)),
+        file.path(d, "snf_fused_network.csv"))
+    ids <- c("007", "S2", "S3")
+    get <- function() snf_result_tables(d, c("007" = "A", S2 = "B"))
+    left_out <- function(why) {
+        r <- get()
+        expect_identical(names(r$clusters), c("Sample ID", "Condition", "Cluster"))
+        expect_match(r$no_widths, why)
+    }
+    left_out("silhouette file is missing")
+    sil(c(1, 2, 10))
+    left_out("fused network.* is missing")
+    # Same clusters row by row, but the network is in another sample order,
+    # holds another sample, or has rows and columns that disagree.
+    net(rev(ids)); left_out("same samples in the same order")
+    net(c("007", "S2", "S4")); left_out("same samples in the same order")
+    net(ids, rev(ids)); left_out("same samples in the same order")
+    net(ids[1:2]); left_out("same samples in the same order")
+    net(ids)
+    r <- get()
+    expect_null(r$no_widths)
+    expect_identical(r$clusters$`Silhouette width`, c(.1, .2, .3))
+    sil(c(2, 1, 10))
+    left_out("clusters in the silhouette file do not match")
+    r <- get()
     # IDs stay text; a sample without a condition is said to have none recorded.
     expect_identical(r$clusters$`Sample ID`[1], "007")
     expect_identical(r$clusters$Condition, c("A", "B", "Not recorded"))
@@ -85,7 +110,7 @@ test_that("long, repeated and missing names keep their full ID and name", {
     write_table(data.frame(feature_id = c("a", "b", "c", "a"), weight = c(3, -2, 1, 5), abs_weight = 1,
                            factor = c("Factor1", "Factor1", "Factor1", "Factor2"), view = "lipidomics",
                            original_name = c(long, long, NA, long)), d, "mofa_top_features.csv")
-    w <- mofa_result_tables(d, character(0))$weights
+    w <- mofa_result_tables(d, character(0), "lipidomics")$weights
     expect_identical(w$`Feature ID`, c("a", "b", "c", "a"))
     expect_identical(w$Name, c(long, long, "c", long))
     expect_identical(w$Rank, c(1L, 2L, 3L, 1L))
@@ -94,12 +119,50 @@ test_that("long, repeated and missing names keep their full ID and name", {
 
 test_that("missing, empty and foreign files give no table instead of an error", {
     d <- withr::local_tempdir()
-    expect_null(unlist(mofa_result_tables(d, character(0))))
+    expect_null(unlist(mofa_result_tables(d, character(0), "proteomics")))
     expect_null(unlist(diablo_result_tables(d, character(0), "proteomics")))
     file.create(file.path(d, "snf_clusters.csv"))
     writeLines("x,y\n1,2", file.path(d, "mofa_factors.csv"))
     expect_null(snf_result_tables(d, character(0))$clusters)
-    expect_null(mofa_result_tables(d, character(0))$scores)
+    expect_null(mofa_result_tables(d, character(0), "proteomics")$scores)
+})
+
+test_that("files of a factor or layer the run does not have are never shown as its results", {
+    need_engines()
+    x <- report_inputs(2)
+    run <- run_engines(x, n_factors = 2)
+    before <- facts_of(x, run)
+    add_stale_files(run)
+    f <- facts_of(x, run)
+    a <- stats::setNames(f$outputs$files$Availability, basename(f$outputs$files$File))
+    expect_identical(a[["mofa_factors_1_3.png"]], "Not applicable (only two factors)")
+    stale <- c("mofa_top_weights_lipidomics.png", "mofa_top_weights_metabolomics_genesymbol.png",
+               "mofa_weights_lipidomics.csv", "diablo_scores_lipidomics.csv",
+               "diablo_top_features_lipidomics.csv")
+    expect_identical(unique(unname(a[stale])), "Not from this run (layer not used)")
+    # The current run's own files, tables and counted settings are unaffected.
+    w <- function(o) o$File[o$Availability == "Written"]
+    expect_identical(w(f$outputs$files), w(before$outputs$files))
+    expect_identical(f$results, before$results)
+    expect_identical(f$settings, before$settings)
+    # A gene-symbol plot of a layer that was used is a result.
+    file.create(file.path(run, "integration", "mofa", "mofa_top_weights_proteomics_genesymbol.png"))
+    o <- facts_of(x, run)$outputs$files
+    expect_identical(o$Availability[grepl("proteomics_genesymbol", o$File)], "Written")
+})
+
+test_that("rows of other factors or layers inside a MOFA2 table are left out", {
+    d <- withr::local_tempdir()
+    write_table(data.frame(sample_id = "S1", Factor1 = 1, Factor2 = 2), d, "mofa_factors.csv")
+    write_table(data.frame(view = paste0("Factor", 1:3), proteomics = 1:3, lipidomics = 4:6), d,
+                "mofa_variance_explained.csv")
+    write_table(data.frame(feature_id = c("a", "b", "c"), weight = 1, factor = c("Factor1", "Factor3", "Factor1"),
+                           view = c("proteomics", "proteomics", "lipidomics")), d, "mofa_top_features.csv")
+    r <- mofa_result_tables(d, character(0), "proteomics")
+    expect_identical(names(r$variance), c("Factor", "Proteomics"))
+    expect_identical(r$variance$Factor, c("Factor1", "Factor2"))
+    expect_identical(r$weights$`Feature ID`, "a")
+    expect_null(mofa_result_tables(d, character(0), "metabolomics")$weights)
 })
 
 test_that("the comparison describes the methods and claims no result for an engine without one", {

@@ -366,7 +366,8 @@ A sample that a layer did not measure is placed by the layers that did measure i
 
 ```{r mofa-weight-plots, results='asis', eval=is_ok[["MOFA2"]]}
 f <- facts$outputs$files
-for (file in basename(f$File[f$Engine == "MOFA2" & f$Contents == "Top weights per layer"])) {
+for (file in basename(f$File[f$Engine == "MOFA2" & f$Contents == "Top weights per layer" &
+                             f$Availability %in% c("Written", "Missing")])) {
   layer <- sub("^mofa_top_weights_(.*)\\.png$", "\\1", file)
   cat("#### ", sub("_genesymbol", " (gene symbols)", tools::toTitleCase(htmltools::htmlEscape(layer))), "\n\n", sep = "")
   show_plot(file, "The 20 features with the highest absolute weight, for up to three factors. Red: positive weight; blue: negative.")
@@ -499,10 +500,11 @@ show_plot("snf_silhouette.png", "Silhouette width of each sample, grouped by clu
 **Reading silhouette widths.** The width compares a sample's distance to its own cluster with its
 distance to the nearest other cluster. It lies between -1 and 1. A positive width means the sample
 is closer to its own cluster, a value near 0 that it lies between clusters, and a negative width
-that it is closer to another one. Distance here is 1 minus the fused similarity. Similarities
-between different samples are small in a fused network, so the distances are nearly equal and the
-widths are usually close to 0. General rules of thumb for "strong" or "weak" clusters therefore do
-not apply; compare widths within this run only.
+that it is closer to another one. The distance here is a dissimilarity taken from the fused network:
+1 minus the fused similarity. Similarities between different samples are small in a fused network, so
+these dissimilarities are nearly equal and the widths are usually close to 0, also when the clusters
+differ. Read the sign and the order of the widths within this run. Their size cannot be compared with
+silhouettes from other distances, or used to grade the clusters.
 
 ### Clusters
 ```
@@ -511,8 +513,8 @@ not apply; compare widths within this run only.
 show_table(res$SNF$clusters, "SNF clusters")
 ```
 
-```{r snf-no-widths, results='asis', eval=is_ok[["SNF"]] && !is.null(res$SNF$clusters) && !"Silhouette width" %in% names(res$SNF$clusters)}
-cat("Silhouette widths are not shown: their file is missing or does not match the cluster table.\n\n")
+```{r snf-no-widths, results='asis', eval=!is.null(res$SNF$no_widths)}
+cat("Silhouette widths per sample are not shown: ", res$SNF$no_widths, ". They hold no sample IDs, so they cannot be matched to samples.\n\n", sep = "")
 ```
 
 ```{asis, echo=is_ok[["SNF"]]}
@@ -524,16 +526,15 @@ defined the clusters, so it is not independent support for them.
 # Cross-Method Summary
 
 ```{r cross-method}
-make_table(facts$comparison)
+make_dt(facts$comparison, "Method comparison")
 ```
 
 The methods answer different questions, so their results are placed side by side and not combined.
 This report computes no consensus, no agreement score and no test between methods. Similar patterns
 in two methods are not independent confirmation, because both start from the same data.
 
-```{r cross-snf, results='asis', eval=!is.null(res$SNF$by_condition)}
-cat("Samples per condition and SNF cluster:\n\n")
-make_table(res$SNF$by_condition)
+```{r cross-snf, eval=!is.null(res$SNF$by_condition)}
+make_dt(res$SNF$by_condition, "Samples per condition and SNF cluster")
 ```
 
 ```{asis, echo=!is.null(res$SNF$by_condition)}
@@ -554,7 +555,8 @@ make_dt(files, "Output files", pageLength = 15, html_cols = "File")
 
 Paths and links are relative to the run's `multiomics/` folder, which also holds this report
 (`report_multiomics.html`). The links work while the report stays in that folder; the report itself
-opens without the files. *Not applicable* marks a plot that this run's model cannot have.
+opens without the files. *Not applicable* marks a plot that this run's model cannot have, and *Not
+from this run* an older file of a layer the engine did not use; neither is linked.
 *Missing* marks an output that the engine writes and that is not there.
 
 ```{r output-notes, results='asis'}

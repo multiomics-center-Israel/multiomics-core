@@ -15,13 +15,6 @@
     if (is.null(x) || nrow(x) == 0 || !all(need %in% names(x))) NULL else x
 }
 
-# Layers that have a file "<prefix><layer>.csv", in the engine's layer order.
-.engine_file_layers <- function(dir, prefix, layers) {
-    found <- sub("\\.csv$", "", sub(prefix, "", list.files(dir, paste0("^", prefix, ".*\\.csv$")),
-                                    fixed = TRUE))
-    c(intersect(layers, found), setdiff(found, layers))
-}
-
 # Ranked features in one layout: the full ID and name beside every value, since
 # the plots shorten long names. Rows are in the engine's own order, which is by
 # absolute value within each layer and factor or component.
@@ -46,11 +39,11 @@
 engine_result_tables <- function(records, integration_dir, samples) {
     conditions <- stats::setNames(samples$availability$Condition,
                                   samples$availability$`Sample ID`)
-    layers <- unique(engine_feature_counts(records)$assay)
     ok <- engines_ok(records)
     lapply(stats::setNames(ok, ok), function(e) {
         dir <- file.path(integration_dir, .ENGINE_DIR[[e]])
-        switch(e, MOFA2 = mofa_result_tables(dir, conditions),
+        layers <- engine_layers(records, e)
+        switch(e, MOFA2 = mofa_result_tables(dir, conditions, layers),
                DIABLO = diablo_result_tables(dir, conditions, layers),
                SNF = snf_result_tables(dir, conditions))
     })
@@ -61,20 +54,27 @@ engine_result_tables <- function(records, integration_dir, samples) {
 #'
 #' @param dir The engine's output directory.
 #' @param conditions Condition by canonical sample ID (named character).
+#' @param layers Output of \code{engine_layers()}; other layers are not shown.
 #' @return List: \code{variance} (percent, one row per factor), \code{scores}
-#'   (one row per sample) and \code{weights} (top weights per layer and factor).
-mofa_result_tables <- function(dir, conditions) {
+#'   (one row per sample) and \code{weights} (top weights per layer and
+#'   factor), for the factors in \code{mofa_factors.csv} when it can be read.
+mofa_result_tables <- function(dir, conditions, layers) {
+    f <- .read_engine_csv(dir, "mofa_factors.csv", c("sample_id", "Factor1"))
+    factors <- grep("^Factor[0-9]+$", names(f), value = TRUE)
+    current <- function(x) is.null(f) | x %in% factors
     # The first column of this file is headed "view" but holds the factor names.
     r2 <- .read_engine_csv(dir, "mofa_variance_explained.csv", "view")
-    if (!is.null(r2)) {
-        r2 <- data.frame(Factor = r2$view, lapply(r2[names(r2) != "view"], as.numeric),
-                         stringsAsFactors = FALSE)
-        names(r2)[-1] <- tools::toTitleCase(names(r2)[-1])
-    }
-    f <- .read_engine_csv(dir, "mofa_factors.csv", c("sample_id", "Factor1"))
+    shown <- intersect(names(r2), layers)
+    if (length(shown) > 0) {
+        r2 <- r2[current(r2$view), , drop = FALSE]
+        r2 <- data.frame(Factor = r2$view, lapply(r2[shown], as.numeric), stringsAsFactors = FALSE)
+        names(r2)[-1] <- tools::toTitleCase(shown)
+    } else r2 <- NULL
     top <- .read_engine_csv(dir, "mofa_top_features.csv", c("feature_id", "weight", "factor", "view"))
+    if (!is.null(top)) top <- top[top$view %in% layers & current(top$factor), , drop = FALSE]
+    if (identical(nrow(top), 0L)) top <- NULL
     list(variance = r2,
-         scores = if (!is.null(f)) .score_table(f$sample_id, f[grepl("^Factor[0-9]+$", names(f))], conditions),
+         scores = if (!is.null(f)) .score_table(f$sample_id, f[factors], conditions),
          weights = if (!is.null(top)) .ranked_features(
              top$view, top$factor, top$feature_id,
              top$original_name %||% rep(NA_character_, nrow(top)), top$weight, "Factor", "Weight"))
@@ -84,18 +84,17 @@ mofa_result_tables <- function(dir, conditions) {
 #' DIABLO result tables for display
 #'
 #' @inheritParams mofa_result_tables
-#' @param layers Assay names in the order to show them.
 #' @return List: \code{scores} (one row per layer and sample) and
 #'   \code{loadings} (top loadings per layer and component).
 diablo_result_tables <- function(dir, conditions, layers) {
-    scores <- lapply(.engine_file_layers(dir, "diablo_scores_", layers), function(l) {
+    scores <- lapply(layers, function(l) {
         x <- .read_engine_csv(dir, paste0("diablo_scores_", l, ".csv"), "comp1")
         if (is.null(x)) return(NULL)
         # The sample IDs are the row names, written without a header.
         cbind(`Omics layer` = tools::toTitleCase(l),
               .score_table(x[[1]], x[grepl("^comp[0-9]+$", names(x))], conditions))
     })
-    loadings <- lapply(.engine_file_layers(dir, "diablo_top_features_", layers), function(l) {
+    loadings <- lapply(layers, function(l) {
         x <- .read_engine_csv(dir, paste0("diablo_top_features_", l, ".csv"),
                               c("feature", "loading", "component"))
         if (is.null(x)) return(NULL)
@@ -109,29 +108,39 @@ diablo_result_tables <- function(dir, conditions, layers) {
 
 #' SNF result tables for display
 #'
-#' \code{snf_silhouette_scores.csv} holds no sample IDs; its rows are in the
-#' order of \code{snf_clusters.csv}. The widths are added only when the cluster
-#' column of the two files agrees row by row, and left out otherwise.
+#' \code{snf_silhouette_scores.csv} holds no sample IDs. SNF computes the
+#' widths from the fused network, in its sample order, so the widths are added
+#' only when \code{snf_clusters.csv} lists the same samples in the same order
+#' as the network's rows and columns, and the cluster columns of the two files
+#' agree row by row. Otherwise they are left out, with the reason.
 #'
 #' @inheritParams mofa_result_tables
-#' @return List: \code{clusters} (one row per sample) and \code{by_condition}
-#'   (samples per condition and cluster).
+#' @return List: \code{clusters} (one row per sample), \code{by_condition}
+#'   (samples per condition and cluster) and \code{no_widths} (why the
+#'   silhouette widths are left out; NULL when they are shown).
 snf_result_tables <- function(dir, conditions) {
     cl <- .read_engine_csv(dir, "snf_clusters.csv", c("sample_id", "cluster"))
-    if (is.null(cl)) return(list(clusters = NULL, by_condition = NULL))
+    if (is.null(cl)) return(list(clusters = NULL, by_condition = NULL, no_widths = NULL))
     cond <- .condition_of(cl$sample_id, conditions)
     out <- data.frame(`Sample ID` = cl$sample_id, Condition = cond, Cluster = cl$cluster,
                       check.names = FALSE, stringsAsFactors = FALSE)
     sil <- .read_engine_csv(dir, "snf_silhouette_scores.csv", c("cluster", "sil_width"))
-    if (!is.null(sil) && identical(sil$cluster, cl$cluster)) {
-        out$`Silhouette width` <- as.numeric(sil$sil_width)
-    }
+    net <- .read_engine_csv(dir, "snf_fused_network.csv", character(0))
+    no_widths <- if (is.null(sil)) "the silhouette file is missing or cannot be read" else
+        if (is.null(net)) "the fused network, which gives their sample order, is missing or cannot be read" else
+        # The network's first column holds its row names.
+        if (!identical(net[[1]], cl$sample_id) || !identical(names(net)[-1], cl$sample_id)) {
+            "the cluster table and the fused network do not list the same samples in the same order"
+        } else if (!identical(sil$cluster, cl$cluster)) {
+            "the clusters in the silhouette file do not match the cluster table"
+        }
+    if (is.null(no_widths)) out$`Silhouette width` <- as.numeric(sil$sil_width)
     numbers <- as.character(sort(as.integer(unique(cl$cluster))))
     tab <- table(factor(cond, sort(unique(cond), method = "radix")), factor(cl$cluster, numbers))
     by_condition <- data.frame(Condition = rownames(tab), unclass(tab), row.names = NULL,
                                stringsAsFactors = FALSE)
     names(by_condition)[-1] <- paste("Cluster", numbers)
-    list(clusters = out, by_condition = by_condition)
+    list(clusters = out, by_condition = by_condition, no_widths = no_widths)
 }
 
 .condition_of <- function(ids, conditions) {
