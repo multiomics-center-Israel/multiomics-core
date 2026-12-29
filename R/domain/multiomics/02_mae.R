@@ -1,3 +1,46 @@
+#' Sample-ID column of one omics, from its mode config
+#'
+#' @param om_cfg The omics' mode config (e.g. \code{config$modes$rna}).
+#' @return Column name: \code{effects$samples}, else
+#'   \code{id_columns$sample_col}, else \code{"SampleID"}.
+.mae_sample_col <- function(om_cfg) {
+    om_cfg$effects$samples %||% om_cfg$id_columns$sample_col %||% "SampleID"
+}
+
+#' Sample metadata aligned to a matrix's columns
+#'
+#' @param meta Sample metadata data frame.
+#' @param sample_ids Matrix column names, in order.
+#' @param sample_col Metadata column holding the sample IDs.
+#' @param om Omics name, for the error message.
+#' @return \code{meta} reordered to \code{sample_ids}, with them as row names.
+.mae_align_meta <- function(meta, sample_ids, sample_col, om) {
+    if (!sample_col %in% colnames(meta)) {
+        stop(sprintf("Sample column '%s' not found in %s metadata", sample_col, om))
+    }
+    meta <- meta[match(sample_ids, meta[[sample_col]]), , drop = FALSE]
+    rownames(meta) <- sample_ids
+    meta
+}
+
+#' Feature metadata aligned to a matrix's rows
+#'
+#' @param rd Feature metadata data frame, or NULL.
+#' @param expr Matrix (features x samples).
+#' @return \code{rd} reordered to the matrix rows, or a one-column
+#'   \code{feature_id} frame when \code{rd} is NULL.
+.mae_align_row_data <- function(rd, expr) {
+    if (is.null(rd)) {
+        return(data.frame(feature_id = rownames(expr), row.names = rownames(expr),
+                          stringsAsFactors = FALSE))
+    }
+    if (!identical(rownames(rd), rownames(expr))) {
+        rd <- rd[match(rownames(expr), rownames(rd)), , drop = FALSE]
+        rownames(rd) <- rownames(expr)
+    }
+    rd
+}
+
 #' Build MultiAssayExperiment from preprocessed omics data
 #'
 #' Creates a unified MAE object with:
@@ -34,11 +77,7 @@ build_mae <- function(inputs, config, gene_protein_mapping = NULL) {
                                 "proteomics" = "proteomics",
                                 "metabolomics" = "metabolomics",
                                 om)  # fallback
-        om_cfg <- config$modes[[om_config_key]]
-
-        sample_col <- om_cfg$effects$samples %||%
-                      om_cfg$id_columns$sample_col %||%
-                      "SampleID"
+        sample_col <- .mae_sample_col(config$modes[[om_config_key]])
 
         # Expression matrix (features x samples)
         expr <- om_data$expr_work
@@ -46,18 +85,8 @@ build_mae <- function(inputs, config, gene_protein_mapping = NULL) {
             stop(sprintf("Missing expr_work for %s", om))
         }
 
-        # Sample IDs
-        sample_ids <- colnames(expr)
-
-        # Sample metadata
-        meta <- om_data$meta
-        if (!sample_col %in% colnames(meta)) {
-            stop(sprintf("Sample column '%s' not found in %s metadata", sample_col, om))
-        }
-
-        # Align metadata to expression columns
-        meta <- meta[match(sample_ids, meta[[sample_col]]), , drop = FALSE]
-        rownames(meta) <- sample_ids
+        # Sample metadata, aligned to the expression columns
+        meta <- .mae_align_meta(om_data$meta, colnames(expr), sample_col, om)
 
         sample_maps[[om]] <- meta
         expr_lists[[om]] <- expr
@@ -106,22 +135,7 @@ build_mae <- function(inputs, config, gene_protein_mapping = NULL) {
     se_list <- list()
     for (om in omics) {
         expr <- expr_lists[[om]]
-        rd <- row_data_lists[[om]]
-
-        # Ensure row_data has feature IDs
-        if (is.null(rd)) {
-            rd <- data.frame(
-                feature_id = rownames(expr),
-                row.names = rownames(expr),
-                stringsAsFactors = FALSE
-            )
-        } else {
-            if (!identical(rownames(rd), rownames(expr))) {
-                # Align row_data to expression
-                rd <- rd[match(rownames(expr), rownames(rd)), , drop = FALSE]
-                rownames(rd) <- rownames(expr)
-            }
-        }
+        rd <- .mae_align_row_data(row_data_lists[[om]], expr)
 
         se <- SummarizedExperiment::SummarizedExperiment(
             assays = list(expr = expr),

@@ -57,6 +57,78 @@ de_uses_adjusted_p <- function(de_cfg, mode = "proteomics") {
     default
 }
 
+#' The fold-change cutoff of a mode's DE step, in both forms
+#'
+#' The one place the fold-change keys of a \code{de} block are turned into a
+#' threshold. The DE steps, the Cutoffs sheet, the static volcano and MA plots,
+#' the clustering annotations, the metabolomics report, pipeline summary and
+#' Shiny payload call it, so they all state and apply the same threshold.
+#'
+#' The threshold is the same; a comparison made with it elsewhere can still
+#' differ at the boundary. The workbook's \code{manual_cutoffs} formulas compare
+#' the rounded \code{linearFC} column (3 significant digits) with
+#' \code{LFC_CO}, and compare the p-value with \code{<=} where the pass flags
+#' use \code{<}, so a feature lying on a cutoff can be called differently there.
+#'
+#' \code{linear_fc_cutoff} is the recommended key: a linear fold change,
+#' compared on |log2 fold change| as \code{log2(linear_fc_cutoff)}.
+#' Metabolomics and lipidomics also accept \code{logfc_cutoff}, applied to
+#' |log2 fold change| as given; when both are set, \code{logfc_cutoff} is used,
+#' as their DE steps always did. RNA and proteomics DE never read
+#' \code{logfc_cutoff}, so it is ignored for them (and for an unknown or NULL
+#' mode) and their thresholds are unchanged. Neither key gives a fold change of
+#' 1.5.
+#'
+#' The key that was set is returned as given, so a configuration that sets
+#' only \code{linear_fc_cutoff} gets exactly that number back (not
+#' \code{2^log2()} of it); the other form is derived from it.
+#'
+#' @param de_cfg The \code{de} config list for the mode (may be NULL).
+#' @param mode Mode string, e.g. "metabolomics", "lipidomics", "rna",
+#'   "proteomics"; NULL reads \code{linear_fc_cutoff} only.
+#' @return list(log2fc_cutoff, linear_fc_cutoff): the cutoff on |log2 fold
+#'   change| and the same cutoff as a linear fold change
+#'   (\code{2^log2fc_cutoff}).
+#' @examples
+#' de_fc_cutoff(list(linear_fc_cutoff = 1.5), "metabolomics")
+#' de_fc_cutoff(list(logfc_cutoff = 1), "lipidomics")
+de_fc_cutoff <- function(de_cfg, mode = NULL) {
+    de_cfg <- de_cfg %||% list()
+    reads_log_key <- length(mode) == 1L && mode %in% c("metabolomics", "lipidomics")
+    if (reads_log_key && !is.null(de_cfg$logfc_cutoff)) {
+        log2fc <- de_cfg$logfc_cutoff
+        return(list(log2fc_cutoff = log2fc, linear_fc_cutoff = 2^log2fc))
+    }
+    linear_fc <- de_cfg$linear_fc_cutoff %||% 1.5
+    list(log2fc_cutoff = log2(linear_fc), linear_fc_cutoff = linear_fc)
+}
+
+#' The significance rule of a DE run, as a phrase
+#'
+#' Describes thresholds a DE step has already resolved; it decides nothing.
+#'
+#' @param thresholds list(p_cutoff, log2fc_cutoff, linear_fc_cutoff,
+#'   use_adjusted_p), e.g. \code{lipid_de_thresholds()}.
+#' @param html Logical; TRUE writes the comparison signs as HTML entities.
+#' @param adjusted_p Name of the adjusted p-value when \code{use_adjusted_p}
+#'   is TRUE. Pass another wording when the adjustment method is not known
+#'   to be Benjamini-Hochberg (e.g. p-values supplied by an input table).
+#' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
+#'   and |log2 fold change| >= 0.585 (fold change >= 1.5)".
+#' @examples
+#' de_rule_label(list(p_cutoff = 0.05, log2fc_cutoff = log2(1.5),
+#'                    linear_fc_cutoff = 1.5, use_adjusted_p = FALSE))
+de_rule_label <- function(thresholds, html = FALSE,
+                          adjusted_p = "Benjamini-Hochberg adjusted p-value") {
+    lt <- if (html) "&lt;" else "<"
+    ge <- if (html) "&ge;" else ">="
+    sprintf("%s %s %s and |log2 fold change| %s %s (fold change %s %s)",
+            if (isTRUE(thresholds$use_adjusted_p)) adjusted_p else "raw p-value",
+            lt, format(thresholds$p_cutoff),
+            ge, format(signif(thresholds$log2fc_cutoff, 3)),
+            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+}
+
 #' Drop worksheet relationships for parts openxlsx never writes
 #'
 #' \code{openxlsx::addWorksheet()} registers a drawing relationship, a
@@ -126,8 +198,15 @@ drop_dangling_drawing_rels <- function(wb) {
 #' @param config full config
 #' @param mode string; e.g. "proteomics", "rna"
 #' @param sheet sheet name (default "Cutoffs")
+#' @param vsn Logical; TRUE when the fold changes in a proteomics workbook were
+#'   fitted on a vsn-normalized matrix (not when they were imported from a
+#'   precomputed table). A short note is then written below the cutoff cells
+#'   saying what linearFC holds in such a run. The cutoff cells, their named
+#'   regions and the comparison they feed are the same either way. Ignored for
+#'   other modes.
 #' @return TRUE, invisibly.
-add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "Cutoffs") {
+add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "Cutoffs",
+                                     vsn = FALSE) {
     if (!requireNamespace("openxlsx", quietly = TRUE)) stop("Package 'openxlsx' is required.")
 
     de_cfg <- config$modes[[mode]]$de
@@ -135,7 +214,7 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
 
     FDR_ADJ <- de_uses_adjusted_p(de_cfg, mode)
     P_CUTOFF <- de_cfg$p_cutoff %||% 0.05
-    LINEAR_FC_CUTOFF <- de_cfg$linear_fc_cutoff %||% 1.5
+    LINEAR_FC_CUTOFF <- de_fc_cutoff(de_cfg, mode)$linear_fc_cutoff
 
     if (sheet %in% names(wb)) openxlsx::removeWorksheet(wb, sheet)
     openxlsx::addWorksheet(wb, sheetName = sheet, gridLines = TRUE)
@@ -167,8 +246,31 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
         openxlsx::addStyle(wb, sheet, style_not_used, rows = 5, cols = 3, stack = FALSE)
         openxlsx::addStyle(wb, sheet, style_used, rows = c(4, 6), cols = 3, stack = FALSE)
     }
+    if (isTRUE(vsn) && identical(mode, "proteomics")) {
+        # Below the cutoff cells, which stay where the named regions expect
+        # them. The label above still names the right column: this says what
+        # that column holds in a vsn run, and that the comparison is unchanged.
+        openxlsx::writeData(wb, sheet, x = cutoffs_vsn_note(),
+                            startCol = 2, startRow = 8, colNames = FALSE, rowNames = FALSE)
+    }
     openxlsx::setColWidths(wb, sheet, cols = 2, widths = "auto")
     invisible(TRUE)
+}
+
+#' Note written under the cutoffs of a vsn-normalized proteomics run
+#'
+#' Kept as short lines, one per row: the column they are written to is sized to
+#' its longest cell.
+#'
+#' @return Character vector, one element per row of the note.
+cutoffs_vsn_note <- function() {
+    c("This run was normalized with vsn. linearFC is the signed form of",
+      "log2FC.imputs: 2 raised to its size, negative when log2FC.imputs is",
+      "negative. Here log2FC.imputs comes from differences of generalized-log2",
+      "values, so for well-measured proteins that size is close to a ratio of",
+      "calibrated intensities, and at low intensities it is compressed.",
+      "Where the Results sheet has a manual_cutoffs column, its formula",
+      "compares the cutoff above with the absolute value of that linearFC.")
 }
 
 #' Column glossary + fold-change reconciliation notes for a mode
@@ -184,9 +286,19 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
 #'   columns come from the first run while log2FC.imputs is the consensus across
 #'   all of them, so the reconciliation the notes describe is different. Ignored
 #'   for other modes.
+#' @param vsn Logical; TRUE when a proteomics run was normalized with vsn. One
+#'   paragraph is then put first in \code{notes}, saying that the values are on
+#'   vsn's generalized-log2 scale and what that means for the fold changes. The
+#'   glossary and the other notes are unchanged. Ignored for other modes.
+#' @param precomputed_de Logical; TRUE when the DE statistics were imported
+#'   from a precomputed table instead of fitted by the pipeline. Only read
+#'   together with \code{vsn}: the note then says that this run's vsn
+#'   normalization was not applied to the supplied statistics and that their
+#'   scale is not known here, rather than describing them as vsn-scale values.
 #' @return List with \code{glossary} (data.frame: Column, Meaning) and
 #'   \code{notes} (character vector, one paragraph per element).
-build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE) {
+build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE, vsn = FALSE,
+                                   precomputed_de = FALSE) {
     fc_rule <- paste(
         "linearFC = 2^log2FC when log2FC is at least 0, and -1 / 2^log2FC when it is negative.",
         "It is a signed linear fold change, not a log: linearFC = -1.61 means 1.61-fold lower in the numerator group."
@@ -250,6 +362,7 @@ build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE) {
                 "linearFC.imputs.<contrast>",
                 "pvalue.imputs.<contrast>",
                 "padj.imputs.<contrast>",
+                "imputed_above_measured.<contrast>",
                 "upDown.imputs.<contrast>"
             ),
             Meaning = c(
@@ -273,6 +386,7 @@ build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE) {
                 fc_rule,
                 "Quantile across imputation runs of the moderated t-test p-value.",
                 "Quantile across imputation runs of the Benjamini-Hochberg adjusted p-value.",
+                "Reads \"FLAG: Imputation value higher than measured\" when, across the samples of this contrast's two groups, the imputed .norm values average higher than the measured ones; blank otherwise. Imputation here assumes a missing value is low, so a flagged row has a fold change and p-value resting on filled-in numbers that contradict that assumption (a protein not detected in one group can even come out higher there). A hint for filtering, not part of the significance call. Also blank when the contrast's samples hold no imputed or no measured value.",
                 "Direction, filled only for features that pass the consensus rule (see the Cutoffs sheet)."
             ),
             stringsAsFactors = FALSE
@@ -334,6 +448,60 @@ build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE) {
         notes <- "Group means are descriptive summaries. The reported fold change is a model estimate, so the two agree closely but are not identical."
     }
 
+    if (isTRUE(vsn) && identical(mode, "proteomics")) {
+        # First, not last: the numbered steps below speak of log2 values and
+        # fold changes, and this says what those words mean in this workbook.
+        scale <- paste(
+            "This run was normalized with vsn (normalization$method: vsn). Wherever this sheet says log2 intensity,",
+            "the value is a generalized-log2 (glog2) value of a calibrated intensity: close to log2 for well-measured",
+            "proteins, compressed at low intensities.")
+        # log2FC_from_means is written only under multi-imputation.
+        multi_imp <- !isFALSE(multi_imputation)
+        from_cols <- if (multi_imp) "the _from_raw and _from_means columns" else "the _from_raw columns"
+        fold_changes <- if (isTRUE(precomputed_de)) {
+            # Imported statistics were not computed by this run, so what
+            # scale they are on is an upstream fact this pipeline does not
+            # have. The note says that, and claims a scale only for the fold
+            # changes this workbook derives from the values itself.
+            paste(
+                "The DE statistics in this workbook were supplied as a precomputed table: log2FC.imputs,",
+                "linearFC.imputs and the p-values are as supplied. Their scale was decided upstream and is not known",
+                "to this pipeline; this run's vsn normalization was not applied to them.",
+                "The fold changes computed here from the values themselves,", paste0("in ", from_cols, ","),
+                "are differences of glog2 group means, so they need not agree with the supplied ones.")
+        } else {
+            paste(
+                "The fold changes in the Results sheet are computed from glog2 values.",
+                # log2FC.imputs is pooled across runs on the linear scale, so
+                # under multi-imputation it is not itself a difference.
+                if (multi_imp) paste(
+                    "Within each imputation run the model estimates the fold change on the glog2 scale;",
+                    "log2FC.imputs is log2 of the mean, over the runs, of 2 raised to that estimate, as its row above says."
+                ) else "log2FC.imputs is the model's fold change estimate on the glog2 scale.",
+                "The fold changes in", from_cols, "are differences of glog2 group means.",
+                "Each linearFC column is the signed form of its log2FC under the rule above.",
+                "Because vsn calibrates every sample and changes the scale, none of them is directly comparable",
+                "with fold changes from a run without vsn.",
+                "The fold-change cutoff is applied to fold changes on this scale.",
+                # Two different comparisons, and only one of them uses the
+                # value printed in the row. Not every workbook carries the
+                # manual_cutoffs column, so its presence is not asserted.
+                if (multi_imp) paste(
+                    "The pipeline applied it within each imputation run before taking the consensus, so its DE call",
+                    "was not decided on the pooled linearFC.imputs shown here. A workbook with a manual_cutoffs column",
+                    "compares the cutoff with the absolute value of that displayed linearFC.imputs instead,",
+                    "so the two can differ for a protein near the cutoff."
+                ) else paste(
+                    "The pipeline applied it to the fold change of its single imputation run; a workbook with a",
+                    "manual_cutoffs column compares the cutoff with the absolute value of the linearFC.imputs",
+                    "shown in the row."))
+        }
+        notes <- c(paste(
+            scale, fold_changes,
+            "The CV.<group> columns are not written: 2 raised to a glog2 value is not an intensity."
+        ), notes)
+    }
+
     list(glossary = glossary, notes = notes)
 }
 
@@ -347,12 +515,16 @@ build_provenance_notes <- function(mode = "rna", multi_imputation = TRUE) {
 #' @param sheet Sheet name (default "How to read").
 #' @param multi_imputation Logical; passed to \code{\link{build_provenance_notes}}
 #'   so the reconciliation notes match how many times this run imputed.
+#' @param vsn,precomputed_de Logicals; passed to
+#'   \code{\link{build_provenance_notes}}.
 #' @return TRUE, invisibly.
 add_provenance_sheet <- function(wb, mode = "rna", sheet = "How to read",
-                                 multi_imputation = TRUE) {
+                                 multi_imputation = TRUE, vsn = FALSE,
+                                 precomputed_de = FALSE) {
     if (!requireNamespace("openxlsx", quietly = TRUE)) stop("Package 'openxlsx' is required.")
 
-    info <- build_provenance_notes(mode, multi_imputation = multi_imputation)
+    info <- build_provenance_notes(mode, multi_imputation = multi_imputation, vsn = vsn,
+                                   precomputed_de = precomputed_de)
 
     if (sheet %in% names(wb)) openxlsx::removeWorksheet(wb, sheet)
     openxlsx::addWorksheet(wb, sheetName = sheet, gridLines = FALSE)
@@ -465,6 +637,14 @@ p_tag_generic <- function(config, mode, default = "NA") {
 #'   for every mode that does not pool several model fits into one reported
 #'   statistic, which today is every mode but proteomics under
 #'   multi-imputation.
+#' @param vsn Logical; TRUE when a proteomics run was normalized with vsn.
+#'   \code{\link{add_provenance_sheet}} then adds a note about the scale. The
+#'   caller decides; this layer does not read the setting.
+#' @param precomputed_de Logical; TRUE when the DE statistics were imported
+#'   from a precomputed table. Only read together with \code{vsn}: the
+#'   provenance note then says the scale of the supplied fold changes is not
+#'   known here, and the Cutoffs sheet gets no vsn note, because nothing can be
+#'   said here about the scale of the linearFC it compares against.
 write_final_results_excels_legacy_generic <- function(final_results, config, out_dir, mode, id_col,
                                                        expr_for_de, with_cutoffs = TRUE,
                                                        clustering_res = NULL,
@@ -473,7 +653,9 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
                                                        annotation_rows = NULL,
                                                        sample_label_cols = NULL,
                                                        provenance_sheet = FALSE,
-                                                       de_reconciliation = NULL) {
+                                                       de_reconciliation = NULL,
+                                                       vsn = FALSE,
+                                                       precomputed_de = FALSE) {
     if (!requireNamespace("openxlsx", quietly = TRUE)) stop("Package 'openxlsx' is required.")
     # Validate inputs
     if (is.null(final_results)) {
@@ -571,7 +753,7 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
         # list is not matched by a shorter one that happens to prefix it
         # ("linearFC" cannot claim "linearFC_from_raw.", which has "_" there).
         # Anything unmatched is treated as an annotation column.
-        de_col_pattern <- "^(log2FC_from_means|log2FC_from_raw|log2FC|linearFC_from_raw|linearFC|pvalue|padj|upDown)\\."
+        de_col_pattern <- "^(log2FC_from_means|log2FC_from_raw|log2FC|linearFC_from_raw|linearFC|pvalue|padj|imputed_above_measured|upDown)\\."
         de_col_indices <- grep(de_col_pattern, colnames(df_out))
         contrast_groups <- list()
         if (length(de_col_indices) > 0) {
@@ -709,7 +891,8 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
         openxlsx::setColWidths(wb, sheet, cols = 1, widths = "auto")
 
         if (with_cutoffs) {
-            add_cutoffs_sheet_legacy(wb, config, mode = mode)
+            add_cutoffs_sheet_legacy(wb, config, mode = mode,
+                                     vsn = isTRUE(vsn) && !isTRUE(precomputed_de))
             fill_manual_cutoffs_formulas_legacy(wb, sheet, df_out, config,
                                                  mode = mode,
                                                  start_row = data_start_row + 1)
@@ -720,7 +903,8 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
             # assuming the default.
             add_provenance_sheet(
                 wb, mode = mode,
-                multi_imputation = config$modes[[mode]]$imputation$multi_imputation %||% TRUE
+                multi_imputation = config$modes[[mode]]$imputation$multi_imputation %||% TRUE,
+                vsn = vsn, precomputed_de = precomputed_de
             )
         }
         if (!is.null(de_reconciliation) && is.data.frame(de_reconciliation) &&
@@ -784,13 +968,20 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
             if (!is.null(excel_ord$partition_clusters)) {
                 pc <- excel_ord$partition_clusters
                 de_df$Partition_Cluster_ID <- pc[match(de_df[[id_col]], names(pc))]
-                # Partition_Order: rank features by cluster ID, then Hierarchical_Order within
-                sort_key <- order(
-                    ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
-                    ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
-                )
-                de_df$Partition_Order <- NA_integer_
-                de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                if (!is.null(excel_ord$partition_order)) {
+                    # Row position in the combined partition heatmap; NA for a
+                    # feature the heatmap could not draw.
+                    de_df$Partition_Order <- match(de_df[[id_col]], excel_ord$partition_order)
+                } else {
+                    # Clustering results saved before partition_order existed:
+                    # rank by cluster ID, then Hierarchical_Order within.
+                    sort_key <- order(
+                        ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
+                        ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
+                    )
+                    de_df$Partition_Order <- NA_integer_
+                    de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                }
             }
 
             # 4. Binary pattern columns
@@ -830,7 +1021,7 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
         # listed there for the same reason. Anything not matched here is
         # treated as an annotation column and lands next to the ID instead of
         # with the DE stats.
-        de_stat_cols <- grep("^(log2FC_from_means|log2FC_from_raw|log2FC|linearFC_from_raw|linearFC|pvalue|padj|upDown)\\.", names(de_df), value = TRUE)
+        de_stat_cols <- grep("^(log2FC_from_means|log2FC_from_raw|log2FC|linearFC_from_raw|linearFC|pvalue|padj|imputed_above_measured|upDown)\\.", names(de_df), value = TRUE)
         clustering_cols <- intersect(
             c("Hierarchical_Order", "Partition_Cluster_ID", "Partition_Order",
               "Binary_Pattern", "Binary_Corr"),
@@ -940,6 +1131,7 @@ get_contrast_cols <- function(contrast, mode = "proteomics") {
             p      = paste0("pvalue.imputs.", contrast),
             padj   = paste0("padj.imputs.", contrast),
             pass   = paste0("pass.imputs.", contrast),
+            imp_flag = paste0("imputed_above_measured.", contrast),
             updown = paste0("upDown.imputs.", contrast),
             manual = paste0("manual_cutoffs.", contrast)
         )
@@ -1337,6 +1529,12 @@ compute_group_stat_columns <- function(expr, sample_meta, sample_id_col,
 #'   \code{linearFC} column rather than before it. Proteomics keeps
 #'   \code{log2FC.imputs} adjacent to \code{linearFC.imputs} (a pinned
 #'   contract) and groups the model-free estimates after the pair.
+#' @param imputation_flag Optional feature-indexed data.frame with one
+#'   column per contrast (named by \code{Contrast_name}, e.g. from
+#'   \code{flag_imputed_above_measured_proteomics()}). Emitted as
+#'   \code{imputed_above_measured.<contrast>} after the adjusted p-value. Only
+#'   modes whose \code{\link{get_contrast_cols}} entry names that column emit
+#'   it; today that is proteomics.
 #'
 #' @return data.frame with ID, annotations, expression, [normalized expression],
 #'   [Mean.<group>], [CV.<group>], DE stats, pass_any_contrast
@@ -1357,7 +1555,8 @@ build_final_results_generic <- function(
   naive_log2fc = NULL,
   raw_stat_cols = NULL,
   raw_log2fc = NULL,
-  naive_after_fc = FALSE
+  naive_after_fc = FALSE,
+  imputation_flag = NULL
 ) {
     # ============================================================
     # VALIDATION (explicit errors, not stopifnot)
@@ -1652,6 +1851,14 @@ build_final_results_generic <- function(
         base[[cols$p]] <- summary_df[[cols$p]][m]
         base[[cols$padj]] <- summary_df[[cols$padj]][m]
 
+        # A reading hint next to the p-values it qualifies; it never feeds pass
+        # or upDown below.
+        if (!is.null(imputation_flag) && !is.null(cols$imp_flag) &&
+            cn %in% colnames(imputation_flag)) {
+            base[[cols$imp_flag]] <- imputation_flag[[cn]][
+                match(base[[feature_id_col]], rownames(imputation_flag))]
+        }
+
         # ============================================================
         # DETERMINE UP/DOWN DIRECTION
         # ============================================================
@@ -1820,25 +2027,43 @@ attach_final_results_xlsx_bytes <- function(payload, xlsx_files) {
                 "all_final_xlsx / de_final_xlsx left NULL")
         return(payload)
     }
-    xlsx_files <- as.character(xlsx_files)
 
-    read_one <- function(pattern, key) {
-        hits <- xlsx_files[grepl(pattern, basename(xlsx_files))]
-        if (length(hits) == 0) {
-            message(sprintf("[shiny payload] no match for %s; %s left NULL",
-                            pattern, key))
-            return(NULL)
-        }
-        path <- hits[[1]]
-        if (!file.exists(path)) {
-            message(sprintf("[shiny payload] file missing: %s; %s left NULL",
-                            path, key))
-            return(NULL)
-        }
-        readBin(path, what = "raw", n = file.info(path)$size)
-    }
-
-    payload$all_final_xlsx <- read_one(.final_xlsx_all_pattern, "all_final_xlsx")
-    payload$de_final_xlsx  <- read_one(.final_xlsx_de_pattern,  "de_final_xlsx")
+    payload$all_final_xlsx <- read_xlsx_bytes(xlsx_files, .final_xlsx_all_pattern,
+                                              "all_final_xlsx")
+    payload$de_final_xlsx  <- read_xlsx_bytes(xlsx_files, .final_xlsx_de_pattern,
+                                              "de_final_xlsx")
     payload
+}
+
+#' Raw bytes of the first tracked file whose name matches a pattern
+#'
+#' Reads only from \code{files}, the paths a \code{format = "file"} target
+#' returned, never from a path built here: a file left on disk by an earlier
+#' run is therefore never picked up, and targets reruns the caller when the
+#' file changes.
+#'
+#' @param files Character vector of file paths (NULL or empty is allowed).
+#' @param pattern Regular expression matched against \code{basename(files)}.
+#' @param key Payload key the bytes are for; used only in messages.
+#' @return A \code{raw} vector with the file's exact bytes, or NULL (with a
+#'   \code{message()}) when no path matches or the file is missing.
+#' @examples
+#' f <- tempfile(fileext = ".xlsx")
+#' writeBin(as.raw(1:4), f)
+#' read_xlsx_bytes(f, "[.]xlsx$", "example_xlsx")
+read_xlsx_bytes <- function(files, pattern, key) {
+    files <- as.character(files)
+    hits <- files[grepl(pattern, basename(files))]
+    if (length(hits) == 0) {
+        message(sprintf("[shiny payload] no match for %s; %s left NULL",
+                        pattern, key))
+        return(NULL)
+    }
+    path <- hits[[1]]
+    if (!file.exists(path)) {
+        message(sprintf("[shiny payload] file missing: %s; %s left NULL",
+                        path, key))
+        return(NULL)
+    }
+    readBin(path, what = "raw", n = file.info(path)$size)
 }

@@ -105,13 +105,6 @@ test_that("add_pass_any_contrast handles no pass columns gracefully", {
 })
 
 # --- Tests for build_de_contrast_summary ---
-# Note: 07_shiny_export.R also defines build_de_contrast_summary with different
-# signature. Re-source 05_de_summary.R to test the correct version.
-local({
-    root <- if (dir.exists("R")) "." else "../.."
-    source(file.path(root, "R", "domain", "proteomics", "05_de_summary.R"), local = TRUE)
-    build_de_contrast_summary_05 <<- build_de_contrast_summary
-})
 
 test_that("build_de_contrast_summary computes correct counts", {
     df <- data.frame(
@@ -121,7 +114,7 @@ test_that("build_de_contrast_summary computes correct counts", {
         padj.imputs.A_vs_B = c(0.01, 0.02, 0.03, 0.5, 0.8),
         stringsAsFactors = FALSE
     )
-    result <- build_de_contrast_summary_05(df)
+    result <- build_de_contrast_summary(df)
     expect_true(is.data.frame(result))
     expect_true("Contrast" %in% names(result))
     expect_equal(nrow(result), 1)
@@ -135,12 +128,12 @@ test_that("build_de_contrast_summary computes correct counts", {
 })
 
 test_that("build_de_contrast_summary returns NULL for empty input", {
-    result <- build_de_contrast_summary_05(data.frame())
+    result <- build_de_contrast_summary(data.frame())
     expect_null(result)
 })
 
 test_that("build_de_contrast_summary returns NULL for NULL input", {
-    result <- build_de_contrast_summary_05(NULL)
+    result <- build_de_contrast_summary(NULL)
     expect_null(result)
 })
 
@@ -153,7 +146,7 @@ test_that("build_de_contrast_summary handles multiple contrasts", {
         linearFC.imputs.A_vs_B = c(1, 2, 1),
         stringsAsFactors = FALSE
     )
-    result <- build_de_contrast_summary_05(df)
+    result <- build_de_contrast_summary(df)
     expect_equal(nrow(result), 2)
     expect_true(all(c("X_vs_Y", "A_vs_B") %in% result$Contrast))
 })

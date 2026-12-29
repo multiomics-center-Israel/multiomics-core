@@ -58,10 +58,12 @@ plot_density_overlay <- function(expr_mat,
 #' @param dist_method distance metric
 #' @param show_labels show sample names on axes (default FALSE for readability)
 #' @param cluster_rows,cluster_cols enable hierarchical clustering (default TRUE)
+#' @param annotation_colors Optional pheatmap \code{annotation_colors} list.
 #' @return invisibly returns pheatmap object
 plot_sample_distance_heatmap <- function(expr_mat,
                                          dist_method = "euclidean",
                                          annotation_col = NULL,
+                                         annotation_colors = NULL,
                                          main = NULL,
                                          colors = NULL,
                                          fontsize = 12,
@@ -87,6 +89,7 @@ plot_sample_distance_heatmap <- function(expr_mat,
     cluster_cols = cluster_cols,
     annotation_col = annotation_col,
     annotation_row = annotation_col, # Issue 2 FIX: Mirror annotations for symmetry
+    annotation_colors = if (is.null(annotation_colors)) NA else annotation_colors,
     main = main,
     col = colors,
     show_rownames = show_labels, # Issue 1 FIX: Hide by default
@@ -116,6 +119,7 @@ plot_sample_distance_heatmap <- function(expr_mat,
 #' @param main Optional plot title.
 #' @param colors Optional color palette for the heatmap.
 #' @param fontsize Numeric font size for row/column labels.
+#' @param annotation_colors Optional pheatmap \code{annotation_colors} list.
 #'
 #' @return pheatmap object.
 #'
@@ -130,7 +134,8 @@ plot_sample_correlation_heatmap <- function(expr_mat,
                                             show_labels = TRUE,
                                             cluster_rows = TRUE,
                                             cluster_cols = TRUE,
-                                            adjust_scale = FALSE) {
+                                            adjust_scale = FALSE,
+                                            annotation_colors = NULL) {
   expr_mat <- as.matrix(expr_mat)
   
   cor_mat <- stats::cor(
@@ -178,6 +183,7 @@ plot_sample_correlation_heatmap <- function(expr_mat,
     main = main,
     col = colors,
     breaks = breaks, # Issue 4 FIX: Adjusted scale
+    annotation_colors = if (is.null(annotation_colors)) NA else annotation_colors,
     show_rownames = show_labels, # Issue 1 FIX
     show_colnames = show_labels, # Issue 1 FIX
     fontsize_row = fontsize,
@@ -188,7 +194,31 @@ plot_sample_correlation_heatmap <- function(expr_mat,
   )
 }
 
+#' Which rows a heatmap can draw
+#'
+#' Rows whose variance is zero or undefined (fewer than two observed values, or
+#' an infinite value) cannot be row-scaled or clustered. The one rule shared by
+#' [plot_heatmap_core()] and [build_partition_row_layout()], so that a row order
+#' or gap computed ahead of a heatmap refers to the rows it draws.
+#'
+#' @param expr_mat Numeric matrix (features x samples).
+#' @return Logical vector, one value per row.
+heatmap_drawable_rows <- function(expr_mat) {
+  row_vars <- apply(expr_mat, 1, stats::var, na.rm = TRUE)
+  !is.na(row_vars) & row_vars > 0
+}
+
 #' Core wrapper for pheatmap
+#'
+#' @param expr_mat Numeric matrix (features x samples).
+#' @param annotation_col Optional data.frame of column annotations.
+#' @param title Optional plot title.
+#' @param scale_rows Logical; z-score rows before drawing.
+#' @param cluster_cols,cluster_rows Logical; cluster samples / features. An
+#'   \code{hclust} object draws that tree instead of computing one.
+#' @param max_rows Optional cap on rows; when exceeded, the \code{max_rows}
+#'   most variable rows are kept, in their input order.
+#' @param ... Extra arguments passed to \code{pheatmap::pheatmap()}.
 #' @return A pheatmap object
 plot_heatmap_core <- function(expr_mat,
                               annotation_col = NULL,
@@ -208,8 +238,7 @@ plot_heatmap_core <- function(expr_mat,
   # This is purely a visualization safeguard — the upstream matrix is
   # not modified.
   if (isTRUE(cluster_rows) || isTRUE(scale_rows)) {
-    row_vars <- apply(expr_mat, 1, stats::var, na.rm = TRUE)
-    keep <- !is.na(row_vars) & row_vars > 0
+    keep <- heatmap_drawable_rows(expr_mat)
     n_dropped <- sum(!keep)
     if (n_dropped > 0) {
       message(sprintf(
@@ -222,11 +251,15 @@ plot_heatmap_core <- function(expr_mat,
     }
   }
   
-  # 1. Subsampling if too large (Optimization)
+  # 1. Keep the most variable rows when there are too many. A random subset
+  # is mostly flat, low-variance features that row-scaling inflates into
+  # noise, which blurs the sample clustering the reports describe as based
+  # on the top variable features. Ties keep their input order.
   if (!is.null(max_rows) && nrow(expr_mat) > max_rows) {
-    message(sprintf("Subsampling heatmap from %d to %d rows", nrow(expr_mat), max_rows))
-    set.seed(42)
-    expr_mat <- expr_mat[sample(seq_len(nrow(expr_mat)), max_rows), , drop = FALSE]
+    message(sprintf("Keeping the %d most variable of %d heatmap rows", max_rows, nrow(expr_mat)))
+    row_vars <- apply(expr_mat, 1, stats::var, na.rm = TRUE)
+    top <- order(row_vars, decreasing = TRUE, na.last = TRUE)[seq_len(max_rows)]
+    expr_mat <- expr_mat[sort(top), , drop = FALSE]
   }
   
   # 2. Title default
@@ -480,10 +513,12 @@ plot_cluster_profiles <- function(prof_df, x_label = "Group") {
 #' @param x_label Character: X-axis label (group column name)
 #' @param color_label Character or NULL: legend label for color/linetype
 #'   grouping. NULL means no secondary grouping.
+#' @param title_tag Optional text appended to each title ([tag_plot_title()]),
+#'   e.g. which expression values the profiles show; NULL keeps the title.
 #' @return Named list of ggplot objects, keyed by cluster number (as character)
 #' @export
 build_cluster_profile_plots <- function(long_df, x_label = "Group",
-                                        color_label = NULL) {
+                                        color_label = NULL, title_tag = NULL) {
   has_color <- "ColorGroup" %in% colnames(long_df) && !is.null(color_label)
   
   # Consistent group ordering across all cluster panels
@@ -517,7 +552,7 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
     
     p <- p +
       ggplot2::labs(
-        title = sprintf("Cluster %d (n=%d)", ci, n_feat),
+        title = tag_plot_title(sprintf("Cluster %d (n=%d)", ci, n_feat), title_tag),
         y = "Normalized counts", x = x_label
       ) +
       ggplot2::theme_bw() +
@@ -530,6 +565,74 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 
 # R/plots/plot_de.R
 
+#' Shared and unique DE feature counts between contrasts
+#'
+#' Cell \code{[i, j]} counts the features DE in both contrast i and contrast j.
+#' The diagonal counts the features DE in that contrast and in no other.
+#'
+#' @param gene_sets Named list of feature vectors, one per contrast.
+#' @return Integer matrix, contrasts on both dimensions, in input order.
+#' @examples
+#' de_overlap_matrix(list(a = c("g1", "g2", "g3"), b = c("g2", "g4"), c = "g2"))
+de_overlap_matrix <- function(gene_sets) {
+  sets <- lapply(gene_sets, function(x) unique(as.character(x[!is.na(x)])))
+  k <- length(sets)
+  m <- matrix(0L, k, k, dimnames = list(names(sets), names(sets)))
+  for (i in seq_len(k)) {
+    for (j in seq_len(k)) {
+      m[i, j] <- if (i == j) {
+        length(setdiff(sets[[i]], unlist(sets[-i])))
+      } else {
+        length(intersect(sets[[i]], sets[[j]]))
+      }
+    }
+  }
+  m
+}
+
+#' Heatmap of shared and unique DE features between contrasts
+#'
+#' A table-like view of \code{\link{de_overlap_matrix}} for studies with many
+#' contrasts, where a Venn diagram has too many regions to read. Each cell is
+#' labelled with its count; diagonal cells are outlined.
+#'
+#' @param gene_sets Named list of feature vectors, one per contrast.
+#' @param title Plot title.
+#' @param fill_high Fill colour for the largest count.
+#' @param feature_label Word used in the caption, e.g. "genes" or "proteins".
+#' @return ggplot object.
+plot_de_overlap_matrix <- function(gene_sets, title = NULL, fill_high = "steelblue",
+                                   feature_label = "features") {
+  m <- de_overlap_matrix(gene_sets)
+  k <- nrow(m)
+  totals <- vapply(gene_sets, function(x) length(unique(x[!is.na(x)])), integer(1))
+  lab <- paste0(names(gene_sets), " (n = ", totals, ")")
+  # as.vector() is column-major: the row index varies fastest.
+  df <- data.frame(
+    row = factor(rep(lab, times = k), levels = rev(lab)),
+    col = factor(rep(lab, each = k), levels = lab),
+    value = as.vector(m),
+    is_diag = rep(seq_len(k), times = k) == rep(seq_len(k), each = k)
+  )
+  ggplot2::ggplot(df, ggplot2::aes(x = col, y = row, fill = value)) +
+    ggplot2::geom_tile(colour = "grey85") +
+    ggplot2::geom_tile(data = df[df$is_diag, , drop = FALSE], colour = "grey20",
+                       fill = NA, linewidth = 0.6) +
+    ggplot2::geom_text(ggplot2::aes(label = value), size = 3.5) +
+    ggplot2::scale_fill_gradient(low = "white", high = fill_high, name = "Count") +
+    ggplot2::labs(
+      title = title, x = NULL, y = NULL,
+      caption = paste0("Diagonal (outlined): DE ", feature_label, " found only in that contrast. ",
+                       "Off-diagonal: DE in both contrasts. n = DE ", feature_label,
+                       " in the contrast.")
+    ) +
+    ggplot2::theme_minimal() +
+    ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
+                   panel.grid = ggplot2::element_blank(),
+                   plot.title = ggplot2::element_text(hjust = 0),
+                   plot.caption = ggplot2::element_text(hjust = 0))
+}
+
 #' Volcano plot for a single DE table (one contrast)
 #'
 #' Consistent logic — everything is driven by the *selected* p-value column
@@ -541,6 +644,10 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 #' @param de_tbl Data frame with logFC, P.Value, adj.P.Val
 #' @param cfg Config list (sections de$p_cutoff, de$linear_fc_cutoff)
 #' @param title Plot title
+#' @param mode Mode string passed to \code{de_fc_cutoff()}, which resolves the
+#'   fold-change cutoff the way that mode's DE step does ("metabolomics" and
+#'   "lipidomics" also read \code{de$logfc_cutoff}). NULL reads
+#'   \code{de$linear_fc_cutoff} only.
 #' @param pvalue_type Which p-value to plot: "padj" (adjusted / FDR, default) or
 #'   "pval" (raw p-value). Selecting "pval" when the table has no raw p-value
 #'   column is an error — we'd rather fail loudly than silently draw the FDR plot
@@ -560,7 +667,7 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 #' Xiao et al. (2014), Bioinformatics 30(6):801-807.
 
 plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pval"),
-                         n_label = NULL, ...) {
+                         n_label = NULL, mode = NULL, ...) {
   pvalue_type <- match.arg(pvalue_type)
   n_label <- as.integer(n_label %||% cfg$de$volcano_n_label %||% 0L)
 
@@ -608,8 +715,7 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 
   # 2. Thresholds from config
   p_cut <- cfg$de$p_cutoff %||% 0.05
-  lin_fc_cut <- cfg$de$linear_fc_cutoff %||% 1.5
-  log2fc_cut <- log2(lin_fc_cut)
+  log2fc_cut <- de_fc_cutoff(cfg$de, mode)$log2fc_cutoff
 
   # 3. Prepare Data
   # We create a local 'plot_df' so we don't mess with the original de_tbl
@@ -619,7 +725,14 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 
   # Handle NAs (important for DESeq2)
   plot_df$.p_plot <- ifelse(is.na(plot_df$.p), 1, plot_df$.p)
-  plot_df$.neglog10p <- -log10(pmax(plot_df$.p_plot, 1e-300))
+  # P-values below the double-precision range (DESeq2 reports many as exactly
+  # 0) have no place on a log axis. They sit at the cap and are drawn as
+  # triangles, so the flat row at the top reads as "at least this significant"
+  # rather than as measured values.
+  p_floor <- 1e-300
+  plot_df$.capped <- plot_df$.p_plot < p_floor
+  plot_df$.neglog10p <- -log10(pmax(plot_df$.p_plot, p_floor))
+  n_capped <- sum(plot_df$.capped)
 
 
   # 4. Define Significance & Direction (against the selected p column)
@@ -638,7 +751,9 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 
   # 7. Plotting
   p <- ggplot2::ggplot(plot_df, ggplot2::aes(x = .logFC, y = .neglog10p)) +
-    ggplot2::geom_point(ggplot2::aes(color = .direction, alpha = .direction), size = 1.2, na.rm = TRUE) +
+    ggplot2::geom_point(ggplot2::aes(color = .direction, alpha = .direction, shape = .capped),
+                        size = 1.2, na.rm = TRUE) +
+    ggplot2::scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 17), guide = "none") +
     ggplot2::scale_color_manual(
       values = c("NS" = "grey80", "Down" = "#377eb8", "Up" = "#e41a1c"),
       drop = FALSE # Keep all levels in legend even if 0 counts
@@ -650,7 +765,13 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
       title = title %||% "Volcano Plot",
       subtitle = paste("Using:", p_col, "and", lfc_col),
       x = "log2 Fold Change",
-      y = paste0("-log10(", p_col, ")")
+      y = paste0("-log10(", p_col, ")", if (n_capped > 0) ", capped at 300" else ""),
+      caption = if (n_capped > 0) {
+        sprintf("%d features with %s below 1e-300 (some reported as 0) are drawn at the cap as triangles.",
+                n_capped, p_col)
+      } else {
+        NULL
+      }
     ) +
     ggplot2::theme_minimal()
 
@@ -723,9 +844,11 @@ plot_volcano <- function(de_tbl, cfg, title = NULL, pvalue_type = c("padj", "pva
 #' @param cfg mode config (e.g., config$modes$proteomics)
 #' @param title optional plot title
 #' @param use_adj logical; if TRUE uses adj.P.Val, else P.Value
+#' @param mode Mode string passed to \code{de_fc_cutoff()}; NULL reads
+#'   \code{de$linear_fc_cutoff} only (see \code{plot_volcano()}).
 #'
 #' @return ggplot object
-plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE) {
+plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE, mode = NULL) {
   stopifnot(is.data.frame(de_tbl))
   if (!("logFC" %in% colnames(de_tbl))) stop("plot_ma: de_tbl missing 'logFC' column.")
   
@@ -744,8 +867,7 @@ plot_ma <- function(de_tbl, cfg, title = NULL, use_adj = TRUE) {
   
   # thresholds
   p_cut <- cfg$de$p_cutoff %||% 0.1
-  lin_fc_cut <- cfg$de$linear_fc_cutoff %||% 1.5
-  log2fc_cut <- log2(lin_fc_cut)
+  log2fc_cut <- de_fc_cutoff(cfg$de, mode)$log2fc_cutoff
   
   df <- de_tbl
   df$.A <- A
@@ -832,23 +954,38 @@ save_heatmap_to_file <- function(pheatmap_obj, out_file,
 #' Save per-cluster heatmaps from partition clustering
 #'
 #' For each cluster, subsets features and generates a separate heatmap PNG.
-#' Within each cluster, rows are hierarchically clustered for readability.
+#' Within each cluster, rows follow the hierarchical clustering of the cluster's
+#' features across samples: the same trees, and so the same row order, as the
+#' combined partition heatmap.
 #'
 #' @param expr_mat Feature x sample expression matrix (full, not just DE)
 #' @param clusters Named integer vector (feature IDs -> cluster numbers)
 #' @param annotation_col Column annotation data.frame for pheatmap
 #' @param out_dir Output directory for heatmap PNGs
+#' @param title_tag Optional text appended to each title ([tag_plot_title()]);
+#'   NULL keeps the titles.
+#' @param row_layout Row layout from [build_partition_row_layout()]. Pass the
+#'   one the combined heatmap was drawn from.
 #' @param ... Additional arguments passed to plot_heatmap_core()
 #' @return Character vector of written file paths
 #' @export
-save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_dir, ...) {
+save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_dir,
+                                      title_tag = NULL,
+                                      row_layout = build_partition_row_layout(expr_mat, clusters),
+                                      ...) {
   expr_mat <- as.matrix(expr_mat)
   unique_clusters <- sort(unique(clusters))
   written <- character(0)
   
   for (ci in unique_clusters) {
-    feats <- names(clusters[clusters == ci])
-    valid_feats <- intersect(feats, rownames(expr_mat))
+    tree <- row_layout$trees[[as.character(ci)]]
+    # pheatmap reorders the rows by the tree itself, so they must arrive in the
+    # order the tree was built on. Without a tree they are drawn as laid out.
+    valid_feats <- if (is.null(tree)) {
+      names(row_layout$clusters)[row_layout$clusters == ci]
+    } else {
+      tree$labels
+    }
     # A heatmap needs >=2 features; a singleton (or empty) cluster would make
     # plot_heatmap_core() abort and take the whole clustering target down with
     # it. Skip those clusters instead.
@@ -861,9 +998,10 @@ save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_di
       plot_heatmap_core(
         expr_mat       = mat_sub,
         annotation_col = annotation_col,
-        title          = sprintf("Partition Cluster %d (%d features)", ci, length(valid_feats)),
+        title          = tag_plot_title(
+          sprintf("Partition Cluster %d (%d features)", ci, length(valid_feats)), title_tag),
         scale_rows     = TRUE,
-        cluster_rows   = TRUE,
+        cluster_rows   = tree %||% FALSE,
         cluster_cols   = FALSE,
         max_rows       = NULL,
         ...
@@ -913,7 +1051,8 @@ wrap_clustering_heatmap <- function(expr_mat, meta, cfg,
                                     title = NULL,
                                     cluster_cols = TRUE,
                                     cluster_rows_default = TRUE,
-                                    scale_rows = TRUE) {
+                                    scale_rows = TRUE,
+                                    annotation_col = NULL) {
   
   use_ids <- intersect(feature_ids, rownames(expr_mat))
   
@@ -929,7 +1068,9 @@ wrap_clustering_heatmap <- function(expr_mat, meta, cfg,
   sample_col <- cfg$effects$samples
   color_col  <- get_color_config(cfg)
   
-  annot_col <- build_heatmap_annotation_col(meta, cfg)
+  # A caller may pass its own sample annotation (proteomics passes
+  # effects$heatmap_annotations); the default is unchanged.
+  annot_col <- annotation_col %||% build_heatmap_annotation_col(meta, cfg)
   # annot_col <- data.frame(
   #   Condition = meta[[color_col]],
   #   row.names = meta[[sample_col]]
@@ -1005,4 +1146,19 @@ build_heatmap_annotation_col <- function(meta, cfg) {
   annot <- meta[, annot_cols, drop = FALSE]
   rownames(annot) <- meta[[sample_col]]
   annot
+}
+
+#' Append a tag to a plot title
+#'
+#' The convention of the tagged RNA-seq QC plots, `"<title> — <tag>"`, for
+#' titles that say which values a plot shows.
+#'
+#' @param title The plot title.
+#' @param tag Text to append, or NULL to keep the title as it is.
+#' @return A single string.
+#' @examples
+#' tag_plot_title("Partition clustering (k=3)", "Batch-corrected")
+#' tag_plot_title("Partition clustering (k=3)", NULL)
+tag_plot_title <- function(title, tag = NULL) {
+  if (is.null(tag)) title else sprintf("%s — %s", title, tag)
 }

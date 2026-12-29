@@ -1,7 +1,7 @@
 # Migration Plan: multiomics_pipeline → multiomics-core
 
-**Source:** `/home/ozsol/multiomics/src/pipelines/multiomics_pipeline/`  
-**Destination:** `/home/ozsol/multiomics-core/`  
+**Source:** `<legacy-repo>/src/pipelines/multiomics_pipeline/`  
+**Destination:** `<multiomics-core>/`  
 **Date:** 2026-02-28  
 **Goal:** Transfer remaining multiomics pipeline functionality with **minimum code changes**.
 
@@ -379,7 +379,7 @@ Phase 7 (Commentary/Report)   →  ~0.5 day |  Lowest priority, extending existi
 
 ## 9. Config Template Addition
 
-Add these new sections to `config/multiomics_GT15_test.yaml` (or equivalent):
+Add these new sections to `config/multiomics_test.yaml` (or equivalent):
 
 ```yaml
   multiomics:
@@ -459,7 +459,7 @@ Add these new sections to `config/multiomics_GT15_test.yaml` (or equivalent):
 ## 11. Testing Strategy
 
 1. **Unit tests:** For each migrated domain function, add test in `tests/testthat/test-multiomics-<module>.R`
-2. **Integration test:** Run full pipeline with `config/multiomics_GT15_test.yaml`
+2. **Integration test:** Run full pipeline with `config/multiomics_test.yaml`
 3. **Regression check:** Compare outputs from source pipeline vs. multiomics-core on same data
 4. **Validation script:** Extend `validate_multiomics.R` to cover new targets
 
@@ -490,6 +490,6 @@ Add these new sections to `config/multiomics_GT15_test.yaml` (or equivalent):
 | `R/modules/multiomics/02_mod_integration.R` | Add MOFA2 integration block (~15 lines) |
 | `R/pipeline/multiomics/00_pipe_multiomics.R` | Add targets for foundational, MOFA, consensus, stability, pathview (~60 lines) |
 | `R/domain/multiomics/90_config_validate.R` | Add MOFA2/foundational/consensus/stability config validation (~25 lines) |
-| `config/multiomics_GT15_test.yaml` | Add new config sections (~40 lines) |
+| `config/multiomics_test.yaml` | Add new config sections (~40 lines) |
 
 **Total: ~8,000 lines of new code (mostly copied), ~100 lines of modifications to existing files.**

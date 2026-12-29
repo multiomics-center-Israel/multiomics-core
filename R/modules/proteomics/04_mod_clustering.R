@@ -25,6 +25,7 @@ mod_proteomics_clustering <- function(pre, de_res, config, out_dir) {
   patterns_list       <- NULL
   heatmaps_by_pattern <- NULL
   clusters_vec        <- NULL
+  partition_order     <- NULL
   excel_order         <- NULL
   written             <- character(0)
   plots               <- list()
@@ -84,8 +85,9 @@ mod_proteomics_clustering <- function(pre, de_res, config, out_dir) {
   )
   
   if (isTRUE(flags$hierarchical)) {
+    annot_hier <- annotation_for_pheatmap(build_proteomics_sample_annotation(pre$meta, cfg), cfg)
     h <- .run_hierarchical_step(expr_mat, pre$meta, de_features, cfg,
-                                annot_col, annot_context,
+                                annot_hier, annot_context,
                                 file.path(clustering_dir, "Hierarchical"))
     written              <- c(written, h$files)
     plots$p_cluster_hier <- h$plot
@@ -102,9 +104,11 @@ mod_proteomics_clustering <- function(pre, de_res, config, out_dir) {
     plots        <- c(plots, p$plots)
     plots$pt_tbl <- p$table_df
     clusters_vec <- p$clusters %||% clusters_vec
+    partition_order <- p$row_order
     if (!is.null(excel_order)) {
       excel_order$partition_clusters <- p$clusters
       excel_order$partition_k        <- p$k
+      excel_order$partition_order    <- p$row_order
     }
   }
   
@@ -139,7 +143,8 @@ mod_proteomics_clustering <- function(pre, de_res, config, out_dir) {
       patterns            = patterns_tbl,
       patterns_list       = patterns_list,
       heatmaps_by_pattern = heatmaps_by_pattern,
-      clusters            = clusters_vec
+      clusters            = clusters_vec,
+      partition_order     = partition_order
     )
   )
 }

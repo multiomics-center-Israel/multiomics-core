@@ -2,22 +2,26 @@
 #
 # Targets assembly for lipidomics:
 #   Stage 1: load inputs, normalize, QC diagnostics
-#   Stage 2: DE, feature selection, lipid class analysis
-#   Stage 3: biomarker discovery, pathway analysis, enhanced QC
-#   Stage 4: HTML report, pipeline summary, PowerPoint
+#   Stage 2: DE, clustering, feature selection, lipid class analysis, Excel
+#   Stage 3: enhanced QC; biomarker discovery and pathway analysis (opt-in)
+#   Stage 4: Shiny payload, HTML report, pipeline summary
+#   lipid_bundle: omics bundle export of preprocessing and DE (a leaf)
 
 
 pipe_lipidomics <- function() {
     list(
         # ---- output dir ----
+        # An ordinary value, not format = "file": the targets below write
+        # into this folder, so tracking its contents would rerun everything
+        # downstream on each run. A target's own output files are tracked by
+        # that target.
         tar_target(
             lipid_out_dir,
             {
                 d <- get_mode_out_dir(run_dir, "lipidomics")
                 ensure_dir(d)
                 d
-            },
-            format = "file"
+            }
         ),
 
         # ---- declare input files as file targets ----
@@ -28,6 +32,10 @@ pipe_lipidomics <- function() {
                 paths <- resolve_raw_path(config, cfg$files$data)
                 if (!is.null(cfg$files$metadata) && nzchar(cfg$files$metadata)) {
                     paths <- c(paths, resolve_raw_path(config, cfg$files$metadata))
+                }
+                sm_path <- cfg$files[["sample_map"]]
+                if (!is.null(sm_path) && nzchar(sm_path)) {
+                    paths <- c(paths, resolve_raw_path(config, sm_path))
                 }
                 paths
             },
@@ -54,6 +62,16 @@ pipe_lipidomics <- function() {
                 }
                 pre
             }
+        ),
+
+        # ---- biological samples only ----
+        # QC, pool and blank samples stay in lipid_pre for the QC diagnostics.
+        # Everything that compares or models the experimental groups (DE,
+        # clustering, feature selection, class analysis, biomarker, pathway,
+        # PERMANOVA, final results, report) reads this view instead.
+        tar_target(
+            lipid_pre_bio,
+            lipid_biological_pre(lipid_pre, config)
         ),
 
         # ---- standardized outputs (expr matrices, metadata, annotations) ----
@@ -116,17 +134,49 @@ pipe_lipidomics <- function() {
         tar_target(
             lipid_de_res,
             mod_lipidomics_de(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 config  = config,
                 out_dir = lipid_out_dir
             )
+        ),
+
+        # ---- omics bundle ----
+        # This run's biological-samples preprocessing and native DE, packaged
+        # as an export (R/core/20_omics_bundle.R) under
+        # <paths.out>/bundles/lipidomics/<id>/, beside the Results_ folder, so
+        # a rerun of the round does not overwrite it. Multi-omics bundle mode
+        # can select it in a separate run. A leaf: nothing in this plan reads
+        # it.
+        #
+        # Same contract as rna_bundle, prot_bundle and metab_bundle: complete
+        # when its scientific inputs are available and its own checks pass. It
+        # does not wait for, or certify, the reports, and it does not read the
+        # class analysis or the optional pathway module, neither of which is in
+        # the bundle. error = "continue": a failed bundle write is recorded as
+        # an errored target without stopping the reports, nothing is
+        # published (staged write, checksums last), the target is retried on
+        # the next tar_make(), and run.R reports it.
+        tar_target(
+            lipid_bundle,
+            write_omics_bundle(
+                parts      = build_lipidomics_bundle_parts(
+                    pre    = lipid_pre_bio,
+                    de_res = lipid_de_res,
+                    config = config
+                ),
+                info       = omics_bundle_info(config, "lipidomics"),
+                root       = dirname(get_run_out_dir(config)),
+                provenance = bundle_provenance()
+            ),
+            format = "file",
+            error  = "continue"
         ),
 
         # ---- clustering: hierarchical / partition / binary (Stage 2) ----
         tar_target(
             lipid_clustering_obj,
             mod_lipidomics_clustering(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 de_res  = lipid_de_res,
                 config  = config,
                 out_dir = lipid_out_dir
@@ -137,17 +187,30 @@ pipe_lipidomics <- function() {
         tar_target(
             lipid_feature_sel_res,
             mod_lipidomics_feature_selection(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 config  = config,
                 out_dir = lipid_out_dir
             )
+        ),
+
+        # ---- final results: TSV + Excel (all lipids, DE lipids) ----
+        tar_target(
+            lipid_final_results,
+            write_lipidomics_final_results(
+                pre            = lipid_pre_bio,
+                de_res         = lipid_de_res,
+                config         = config,
+                out_dir        = lipid_out_dir,
+                clustering_res = lipid_clustering_obj
+            ),
+            format = "file"
         ),
 
         # ---- lipid class analysis (lipidomics-specific) ----
         tar_target(
             lipid_class_res,
             mod_lipidomics_class_analysis(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 de_res  = lipid_de_res,
                 config  = config,
                 out_dir = lipid_out_dir
@@ -158,7 +221,7 @@ pipe_lipidomics <- function() {
         tar_target(
             lipid_biomarker_res,
             mod_lipidomics_biomarker(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 de_res  = lipid_de_res,
                 config  = config,
                 out_dir = lipid_out_dir
@@ -169,7 +232,7 @@ pipe_lipidomics <- function() {
         tar_target(
             lipid_pathway_res,
             mod_lipidomics_pathway(
-                pre     = lipid_pre,
+                pre     = lipid_pre_bio,
                 de_res  = lipid_de_res,
                 config  = config,
                 out_dir = lipid_out_dir
@@ -180,12 +243,36 @@ pipe_lipidomics <- function() {
         tar_target(
             lipid_qc_enhanced,
             mod_lipidomics_qc_enhanced(
-                pre             = lipid_pre,
+                pre             = lipid_pre_bio,
                 qc_res          = lipid_qc_pre_obj,
                 feature_sel_res = lipid_feature_sel_res,
                 config          = config,
                 out_dir         = lipid_out_dir
             )
+        ),
+
+        # ---- Shiny payload ----
+        # QC views for the app: PCA and sample distances of the analysed
+        # samples, and separately of every sample (QC / pools included).
+        tar_target(
+            lipid_shiny_qc,
+            mod_lipidomics_shiny_qc(lipid_pre, lipid_pre_bio, config)
+        ),
+        tar_target(
+            lipid_shiny_payload,
+            save_shiny_payload_lipidomics(
+                pre            = lipid_pre_bio,
+                de_res         = lipid_de_res,
+                clustering_res = lipid_clustering_obj,
+                class_res      = lipid_class_res,
+                qc_views       = lipid_shiny_qc,
+                final_files    = lipid_final_results,
+                config         = config,
+                out_file       = file.path(lipid_out_dir,
+                                           sprintf("shiny_payload_lipidomics_%s.rds",
+                                                   get_run_name(config)))
+            ),
+            format = "file"
         ),
 
         # ---- standalone QC report (HTML) ----
@@ -201,33 +288,11 @@ pipe_lipidomics <- function() {
             format = "file"
         ),
 
-        # ---- AI commentary (depends on all analysis targets) ----
-        tar_target(
-            lipid_commentary,
-            mod_lipidomics_commentary(
-                de_res     = lipid_de_res,
-                qc_pre_obj = lipid_qc_pre_obj,
-                config     = config,
-                out_dir    = lipid_out_dir,
-                # Force all plot-producing targets to finish before scanning
-                # out_dir for figures (see mod_lipidomics_commentary `deps`).
-                deps       = list(
-                    lipid_feature_sel_res,
-                    lipid_class_res,
-                    lipid_biomarker_res,
-                    lipid_pathway_res,
-                    lipid_clustering_obj,
-                    lipid_qc_enhanced
-                )
-            ),
-            format = "file"
-        ),
-
         # ---- HTML report ----
         tar_target(
             lipid_report,
             mod_lipidomics_report(
-                pre             = lipid_pre,
+                pre             = lipid_pre_bio,
                 qc_res          = lipid_qc_pre_obj,
                 de_res          = lipid_de_res,
                 feature_sel_res = lipid_feature_sel_res,
@@ -238,8 +303,7 @@ pipe_lipidomics <- function() {
                 biomarker_res   = lipid_biomarker_res,
                 pathway_res     = lipid_pathway_res,
                 qc_enhanced     = lipid_qc_enhanced,
-                pool_cv         = lipid_pool_cv,
-                commentary_file = lipid_commentary
+                pool_cv         = lipid_pool_cv
             ),
             format = "file"
         ),
@@ -249,31 +313,11 @@ pipe_lipidomics <- function() {
             lipid_pipeline_summary,
             generate_lipid_pipeline_summary(
                 config          = config,
-                pre             = lipid_pre,
+                pre             = lipid_pre_bio,
                 de_res          = lipid_de_res,
                 feature_sel_res = lipid_feature_sel_res,
                 class_res       = lipid_class_res,
                 run_dir         = lipid_out_dir
-            ),
-            format = "file"
-        ),
-
-        # ---- PowerPoint summary presentation ----
-        tar_target(
-            lipid_pptx,
-            mod_lipidomics_powerpoint(
-                pre             = lipid_pre,
-                qc_res          = lipid_qc_pre_obj,
-                de_res          = lipid_de_res,
-                feature_sel_res = lipid_feature_sel_res,
-                class_res       = lipid_class_res,
-                config          = config,
-                out_dir         = lipid_out_dir,
-                biomarker_res   = lipid_biomarker_res,
-                pathway_res     = lipid_pathway_res,
-                qc_enhanced     = lipid_qc_enhanced,
-                clustering_res  = lipid_clustering_obj,
-                pool_cv         = lipid_pool_cv
             ),
             format = "file"
         )

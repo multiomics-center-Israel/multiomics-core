@@ -276,6 +276,244 @@ resolve_de_block <- function(meta_aligned, p_cfg, sample_col) {
     block
 }
 
+#' Refuse a blocking factor that the design already encodes
+#'
+#' When the design alone can tell the blocks apart (every block made of whole
+#' cells of the design, e.g. one subject per condition, or a block column that
+#' is the condition itself), the block adds nothing to the design and
+#' [limma::duplicateCorrelation()] sets the correlation to zero with only a
+#' warning. The fit then silently becomes an unblocked one while the run still
+#' reports blocking. This applies limma's own test before fitting, through
+#' [block_encoded_in_design()], so the run stops instead.
+#' Blocks crossed with the design, and blocks nested in it with several per
+#' cell (technical replicates of several donors), pass: limma estimates a
+#' correlation for both.
+#'
+#' @param design Design matrix passed to [limma::duplicateCorrelation()].
+#' @param block Factor from [resolve_de_block()], one entry per design row.
+#' @param block_col Name of the configured block column, used in messages.
+#' @return `block`, invisibly, when it is not encoded in the design.
+assert_block_not_in_design <- function(design, block, block_col) {
+    block <- factor(block)
+    if (block_encoded_in_design(design, block)) {
+        stop("de$block_col '", block_col, "' is already encoded in the design: the ",
+             "conditions (and batch, if modelled) tell every block apart, e.g. one ",
+             "block per condition.\n",
+             "  limma would set the within-block correlation to zero and fit as if ",
+             "unblocked, so there is nothing to block on.\n",
+             "  Check that de$block_col is not the condition or batch column itself; ",
+             "it should hold the unit measured more than once (donor, line, ",
+             "subject). Otherwise remove de$block_col.", call. = FALSE)
+    }
+    invisible(block)
+}
+
+#' Resolve the batch covariate for a limma proteomics fit
+#'
+#' Returns the batch label per sample when `batch_correction.de_mode` resolves
+#' to `"covariate"`, or NULL otherwise. The mode and column are read through
+#' `get_proteomics_batch_config()`, the same resolver the batch-correction step,
+#' validation and the report use, so none of them can disagree about whether
+#' batch is in the model.
+#'
+#' @param meta_aligned Sample metadata, already ordered to match the expression
+#'   matrix columns.
+#' @param p_cfg The `modes$proteomics` config branch.
+#' @return A factor with one entry per sample, or NULL when batch is not modelled.
+resolve_de_batch_covariate <- function(meta_aligned, p_cfg) {
+    bc <- get_proteomics_batch_config(p_cfg)
+    if (!identical(bc$de_mode, "covariate")) return(NULL)
+
+    batch_col <- bc$batch_col
+    if (is.null(batch_col) || !nzchar(batch_col)) {
+        stop("batch_correction$de_mode is 'covariate' but no batch column is set.\n",
+             "  Set batch_correction$batch_col (or qc$batch_col) to the metadata column ",
+             "holding the batch label.")
+    }
+    if (!batch_col %in% colnames(meta_aligned)) {
+        stop("batch_correction$batch_col is '", batch_col, "' but that column is not in ",
+             "the sample metadata.\n",
+             "  Available columns: ", paste(colnames(meta_aligned), collapse = ", "))
+    }
+
+    batch <- factor(meta_aligned[[batch_col]])
+    if (anyNA(batch)) {
+        stop("Batch column '", batch_col, "' has missing values for ", sum(is.na(batch)),
+             " of ", nrow(meta_aligned), " samples.\n",
+             "  Every sample needs a batch label to enter the DE model.")
+    }
+    if (nlevels(batch) < 2) {
+        stop("Batch column '", batch_col, "' has a single level, so there is no batch ",
+             "to model.\n",
+             "  Set batch_correction$de_mode to 'none', or point batch_col at ",
+             "a column that varies across samples.")
+    }
+    batch
+}
+
+#' Build the limma design matrix for a proteomics fit
+#'
+#' One column per condition (no intercept), so the contrasts can name condition
+#' levels directly, plus treatment-coded batch columns when a batch covariate is
+#' given. Builds only; [assess_batch_design()] decides whether the result can
+#' be fitted.
+#'
+#' @param group Factor of condition labels, levels already made syntactic.
+#' @param batch Factor of batch labels, or NULL for a condition-only design.
+#' @return A numeric design matrix with one row per sample. Condition columns are
+#'   named by the levels of `group`; batch columns are named `batch_<level>`.
+build_proteomics_de_design <- function(group, batch = NULL) {
+    design <- stats::model.matrix(~ 0 + group)
+    colnames(design) <- levels(group)
+    if (is.null(batch)) return(design)
+
+    batch_mat <- stats::model.matrix(~ batch)[, -1, drop = FALSE]
+    colnames(batch_mat) <- paste0("batch_", levels(batch)[-1])
+    design <- cbind(design, batch_mat)
+    # unique = TRUE renames only the later (batch) columns on a clash, so the
+    # condition names the contrasts refer to are never touched.
+    colnames(design) <- make.names(colnames(design), unique = TRUE)
+    design
+}
+
+#' Heuristic threshold for the batch-adjustment SE inflation diagnostic
+#'
+#' Not a validity criterion: a contrast above it is still estimated correctly,
+#' only less precisely than it would be without batch in the model. It marks
+#' where a reader should look at the group x batch table.
+#' @noRd
+batch_se_inflation_note_at <- function() 1.5
+
+#' Check a design with a batch term and describe its group x batch structure
+#'
+#' Stops when the design cannot be fitted, naming the actual reason:
+#'
+#'   * rank deficiency. limma would silently drop an aliased column and still
+#'     report a contrast, so a full-rank design is required. The message says
+#'     which design columns are aliased and which requested contrasts are not
+#'     estimable at all (not in the row space of the design); a contrast can be
+#'     estimable while the design is rank-deficient, and is still refused.
+#'   * no residual degrees of freedom.
+#'   * `block` partitioning the samples exactly as `batch` does: the same
+#'     variable would enter once as a fixed and once as a random effect.
+#'
+#' Otherwise returns the diagnostics, which never stop the run: the group x
+#' batch counts, and per contrast whether any batch holds both sides and how
+#' much adjusting for batch inflates its standard error (the 1.5 note is a
+#' heuristic, see [batch_se_inflation_note_at()]).
+#'
+#' @param design Design from [build_proteomics_de_design()] with a batch term.
+#' @param contrast_matrix limma contrast matrix with `rownames == colnames(design)`.
+#' @param group Factor of condition labels per sample.
+#' @param batch Factor of batch labels per sample.
+#' @param block Factor from [resolve_de_block()], or NULL.
+#' @return A list: `cells` (data.frame, one row per condition, one count column
+#'   per batch), `contrasts` (data.frame: `Contrast`, `Shared_batches`,
+#'   `SE_inflation`, `Note`), `df_residual` and `notes` (design-level notes;
+#'   character, possibly empty).
+assess_batch_design <- function(design, contrast_matrix, group, batch, block = NULL) {
+    if (!is.null(block)) {
+        tab_bb <- table(block, batch) > 0
+        if (all(rowSums(tab_bb) == 1) && all(colSums(tab_bb) == 1)) {
+            stop("de$block_col groups the samples exactly as the batch column does, so ",
+                 "the same variable would enter once as a fixed and once as a random effect.\n",
+                 "  Keep it as the batch covariate (fixed) or as de$block_col ",
+                 "(duplicateCorrelation), not both.")
+        }
+    }
+
+    non_est <- limma::nonEstimable(design)
+    if (!is.null(non_est)) {
+        # A contrast c is estimable iff it lies in the row space of the design,
+        # i.e. regressing c on the columns of t(design) leaves no residual.
+        qr_rows <- qr(t(design))
+        lost <- colnames(contrast_matrix)[apply(contrast_matrix, 2, function(cvec) {
+            max(abs(qr.resid(qr_rows, cvec))) > 1e-8
+        })]
+        cells <- table(group, batch)
+        stop("The design with batch is rank-deficient: column(s) ",
+             paste(non_est, collapse = ", "), " are aliased with others, so batch and ",
+             "condition cannot both be estimated.\n",
+             "  Conditions per batch: ",
+             paste(sprintf("%s = {%s}", colnames(cells),
+                           apply(cells, 2, function(x) paste(rownames(cells)[x > 0], collapse = ", "))),
+                   collapse = "; "), "\n",
+             if (length(lost) > 0) {
+                 paste0("  Contrast(s) that are not estimable in this design: ",
+                        paste(lost, collapse = ", "), ".\n")
+             } else {
+                 paste0("  Every requested contrast is estimable in principle, but a ",
+                        "full-rank design is required here.\n")
+             },
+             "  Batch can be modelled only when the batches share conditions. Otherwise ",
+             "set batch_correction$de_mode to 'none', or to 'legacy_corrected' to fit on ",
+             "batch-corrected values.")
+    }
+
+    df_residual <- nrow(design) - ncol(design)
+    if (df_residual < 1) {
+        stop("The design with batch has ", ncol(design), " columns for ", nrow(design),
+             " samples, leaving no residual degrees of freedom.\n",
+             "  limma cannot estimate variances; model fewer batches, or set ",
+             "batch_correction$de_mode to 'none'.")
+    }
+
+    cells <- as.data.frame.matrix(table(group, batch))
+    cells <- data.frame(Condition = rownames(cells), cells, check.names = FALSE,
+                        row.names = NULL, stringsAsFactors = FALSE)
+
+    # Unscaled SE of each contrast with and without the batch term. Both designs
+    # are full rank (checked above; dropping columns keeps it), so solve() is safe.
+    grp_cols <- levels(group)
+    xtx_inv  <- solve(crossprod(design))
+    xtx0_inv <- solve(crossprod(design[, grp_cols, drop = FALSE]))
+    contrasts <- do.call(rbind, lapply(colnames(contrast_matrix), function(cn) {
+        cvec <- contrast_matrix[, cn]
+        c0 <- cvec[grp_cols]
+        inflation <- sqrt(drop(t(cvec) %*% xtx_inv %*% cvec) /
+                          drop(t(c0) %*% xtx0_inv %*% c0))
+        num <- group %in% grp_cols[c0 > 0]
+        den <- group %in% grp_cols[c0 < 0]
+        shared <- levels(batch)[vapply(levels(batch), function(b) {
+            any(num & batch == b) && any(den & batch == b)
+        }, logical(1))]
+        note <- c(
+            if (length(shared) == 0) {
+                paste0("No batch holds both sides of this contrast; it is estimated only ",
+                       "through the additive batch model via other conditions.")
+            },
+            if (inflation > batch_se_inflation_note_at()) {
+                sprintf(paste0("Adjusting for batch inflates the standard error %.2f-fold ",
+                               "(heuristic note above %.1f; not an error)."),
+                        inflation, batch_se_inflation_note_at())
+            }
+        )
+        data.frame(Contrast = cn,
+                   Shared_batches = paste(shared, collapse = ", "),
+                   SE_inflation = round(inflation, 3),
+                   Note = paste(note, collapse = " "),
+                   stringsAsFactors = FALSE)
+    }))
+
+    notes <- c(
+        if (any(cells[, -1] == 0)) {
+            "Some condition x batch cells are empty; see the group x batch table."
+        },
+        if (df_residual < 3) {
+            sprintf(paste0("The design with batch leaves %d residual degree(s) of freedom; ",
+                           "variance estimates rest heavily on the empirical Bayes prior."),
+                    df_residual)
+        },
+        if (!is.null(block) && any(colSums(table(block, batch) > 0) < 2)) {
+            paste0("At least one batch holds a single de$block_col level, so its batch ",
+                   "effect is estimated from that block alone.")
+        }
+    )
+
+    list(cells = cells, contrasts = contrasts, df_residual = df_residual,
+         notes = as.character(notes))
+}
+
 #' Run limma differential analysis for proteomics with contrast support
 #'
 #' Fits a limma linear model on an imputed proteomics expression matrix and
@@ -290,13 +528,21 @@ resolve_de_block <- function(meta_aligned, p_cfg, sample_col) {
 #' spends one residual degree of freedom per block and leaves little power in
 #' the small-n designs typical of proteomics.
 #'
+#' When `batch_correction.de_mode` resolves to `"covariate"`, batch is added to
+#' the design as a fixed additive term (see [build_proteomics_de_design()]),
+#' checked by [assess_batch_design()]. `de$block_col` stays a separate,
+#' random-effect concept and can be combined with it. The caller passes the
+#' measured (uncorrected) values, which `mod_proteomics_de()` does.
+#'
 #' @param expr_imp Numeric matrix of imputed abundances, features x samples.
 #' @param meta Sample metadata; one row per column of `expr_imp`.
 #' @param contrasts_df Data frame of contrasts with Contrast_name, Factor,
 #'   Numerator and Denominator columns.
 #' @param prot_tbl Feature annotation table keyed by the protein ID column.
 #' @param cfg Full pipeline config (the `modes$proteomics` branch is used).
-#' @return A list with aligned metadata, design matrix, contrasts, fitted model and per-contrast DE tables.
+#' @return A list with aligned metadata, design matrix, contrasts, fitted model,
+#'   per-contrast DE tables, and `batch_design` ([assess_batch_design()] output,
+#'   NULL when batch is not modelled).
 #' @export
 run_limma_proteomics <- function(expr_imp, meta, contrasts_df, prot_tbl, cfg) {
     p_cfg <- cfg$modes$proteomics
@@ -318,8 +564,8 @@ run_limma_proteomics <- function(expr_imp, meta, contrasts_df, prot_tbl, cfg) {
     safe_levels <- make.names(orig_levels)
     levels(meta_aligned[[group_col]]) <- safe_levels
 
-    design <- model.matrix(stats::as.formula(paste0("~ 0 + ", group_col)), data = meta_aligned)
-    colnames(design) <- safe_levels
+    batch <- resolve_de_batch_covariate(meta_aligned, p_cfg)
+    design <- build_proteomics_de_design(meta_aligned[[group_col]], batch)
 
     stopifnot(all(contrasts_df$Factor == group_col))
     # Map contrast numerator/denominator to safe level names
@@ -334,6 +580,16 @@ run_limma_proteomics <- function(expr_imp, meta, contrasts_df, prot_tbl, cfg) {
     colnames(contrast_matrix) <- names(contrast_formulas)
 
     block <- resolve_de_block(meta_aligned, p_cfg, sample_col)
+    # Depends on meta only, so it is identical for every imputation run;
+    # mod_proteomics_de() surfaces it once.
+    batch_design <- if (!is.null(batch)) {
+        assess_batch_design(design, contrast_matrix, meta_aligned[[group_col]], batch, block)
+    }
+    # After assess_batch_design(), whose message is more specific for the
+    # block-equals-batch case this also catches.
+    if (!is.null(block)) assert_block_not_in_design(design, block, p_cfg$de$block_col)
+    # duplicateCorrelation() and lmFit() below receive the full design, batch
+    # included, so a within-block correlation is estimated after batch adjustment.
     if (is.null(block)) {
         fit <- limma::lmFit(expr_imp, design)
         block_correlation <- NA_real_
@@ -355,19 +611,6 @@ run_limma_proteomics <- function(expr_imp, meta, contrasts_df, prot_tbl, cfg) {
     }
 
     fit2 <- limma::eBayes(limma::contrasts.fit(fit, contrast_matrix))
-
-    # Optional fdrtool empirical null correction (matching DEP::test_diff)
-    if (isTRUE(p_cfg$de$fdrtool_correction)) {
-        if (!requireNamespace("fdrtool", quietly = TRUE))
-            stop("fdrtool_correction is enabled but 'fdrtool' package is not installed.\n",
-                 "Install with: install.packages('fdrtool')")
-        for (i in seq_len(ncol(fit2$t))) {
-            fdr_res <- fdrtool::fdrtool(fit2$t[, i], statistic = "normal",
-                                         plot = FALSE, verbose = FALSE)
-            fit2$p.value[, i] <- fdr_res$pval
-        }
-        message("Applied fdrtool empirical null correction to t-statistics.")
-    }
 
     ann <- align_annotations_to_expr(expr_imp, prot_tbl, protein_id_col, annot_cols)
     feature_id <- ann[[protein_id_col]]
@@ -402,7 +645,8 @@ run_limma_proteomics <- function(expr_imp, meta, contrasts_df, prot_tbl, cfg) {
         contrast_formulas = contrast_formulas,
         contrast_matrix = contrast_matrix,
         fit2 = fit2,
-        de_tables = de_tables
+        de_tables = de_tables,
+        batch_design = batch_design
     )
 }
 
@@ -501,16 +745,6 @@ run_limma_percontrast_proteomics <- function(expr_imp, observed, meta, contrasts
     target_id_col <- de_table_cfg$id_col %||% "FeatureID"
     adj_method <- p_cfg$de$p_adjust_method %||% "BH"
 
-    # Optional fdrtool empirical-null correction, matching run_limma_proteomics().
-    # The shared config permits this option for any method, so honour it here too:
-    # each contrast's moderated t-statistics are re-calibrated before adjustment.
-    # Check the package once, up front, rather than failing partway through.
-    fdrtool_correction <- isTRUE(p_cfg$de$fdrtool_correction)
-    if (fdrtool_correction && !requireNamespace("fdrtool", quietly = TRUE)) {
-        stop("fdrtool_correction is enabled but 'fdrtool' package is not installed.\n",
-             "Install with: install.packages('fdrtool')")
-    }
-
     result_cols <- c("logFC", "AveExpr", "t", "P.Value", "adj.P.Val", "B")
     groups <- as.character(meta_aligned[[group_col]])
     n_prot <- nrow(expr_imp)
@@ -580,15 +814,6 @@ run_limma_percontrast_proteomics <- function(expr_imp, observed, meta, contrasts
         cmat <- limma::makeContrasts(test - control, levels = design)
 
         fit2 <- limma::eBayes(limma::contrasts.fit(limma::lmFit(sub_expr, design), cmat))
-
-        # Replace the moderated p-values with fdrtool's empirical-null p-values
-        # before BH adjustment, so topTable() below adjusts the corrected values -
-        # exactly as run_limma_proteomics() does for the pooled fit.
-        if (fdrtool_correction) {
-            fdr_res <- fdrtool::fdrtool(fit2$t[, 1], statistic = "normal",
-                                        plot = FALSE, verbose = FALSE)
-            fit2$p.value[, 1] <- fdr_res$pval
-        }
 
         tt <- limma::topTable(fit2, coef = 1, adjust.method = adj_method,
                               sort.by = "none", number = Inf)
@@ -689,7 +914,9 @@ get_de_features <- function(de_res, cfg) {
 #' @param contrasts_df Optional contrasts data frame (with Contrast_name column).
 #'   When provided, contrast names from this table are used instead of filenames.
 #' @return List matching mod_proteomics_de() output: method, summary_df,
-#'   runs_de_tables, de_model, imputations, runs.
+#'   runs_de_tables, de_model, imputations, runs, and contrasts --
+#'   \code{contrasts_df} when its names labelled the tables, NULL when the
+#'   labels came from the file names instead.
 load_precomputed_proteomics_de <- function(config, contrasts_df = NULL) {
     cfg <- config$modes$proteomics
     de_cfg <- cfg$de %||% list()
@@ -921,6 +1148,9 @@ load_precomputed_proteomics_de <- function(config, contrasts_df = NULL) {
         runs           = NULL,
         runs_de_tables = runs_de_tables,
         summary_df     = out,
-        de_model       = NULL
+        de_model       = NULL,
+        # The supplied contrast table only when its names labelled the tables; on
+        # the file-name fallback they did not, so it does not describe them.
+        contrasts      = if (labels_from_file) NULL else contrasts_df
     )
 }

@@ -16,7 +16,7 @@ mod_lipidomics_biomarker <- function(pre, de_res, config, out_dir) {
     cfg <- config$modes$lipidomics
     bm_cfg <- cfg$biomarker %||% list()
 
-    if (identical(bm_cfg$enabled, FALSE)) {
+    if (!isTRUE(bm_cfg$enabled)) {
         message("lipidomics biomarker: disabled in config -- skipping")
         return(NULL)
     }

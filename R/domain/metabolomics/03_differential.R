@@ -15,38 +15,64 @@
 
 # ---- local helpers -----------------------------------------------------------
 
-#' Vectorised logical coercion (NA -> FALSE)
+#' Read a TRUE/FALSE metadata flag column
+#'
+#' The one reader of the flag columns (\code{is_QC}, \code{is_blank}, the
+#' drift-correction QC flag). Logical and numeric values are read as R reads
+#' them. Text is read ignoring case and surrounding spaces: "true", "t", "1"
+#' are TRUE and "false", "f", "0" are FALSE, so a column holds the same flags
+#' whether a spreadsheet exported it as numbers or as text.
+#'
+#' @param x A flag column (logical, numeric, character or factor).
+#' @return Logical vector; NA where the value is missing or is not a flag
+#'   (e.g. "yes", "qc").
+#' @keywords internal
+read_flag <- function(x) {
+    if (is.logical(x) || is.numeric(x)) return(as.logical(x))
+    v <- tolower(trimws(as.character(x)))
+    out <- rep(NA, length(v))
+    out[v %in% c("true", "t", "1")]  <- TRUE
+    out[v %in% c("false", "f", "0")] <- FALSE
+    out
+}
+
+#' Is a flag set? (\code{read_flag()} with missing / unreadable -> FALSE)
+#'
+#' @param x A flag column.
+#' @return Logical vector without NA.
 #' @keywords internal
 isTRUE_vec <- function(x) {
-    out <- as.logical(x)
+    out <- read_flag(x)
     out[is.na(out)] <- FALSE
     out
 }
 
 
-#' Filter a matrix + metadata to biological samples only (exclude QC/blanks)
+#' Which samples are biological (not QC, pool or blank)
 #'
-#' Removes samples whose \code{condition_col} value matches "qc" or "blank"
-#' (case-insensitive), plus any rows flagged by \code{is_QC} or \code{is_blank}
-#' metadata columns.
+#' The rule \code{filter_to_biological()} applies, as a mask: a sample is
+#' technical when its \code{condition_col} value or sample ID carries a
+#' qc/blank/pool token, when \code{is_QC} or \code{is_blank} flags it, or when
+#' \code{qc_flag_column} holds such a token. Lipidomics decides "who is
+#' tested" here. Metabolomics does not: it names its QC samples explicitly
+#' (\code{metab_qc_flag_mask()}) and hands \code{filter_to_biological()} that
+#' mask instead.
 #'
-#' @param mat           Numeric matrix (features x samples).
 #' @param meta          data.frame with at least \code{sample_col} and
 #'                      \code{condition_col}.
 #' @param condition_col Column in meta identifying experimental groups.
 #' @param sample_col    Column in meta identifying sample IDs.
-#' @param label         Character label for log messages.
 #' @param qc_flag_column Optional column in meta whose qc/blank/pool value marks
 #'   technical samples (e.g. `qc.qc_flag_column`). NULL disables this check.
-#' @return list(mat, meta, condition) — filtered matrix, metadata, and factor.
+#' @return Logical vector, one per row of \code{meta}: TRUE = biological.
 #' @keywords internal
-filter_to_biological <- function(mat, meta, condition_col, sample_col,
-                                 label = "metabolomics", qc_flag_column = NULL) {
+is_biological_sample <- function(meta, condition_col, sample_col,
+                                 qc_flag_column = NULL) {
   condition_vals <- trimws(as.character(meta[[condition_col]]))
   sample_vals    <- trimws(as.character(meta[[sample_col]]))
 
-  # QC/blank/pool tokens. Mirrors .detect_pool_samples(): condition/group values
-  # that contain or start with qc/blank/pool, and sample IDs starting QC/Pool.
+  # QC/blank/pool tokens: condition/group values that contain or start with
+  # qc/blank/pool, and sample IDs starting QC/Pool.
   qc_token_re <- "(^|_)(qc|blank|blanks|pool|pooled)($|_)|^(qc|pool)"
   is_qc_or_blank_condition <- grepl(qc_token_re, condition_vals, ignore.case = TRUE)
   is_qc_sample             <- grepl("^(qc|pool)", sample_vals, ignore.case = TRUE)
@@ -66,11 +92,50 @@ filter_to_biological <- function(mat, meta, condition_col, sample_col,
     is_bio <- is_bio & !grepl(qc_token_re, flag_vals, ignore.case = TRUE)
   }
 
+  is_bio
+}
+
+
+#' Filter a matrix + metadata to biological samples only
+#'
+#' Metabolomics passes \code{is_qc}, the explicit mask from
+#' \code{metab_qc_flag_mask()}, and exactly those samples are removed. Without
+#' it, the samples \code{is_biological_sample()} marks as technical are
+#' removed, which is the lipidomics behaviour.
+#'
+#' @param mat           Numeric matrix (features x samples).
+#' @inheritParams is_biological_sample
+#' @param label         Character label for log messages.
+#' @param is_qc         Logical vector, one element per row of \code{meta} and
+#'   computed from that same \code{meta} (TRUE = remove). NULL, the default,
+#'   selects the name-based rule; a vector that is all FALSE means "no QC
+#'   samples" and removes nothing. When given, \code{qc_flag_column} is ignored.
+#' @return list(mat, meta, condition) — filtered matrix, metadata, and factor.
+#' @keywords internal
+filter_to_biological <- function(mat, meta, condition_col, sample_col,
+                                 label = "metabolomics", qc_flag_column = NULL,
+                                 is_qc = NULL) {
+  if (!is.null(is_qc)) {
+    # An explicit mask is the whole answer, even when it is all FALSE: falling
+    # through to the name-based rule would drop a biological group that
+    # happens to be called "pool_A".
+    if (!is.logical(is_qc) || length(is_qc) != nrow(meta) || anyNA(is_qc)) {
+      stop(label, ": is_qc must be a logical vector with one non-missing ",
+           "element per metadata row (", nrow(meta), "), computed from the ",
+           "same metadata that is being filtered.", call. = FALSE)
+    }
+    is_bio   <- !is_qc
+    excluded <- "QC"
+  } else {
+    is_bio   <- is_biological_sample(meta, condition_col, sample_col, qc_flag_column)
+    excluded <- "QC/blank/pool"
+  }
+
   n_excluded <- sum(!is_bio)
   if (n_excluded > 0L) {
     message(sprintf(
-      "%s: excluding %d non-biological sample(s) (QC/blank/pool); retaining %d",
-      label, n_excluded, sum(is_bio)
+      "%s: excluding %d non-biological sample(s) (%s); retaining %d",
+      label, n_excluded, excluded, sum(is_bio)
     ))
     # Subset by sample-ID name (character-coerced) so numeric/factor IDs are not
     # interpreted as positional column indices.
@@ -125,7 +190,9 @@ filter_to_biological <- function(mat, meta, condition_col, sample_col,
 #'   (NULL) and \code{padj_provenance} -- one row per contrast with
 #'   \code{contrast}, \code{padj_source} (\code{"input"} or
 #'   \code{"computed_bh"}) and \code{padj_column} (the input column the
-#'   adjusted p-values came from, NA when computed here).
+#'   adjusted p-values came from, NA when computed here). \code{contrasts}
+#'   and \code{de_input} are NULL: the labels come from file names, and the
+#'   tables were not computed from this run's matrices.
 load_precomputed_metabolomics_de <- function(config) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
@@ -134,8 +201,7 @@ load_precomputed_metabolomics_de <- function(config) {
     if (is.list(de_files)) de_files <- unlist(de_files)
 
     padj_cutoff <- de_cfg$p_cutoff %||% 0.05
-    linear_fc   <- de_cfg$linear_fc_cutoff %||% 1.5
-    log2fc_cut  <- log2(linear_fc)
+    log2fc_cut  <- de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff
     # Match the computed-DE path (build_de_summary): gate on the adjusted
     # (default) or raw p-value per de$use_adjusted_pval.
     use_adjusted_pval <- isTRUE(de_cfg$use_adjusted_pval %||% TRUE)
@@ -283,7 +349,11 @@ load_precomputed_metabolomics_de <- function(config) {
         method     = "precomputed",
         de_tables  = de_tables,
         de_model   = NULL,
-        padj_provenance = padj_provenance
+        padj_provenance = padj_provenance,
+        # Imported tables: their labels come from the file names, which say
+        # nothing reliable about direction, and no local matrix produced them.
+        contrasts  = NULL,
+        de_input   = NULL
     )
 }
 
@@ -320,20 +390,194 @@ describe_padj_provenance <- function(padj_provenance) {
 
 # ---- public entry point -----------------------------------------------------
 
+#' Resolve the matrix that metabolomics differential abundance tests
+#'
+#' The one decision for every consumer that must test what DE tests:
+#' \code{run_metabolomics_de()}, and QEA/ssGSEA through
+#' \code{.metab_de_matrix_condition()}. It is the normalized, transformed
+#' (and, when it ran, drift-corrected) matrix WITHOUT feature scaling. Feature
+#' scaling exists for the multivariate views; with it, limma's moderated
+#' variances and every fold change would change with a plotting option (#287).
+#'
+#' There is deliberately no fallback to \code{expr_log}: in metabolomics that
+#' matrix carries the transform only, not the sample normalization.
+#'
+#' @param pre Metabolomics preprocessing list (the \code{metab_pre} target).
+#' @return Numeric matrix (features x samples): \code{pre$expr_unscaled}; or
+#'   \code{pre$expr_work} when the object has no \code{expr_unscaled} and no
+#'   feature scaling was applied, because the two are then the same matrix.
+#' @examples
+#' pre <- list(expr_work = matrix(1:4, 2), info = list(normalization = list(scaling = "none")))
+#' resolve_metab_de_matrix(pre)
+resolve_metab_de_matrix <- function(pre) {
+    pre[[metab_de_matrix_name(pre)]]
+}
+
+#' Name of the matrix metabolomics DE tests
+#'
+#' The decision behind \code{resolve_metab_de_matrix()}, as a name, so a result
+#' can record which matrix it was computed from without deciding it again.
+#'
+#' @param pre Metabolomics preprocessing list (the \code{metab_pre} target).
+#' @return \code{"expr_unscaled"}, or \code{"expr_work"} when the object has no
+#'   \code{expr_unscaled} and no feature scaling was applied.
+metab_de_matrix_name <- function(pre) {
+    if (!is.null(pre$expr_unscaled)) return("expr_unscaled")
+    scaling <- tolower(pre$info$normalization$scaling %||% "none")
+    if (identical(scaling, "none")) return("expr_work")
+    stop(sprintf(paste0(
+        "metabolomics DE: the preprocessing object has no 'expr_unscaled' ",
+        "matrix and its working matrix is feature-scaled (scaling = '%s'), so ",
+        "there is no unscaled matrix to test. Rebuild metab_pre with the current ",
+        "pipeline, which adds expr_unscaled. Testing expr_work would make the ",
+        "results depend on the scaling, and expr_log has no sample normalization."),
+        scaling))
+}
+
+
+#' Whether a metabolomics DE result's AveExpr is on the log2 scale
+#'
+#' What \code{AveExpr.<contrast>} is, as recorded by the run, so that an MA
+#' plot can tell whether \code{2^AveExpr} is an intensity at all. The answer
+#' is read from the DE result and the recorded transform; nothing is
+#' recomputed.
+#'
+#' \itemize{
+#'   \item \code{TRUE}, confirmed log2:
+#'     \itemize{
+#'       \item a paired run: \code{metab_de_pairing()} requires the configured
+#'         transform to be log2, so the tested matrix is log2;
+#'       \item fold changes from \code{expr_filt} (unpaired t-test and
+#'         Wilcoxon): AveExpr is \code{log2} of the average of the two group
+#'         means, taken by the DE code itself;
+#'       \item AveExpr from the tested matrix with the configured transform
+#'         \code{"log2"} (the preprocessing default): every normalization then
+#'         yields \code{log2(x + pseudocount)}.
+#'     }
+#'   \item \code{NA}, unknown: AveExpr from the tested matrix with another
+#'     configured transform. Some normalizations (\code{tss}, \code{pqn},
+#'     \code{eigenms}, \code{eigenms_forced}, \code{bio_factor}) apply log2
+#'     whatever the setting, and \code{pre$info} records the configured
+#'     transform, not the applied one (issue #569), so the scale cannot be
+#'     confirmed either way. Never \code{FALSE} for a matrix that may be log2.
+#'   \item \code{NULL}, not applicable: DE did not run, or the tables were
+#'     pre-computed (no \code{de_input}; their AveExpr is NA).
+#' }
+#' \code{FALSE} (confirmed non-log2) is not returned until the applied
+#' transform is recorded (#569).
+#'
+#' @param de_res DE result (\code{run_metabolomics_de()} or the pre-computed
+#'   loader), or NULL.
+#' @param pre    Metabolomics preprocessing list; its
+#'   \code{info$normalization$transform} is read.
+#' @return TRUE, NA or NULL, as above.
+#' @examples
+#' metab_ave_expr_is_log2(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "limma",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_unscaled")),
+#'   list(info = list(normalization = list(transform = "log10"))))
+metab_ave_expr_is_log2 <- function(de_res, pre) {
+    if (is.null(de_res) || is.null(de_res$summary_df) || is.null(de_res$de_input)) {
+        return(NULL)
+    }
+    transform <- tolower(pre$info$normalization$transform %||% "log2")
+    if (isTRUE(de_res$paired) ||
+        identical(de_res$de_input$fold_change_from, "expr_filt") ||
+        identical(transform, "log2")) {
+        return(TRUE)
+    }
+    NA
+}
+
+
+#' What a metabolomics DE result's AveExpr is, in words
+#'
+#' The reader-facing counterpart of \code{metab_ave_expr_is_log2()}: one
+#' sentence naming what was averaged, over which samples, on which scale, so
+#' that an MA plot can label its axis without rebuilding the rule. Read from
+#' the DE result and the recorded transform; nothing is recomputed.
+#'
+#' @inheritParams metab_ave_expr_is_log2
+#' @return Character scalar, or NULL when DE did not run or the tables were
+#'   pre-computed.
+#' @examples
+#' metab_ave_expr_description(
+#'   list(summary_df = data.frame(feature_id = "F1"), method = "t_test",
+#'        de_input = list(matrix = "expr_unscaled", fold_change_from = "expr_filt")),
+#'   list(info = list(normalization = list(transform = "log2"))))
+metab_ave_expr_description <- function(de_res, pre) {
+    is_log2 <- metab_ave_expr_is_log2(de_res, pre)
+    if (is.null(is_log2)) return(NULL)
+    if (identical(de_res$de_input$fold_change_from, "expr_filt")) {
+        return(paste0(
+            "log2 of the average of the two group means of the filtered intensities ",
+            "(arithmetic means, the two groups weighted equally, missing values left out), ",
+            "before this pipeline's normalization and transform and without a pseudocount."))
+    }
+    scale <- if (isTRUE(is_log2)) {
+        paste0("log2(intensity + pseudocount) after sample normalization, not feature-scaled; ",
+               "2^AveExpr is a geometric mean and includes the pseudocount")
+    } else {
+        paste0("the tested values after sample normalization and the configured transform ('",
+               tolower(pre$info$normalization$transform %||% "log2"),
+               "'), not feature-scaled; whether they are log2 is not recorded (issue #569)")
+    }
+    samples <- if (identical(tolower(de_res$method %||% ""), "limma")) {
+        "every biological sample in the fit (all groups, so the same value in every contrast)"
+    } else if (isTRUE(de_res$paired)) {
+        "the subjects with a value in both groups of the contrast"
+    } else {
+        "the samples of the contrast's two groups"
+    }
+    paste0("Mean over ", samples, ", missing values left out, of ", scale, ".")
+}
+
+
 #' Run metabolomics differential analysis
 #'
 #' @param pre    List from preprocess_metabolomics() (pre contract).
 #' @param config Full pipeline config.
+#' @param contrast_table Structured contrasts (Numerator, Denominator and,
+#'   optionally, Contrast_name). When missing or NULL, \code{config$de$contrasts}
+#'   is used instead.
 #' @return list conforming to the DE contract:
 #'   summary_df, method, de_tables (per-contrast list), de_model, and
 #'   padj_provenance (every contrast \code{"computed_bh"}; see
-#'   \code{load_precomputed_metabolomics_de()} for its shape)
+#'   \code{load_precomputed_metabolomics_de()} for its shape). For
+#'   \code{method = "limma"}, \code{de_model} is the single fit every table was
+#'   read from, with one coefficient per contrast, named as \code{de_tables}
+#'   is (see \code{fit_metab_limma_contrasts()}); NULL for the other methods.
+#'   Also \code{contrasts} (one row per contrast: \code{label}, as
+#'   \code{de_tables} is keyed; \code{expression}, "<numerator> -
+#'   <denominator>"; \code{condition_column}) and \code{de_input}
+#'   (\code{matrix}: the metab_pre matrix tested; \code{samples}: the
+#'   biological samples it was restricted to; \code{fold_change_from}: the
+#'   matrix the fold changes came from, \code{"expr_filt"} for the non-limma
+#'   methods when it is available).
+#'
+#' With \code{de$paired: true} (\code{metab_de_pairing()}) the paired engines
+#' run instead (\code{run_paired_de()}), pairing the biological samples by the
+#' subject in \code{de$pairing_col}, and the result adds \code{paired = TRUE}
+#' and \code{pairing}: list(column, per_contrast), as lipidomics records it.
+#' Fold changes are then within-subject log2 fold changes taken from the
+#' tested matrix, never from \code{expr_filt}: for limma the coefficient of the
+#' model with the subject as a fixed effect, for the paired t-test and
+#' signed-rank test the mean within-pair difference over the subjects with a
+#' value in both groups (a feature with only one such subject has a fold
+#' change and no p-value). \code{de_model} is NULL: the blocked fit is one model
+#' per contrast, not the single model with one coefficient per contrast that
+#' \code{de_model} is for an unpaired run. An unpaired run is not affected.
+#' \code{pairing} also records \code{model} (the paired limma model of
+#' \code{de$pairing_model}, NULL for the paired tests) and \code{correlation}
+#' (the within-subject correlation of a \code{"duplicate_correlation"} fit,
+#' otherwise NULL).
 run_metabolomics_de <- function(pre, config, contrast_table) {
     cfg <- config$modes$metabolomics
     de_cfg <- cfg$de %||% list()
 
     method <- tolower(de_cfg$method %||% "limma")
     assert_one_of(method, "de$method", c("limma", "t_test", "t_test_equal", "wilcoxon"))
+    pairing <- metab_de_pairing(cfg, pre$info$normalization$transform)
 
     condition_col <- de_cfg$condition_column %||% cfg$effects$color %||% "sample_type"
     sample_col <- cfg$effects$samples %||% "sample_id"
@@ -365,18 +609,13 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         if (is.list(contrasts)) contrasts <- unlist(contrasts)
     }
 
-    mat  <- pre$expr_work
-    # When variance-scaling (auto/pareto/range) is applied, DE tests must use
-    # the pre-scaling matrix (expr_log) because scaling distorts within-group
-    # variance and inflates p-values.  But when scaling is "none" or "center",
-    # expr_work should be used — it contains the chosen normalization (e.g.
-    # EigenMS) which is essential for the test.
+    de_matrix    <- metab_de_matrix_name(pre)
+    mat_for_test <- resolve_metab_de_matrix(pre)
     scaling_used <- pre$info$normalization$scaling %||% "none"
-    if (scaling_used %in% c("auto", "pareto", "range")) {
-        mat_for_test <- pre$expr_log %||% mat
-        message("metabolomics DE: using pre-scaling matrix (expr_log) because scaling = '", scaling_used, "'")
-    } else {
-        mat_for_test <- mat
+    if (!identical(tolower(scaling_used), "none")) {
+        message("metabolomics DE: testing the normalized matrix without feature ",
+                "scaling; scaling = '", scaling_used, "' applies to the ",
+                "multivariate views only")
     }
     meta <- pre$meta
     assert_numeric_matrix(mat_for_test, "metab_expr_for_test")
@@ -384,12 +623,12 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # Align metadata to matrix columns
     meta <- meta[match(colnames(mat_for_test), meta[[sample_col]]), , drop = FALSE]
 
-    # Exclude QC/blank samples before DE so the limma fit and its variance
-    # estimate use only biological samples (restores the 2b behavior). No-op
-    # when there are no QC/blank samples.
+    # Exclude the configured QC samples before DE so the limma fit and its
+    # variance estimate use only biological samples. The mask comes from the
+    # metadata just aligned to the matrix, so the two cannot be out of order.
     bio          <- filter_to_biological(mat_for_test, meta, condition_col,
                                          sample_col, label = "metabolomics DE",
-                                         qc_flag_column = cfg$qc$qc_flag_column)
+                                         is_qc = metab_qc_flag_mask(meta, cfg[["qc"]]))
     mat_for_test <- bio$mat
     meta         <- bio$meta
     condition    <- bio$condition
@@ -397,14 +636,7 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # Thresholds for significance flags
     padj_cutoff <- de_cfg$p_cutoff %||% 0.05
 
-    # logfc_cutoff: applied directly to |logFC| in whatever scale the DE matrix uses.
-    # linear_fc_cutoff: convenience alias — converted via log2() for backwards compat.
-    if (!is.null(de_cfg$logfc_cutoff)) {
-        log2fc_cut <- de_cfg$logfc_cutoff
-    } else {
-        linear_fc  <- de_cfg$linear_fc_cutoff %||% 1.5
-        log2fc_cut <- log2(linear_fc)
-    }
+    log2fc_cut <- de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff
 
     # Raw filtered matrix for computing log2(FC) from intensity ratios
     # (MetaboAnalyst-compatible: FC = mean_B / mean_A on raw scale). Align it to
@@ -420,7 +652,8 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     # matrix). Warn so the mismatch is not silent; the full scale-aware fix is
     # tracked separately.
     chosen_norm_de <- tolower(cfg$preprocessing$chosen_norm %||% "")
-    if (method != "limma" && identical(chosen_norm_de, "none")) {
+    # A paired run takes its fold changes from the tested matrix, not expr_filt.
+    if (method != "limma" && is.null(pairing) && identical(chosen_norm_de, "none")) {
         warning(sprintf(
             "metabolomics DE: method '%s' with chosen_norm = 'none' computes fold changes as linear-scale ratios log2(mean_B/mean_A) from the raw filtered matrix. If the upstream table is ALREADY log-scaled, these fold changes and their significance flags will be incorrect. Use method 'limma', or supply the table on a linear scale.",
             method
@@ -434,29 +667,71 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         mat_raw <- NULL  # fall back to FC from the (already aligned) fit matrix
     }
 
+    # The design is built from the metadata but fitted to the matrix, so the two
+    # must describe the same samples in the same order. filter_to_biological()
+    # only realigns them when it drops a sample.
+    if (!identical(as.character(meta[[sample_col]]), colnames(mat_for_test))) {
+        stop("metabolomics DE: the sample metadata does not line up with the ",
+             "columns of the matrix being tested (column '", sample_col,
+             "'). Every matrix column needs exactly one metadata row, in the ",
+             "same order; check for sample IDs missing from the metadata.")
+    }
+
+    contrast_labels <- if (!is.null(contrast_labels_override)) {
+        contrast_labels_override
+    } else {
+        vapply(contrasts, make_contrast_label, character(1), USE.NAMES = FALSE)
+    }
+    # de_tables is keyed by label, so a repeated label would silently replace
+    # an earlier contrast's results with a later one's.
+    dup_labels <- unique(contrast_labels[duplicated(contrast_labels)])
+    if (length(dup_labels) > 0) {
+        stop("metabolomics DE: contrast name(s) used more than once: ",
+             paste(dup_labels, collapse = ", "),
+             ". Each contrast needs its own Contrast_name.")
+    }
+
     # Run DE for each contrast
-    de_tables <- list()
-    de_model  <- NULL
+    de_model <- NULL
 
-    for (i in seq_along(contrasts)) {
-        ctr <- contrasts[i]
-        ctr_label <- if (!is.null(contrast_labels_override))
-            contrast_labels_override[i] else make_contrast_label(ctr)
-        message("metabolomics DE [", method, "]: ", ctr)
-
-        tbl <- switch(method,
-            limma        = de_limma(mat_for_test, condition, ctr, mat_for_fc = NULL),
-            t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-            t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
-            wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_raw)
-        )
-
-        # Capture limma model from first contrast
-        if (method == "limma" && is.null(de_model)) {
-            de_model <- attr(tbl, "fit")
+    if (!is.null(pairing)) {
+        if (!pairing$column %in% colnames(meta)) {
+            stop("metabolomics DE: de$pairing_col '", pairing$column, "' is not a column ",
+                 "of the sample metadata (", paste(colnames(meta), collapse = ", "), ").",
+                 call. = FALSE)
         }
+        message("metabolomics DE [", method,
+                if (!is.null(pairing$model)) paste0(" ", pairing$model), ", paired by '",
+                pairing$column, "']: ", paste(contrasts, collapse = "; "))
+        # No mat_for_fc: a paired test's fold change is the mean within-pair
+        # difference of the tested log2 matrix (metab_de_pairing() requires
+        # log2), over the subjects with a value in both groups. The subjects come from the
+        # metadata already restricted to the biological samples, so QC samples
+        # never need a subject ID.
+        paired_res <- run_paired_de(mat_for_test, condition, meta[[pairing$column]],
+                                    contrasts, contrast_labels, method,
+                                    model = pairing$model %||% "fixed_effect")
+        de_tables <- paired_res$de_tables
+    } else if (method == "limma") {
+        message("metabolomics DE [limma]: ", paste(contrasts, collapse = "; "))
+        # One fit for every contrast: the per-contrast tables and the model the
+        # Shiny app queries are then the same object, and cannot disagree.
+        limma_res <- fit_metab_limma_contrasts(mat_for_test, condition,
+                                               contrasts, contrast_labels)
+        de_tables <- limma_res$de_tables
+        de_model  <- limma_res$fit
+    } else {
+        de_tables <- list()
+        for (i in seq_along(contrasts)) {
+            ctr <- contrasts[i]
+            message("metabolomics DE [", method, "]: ", ctr)
 
-        de_tables[[ctr_label]] <- tbl
+            de_tables[[contrast_labels[i]]] <- switch(method,
+                t_test       = de_t_test(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
+                t_test_equal = de_t_test_equal(mat_for_test, condition, ctr, mat_for_fc = mat_raw),
+                wilcoxon     = de_wilcoxon(mat_for_test, condition, ctr, mat_for_fc = mat_raw)
+            )
+        }
     }
 
     # Build wide summary_df
@@ -466,23 +741,15 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
     summary_df <- build_de_summary(de_tables, padj_cutoff, log2fc_cut,
                                    use_adjusted_pval = use_adj)
 
-    # Add Name column from row_data$original_id (HMDB → compound name)
-    if (!is.null(pre$row_data) && "original_id" %in% colnames(pre$row_data)) {
-        idx <- match(summary_df$feature_id, rownames(pre$row_data))
-        names_resolved <- pre$row_data$original_id[idx]
-        # Only add if names differ from feature_id (i.e., actually resolved)
-        if (!all(is.na(names_resolved)) && !all(names_resolved == summary_df$feature_id, na.rm = TRUE)) {
-            summary_df$Name <- names_resolved
-            # Move Name to second column
-            cols <- colnames(summary_df)
-            summary_df <- summary_df[, c("feature_id", "Name", setdiff(cols, c("feature_id", "Name")))]
-        }
-    }
+    # summary_df carries feature_id and statistics only. Annotations (Name,
+    # original_id, ...) are joined from pre$row_data by feature_id where a
+    # table is written or exported; a Name column here would shadow the
+    # row_data one in the Shiny payload and the final-results tables.
 
     message("metabolomics DE complete: ", nrow(summary_df), " features, ",
             sum(summary_df$pass_any_contrast == 1, na.rm = TRUE), " significant")
 
-    list(
+    out <- list(
         summary_df = summary_df,
         method     = method,
         de_tables  = de_tables,
@@ -492,18 +759,124 @@ run_metabolomics_de <- function(pre, config, contrast_table) {
         padj_provenance = data.frame(contrast = names(de_tables),
                                      padj_source = rep("computed_bh", length(de_tables)),
                                      padj_column = rep(NA_character_, length(de_tables)),
-                                     stringsAsFactors = FALSE)
+                                     stringsAsFactors = FALSE),
+        # What was tested, recorded as it was resolved above: each contrast's
+        # expression ("<numerator> - <denominator>") with the label its table
+        # is stored under and the condition column it compares levels of.
+        contrasts = data.frame(label            = contrast_labels,
+                               expression       = unname(contrasts),
+                               condition_column = condition_col,
+                               stringsAsFactors = FALSE),
+        # The matrix the tests ran on (a name in metab_pre) restricted to the
+        # biological samples kept by filter_to_biological(). The unpaired
+        # non-limma methods take their fold changes from a different matrix --
+        # the linear-scale expr_filt, same samples -- when it is available.
+        de_input = list(
+            matrix           = de_matrix,
+            samples          = colnames(mat_for_test),
+            fold_change_from = if (method == "limma" || !is.null(pairing) || is.null(mat_raw)) {
+                de_matrix
+            } else {
+                "expr_filt"
+            }
+        )
     )
+    if (!is.null(pairing)) {
+        out$paired  <- TRUE
+        out$pairing <- list(column = pairing$column, per_contrast = paired_res$per_contrast,
+                            model = pairing$model, correlation = paired_res$correlation)
+    }
+    out
 }
 
 
 # ---- limma -----------------------------------------------------------------
+
+#' Fit one limma model covering every metabolomics contrast
+#'
+#' A cell-means model (\code{~ 0 + condition}) is fitted once to all the
+#' samples given, every contrast is applied to it, and the variances are
+#' moderated with \code{eBayes()} at its defaults. Each per-contrast table is
+#' \code{topTable()} of one coefficient of that fit, so the tables and the
+#' returned model are one object seen two ways.
+#'
+#' Fitting the contrasts together gives the same statistics as fitting each
+#' alone on the same samples: the linear fit and the variance moderation do not
+#' depend on which contrasts are asked for, and the Benjamini-Hochberg
+#' adjustment is still taken within each contrast, over every feature tested.
+#'
+#' @param mat       Numeric matrix (features x samples), biological samples only.
+#' @param condition Factor of conditions, one per column of \code{mat}, in
+#'   column order.
+#' @param contrasts Character vector of contrast formulas, e.g. \code{"B - A"}.
+#' @param labels    Character vector of contrast names, one per formula, unique.
+#'   They name both the returned tables and the coefficients of the fit.
+#' @return list(\code{de_tables}, \code{fit}): \code{de_tables} is a list named
+#'   by \code{labels} of data.frames with feature_id, logFC, AveExpr,
+#'   statistic, P.Value and adj.P.Val, in the row order of \code{mat};
+#'   \code{fit} is the \code{MArrayLM} with one coefficient per label.
+#' @examples
+#' mat <- matrix(c(1, 2, 3, 5, 6, 7, 2, 1, 3, 2, 4, 1), nrow = 2, byrow = TRUE,
+#'               dimnames = list(c("f1", "f2"), paste0("s", 1:6)))
+#' res <- fit_metab_limma_contrasts(mat, factor(rep(c("A", "B"), each = 3)),
+#'                                  "B - A", "B_vs_A")
+#' colnames(res$fit$coefficients)
+fit_metab_limma_contrasts <- function(mat, condition, contrasts, labels) {
+    if (!requireNamespace("limma", quietly = TRUE)) {
+        stop("Package 'limma' is required for limma DE.")
+    }
+    if (length(contrasts) == 0 || length(contrasts) != length(labels)) {
+        stop("limma DE: expected one name per contrast, got ", length(contrasts),
+             " contrast(s) and ", length(labels), " name(s).")
+    }
+    if (anyNA(labels) || anyDuplicated(labels) > 0) {
+        stop("limma DE: contrast names must be unique and non-missing; they ",
+             "name the coefficients of the fitted model.")
+    }
+    # model.matrix() drops samples with a missing condition, which would leave
+    # the design shorter than the matrix it is fitted to.
+    if (length(condition) != ncol(mat) || anyNA(condition)) {
+        stop("limma DE: every sample (matrix column) needs a non-missing ",
+             "condition; got ", ncol(mat), " column(s) and ",
+             sum(!is.na(condition)), " condition value(s).")
+    }
+
+    design <- stats::model.matrix(~ 0 + condition)
+    colnames(design) <- levels(condition)
+
+    fit <- limma::lmFit(mat, design)
+    contrast_matrix <- limma::makeContrasts(contrasts = contrasts, levels = design)
+    # makeContrasts() names each column by its formula ("B - A"); the rest of
+    # the pipeline, and the Shiny app's topTable(coef = ), use the contrast name.
+    colnames(contrast_matrix) <- labels
+    fit2 <- limma::eBayes(limma::contrasts.fit(fit, contrast_matrix))
+
+    de_tables <- lapply(labels, function(label) {
+        tt <- limma::topTable(fit2, coef = label, number = Inf, sort.by = "none")
+        data.frame(
+            feature_id = rownames(tt),
+            logFC      = tt$logFC,
+            AveExpr    = tt$AveExpr,
+            statistic  = tt$t,
+            P.Value    = tt$P.Value,
+            adj.P.Val  = tt$adj.P.Val,
+            stringsAsFactors = FALSE
+        )
+    })
+    names(de_tables) <- labels
+
+    list(de_tables = de_tables, fit = fit2)
+}
+
 
 #' Run limma on a single contrast
 #'
 #' @param mat       Numeric matrix (features x samples).
 #' @param condition Factor of conditions.
 #' @param contrast_str  Character, e.g. "B - A".
+#' @param mat_for_fc Optional linear-scale matrix, rows and columns as
+#'   \code{mat}. When given, \code{logFC} is log2 of the ratio of its group
+#'   means instead of the model coefficient; the test statistics are unaffected.
 #' @return data.frame with feature_id, logFC, AveExpr, statistic, P.Value, adj.P.Val
 de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
     if (!requireNamespace("limma", quietly = TRUE)) {
@@ -533,8 +906,11 @@ de_limma <- function(mat, condition, contrast_str, mat_for_fc = NULL) {
         stringsAsFactors = FALSE
     )
 
-    # Override logFC with log2(FC) from raw intensities if provided
-    if (!is.null(mat_for_fc) && !identical(mat, mat_for_fc)) {
+    # Override logFC with log2(FC) from mat_for_fc whenever it is given. This
+    # holds even when it is the tested matrix itself (an untransformed fit):
+    # the model coefficient is then a difference of linear means, not a log2
+    # fold change.
+    if (!is.null(mat_for_fc)) {
         groups <- parse_metab_contrast(contrast_str)
         idx_A <- which(condition == groups$denominator)
         idx_B <- which(condition == groups$numerator)
@@ -736,12 +1112,16 @@ build_de_summary <- function(de_tables, padj_cutoff, log2fc_cut,
 #' matching the core plot_volcano / plot_ma signature.
 #'
 #' @param summary_df Wide DE summary.
-#' @param contrast   Contrast label (e.g. "2024_vs_2013").
+#' @param contrast   Contrast label (e.g. "Treatment_vs_Control").
 #' @return data.frame suitable for plot_volcano / plot_ma.
 extract_contrast_table <- function(summary_df, contrast) {
-    # Convert linearFC back to logFC for plotting compatibility
+    # linearFC is signed (a fold-down of 4 is -4), so the sign carries the
+    # direction and log2 the magnitude. Taking log2 of abs() only avoids the
+    # "NaNs produced" warning ifelse() raised by evaluating log2() on the
+    # negative values too. Values are unchanged for every linearFC the
+    # pipeline writes (|linearFC| >= 1, or NA).
     linear_fc <- summary_df[[paste0("linearFC.", contrast)]]
-    logfc <- ifelse(linear_fc >= 0, log2(linear_fc), -log2(abs(linear_fc)))
+    logfc <- sign(linear_fc) * log2(abs(linear_fc))
 
     data.frame(
         feature_id = summary_df$feature_id,

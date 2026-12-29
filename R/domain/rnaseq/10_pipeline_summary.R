@@ -2,7 +2,7 @@
 #'
 #' Generates a dark-themed HTML summary of the complete RNA-seq pipeline
 #' workflow, from wet lab through downstream analysis. Data is extracted
-#' from pipeline objects and config. Descriptions polished by Claude Code CLI.
+#' from pipeline objects and config.
 #'
 #' Design template by Dor Shalev (Azrieli Technion Genomics Center).
 
@@ -194,8 +194,10 @@ collect_pipeline_stats <- function(config, pre, de_res, pathway_res = NULL) {
         pathway = list(total = n_pathways_total, up = n_pathways_up,
                        down = n_pathways_down),
         methods = list(
-            normalization = rna_cfg$normalization$method %||% "TMM",
+            # What produced expr_work, from the shared resolver.
+            normalization = resolve_rna_norm_method(pre$info, rna_cfg$normalization),
             prior_count   = rna_cfg$normalization$prior.count %||% 1,
+            qc_transform  = resolve_rna_qc_transform(pre$info, rna_cfg$qc),
             filtering = describe_rna_filtering(pre$info, rna_cfg$filtering),
             de_method = rna_cfg$de$method %||% "deseq2",
             de_mode   = rna_cfg$de$deseq_mode %||% "default",
@@ -239,107 +241,7 @@ collect_pipeline_stats <- function(config, pre, de_res, pathway_res = NULL) {
 
 
 # ==============================================================================
-# CLAUDE CODE CLI — generate the complete HTML via `claude --print`
-# ==============================================================================
-
-#' Generate pipeline summary HTML using Claude Code CLI
-#'
-#' Sends the collected stats to Claude via `claude --print` and asks it to
-#' generate the complete pipeline summary HTML document.
-#'
-#' @param stats       Pipeline stats from collect_pipeline_stats()
-#' @param comment_cfg Commentary config section (for model selection)
-#' @return Complete HTML document string, or NULL on failure
-generate_summary_with_claude <- function(stats, comment_cfg) {
-
-    if (Sys.which("claude") == "") {
-        message("  'claude' CLI not found in PATH.")
-        return(NULL)
-    }
-
-    model <- comment_cfg$claude_code_model %||% "sonnet"
-    stats_json <- jsonlite::toJSON(stats, auto_unbox = TRUE, pretty = TRUE)
-
-    # Write stats to a temp file so we don't hit shell argument limits
-    tmp_stats <- tempfile(fileext = ".json")
-    on.exit(unlink(tmp_stats), add = TRUE)
-    writeLines(stats_json, tmp_stats)
-
-    # Build the prompt — Claude generates the full HTML document
-    prompt <- paste0(
-        "Read the pipeline statistics JSON file at '", tmp_stats, "' and generate a COMPLETE, self-contained HTML document ",
-        "for an RNA-seq pipeline workflow summary page.\n\n",
-        "DESIGN REQUIREMENTS:\n",
-        "- Dark theme: background #0a0e17, cards #111827, border #1e2d45\n",
-        "- Google Fonts: JetBrains Mono (monospace elements) + DM Sans (body text)\n",
-        "- Gradient h1 text (white to sky-blue), subtle background grid, two blurred glow circles\n",
-        "- Vertical timeline with gradient connector line on the left\n",
-        "- Each step: node circle (emoji + step number) + card (title, phase badge, description, tags)\n",
-        "- Cards have hover effects (translateX + border glow + shadow)\n",
-        "- Steps animate in with fadeUp (staggered delays)\n",
-        "- Responsive: mobile breakpoint at 640px\n\n",
-        "STRUCTURE:\n",
-        "Header: badge 'multiomics-core pipeline', h1 'RNA-seq Analysis Workflow', subtitle from stats, ",
-        "analyst + date, meta row (Samples, Groups, Genes, DE Genes) with actual numbers from stats.\n\n",
-        "Pipeline sections:\n",
-        "1. 'Wet Lab' section (team badge 'ATGC', cyan):\n",
-        "   - Step 01 Library Preparation (phase-wet, blue, emoji DNA) — use stats.technical.library_prep for description\n",
-        "   - Step 02 Sequencing (phase-seq, cyan, emoji lightning) — use stats.technical.sequencing\n",
-        "2. 'Upstream Bioinformatics' section (team badge 'ATGC', cyan):\n",
-        "   - Step 03 QC & Trimming (phase-qc, green, emoji checkmark) — extract QC/trimming info from stats.technical.upstream\n",
-        "   - Step 04 Alignment & Quantification (phase-align, amber, emoji target) — extract alignment info from stats.technical.upstream\n",
-        "3. 'Downstream Analysis' section (team badge 'Multi-omics Core', violet):\n",
-        "   - Step 05 Gene Filtering (phase-filter, orange, emoji magnifier) — include stats-row with before/after gene counts; ",
-        "describe the filter from stats.methods.filtering.methods and stats.methods.filtering.de_note only, adding no criterion or threshold not stated there\n",
-        "   - Step 06 Normalization (phase-norm, rose, emoji scales) — describe the normalization method from stats.methods\n",
-        "   - Step 07 Differential Expression (phase-de, violet, emoji chart) — include stats-row with DE/up/down counts\n",
-        "   - Step 08 Pathway Enrichment (phase-enrich, blue, emoji compass) — include stats-row with pathway counts\n",
-        "   - Step 09 Report & Outputs (phase-out, green, emoji folder)\n\n",
-        "Footer: facility name + date.\n\n",
-        "COLOR SCHEME per phase class:\n",
-        "phase-wet: rgba(56,189,248,*), phase-seq: rgba(34,211,238,*), phase-qc: rgba(52,211,153,*), ",
-        "phase-align: rgba(251,191,36,*), phase-filter: rgba(251,146,60,*), phase-norm: rgba(251,113,133,*), ",
-        "phase-de: rgba(167,139,250,*), phase-enrich: rgba(96,165,250,*), phase-out: rgba(52,211,153,*)\n\n",
-        "Tags should be tool names/versions extracted from the technical report text, or method parameters.\n",
-        "Stats rows use class='stat' with 'stat-val' (large colored number) and 'stat-label' (dim text).\n\n",
-        "Write SCIENTIFICALLY PRECISE descriptions. Use HTML entities for special chars.\n",
-        "Output ONLY the complete HTML document — no markdown fences, no explanations."
-    )
-
-    cmd <- sprintf(
-        "unset CLAUDECODE; claude --print --model %s --no-session-persistence %s",
-        model, shQuote(prompt)
-    )
-
-    result <- tryCatch({
-        raw <- system(cmd, intern = TRUE, timeout = 180)
-        html <- paste(raw, collapse = "\n")
-
-        # Strip markdown fences if Claude wrapped the output
-        html <- gsub("^```html\\s*\n?", "", html)
-        html <- gsub("\n?```\\s*$", "", html)
-
-        # Validate: must be valid HTML with expected elements
-        if (grepl("<!DOCTYPE html>", html, ignore.case = TRUE) &&
-            grepl("phase-de", html) &&
-            grepl("pipeline", html)) {
-            message("  Claude Code generated pipeline summary HTML")
-            html
-        } else {
-            message("  Claude output did not match expected HTML structure. Using R fallback.")
-            NULL
-        }
-    }, error = function(e) {
-        message("  Claude Code call failed: ", e$message, ". Using R fallback.")
-        NULL
-    })
-
-    result
-}
-
-
-# ==============================================================================
-# R FALLBACK — template-based HTML generation
+# HTML GENERATION (template-based)
 # ==============================================================================
 
 #' Build HTML for a single pipeline step card
@@ -481,7 +383,7 @@ generate_flowchart_html <- function(stats) {
     ))
 
     # --- Normalization ---
-    norm_detail <- esc(stats$methods$normalization)
+    norm_detail <- esc(stats$methods$normalization$label)
     parts <- c(parts, list(
         fc_node("\u2696\uFE0F", "Normalization", norm_detail, "fc-node-norm")
     ))
@@ -568,7 +470,7 @@ extract_tags_from_text <- function(text, pattern = NULL, fallback = character())
     if (length(tags) == 0) fallback else tags
 }
 
-#' Generate pipeline body HTML from stats (R fallback)
+#' Generate pipeline body HTML from stats
 #' @noRd
 generate_summary_body_r <- function(stats) {
 
@@ -631,13 +533,27 @@ generate_summary_body_r <- function(stats) {
     step5 <- build_step_html(5, "\U0001F50D", "Gene Filtering", "phase-filter", "downstream", filt_desc, filt_tags, filt_stats)
 
     # Normalization
-    nm <- stats$methods$normalization
+    norm <- stats$methods$normalization
+    nm <- norm$method
     norm_desc <- switch(nm,
         "TMMlogCPM" = sprintf("TMM scaling factors (edgeR) correct library composition, then log2 CPM (prior count = %s) for stabilized values.", stats$methods$prior_count),
         "VST" = "Variance Stabilizing Transformation (DESeq2) stabilizes variance across expression range.",
+        "preprocessed" = "Not performed by the pipeline: the input was preprocessed upstream and is used as provided.",
         sprintf("Normalization via %s.", nm))
     norm_tags <- if (nm == "TMMlogCPM") c("TMM scaling", "log2 CPM", sprintf("prior.count = %s", stats$methods$prior_count))
-                 else if (nm == "VST") c("VST", "DESeq2") else nm
+                 else if (nm == "VST") c("VST", "DESeq2") else norm$label
+    if (isTRUE(norm$fell_back)) {
+        norm_desc <- paste(norm_desc, sprintf("(%s was configured but failed; %s was used instead.)",
+                                              norm$configured, nm))
+        norm_tags <- c(norm_tags, sprintf("%s fallback", norm$configured))
+    }
+    qc_tr <- stats$methods$qc_transform
+    if (isTRUE(qc_tr$applied)) {
+        norm_desc <- paste(norm_desc, sprintf(
+            "QC plots only (PCA, sample and expression heatmaps) use %s; clustering and the exported normalized table use the values above.",
+            qc_tr$label))
+        norm_tags <- c(norm_tags, sprintf("QC plots: %s", qc_tr$label))
+    }
     step6 <- build_step_html(6, "\u2696", "Normalization", "phase-norm", "downstream", norm_desc, norm_tags)
 
     # DE
@@ -1002,23 +918,9 @@ generate_pipeline_summary <- function(config, pre, de_res, pathway_res = NULL, r
     # 1. Collect stats
     stats <- collect_pipeline_stats(config, pre, de_res, pathway_res)
 
-    # 2. Try Claude Code CLI, fall back to R template
-    rna_cfg     <- config$modes$rna
-    comment_cfg <- rna_cfg$commentary %||% list()
-    body_html   <- NULL
-
-    if (isTRUE(comment_cfg$enabled) && (comment_cfg$backend %||% "none") == "claude-code") {
-        body_html <- generate_summary_with_claude(stats, comment_cfg)
-    }
-
-    if (is.null(body_html)) {
-        message("  Using R-generated pipeline summary")
-        body_html <- generate_summary_body_r(stats)
-        full_html <- wrap_html_document(body_html, stats)
-    } else {
-        # Claude returned the full document
-        full_html <- body_html
-    }
+    # 2. Build the HTML from the R template
+    body_html <- generate_summary_body_r(stats)
+    full_html <- wrap_html_document(body_html, stats)
 
     # 3. Save
     out_file <- file.path(run_dir, "rna_pipeline_summary.html")

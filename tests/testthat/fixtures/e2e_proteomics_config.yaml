@@ -96,13 +96,7 @@ modes:
     ppi:
       enabled: false
 
-    domain_analysis:
-      enabled: false
-
     advanced_stats:
-      enabled: false
-
-    commentary:
       enabled: false
 
     excel:

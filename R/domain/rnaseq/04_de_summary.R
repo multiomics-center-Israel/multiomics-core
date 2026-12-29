@@ -8,9 +8,13 @@
 #' @param meta Data frame with sample metadata
 #' @param contrasts_df Data frame with columns: Contrast_name, Factor, Numerator, Denominator
 #' @param de_cfg List with DE configuration (p_cutoff, linear_fc_cutoff, sample_col, sample_alignment, etc.)
-#' @return List with 'dds' (DESeqDataSet) and 'tables' (list of DE result data frames)
+#' @param batch_cfg Output of [get_rna_batch_model_config()], or `NULL`. When
+#'   enabled, the batch column(s) enter the design before the group
+#'   (`~ Batch + Group`); the contrasts are unchanged.
+#' @return List with 'dds' (DESeqDataSet), 'tables' (list of DE result data
+#'   frames) and 'design' (the fitted design, [rna_de_design_record()])
 #' @export
-run_deseq2_de <- function(counts, meta, contrasts_df, de_cfg) {
+run_deseq2_de <- function(counts, meta, contrasts_df, de_cfg, batch_cfg = NULL) {
     # Validate contrasts
     if (nrow(contrasts_df) == 0) {
         stop("contrasts_df is empty")
@@ -49,8 +53,29 @@ run_deseq2_de <- function(counts, meta, contrasts_df, de_cfg) {
     # Determine alignment mode from config (strict by default)
     lenient_alignment <- identical(de_cfg$sample_alignment, "lenient")
 
+    # Batch is checked on the samples that enter DE before the dataset is
+    # built: DESeqDataSetFromMatrix() itself rejects a rank-deficient design,
+    # with a message that does not say which batch holds which group.
+    batch_cols <- if (isTRUE(batch_cfg$enabled)) batch_cfg$batch_cols else character(0)
+    if (length(batch_cols) > 0) {
+        expr_samples <- if (identical(detect_source_type(counts), "tximport")) {
+            colnames(counts$counts)
+        } else {
+            colnames(counts)
+        }
+        meta <- prepare_rna_batch_design(meta, expr_samples, sample_col, factor_col, batch_cols)
+    }
+
     # Create DESeqDataSet using factory (handles both matrix and tximport)
-    design_formula <- stats::as.formula(paste0("~ ", factor_col))
+    design_formula <- if (length(batch_cols) > 0) {
+        rna_batch_design_formula(factor_col, batch_cols)
+    } else {
+        stats::as.formula(paste0("~ ", factor_col))
+    }
+    if (length(batch_cols) > 0) {
+        message(sprintf("[run_deseq2_de] Batch in the DE model: design %s",
+                        paste(deparse(design_formula), collapse = " ")))
+    }
     dds0 <- create_deseq_dataset(
         expr = counts,
         meta = meta,
@@ -124,10 +149,20 @@ run_deseq2_de <- function(counts, meta, contrasts_df, de_cfg) {
         tables[[cn]] <- tab
     }
 
+    design_record <- rna_de_design_record(
+        engine        = "DESeq2",
+        mode          = deseq_mode,
+        formula       = paste(deparse(DESeq2::design(dds)), collapse = " "),
+        batch_cols    = batch_cols,
+        design_matrix = stats::model.matrix(
+            DESeq2::design(dds), data = as.data.frame(SummarizedExperiment::colData(dds)))
+    )
+
     # Return both dds and tables for Shiny export
     return(list(
         dds = dds,
-        tables = tables
+        tables = tables,
+        design = design_record
     ))
 }
 
@@ -175,6 +210,13 @@ build_rnaseq_summary_df <- function(de_tables, de_cfg) {
     fc_col <- paste0("linearFC.", cn)
     summary_df[[fc_col]] <- rounded_fc
     
+    # Online preranked enrichment (.build_fgsea_ranks()) prefers the test
+    # statistic; without it a run that reloads this export (files$de_table)
+    # falls back to a p-value ranking there. Offline GSEA builds its rankings
+    # from p-values and fold changes and never reads it. [[ ]] rather than $,
+    # which would partially match another column. A table without one writes no
+    # column.
+    summary_df[[paste0("stat.", cn)]] <- tab[["stat"]][idx]
     summary_df[[paste0("pvalue.", cn)]] <- tab$pvalue[idx]
     summary_df[[paste0("padj.", cn)]] <- tab$padj[idx]
     
@@ -308,8 +350,12 @@ build_de_summary_counts <- function(summary_df, contrasts_df) {
 #' @param meta Data frame with sample metadata.
 #' @param contrasts_df Data frame with columns: Contrast_name, Factor, Numerator, Denominator.
 #' @param de_cfg DE configuration list.
-#' @return List with 'dds' (NULL) and 'tables' (named list of DE result data frames).
-run_limma_rna_de <- function(expr, meta, contrasts_df, de_cfg) {
+#' @param batch_cfg Output of [get_rna_batch_model_config()], or `NULL`. When
+#'   enabled, treatment-coded batch columns are added after the group columns
+#'   ([build_rna_limma_design()]); the contrasts are unchanged.
+#' @return List with 'dds' (NULL), 'tables' (named list of DE result data
+#'   frames) and 'design' (the fitted design, [rna_de_design_record()]).
+run_limma_rna_de <- function(expr, meta, contrasts_df, de_cfg, batch_cfg = NULL) {
     if (!requireNamespace("limma", quietly = TRUE)) {
         stop("Package 'limma' is required for DE on preprocessed data.", call. = FALSE)
     }
@@ -348,8 +394,17 @@ run_limma_rna_de <- function(expr, meta, contrasts_df, de_cfg) {
 
     message("[run_limma_rna_de] Using limma for preprocessed data")
 
-    design <- stats::model.matrix(stats::as.formula(paste0("~ 0 + ", factor_col)), data = meta)
-    colnames(design) <- safe_levels
+    batch_cols <- if (isTRUE(batch_cfg$enabled)) batch_cfg$batch_cols else character(0)
+    if (length(batch_cols) > 0) {
+        meta <- prepare_rna_batch_design(meta, colnames(expr), sample_col, factor_col, batch_cols)
+        design <- build_rna_limma_design(meta[[factor_col]], meta, batch_cols)
+        design_formula <- paste("~ 0 +", factor_col, "+", paste(batch_cols, collapse = " + "))
+        message(sprintf("[run_limma_rna_de] Batch in the DE model: design %s", design_formula))
+    } else {
+        design <- stats::model.matrix(stats::as.formula(paste0("~ 0 + ", factor_col)), data = meta)
+        colnames(design) <- safe_levels
+        design_formula <- paste("~ 0 +", factor_col)
+    }
 
     # Build contrast formulas
     safe_num <- make.names(contrasts_df$Numerator)
@@ -388,7 +443,9 @@ run_limma_rna_de <- function(expr, meta, contrasts_df, de_cfg) {
 
     list(
         dds    = NULL,
-        tables = tables
+        tables = tables,
+        design = rna_de_design_record("limma", NA_character_, design_formula,
+                                      batch_cols, design)
     )
 }
 
@@ -401,7 +458,9 @@ run_limma_rna_de <- function(expr, meta, contrasts_df, de_cfg) {
 #' @param config Full pipeline config.
 #' @param contrasts_df Optional contrasts data frame (with Contrast_name column).
 #'   When provided, contrast names from this table are used instead of filenames.
-#' @return List with 'dds' (NULL) and 'tables' (named list of DE data frames).
+#' @return List with 'dds' (NULL), 'tables' (named list of DE data frames) and
+#'   'contrasts': \code{contrasts_df} when its names labelled the tables, NULL
+#'   when the labels came from the file names instead.
 load_precomputed_rna_de <- function(config, contrasts_df = NULL) {
     cfg <- config$modes$rna
 
@@ -540,9 +599,41 @@ load_precomputed_rna_de <- function(config, contrasts_df = NULL) {
         base_col <- cn[cn %in% c("baseMean", "AveExpr", "logCPM")][1]
         base_vals <- if (!is.na(base_col)) as.numeric(raw[[base_col]]) else NA_real_
 
-        # stat
-        stat_col <- cn[cn %in% c("stat", "t", "statistic")][1]
+        # stat -- the preferred ranking source of online preranked enrichment.
+        # Our own summary export suffixes it (stat.<contrast>), so a bare-name
+        # lookup missed it and left the column NA; .build_fgsea_ranks() then
+        # ranked by sign(log2FC) * -log10(p), whose different weights can change
+        # the pathway scores obtained from the same DE.
+        # When the fold change matched this contrast by name, the statistic
+        # must too: the resolver's lone-contrast fallback would otherwise hand
+        # this contrast another contrast's stat whenever only one other carries
+        # one. That fallback is kept for the case it exists for -- a
+        # one-contrast file under another short code, where the fold change
+        # took it as well. A statistic present for other contrasts only is a
+        # missing ranking source, not a mis-pointed config: fall back, don't
+        # abort.
+        lfc_by_name <- endsWith(lfc_col, paste0(".", label))
+        stat_col <- tryCatch(
+            resolve_de_summary_col(
+                cn,
+                bare = c("stat", "t", "statistic"),
+                prefixes = c("stat"),
+                contrast_label = label
+            ),
+            error = function(e) NA_character_
+        )
+        if (!is.na(stat_col) && lfc_by_name && startsWith(stat_col, "stat.") &&
+            !identical(stat_col, paste0("stat.", label))) {
+            stat_col <- NA_character_
+        }
         stat_vals <- if (!is.na(stat_col)) as.numeric(raw[[stat_col]]) else NA_real_
+        # Tested on values, as .build_fgsea_ranks() does: an all-NA column is no
+        # more usable than a missing one.
+        if (!any(is.finite(stat_vals))) {
+            message("  No usable test statistic for ", label, " in ",
+                    basename(abs_path),
+                    " (column missing or without finite values).")
+        }
 
         tab <- data.frame(
             baseMean       = base_vals,
@@ -567,6 +658,9 @@ load_precomputed_rna_de <- function(config, contrasts_df = NULL) {
 
     list(
         dds    = NULL,
-        tables = tables
+        tables = tables,
+        # The supplied contrast table only when its labels named the tables; on
+        # the filename fallback they did not, so it does not describe them.
+        contrasts = if (labels_from_file) NULL else contrasts_df
     )
 }

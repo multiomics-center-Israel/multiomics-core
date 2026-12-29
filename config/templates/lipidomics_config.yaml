@@ -19,26 +19,76 @@ modes:
   lipidomics:
 
     # ---- Input specification ----
+    # Standard input (see docs/input_data.md, "Lipidomics"): format
+    # "processed_wide" with a metadata file and id_columns$name_col "Name".
+    # The table holds one row per lipid: a Name column, a Name_Shorthand column
+    # of LIPID MAPS shorthand names produced outside the pipeline (where
+    # translation failed it keeps the original name, or is empty), any
+    # annotation columns (Formula, m/z, RT [min], Family, ...), and the sample
+    # columns. The samples are exactly the metadata's sample IDs; every other
+    # column is kept as an annotation. No row is dropped on input.
     input:
+      # "processed_wide" : standard input; requires metadata
       # "lipidsearch"    : LipidSearch export (Excel or CSV with annotation columns)
-      # "translated_csv" : Translated CSV (Metabolite col + sample cols, optional Label row)
-      # "processed_wide" : Already-processed wide table (clean sample columns)
-      format: "lipidsearch"
-      sheet: "RAW Data"         # Excel sheet name/index (for xlsx)
+      # "translated_csv" : Translated CSV (Metabolite col + sample cols only,
+      #                    optional Label row); no annotation columns
+      format: "processed_wide"
+      sheet: "Sheet1"            # Excel sheet name/index (for xlsx)
       has_group_row: false       # Set true if row 1 contains group labels
 
     files:
-      data: "lipidomics/Elah_Lipidomics_Final_Analysis.xlsx"    # REQUIRED
-      metadata: "lipidomics/sample_metadata.csv"                 # Optional
+      data: "lipidomics/lipidomics_data.xlsx"                    # REQUIRED
+      metadata: "lipidomics/sample_metadata.csv"                 # REQUIRED for processed_wide
+
+      # Optional: a table that renames the data file's sample columns (see
+      # id_columns.map_from / map_to). Applied as soon as the data is read, so
+      # everything after it -- metadata matching, sample_filter (patterns and
+      # exclude_samples), the "Pool..." / QC / blank rules, DE pairing and all
+      # outputs -- uses the mapped IDs. A column the map does not list keeps
+      # its name; a map that matches no column, or that gives two columns the
+      # same name, stops the run. Mapped IDs need not keep the "Pool" prefix
+      # ("11.Pool1"): with a map, the pool CV also takes every QC sample
+      # (is_QC TRUE, or a qc / pool condition value) that has "pool" in its ID
+      # or its condition value. Other QC samples and blanks are not pools.
+      # exclude_pools and exclude_patterns still match names only.
+      # sample_map: "lipidomics/sample_map.csv"
 
     # ---- Feature ID construction ----
+    # Unlike metabolomics, the lipid feature_id is normally taken from an id or
+    # name column; it is built from m/z and RT only as the last fallback.
+    # "lipidsearch" and "processed_wide" take the first of these that exists:
+    #   1. feature_id_col  values as-is (empty/NA kept); duplicates made unique
+    #                      with "_" + a warning
+    #   2. "Molecule"      (always wins over name_col when the column exists)
+    #   3. name_col
+    #   4. lipid_N, plus _mz<mz> and/or _rt<rt> for each of mz_col / rt_col
+    #      that exists (so lipid_N, lipid_N_mz…, lipid_N_rt… or both)
+    # For 2 and 3, empty names become unknown_N. A configured column that is
+    # absent does NOT stop the run; the next option is used silently.
+    # "translated_csv" uses feature_id_col if set, else name_col, and STOPS if
+    # that column is missing.
+    # With "lipidsearch", a custom feature_id_col must also be listed in
+    # annotation_cols; otherwise, when no metadata restricts the samples, it is
+    # read as a sample column.
     id_columns:
       # If set and exists in data, use this column directly as feature_id
       feature_id_col: null
-      # For LipidSearch format: Molecule column is used by default
-      # For translated CSV: Metabolite column is used by default
-      name_col: "Metabolite"
-      # LipidSearch annotation columns (used to separate annotation from sample data)
+      # Used only if files.sample_map is set: its "from" column (raw sample
+      # names, as in the data file's header) and its "to" column (the sample
+      # IDs of the metadata's effects.samples column).
+      # map_from: "origin_id"
+      # map_to: "SampleID"
+      # The standard input names its lipids in "Name": the feature IDs are
+      # those names, a repeated one made unique ("PC(16:0_18:1)_1").
+      name_col: "Name"
+      # Optional. Column of LIPID MAPS shorthand names ("PC 16:0_18:1"). The
+      # lipid class and the fatty chains are read from it; feature IDs are not
+      # affected. When left out, the first of these columns that exists is
+      # used: Name_Shorthand, Metabolite, Name, feature_id. With the
+      # "lipidsearch" format the column must also be listed in annotation_cols.
+      # shorthand_col: "Name_Shorthand"
+      # LipidSearch annotation columns (used to separate annotation from sample data).
+      # Read by the "lipidsearch" format only.
       annotation_cols:
         - "Molecule List Name"
         - "Molecule"
@@ -91,6 +141,17 @@ modes:
           scaling: "pareto"
 
     # ---- Sample filtering (optional) ----
+    # Samples removed here never reach normalization or the QC plots.
+    #
+    # QC / pool / blank samples that are NOT removed here stay in the data for
+    # normalization and the QC diagnostics, and are then set aside
+    # automatically: differential analysis, clustering, feature selection,
+    # class analysis and the final results use the biological samples only.
+    # A sample counts as technical when its condition value or sample id
+    # carries a qc / pool / blank token (e.g. "QC", "Pool_1", "blank"), or when
+    # the metadata flags it TRUE in an is_QC or is_blank column.
+    # To see the pools in the QC plots, set exclude_pools: false and drop
+    # "^Pool" from exclude_patterns.
     sample_filter:
       enabled: true
       rules:
@@ -126,6 +187,22 @@ modes:
         - "Ana - Oxy"
       p_cutoff: 0.05
       linear_fc_cutoff: 1.5
+      # Gate significance on the BH-adjusted p-value (default) or the raw one.
+      use_adjusted_pval: true
+      # Tested matrix: normalized + transformed, never feature-scaled.
+      # Fold changes: with limma on a log2 transform, the model estimate;
+      # otherwise the ratio of the group mean normalized intensities.
+      # Paired design (the same subjects measured in more than one group).
+      # Off unless paired is true; never inferred from a column name.
+      #   limma    -> subject as a fixed effect; needs transform "log2"
+      #   t_test   -> paired t-test;  wilcoxon -> signed-rank test
+      #   t_test_equal has no paired form and stops.
+      # pairing_col: metadata column with the subject of every sample (no
+      # missing values). Fold changes are then within-subject. PERMANOVA is
+      # not run for a paired study. The lipid class analysis tests its totals
+      # with the same paired method.
+      paired: false
+      pairing_col: null
 
     # ---- Clustering ----
     clustering:
@@ -163,31 +240,46 @@ modes:
       top_n: 20
       seed: 1234
 
-    # ---- PLS-DA (optional) ----
+    # ---- PLS-DA (opt-in, off by default) ----
+    # Exploratory. The scores plot shows how the model separates its own
+    # training samples, which is not predictive performance; the pipeline does
+    # not yet report a validated cross-validation estimate. Leaving this off
+    # skips every PLS-DA calculation and report subsection; Random Forest and
+    # the other analyses are unaffected.
     plsda:
-      run_plsda: true
+      run_plsda: false
       vip_top_n: 15
       colors: null
 
+    # ---- Exploratory modules (opt-in, off by default) ----
+    # Not yet validated against reference tools; results are exploratory.
+    # biomarker: per-lipid ROC / AUC / Cohen's d.
+    # pathway:   class-level reaction scores and predicted enzymes.
+    #            string_network: true additionally queries the STRING web
+    #            service at run time (needs network access; not reproducible
+    #            offline).
+    biomarker:
+      enabled: false
+
     pathway:
-      enabled: true
+      enabled: false
       organism: "Homo sapiens"
       p_threshold: 0.05
-      string_network: true
+      string_network: false
       string_organism: 9606
       string_score: 400
 
 
 # ==============================================================================
-# Example: translated CSV input (Ifat's translated dataset)
+# Example: translated CSV input
 # ==============================================================================
 # modes:
 #   lipidomics:
 #     input:
 #       format: "translated_csv"
-#       has_group_row: true        # Row 1 = Label row with Oxy/Ana
+#       has_group_row: true        # Row 1 = Label row with group names
 #     files:
-#       data: "lipidomics/Elah_Translated_dataset.csv"
+#       data: "lipidomics/translated_dataset.csv"
 #     id_columns:
 #       name_col: "Metabolite"
 #     normalization:

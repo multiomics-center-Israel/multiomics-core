@@ -731,7 +731,7 @@ infer_tf_activity_dorothea <- function(expr_mat, regulons) {
 
 #' Test TF activity associations with conditions
 test_tf_associations <- function(activity_mat, metadata, config) {
-    condition_col <- config$design$condition_column %||% "condition"
+    condition_col <- resolve_multiomics_condition_column(config)
 
     if (!condition_col %in% colnames(metadata)) return(NULL)
 
@@ -1341,7 +1341,7 @@ run_mediation_analysis <- function(harmonized, metadata, gene_mapping, mc, confi
     }
 
     # Get outcome variable
-    outcome_col <- config$design$outcome_column %||% config$design$condition_column
+    outcome_col <- config$design$outcome_column %||% resolve_multiomics_condition_column(config)
     if (is.null(outcome_col) || !outcome_col %in% colnames(metadata)) {
         message("  No outcome variable specified. Skipping mediation.")
         return(NULL)
@@ -1623,7 +1623,7 @@ run_multilayer_mediation <- function(harmonized, metadata, mc, config,
         return(NULL)
     }
 
-    outcome_col <- config$design$outcome_column %||% config$design$condition_column
+    outcome_col <- config$design$outcome_column %||% resolve_multiomics_condition_column(config)
     if (is.null(outcome_col) || !outcome_col %in% colnames(metadata)) {
         message("  No outcome variable. Skipping multi-layer mediation.")
         return(NULL)
@@ -1803,7 +1803,7 @@ run_protein_metabolite_mediation <- function(harmonized, metadata, mc, config,
         return(NULL)
     }
 
-    outcome_col <- config$design$outcome_column %||% config$design$condition_column
+    outcome_col <- config$design$outcome_column %||% resolve_multiomics_condition_column(config)
     if (is.null(outcome_col) || !outcome_col %in% colnames(metadata)) {
         message("  No outcome variable. Skipping.")
         return(NULL)
@@ -2062,7 +2062,7 @@ infer_pathway_activity_proteomics <- function(proteomics_data, mc, config,
             length(samples), " samples")
 
     # Test pathway-condition associations
-    condition_col <- config$design$condition_column
+    condition_col <- resolve_multiomics_condition_column(config)
     metadata <- proteomics_data$metadata
     associations <- NULL
     if (!is.null(condition_col) && !is.null(metadata) &&
