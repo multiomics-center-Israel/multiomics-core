@@ -105,7 +105,8 @@ within-subject correlation estimated by `limma::duplicateCorrelation()`
   per-feature estimates (`de_res$pairing$correlation`), and the report states
   both with the assumption they rest on: one correlation for every feature,
   treated as known.
-- Lipidomics is not changed: `run_paired_de()` defaults to the fixed effect.
+- Lipidomics keeps the fixed effect, the default of `run_paired_de()`;
+  `lipid_de_pairing()` stops on any other `pairing_model`.
 
 Why an option and not a replacement: with complete pairs the two models give
 the same fold change and differ only in the variance. The random block gains

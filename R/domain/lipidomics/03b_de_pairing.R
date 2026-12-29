@@ -42,6 +42,10 @@ lipid_de_is_paired <- function(cfg) {
 #'     coefficient, which is a log2 fold change only on log2 data.
 #' }
 #'
+#' \code{de$pairing_model} is a metabolomics choice. Paired limma here always
+#' fits the subject as a fixed effect, so any value but \code{"fixed_effect"}
+#' stops, in a paired run or not, rather than being ignored.
+#'
 #' @param cfg       The \code{modes$lipidomics} config block.
 #' @param transform The transform of the tested matrix.
 #' @return NULL for an unpaired run, otherwise list(column, method).
@@ -49,6 +53,13 @@ lipid_de_is_paired <- function(cfg) {
 #' cfg <- list(de = list(method = "t_test", paired = TRUE, pairing_col = "subject"))
 #' lipid_de_pairing(cfg, transform = "log2")
 lipid_de_pairing <- function(cfg, transform) {
+    model <- cfg$de$pairing_model
+    if (!is.null(model) && !identical(model, "fixed_effect")) {
+        stop("lipidomics DE: de$pairing_model '", paste(model, collapse = ", "),
+             "' is not supported. Lipidomics fits the subject of a paired limma run ",
+             "as a fixed effect; remove de$pairing_model or set it to 'fixed_effect'.",
+             call. = FALSE)
+    }
     de_pairing(cfg$de, transform, "lipidomics", "normalization$transform")
 }
 
