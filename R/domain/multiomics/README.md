@@ -13,7 +13,7 @@ Which route runs depends on the config. The two are never mixed: a bundle-mode c
 | Config | `modes.multiomics` **plus** at least two single-omics modes in the same file | `modes.multiomics.bundles` (one bundle directory per omics, given by path), **no** single-omics modes |
 | Input | This run's single-omics targets (`rna_pre`, `prot_de_res`, …); RNA-seq, proteomics, metabolomics | Finished, checksummed bundles from earlier single-omics runs; RNA-seq, proteomics, metabolomics and lipidomics |
 | Samples | Harmonised MAE, samples common to all omics | Union-sample MAE linked by canonical IDs; each engine applies its own sample rule |
-| Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; no report yet |
+| Engines | One `multiomics_integration` target (DIABLO, SNF; MOFA2 if listed) plus concordance, enrichment, consensus, report | One target per engine (`multiomics_mofa`, `multiomics_diablo`, `multiomics_snf`), each writing `integration/<engine>/engine_status.csv`; then `multiomics_report` (see [Bundle-mode report](#bundle-mode-report)) |
 | Feature selection | `variance`, `de` or `combined` | `variance` only, so labels are never used |
 | MOFA2 | Missing values set to 0 (issue #477); may fall back to basilisk | Missing values kept as NA; needs `RETICULATE_PYTHON` ([MOFA2 setup](../../../docs/mofa2_setup.md)); never basilisk |
 | Defined in | `pipe_multiomics()`, `mod_multiomics_integration()` | `pipe_multiomics_bundle_inputs()`, `00b_bundle_inputs.R`, `04c_engine_inputs.R`, `mod_multiomics_engine()` |
@@ -65,6 +65,9 @@ R/pipeline/multiomics/ → {targets} orchestration
 | `06_concordance.R` | RNA-protein concordance analysis |
 | `07_enrichment.R` | Cross-omics pathway enrichment (Fisher's method) |
 | `08_report.R` | Multi-omics HTML report generation |
+| `08b_bundle_report.R` | Bundle route: facts for the report from the bundles, samples and contrasts |
+| `08c_engine_records.R` | Bundle route: what the engines recorded (status, features, settings, files) |
+| `report_template_multiomics_bundles.Rmd` | Bundle route: report template; displays the facts, computes nothing |
 | `90_config_validate.R` | Config validation for multi-omics mode |
 
 ## Module Files (R/modules/multiomics/)
@@ -75,7 +78,7 @@ R/pipeline/multiomics/ → {targets} orchestration
 | `02_mod_integration.R` | Run DIABLO/SNF integration with feature selection |
 | `03_mod_concordance.R` | Concordance analysis across omics |
 | `04_mod_enrichment.R` | Cross-omics pathway meta-analysis |
-| `05_mod_report.R` | Generate final integration report |
+| `05_mod_report.R` | Generate the integration report, legacy and bundle route |
 
 ## Pipeline Orchestration (R/pipeline/multiomics/)
 
@@ -239,6 +242,19 @@ multiomics/
 │   └── cross_omics_pathways_meta_analysis.csv
 └── report_multiomics.html
 ```
+
+### Bundle-mode report
+
+`multiomics_report` writes `multiomics/report_multiomics.html`: inputs, sample availability, engine status, selected features, output files, methods and provenance. The engines' own plots and result tables are not in it yet; they are listed and linked.
+
+- `integration/engine_status.csv` alone decides which engines have results. Files left in the folder of an engine that did not complete are counted, not listed.
+- The status is re-read on every run, so the report is written again after an engine fails and never keeps showing its earlier success.
+- No engine target depends on the report, so changing the report or its template reruns no engine.
+- An output of a completed engine is written, missing, or not applicable (a plot of a factor the model does not have). Only written ones are linked, relative to the report's folder; the report itself stays self-contained.
+- Contrasts are shown by their levels (`Trt_vs_Ctl`), not by the internal canonical key.
+- A layer's paired or blocked DE is reported as its own. The engines do not model pairing, and pairing across layers counts as compared only when its variable is declared in `samples.biological`.
+- Settings are shown as requested, and as used only where the run recorded it. Anything without a record is shown as "Not recorded".
+- Rendering needs pandoc, which RStudio includes. In a plain terminal, `rmarkdown::pandoc_available()` must return `TRUE`.
 
 ## Future Enhancements
 

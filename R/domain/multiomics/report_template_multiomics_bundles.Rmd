@@ -1,0 +1,382 @@
+---
+title: "`r params$facts$header$title`"
+subtitle: "multiomics-core Pipeline"
+author: "`r params$facts$header$byline`"
+date: "`r format(Sys.time(), '%B %d, %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    theme: flatly
+    number_sections: true
+    fig_width: 10
+    fig_height: 7
+    self_contained: true
+    mathjax: null
+params:
+  facts: NULL
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE, warning = FALSE, message = FALSE,
+  fig.align = "center", out.width = "100%"
+)
+
+# Everything shown here was collected by bundle_report_facts()
+# (R/domain/multiomics/08b_bundle_report.R); this template only displays it.
+facts   <- params$facts
+if (is.null(facts)) {
+  stop("The bundle-mode report needs the run's facts. Render it through ",
+       "mod_multiomics_bundle_report().", call. = FALSE)
+}
+records <- facts$records
+samples <- facts$samples
+is_ok   <- stats::setNames(records$status == "ok", records$engine)
+
+# Downloadable table (CSV/Excel), as in the other reports.
+# `html_cols` names columns that already hold escaped HTML; every other column
+# is escaped here.
+make_dt <- function(df, caption, pageLength = 10, html_cols = character(0)) {
+  file <- gsub("[^a-zA-Z0-9]+", "_", caption)
+  DT::datatable(
+    df, caption = caption, extensions = "Buttons", rownames = FALSE,
+    escape = which(!names(df) %in% html_cols),
+    class = "compact stripe hover",
+    options = list(
+      scrollX = TRUE, pageLength = pageLength, dom = "Bfrtip",
+      # Every page goes into the download, not only the one shown.
+      buttons = lapply(c("csv", "excel"), function(type) {
+        list(extend = type, filename = file, exportOptions = list(modifier = list(page = "all")))
+      }))
+  )
+}
+
+# Small static table. Built as HTML with its text escaped, so a name holding
+# "_" or "*" is shown as it is instead of being read as Markdown.
+make_table <- function(df) {
+  htmltools::HTML(knitr::kable(df, format = "html", escape = TRUE, row.names = FALSE,
+                               table.attr = "class=\"table table-striped table-condensed\""))
+}
+
+or_not_recorded <- function(x) ifelse(is.na(x) | !nzchar(x), "Not recorded", x)
+
+status_label <- c(ok = "Completed", skipped = "Skipped", failed = "Failed",
+                  `not recorded` = "Not recorded")
+status_text <- function(s) ifelse(s %in% names(status_label), status_label[s], s)
+```
+
+# Executive Summary
+
+This report describes a data-driven integration of finished single-omics results. It lists what
+was integrated, which engines ran and on which samples. It adds no biological interpretation.
+
+```{r summary-table}
+make_table(data.frame(
+  Summary = c("Omics layers", "Unique canonical samples (union)",
+              "Samples measured in all layers (complete cases)", "Experimental conditions",
+              "Integration engines"),
+  Value = c(sprintf("%d (%s)", length(samples$layers), paste(samples$layers, collapse = ", ")),
+            samples$n_union, samples$n_complete,
+            paste(sprintf("%s (%d)", names(samples$conditions), samples$conditions), collapse = ", "),
+            paste(sprintf("%s: %s", records$engine, tolower(status_text(records$status))),
+                  collapse = "; "))))
+```
+
+```{r summary-warning, results='asis'}
+bad <- records$engine[records$status %in% c("failed", "not recorded")]
+if (length(bad) > 0) {
+  cat("<div class='alert alert-warning'>This run is not complete: ", paste(bad, collapse = ", "),
+      if (length(bad) == 1) " has" else " have",
+      " no usable result. See Integration Engine Status for the reason.</div>\n\n", sep = "")
+}
+```
+
+## Integration overview {.unnumbered}
+
+```{r overview, results='asis'}
+question <- c(
+  MOFA2 = "Which sources of variation are shared between layers, and which belong to one layer? It uses the union of the samples and does not use the condition labels.",
+  DIABLO = "Which combinations of features, correlated between layers, are associated with the conditions? It uses the complete cases, and the condition labels are part of the fit.",
+  SNF = "Which samples resemble each other when all layers are considered together? It uses the complete cases and does not use the condition labels.")
+for (e in records$engine) {
+  cat(sprintf("- **%s**%s: %s\n", e,
+              if (is_ok[[e]]) "" else sprintf(" (%s in this run)", tolower(status_text(records$status[records$engine == e]))),
+              question[[e]]))
+}
+```
+
+The methods answer different questions and may use different subsets of the samples and features;
+the engine status and feature selection sections show which were used in this run. Agreement between
+them is descriptive. It is not independent validation, because they start from the same data.
+
+# Analysis Parameters {.tabset}
+
+## Project
+
+```{r param-project}
+make_table(data.frame(
+  Parameter = c("Project name", "Analysis round", "Computational analysis", "Input route"),
+  Value = c(facts$project$name, facts$project$analysis_round, facts$project$analyst,
+            "Finished, checksummed single-omics bundles")))
+```
+
+## Experimental Design
+
+```{r param-design}
+make_table(facts$design)
+```
+
+## Omics Inputs
+
+```{r param-inputs}
+make_dt(facts$inputs, "Input bundles")
+```
+
+Preprocessing and differential analysis were done in each layer's own run. The integration reads
+their results and does not repeat them. Pairing or blocking named under *Native DE design* belongs
+to that layer's own differential analysis; the integration engines do not model it. *Not recorded* means that the bundle holds no record of it.
+
+## Pipeline Settings
+
+```{r param-settings}
+make_dt(facts$settings, "Engine settings", pageLength = 15)
+```
+
+*Requested* is the value in the configuration, or the pipeline's default. *Used* is shown only where
+the run left evidence of it: the seed in the status record, and the numbers of factors, components
+and clusters counted in the result tables. For small cohorts two requested values can be lowered:
+MOFA2 fits at most one factor fewer than it has samples, and SNF lowers K to one less than its
+number of samples when K is not already below it. The K actually used is not saved.
+
+Feature selection, as each engine recorded it:
+
+```{r param-selection}
+make_table(data.frame(Engine = records$engine,
+                      `Feature selection` = or_not_recorded(records$feature_selection),
+                      check.names = FALSE))
+```
+
+## Contrasts
+
+```{r param-contrasts}
+make_dt(facts$contrasts$table, "Canonical contrasts")
+```
+
+A positive log2 fold change means higher in the numerator. *Recorded* directions come from the
+bundle; *declared* ones come from this run's configuration. The contrasts describe the bundles'
+own differential analyses. No differential analysis is done here, and the engines do not use them.
+
+```{r param-contrast-gaps, results='asis'}
+absent <- facts$contrasts$absent
+excluded <- facts$contrasts$excluded
+if (!is.null(absent)) cat("Some contrasts exist in only part of the layers; see the last column of the table.\n\n")
+if (!is.null(excluded)) cat("The configuration leaves out these contrasts of the bundles:\n\n")
+```
+
+```{r param-contrast-excluded, eval=!is.null(facts$contrasts$excluded)}
+make_table(stats::setNames(facts$contrasts$excluded, c("Omics", "Contrast left out")))
+```
+
+# Integration Engine Status
+
+```{r engine-status}
+make_dt(data.frame(
+  Engine = records$engine, Status = unname(status_text(records$status)),
+  Requested = or_not_recorded(unname(c(explicit = "Yes, by name", default = "Yes, by default", no = "No")[records$requested])),
+  `Sample rule` = or_not_recorded(unname(c(union = "Union", complete = "Complete cases")[records$sample_rule])),
+  `Samples in union` = records$n_samples_union,
+  `Samples used` = records$n_samples_used,
+  `Samples excluded` = records$n_samples_excluded,
+  Seed = records$seed, `Software version` = or_not_recorded(records$package_version),
+  check.names = FALSE), "Integration engine status")
+```
+
+```{r engine-reasons}
+said <- !is.na(records$reason) | !is.na(records$notes)
+if (any(said)) {
+  make_table(data.frame(Engine = records$engine,
+                        `Reason it has no result` = ifelse(is.na(records$reason), "\u2014", records$reason),
+                        Notes = ifelse(is.na(records$notes), "\u2014", records$notes),
+                        check.names = FALSE)[said, ])
+}
+```
+
+This table is the engines' own record (`integration/engine_status.csv`). An engine counts as
+completed only when its record says so, never because a plot or table is present in its folder.
+For an engine that was skipped, the sample counts are those reached when it stopped.
+
+# Data Harmonization & Input QC {.tabset}
+
+## Sample Availability
+
+```{r qc-availability}
+make_dt(samples$availability, "Canonical sample availability", pageLength = 15)
+```
+
+&#10003; measured in the layer; &mdash; not measured. A sample counts as measured when it is in the
+layer's analysis matrix; single features can still be missing in it. A layer that did not measure a
+sample stays missing and is never filled with zeros.
+
+## Sample Overlap
+
+```{r qc-overlap}
+make_dt(samples$overlap, "Sample overlap by condition")
+```
+
+MOFA2 starts from the union. DIABLO and SNF start from the complete cases, so every sample missing
+from one layer is left out of them.
+
+## Input Checks
+
+```{r qc-checks}
+make_table(facts$checks)
+```
+
+# Integration Feature Selection
+
+```{r feature-selected}
+make_dt(facts$features, "Selected features per engine")
+```
+
+Each engine first drops the features it cannot use and then ranks the rest by variance, on the
+samples it analyses. Condition labels and differential-analysis results are not used. The selected
+sets can therefore differ between engines.
+
+```{r feature-filtering, eval=nrow(facts$filtering) > 0}
+f <- facts$filtering
+make_dt(data.frame(
+  Engine = f$engine, `Omics layer` = tools::toTitleCase(f$assay), `Input features` = f$n_input,
+  `Dropped: missing values` = f$n_missing, `Dropped: constant` = f$n_constant,
+  `Usable features` = f$n_usable, Selected = f$n_selected,
+  check.names = FALSE), "Feature filtering per engine", pageLength = 15)
+```
+
+```{r feature-filtering-note, results='asis'}
+if (nrow(facts$filtering) > 0) {
+  cat("DIABLO and SNF drop every feature with a missing value among the complete cases, then constant features. MOFA2 keeps missing values and drops features with fewer than three observed values or no variance; it records only how many remain usable. An empty cell means that the count was not recorded.\n\n")
+} else {
+  cat("No engine recorded feature counts in this run.\n\n")
+}
+```
+
+# Output Files
+
+```{r output-files}
+files <- facts$outputs$files
+# Only files that exist and belong to this run are linked.
+written <- files$Availability == "Written"
+path <- htmltools::htmlEscape(files$File)
+files$File <- ifelse(written, sprintf("<a href=\"%s\" target=\"_blank\" rel=\"noopener\">%s</a>",
+                                      htmltools::htmlEscape(utils::URLencode(files$File), attribute = TRUE), path), path)
+make_dt(files, "Output files", pageLength = 15, html_cols = "File")
+```
+
+Paths and links are relative to the run's `multiomics/` folder, which also holds this report
+(`report_multiomics.html`). The links work while the report stays in that folder; the report itself
+opens without the files. *Not applicable* marks a plot that this run's model cannot have.
+*Missing* marks an output that the engine writes and that is not there.
+
+```{r output-notes, results='asis'}
+missing <- sum(facts$outputs$files$Availability == "Missing")
+if (missing > 0) {
+  cat("<div class='alert alert-warning'>", missing,
+      " expected output file(s) are missing although the engine's record says it completed.</div>\n\n", sep = "")
+}
+ignored <- facts$outputs$ignored
+for (e in names(ignored)) {
+  cat(sprintf("The %s folder holds %d other file(s). %s did not complete in this run, so they are not its results and are not listed.\n\n",
+              e, ignored[[e]], e))
+}
+```
+
+# Methods
+
+## Input and sample alignment
+
+Finished single-omics bundles were read after every part was verified against its recorded
+checksum. Each bundle contributed its preprocessed matrix, on its own feature identifiers. Samples
+were linked through canonical sample IDs, one-to-one within each layer. The condition, and any other
+declared biological variable, had to agree for samples present in more than one layer. The layers were combined in a
+MultiAssayExperiment that keeps every sample. The integration imputes nothing; values that a
+bundle's own preprocessing had imputed are part of its matrix.
+
+## Integration feature selection
+
+Features were selected per layer and per engine by variance, without condition labels or
+differential-analysis results, after removing features the engine cannot use. MOFA2 selected on
+the union of the samples, DIABLO and SNF on the complete cases.
+
+## Paired designs
+
+A paired or blocked design is used only by the single-omics differential analysis that names it.
+MOFA2, DIABLO and SNF are given no pairing variable: they do not explicitly model pairing, and treat
+the samples as separate observations. Whether samples are paired in the same way in every layer is
+not verified, unless the row *Pairing across layers* under Input Checks says that it was compared.
+
+## Integration methods
+
+```{r methods-engines, results='asis'}
+used <- function(engine, setting) {
+  s <- facts$settings
+  sub(" (counted in the results)", "", s$Used[s$Engine == engine & s$Setting == setting], fixed = TRUE)
+}
+n_used <- stats::setNames(records$n_samples_used, records$engine)
+text <- list(
+  MOFA2 = function() sprintf("**MOFA2** is an unsupervised factor analysis. It was trained on %d samples, keeping unmeasured values as missing. Number of factors in the results: %s. Seed: %s.",
+                             n_used[["MOFA2"]], used("MOFA2", "Number of factors"), used("MOFA2", "Seed")),
+  DIABLO = function() sprintf("**DIABLO** was fitted as a non-sparse multi-block PLS-DA (mixOmics `block.plsda`) on %d complete cases, with the condition as outcome. Every selected feature enters the model. Number of components in the results: %s. Seed: %s. Sample scores are in-sample latent scores: the model was fitted to separate the conditions of these same samples, so separation does not establish predictive performance. No performance estimate is reported.",
+                              n_used[["DIABLO"]], used("DIABLO", "Number of components"), used("DIABLO", "Seed")),
+  SNF = function() sprintf("**SNF** standardized each feature, turned the Euclidean distances between the %d complete cases into one similarity network per layer, fused the networks and grouped the samples by spectral clustering. Number of clusters in the results: %s. Seed: %s.",
+                           n_used[["SNF"]], used("SNF", "Number of clusters"), used("SNF", "Seed")))
+for (e in records$engine) {
+  cat(if (is_ok[[e]]) text[[e]]() else
+    sprintf("**%s** has no result in this run (%s).", e, tolower(status_text(records$status[records$engine == e]))),
+    "\n\n")
+}
+```
+
+Requested settings and software versions are listed under Analysis Parameters and Session Info.
+
+## Scope
+
+Cross-omics pathway analysis and knowledge-driven integration are not part of this report.
+
+# Session Info
+
+## Input provenance {.unnumbered}
+
+```{r provenance-bundles}
+make_dt(facts$provenance, "Bundle provenance")
+```
+
+These are the records in the bundles' manifests. *Uncommitted changes* says whether the code that
+wrote the bundle differed from its revision.
+
+## Software {.unnumbered}
+
+```{r provenance-software}
+code <- facts$code
+dirty <- if (isTRUE(code$git_dirty)) " (with uncommitted changes)" else
+  if (is.na(code$git_dirty)) " (uncommitted changes: not recorded)" else ""
+make_table(data.frame(
+  Item = c("Code revision that rendered this report", "Code revision that ran the engines",
+           "R version that rendered this report", "Configuration",
+           paste(records$engine, "software, as recorded by its run")),
+  Record = c(if (is.na(code$git_commit)) "Not recorded" else paste0(code$git_commit, dirty),
+             "Not recorded", code$r_version, "execution_info/config_used.yaml",
+             or_not_recorded(records$package_version))))
+```
+
+The engines' results can come from an earlier run than this report, because unchanged results are
+reused. Their code revision is not recorded and can differ from the one that rendered the report.
+
+<details>
+<summary>R session that rendered this report</summary>
+
+```{r session-info}
+sessionInfo()
+```
+
+</details>

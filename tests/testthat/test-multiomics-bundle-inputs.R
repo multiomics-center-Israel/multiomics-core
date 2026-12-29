@@ -2,148 +2,7 @@
 # R/domain/multiomics/00b_bundle_inputs.R, the bundle-mode config keys and the
 # proteomics extractor's bundle-mode arguments.
 #
-# Bundles are synthetic and written with write_omics_bundle() into temporary
-# directories. All data are synthetic.
-
-mo_prov <- function() {
-    list(created_at_utc = "2026-01-31T09:30:00Z", git_commit = "abc", git_dirty = FALSE,
-         r_version = "4.5.1", renv_lock_sha256 = "x", packages = list(base = "4.5.1"))
-}
-
-mo_matrix <- function(features, ids, seed) {
-    m <- withr::with_seed(seed, matrix(stats::rnorm(length(features) * length(ids), 10),
-                                       nrow = length(features)))
-    dimnames(m) <- list(features, ids)
-    m
-}
-
-# --- per-omics parts ---------------------------------------------------------
-
-rna_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
-                      contrasts = data.frame(Contrast_name = "B_vs_A", Factor = "condition",
-                                             Numerator = "B", Denominator = "A"),
-                      organism = "Homo sapiens") {
-    genes <- sprintf("G%02d", 1:8)
-    tables <- lapply(stats::setNames(contrasts$Contrast_name, contrasts$Contrast_name),
-                     function(cn) data.frame(FeatureID = genes, log2FoldChange = seq(-1, 1, length.out = 8),
-                                             pvalue = seq(0.01, 0.8, length.out = 8),
-                                             padj = seq(0.02, 0.9, length.out = 8)))
-    list(pre = list(expr_work = mo_matrix(genes, ids, 1),
-                    meta = data.frame(SampleID = ids, condition = cond,
-                                      batch = rep("b1", length(ids))),
-                    row_data = data.frame(gene_id = genes, row.names = genes)),
-         de = list(tables = tables, contrasts = contrasts),
-         config = list(project = list(name = "R"), modes = list(rna = list(
-             effects = list(samples = "SampleID"),
-             annotation = list(organism = organism)))))
-}
-
-prot_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
-                       label = "B_vs_A", num = "B", den = "A", organism = "Homo sapiens",
-                       contrasts = TRUE, numeric_ids = FALSE, annot = TRUE,
-                       with_log2 = TRUE, method = "limma") {
-    prots <- sprintf("P%02d", 1:8)
-    sfx <- normalize_contrast_name(label)
-    sdf <- data.frame(FeatureID = if (numeric_ids) rev(seq_along(prots)) else prots)
-    if (annot) sdf$Genes <- paste0("gene", if (numeric_ids) rev(seq_along(prots)) else seq_along(prots))
-    sdf[[paste0("padj.imputs.", sfx)]] <- seq(0.02, 0.9, length.out = 8)
-    sdf[[paste0("pvalue.imputs.", sfx)]] <- seq(0.01, 0.8, length.out = 8)
-    lfc <- seq(-1.23456, 1.23456, length.out = 8)
-    if (with_log2) sdf[[paste0("log2FC.imputs.", sfx)]] <- lfc
-    # Rounded like build_de_summary(); bundle mode must not read it.
-    sdf[[paste0("linearFC.imputs.", sfx)]] <- signif(ifelse(lfc >= 0, 2^lfc, -(2^abs(lfc))), 3)
-    rows <- stats::setNames(list(data.frame(FeatureID = prots)), label)
-    list(pre = list(expr_work = mo_matrix(prots, ids, 2),
-                    meta = data.frame(SampleName = ids, Group = cond,
-                                      batch = rep("b2", length(ids))),
-                    row_data = data.frame(Protein.Group = prots, Genes = paste0("gene", seq_along(prots)),
-                                          row.names = prots)),
-         de = list(method = method, summary_df = sdf, runs_de_tables = list(rows),
-                   contrasts = if (contrasts) data.frame(Contrast_name = label, Factor = "Group",
-                                                         Numerator = num, Denominator = den)),
-         config = list(project = list(name = "P"), modes = list(proteomics = list(
-             effects = list(samples = "SampleName"),
-             annotation = list(organism = organism)))))
-}
-
-metab_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
-                        expression = "B - A", label = "B_vs_A", organism = "Homo sapiens",
-                        de_input = TRUE) {
-    all_ids <- c(ids, "QC1", "QC2")
-    feats <- sprintf("M%02d", 1:8)
-    list(pre = list(expr_work = mo_matrix(feats, all_ids, 3),
-                    meta = data.frame(sample_id = all_ids, condition = c(cond, "QC", "QC")),
-                    row_data = data.frame(feature_id = feats, row.names = feats)),
-         de = list(method = "limma",
-                   de_tables = stats::setNames(list(data.frame(
-                       feature_id = feats, logFC = seq(-1, 1, length.out = 8),
-                       P.Value = seq(0.01, 0.8, length.out = 8),
-                       adj.P.Val = seq(0.02, 0.9, length.out = 8),
-                       statistic = seq(-2, 2, length.out = 8))), label),
-                   contrasts = data.frame(label = label, expression = expression,
-                                          condition_column = "condition"),
-                   de_input = if (de_input) list(matrix = "expr_unscaled", samples = ids,
-                                                 fold_change_from = "expr_unscaled")),
-         config = list(project = list(name = "M"), modes = list(metabolomics = list(
-             effects = list(samples = "sample_id", color = "condition"),
-             de = list(condition_column = "condition"),
-             organism = organism))))
-}
-
-# Shaped like a WP2d lipidomics bundle (build_lipidomics_bundle_parts()): pre is
-# the biological-samples view (the pools are only named in info), row_data
-# holds the feature IDs in feature_id while its row names are those of the
-# input table, one value is missing in the matrix and one class annotation is
-# missing, one lipid was not tested, and the pathway module names an organism
-# that must never be read as the data's.
-lipid_parts <- function(ids = sprintf("S%d", 1:6), cond = rep(c("A", "B"), each = 3),
-                        expression = "B - A", label = "B_vs_A", method = "limma",
-                        pathway_organism = "Mus musculus") {
-    feats <- c("PC 34:1", "PC 36:2", "TG 52:2", "LPC 16:0", "SM d18:1/16:0",
-               "Cer d18:1/24:0", "PE 38:4", "CE 18:2")
-    expr <- mo_matrix(feats, ids, 4)
-    expr[2, 1] <- NA
-    tbl <- data.frame(feature_id = feats, logFC = seq(-1.5, 1.5, length.out = 8),
-                      AveExpr = 10, statistic = seq(-3, 3, length.out = 8),
-                      P.Value = c(seq(0.001, 0.6, length.out = 7), NA),
-                      adj.P.Val = c(seq(0.01, 0.7, length.out = 7), NA))
-    list(pre = list(expr_work = expr,
-                    meta = data.frame(sample_id = ids, condition = cond),
-                    row_data = data.frame(
-                        feature_id = feats, Name = paste("Lipid", feats),
-                        lipid_class = c("PC", "PC", "TG", "LPC", "SM", NA, "PE", "CE"),
-                        row.names = as.character(c(3, 5, 8, 13, 21, 34, 55, 89))),
-                    info = list(technical_samples = c("Pool1", "Pool2"))),
-         de = list(method = method, de_tables = stats::setNames(list(tbl), label),
-                   fold_change_from = "limma_model",
-                   contrasts = data.frame(label = label, expression = expression,
-                                          condition_column = "condition"),
-                   de_input = list(matrix = "expr_log", samples = ids)),
-         config = list(project = list(name = "L"), modes = list(lipidomics = list(
-             effects = list(samples = "sample_id", color = "condition"),
-             de = list(method = method, condition_column = "condition"),
-             pathway = list(enabled = FALSE, organism = pathway_organism)))))
-}
-
-# Writes one bundle into its own temporary root; returns its directory.
-write_bundle <- function(omics, parts, env = parent.frame()) {
-    root <- withr::local_tempdir(.local_envir = env)
-    write_omics_bundle(parts, list(omics = omics, project = "Demo",
-                                   analysis_round = paste0("R_", omics), run_name = "Demo"),
-                       root, mo_prov())
-}
-
-bundle_config <- function(bundles, ..., env = parent.frame()) {
-    proj <- withr::local_tempdir(.local_envir = env)
-    list(project = list(dir = proj, name = "Integ", analysis_round = "R1"),
-         paths = list(raw = "data", out = "outputs"), params = list(seed = 1),
-         modes = list(multiomics = c(list(bundles = as.list(bundles)), list(...))))
-}
-
-loaded_and_linked <- function(cfg) {
-    loaded <- suppressMessages(load_selected_bundles(cfg))
-    list(loaded = loaded, linked = suppressMessages(link_bundle_samples(loaded, cfg)))
-}
+# Bundles are synthetic (helper-multiomics-bundles.R). All data are synthetic.
 
 err_msg <- function(expr) tryCatch({ expr; NA_character_ }, error = conditionMessage)
 
@@ -491,8 +350,10 @@ test_that("an edited mapping file rebuilds the links and the MAE downstream", {
     writeLines(c(
         "library(targets)",
         sprintf("tar_source(%s)", deparse(file.path(repo, "R"))),
-        # The WP3 inputs only; the engines (WP4a) have a test of their own below.
-        "engines <- vapply(pipe_multiomics_bundle_engines(), function(t) t$settings$name, '')",
+        # The WP3 inputs only; the engines (WP4a) and the report have a test of
+        # their own below.
+        "engines <- vapply(c(pipe_multiomics_bundle_engines(), pipe_multiomics_bundle_report()),",
+        "                  function(t) t$settings$name, '')",
         "tgts <- pipe_multiomics_bundle_inputs()",
         "tgts <- tgts[!vapply(tgts, function(t) t$settings$name, '') %in% engines]",
         "c(list(tar_target(config, readRDS('cfg.rds'))), tgts)"
@@ -532,7 +393,8 @@ test_that("editing one engine's parameters reruns that engine alone", {
     stubbed <- c("run_mofa2_integration", "run_diablo_integration", "run_snf_integration",
                  "write_mofa_results", "write_diablo_results", "write_snf_results",
                  "plot_diablo_feature_heatmap", ".engine_pkg_available",
-                 ".mofa_configured_python", ".mofa_python_info")
+                 ".mofa_configured_python", ".mofa_python_info",
+                 "mod_multiomics_bundle_report")
     saved <- mget(stubbed, envir = globalenv())
     withr::defer(list2env(saved, envir = globalenv()))
     withr::defer(targets::tar_option_reset())
@@ -555,11 +417,26 @@ test_that("editing one engine's parameters reruns that engine alone", {
         "run_snf_integration <- stub_run('snf')",
         "write_mofa_results <- write_diablo_results <- write_snf_results <- stub_write",
         "plot_diablo_feature_heatmap <- function(...) NULL",
+        # The report writes the statuses it was given instead of rendering.
+        "mod_multiomics_bundle_report <- function(run_dir, config, loaded, linked,",
+        "                                         contrasts, mae, records) {",
+        "    path <- file.path(run_dir, 'report.txt')",
+        "    writeLines(paste(records$engine, records$status), path)",
+        "    path",
+        "}",
         "list(tar_target(cfg_file, 'cfg.rds', format = 'file'),",
         "     tar_target(config, readRDS(cfg_file)),",
         "     tar_target(run_dir, file.path(getwd(), 'run')),",
         "     pipe_multiomics_bundle_inputs())"
     ), file.path(proj, "_targets.R"))
+    tmpl <- file.path("R", "domain", "multiomics", .BUNDLE_REPORT_TEMPLATE)
+    dir.create(file.path(proj, dirname(tmpl)), recursive = TRUE)
+    file.copy(file.path(repo, tmpl), file.path(proj, tmpl))
+    reported <- function() sub("^\\w+ ", "", readLines(file.path("run", "multiomics", "report.txt")))
+    report_ran <- function() {
+        p <- targets::tar_progress()
+        p$progress[p$name == "multiomics_report"] == "completed"
+    }
     engines <- c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")
     make <- function() suppressWarnings(suppressMessages(
         targets::tar_make(callr_function = NULL, reporter = "silent")))
@@ -569,14 +446,23 @@ test_that("editing one engine's parameters reruns that engine alone", {
     }
 
     withr::with_dir(proj, {
+        # An engine that fails on the very first run leaves no value to fall
+        # back on; the report is still written and says so.
+        withr::local_options(stub_fail = "snf")
         make()
         expect_identical(rebuilt(), engines)
+        expect_true("multiomics_snf" %in% targets::tar_errored())
+        expect_identical(reported(), c("ok", "ok", "failed"))
+        options(stub_fail = NULL); make()
+        expect_identical(rebuilt(), "multiomics_snf")
         status <- utils::read.csv(targets::tar_read(multiomics_engine_status))
         expect_identical(status$status, rep("ok", 3))
+        expect_identical(reported(), rep("ok", 3))
 
         cfg$modes$multiomics$integration <- list(snf = list(K = 5))
         save_cfg(cfg); make()
         expect_identical(rebuilt(), "multiomics_snf")
+        expect_true(report_ran())     # same statuses, new results
         expect_identical(readLines(file.path("run", "multiomics", "integration", "snf",
                                              "seen.txt")), "list(K = 5)")
 
@@ -618,12 +504,15 @@ test_that("editing one engine's parameters reruns that engine alone", {
             expect_identical(tab$status[tab$engine == "SNF"], "failed")
             expect_true("multiomics_engine_status" %in% targets::tar_errored())
         }
+        # The report does not stay at the last successful run.
+        expect_identical(reported(), c("ok", "ok", "failed"))
 
         # Installing the missing package reruns that engine alone, and the
         # failure clears.
         options(stub_missing = NULL); make()
         expect_identical(rebuilt(), "multiomics_snf")
         expect_identical(targets::tar_errored(), character(0))
+        expect_identical(reported(), rep("ok", 3))
 
         # A transient failure is retried on the next run, without
         # tar_invalidate() or a config change, and clears once it succeeds.
@@ -632,11 +521,20 @@ test_that("editing one engine's parameters reruns that engine alone", {
         save_cfg(cfg); make()
         expect_identical(rebuilt(), "multiomics_diablo")
         expect_true("multiomics_diablo" %in% targets::tar_errored())
+        expect_identical(reported(), c("ok", "failed", "ok"))
         options(stub_fail = NULL); make()
         expect_identical(rebuilt(), "multiomics_diablo")
         expect_identical(targets::tar_errored(), character(0))
         make()
         expect_identical(rebuilt(), character(0))     # nothing failed: nothing retried
+        expect_identical(reported(), rep("ok", 3))
+        expect_false(report_ran())
+
+        # A new report template rerenders the report and reruns no engine.
+        write("changed", tmpl, append = TRUE)
+        make()
+        expect_identical(rebuilt(), character(0))
+        expect_true(report_ran())
 
         # The combined status file is tracked too.
         combined <- file.path("run", "multiomics", "integration", "engine_status.csv")

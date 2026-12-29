@@ -11,12 +11,17 @@
 #'   pipeline call sites; the config snapshot is serialized from \code{config}
 #'   rather than copied from this path, so that it matches what the
 #'   \code{execution_info_files} target writes.
+#' @param template File name of the Rmd template beside this source file.
+#' @param params Named list passed to the template as its \code{params}, or
+#'   NULL for a template that reads the run directory itself.
 #' @return Path to the rendered HTML file (character, format = "file")
 #' @export
-render_multiomics_report <- function(run_dir, config, config_file = NULL) {
+render_multiomics_report <- function(run_dir, config, config_file = NULL,
+                                     template = "report_template_multiomics.Rmd",
+                                     params = NULL) {
 
     # Locate the canonical Rmd template shipped with multiomics-core
-    template_path <- system.file("report_template_multiomics.Rmd",
+    template_path <- system.file(template,
                                   package = "multiomics.core",
                                   mustWork = FALSE)
 
@@ -29,12 +34,12 @@ render_multiomics_report <- function(run_dir, config, config_file = NULL) {
             # When running via targets::tar_source(), try the working directory first,
             # then fall back to the project root from config
             src_dir <- file.path("R", "domain", "multiomics")
-            if (!file.exists(file.path(src_dir, "report_template_multiomics.Rmd"))) {
+            if (!file.exists(file.path(src_dir, template))) {
                 proj_dir <- config$project$dir %||% "."
                 src_dir <- file.path(proj_dir, "R", "domain", "multiomics")
             }
         }
-        template_path <- file.path(src_dir, "report_template_multiomics.Rmd")
+        template_path <- file.path(src_dir, template)
     }
 
     if (!file.exists(template_path)) {
@@ -78,6 +83,7 @@ render_multiomics_report <- function(run_dir, config, config_file = NULL) {
         input       = dest_rmd,
         output_file = out_html,
         output_dir  = run_dir,
+        params      = params,
         quiet       = TRUE,
         envir       = new.env(parent = globalenv())
     )

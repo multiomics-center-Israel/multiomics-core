@@ -733,7 +733,7 @@ test_that("target names are unique within each pipe", {
 # Tests: multi-omics bundle mode (MVP WP3)
 # =============================================================================
 
-test_that("bundle mode builds inputs and engines, from a file target over every bundle file", {
+test_that("bundle mode builds inputs, engines and report, from a file target over every bundle file", {
     result  <- pipe_multiomics_bundle_inputs()
     by_name <- setNames(result, get_target_names(result))
     engines <- c("multiomics_mofa", "multiomics_diablo", "multiomics_snf")
@@ -744,7 +744,9 @@ test_that("bundle mode builds inputs and engines, from a file target over every 
                             "multiomics_engine_cfg_diablo", "multiomics_engine_cfg_snf",
                             "multiomics_engine_sw_mofa", "multiomics_engine_sw_diablo",
                             "multiomics_engine_sw_snf",
-                            engines, "multiomics_engine_status"))
+                            engines, "multiomics_engine_status",
+                            "multiomics_engine_records", "multiomics_report_template",
+                            "multiomics_report"))
     expect_identical(by_name$multiomics_bundle_files$settings$format, "file")
     target_deps <- function(tgt) {
         deps <- tgt$command$deps
@@ -756,6 +758,10 @@ test_that("bundle mode builds inputs and engines, from a file target over every 
     # (an edited mapping can leave the loader's value unchanged).
     expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_bundles))
     expect_true("multiomics_bundle_files" %in% target_deps(by_name$multiomics_sample_links))
+    # Nothing reads a report target, so none can rerun an engine.
+    others <- by_name[!grepl("_(records|report)", names(by_name))]
+    expect_false(any(c("multiomics_engine_records", "multiomics_report_template",
+                       "multiomics_report") %in% unlist(lapply(others, target_deps))))
     # No single-omics target and no legacy integration target is read.
     all_deps <- unique(unlist(lapply(by_name, target_deps)))
     expect_false(any(grepl("^(rna|prot|metab)_", all_deps)))
@@ -824,9 +830,10 @@ test_that("a bundle-only config plans the bundle inputs and nothing else", {
     expect_true(all(c("multiomics_harmonization", "multiomics_integration", "rna_pre",
                       "prot_pre") %in% nm_legacy))
     # The legacy route keeps its single integration target; the per-engine
-    # targets are bundle mode only (multiomics_out_dir is shared by name).
+    # targets are bundle mode only (multiomics_out_dir and multiomics_report
+    # are shared by name).
     expect_false(any(setdiff(get_target_names(pipe_multiomics_bundle_inputs()),
-                             "multiomics_out_dir") %in% nm_legacy))
+                             c("multiomics_out_dir", "multiomics_report")) %in% nm_legacy))
 })
 
 test_that("a changed bundle part or mapping file reruns the loader, which then refuses it", {
