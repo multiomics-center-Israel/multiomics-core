@@ -33,12 +33,29 @@ test_that("mod_met_log records the transform it applied", {
   expect_identical(mod_met_log(filtered, cfg(list()))$transform, "log2")
 })
 
+test_that("metab_pre carries the transform to the report", {
+  # The report reads pre$expr_log_transform; build_metab_pre() must pass it
+  # on, or the text falls back to naming no transform.
+  m <- matrix(1, 1, 2, dimnames = list("f1", c("s1", "s2")))
+  pre <- build_metab_pre(
+    raw       = list(expr_raw = m, sample_col = "sample_id", population = NULL),
+    filtered  = list(mat = m),
+    logged    = list(mat = m, transform = "log10"),
+    corrected = list(mat = m, mat_unscaled = m, with_qc = list(mat = m),
+                     meta = data.frame(sample_id = c("s1", "s2")),
+                     row_data = NULL, info = list()))
+  expect_identical(pre$expr_log_transform, "log10")
+})
+
 test_that("explorer text names the transform mod_met_log recorded", {
   m <- matrix(1, 1, 1)
   expect_match(explorer_desc_for(list(expr_log = m, expr_log_transform = "log10")),
                "^log10-transformed intensities")
-  expect_match(explorer_desc_for(list(expr_log = m, expr_log_transform = "none")),
-               "^untransformed intensities")
+  # "none": the pipeline applied no transform; the input may already be
+  # log-scaled, so the text must not call the values untransformed.
+  none_desc <- explorer_desc_for(list(expr_log = m, expr_log_transform = "none"))
+  expect_match(none_desc, "no transform applied by this pipeline", fixed = TRUE)
+  expect_false(grepl("untransformed", none_desc, fixed = TRUE))
   # Cached pre without the field: no transform is named rather than a guess.
   expect_match(explorer_desc_for(list(expr_log = m)), "^transformed intensities")
   expect_match(explorer_desc_for(list(expr_log = m, expr_log_transform = "log2")),

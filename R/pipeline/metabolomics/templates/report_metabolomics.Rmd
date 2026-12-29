@@ -1664,7 +1664,9 @@ explorer_value_desc <- if (is.null(pre$expr_log)) {
   "normalized values (feature-scaled when scaling is configured)"
 } else {
   .tf_ex <- tolower(pre$expr_log_transform %||% "")
-  paste0(if (.tf_ex == "none") "untransformed intensities"
+  # "none" means this pipeline applied no transform; the input table may
+  # already be on a log scale, so the values are not called untransformed.
+  paste0(if (.tf_ex == "none") "input intensities, with no transform applied by this pipeline"
          else if (nzchar(.tf_ex)) paste0(.tf_ex, "-transformed intensities")
          else "transformed intensities",
          " (before sample normalization and scaling)")
