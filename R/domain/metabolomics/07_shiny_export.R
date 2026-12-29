@@ -27,6 +27,12 @@
   "evidence_pathway_table", "evidence_ec_table", "evidence_feature_table",
   "evidence_note", "evidence_log2fc_note", "p_cutoff")
 
+# The GSEA Evidence (06w), appended after every field above so those stay
+# exactly as the app knows them. Separate from the ORA evidence keys.
+.METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS <- c(
+  "gsea_evidence_pathway_table", "gsea_evidence_ec_table",
+  "gsea_evidence_feature_table", "gsea_evidence_note")
+
 
 #' Make a table safe to write as CSV or Excel
 #'
@@ -72,9 +78,12 @@ flatten_list_columns <- function(tbl, sep = "; ") {
 #'   \code{overview}, \code{ora_detail}, \code{input_counts}, its three evidence
 #'   tables (every row, whatever a pathway's p-value; the feature table with
 #'   the workbook's candidate-name column added), \code{evidence_note},
-#'   \code{evidence_log2fc_note} and \code{p_cutoff}. The added fields are
-#'   always present; a field the section does not have (no GSEA, no evidence)
-#'   is NULL.
+#'   \code{evidence_log2fc_note} and \code{p_cutoff}, then by every field of
+#'   \code{.METAB_SHINY_MUMMICHOG_GSEA_EVIDENCE_KEYS}: the section's three GSEA
+#'   Evidence tables (every tested pathway; the feature table with the same
+#'   candidate-name column) and \code{gsea_evidence_note}, the reason the GSEA
+#'   Evidence was not built. The added fields are always present; a field the
+#'   section does not have (no GSEA, no evidence) is NULL.
 metab_shiny_mummichog_entry <- function(section) {
     entry <- section[intersect(.METAB_SHINY_MUMMICHOG_KEYS, names(section))]
     # List-style assignment: `entry$gsea_plot <- NULL` would drop the key, and
@@ -85,16 +94,18 @@ metab_shiny_mummichog_entry <- function(section) {
     entry["gsea_plot"]     <- list(section$gsea_plot)
     entry["gsea_table"]    <- list(flatten_list_columns(section$gsea$table))
 
-    ev <- section$evidence
-    features <- ev$feature_table
-    if (is.data.frame(features)) {
-        # Each feature's candidate names, by the workbook's own helper (06v)
-        # and the section's own name map; the helper keys sections by a
-        # Contrast column, so one is lent to it and dropped again.
+    # Each feature's candidate names, by the workbook's own helper (06v) and
+    # the section's own name map; the helper keys sections by a Contrast
+    # column, so one is lent to it and dropped again.
+    with_names <- function(features) {
+        if (!is.data.frame(features)) return(features)
         features$Contrast <- rep("section", nrow(features))
         features <- .mmc_add_candidate_names(features, list(section = section))
         features$Contrast <- NULL
+        features
     }
+    ev <- section$evidence
+    features <- with_names(ev$feature_table)
     entry["overview_table"]         <- list(flatten_list_columns(section$overview))
     entry["ora_detail_table"]       <- list(flatten_list_columns(section$ora_detail))
     entry["input_counts"]           <- list(flatten_list_columns(section$input_counts))
@@ -104,6 +115,13 @@ metab_shiny_mummichog_entry <- function(section) {
     entry["evidence_note"]          <- list(section$evidence_note)
     entry["evidence_log2fc_note"]   <- list(section$evidence_log2fc_note)
     entry["p_cutoff"]               <- list(section$p_cutoff)
+
+    gev <- section$gsea_evidence
+    entry["gsea_evidence_pathway_table"] <- list(flatten_list_columns(gev$pathway_summary))
+    entry["gsea_evidence_ec_table"]      <- list(flatten_list_columns(gev$ec_table))
+    entry["gsea_evidence_feature_table"] <- list(flatten_list_columns(
+        with_names(gev$feature_table)))
+    entry["gsea_evidence_note"]          <- list(section$gsea_evidence_note)
     entry
 }
 
@@ -135,6 +153,10 @@ metab_shiny_mummichog_entry <- function(section) {
 #'   (`metab_mummichog_sections`), the objects the HTML report renders. Becomes
 #'   `payload$mummichog`, one entry per contrast shaped by
 #'   `metab_shiny_mummichog_entry()`; NULL when mummichog did not run.
+#' @param mummichog_files Optional: the paths the mummichog exports target
+#'   wrote (`metab_mummichog_exports`; NULL when mummichog is disabled). The
+#'   all-contrast workbook among them becomes `payload$mummichog_results_xlsx`,
+#'   its exact bytes; NULL when this run wrote no workbook.
 #'
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus omics-specific extension keys (and legacy keys when
@@ -156,7 +178,8 @@ build_shiny_payload_metabolomics <- function(
     xlsx_files = NULL,
     out_dir = NULL,
     mummichog_pathways = NULL,
-    mummichog_sections = NULL
+    mummichog_sections = NULL,
+    mummichog_files = NULL
 ) {
     # ============================================================
     # Initialize canonical payload structure
@@ -258,6 +281,10 @@ build_shiny_payload_metabolomics <- function(
         payload$samples_hm_w_qc <- pca_res$plots$dist_heatmap %||% NULL
         payload["samples_hm"] <- list(pca_res$plots$dist_heatmap_noQC)
     }
+    # Extension key: the without- and with-QC views (metab_qc_views()). Set
+    # with list() so a NULL value keeps the key; the canonical keys above are
+    # left as they were.
+    payload["qc_views"] <- list(pca_res$objects$qc_views)
 
     # ============================================================
     # DE RESULTS
@@ -271,7 +298,13 @@ build_shiny_payload_metabolomics <- function(
         if (!is.null(de_model_val)) payload$de_model <- de_model_val
 
         # de_stats: Full DE statistics table
-        de_stats_val <- de_res$summary_df %||% de_res$de_table
+        # With the exact log2 fold change of every contrast (log2FC.<contrast>),
+        # which the rounded linearFC.<contrast> cannot give back.
+        de_stats_val <- if (!is.null(de_res$summary_df)) {
+            add_exact_log2fc(de_res$summary_df, de_res$de_tables)
+        } else {
+            de_res$de_table
+        }
         if (!is.null(de_stats_val)) payload$de_stats <- de_stats_val
 
         # Ensure feature_id column exists
@@ -373,9 +406,16 @@ build_shiny_payload_metabolomics <- function(
     }
 
     # ============================================================
-    # Embedded xlsx bytes (all_final_xlsx, de_final_xlsx)
+    # Embedded xlsx bytes (all_final_xlsx, de_final_xlsx, mummichog_results_xlsx)
     # ============================================================
     payload <- attach_final_results_xlsx_bytes(payload, xlsx_files)
+
+    # The mummichog workbook exactly as the exports target wrote it (06v). Taken
+    # only from that target's tracked paths, so a workbook a disabled run left
+    # on disk is never embedded. List-style assignment keeps the key when NULL.
+    payload["mummichog_results_xlsx"] <- list(read_xlsx_bytes(
+        mummichog_files, utils::glob2rx(.MMC_WORKBOOK_FILE),
+        "mummichog_results_xlsx"))
 
     # ============================================================
     # CLUSTERING
@@ -388,6 +428,7 @@ build_shiny_payload_metabolomics <- function(
 
         val <- src$clusters %||% src$New_clusters
         if (!is.null(val)) payload$clust_partition <- val
+        payload["clust_partition_order"] <- list(src$partition_order)
         if (!is.null(src$patterns)) {
             payload$clust_patterns <- src$patterns
             # List-style assignment keeps the key present when the value is NULL.
@@ -431,10 +472,11 @@ build_shiny_payload_metabolomics <- function(
     # Canonical key names (overwrite init_shiny_payload defaults)
     payload$padj_cutoff <- de_cfg$padj_cutoff %||% de_cfg$p_cutoff %||% 0.05
 
-    linear_fc <- de_cfg$linear_fc_cutoff %||% 1.5
-    payload$log_fc_cutoff <- log2(linear_fc)
+    # Same keys as before; the values follow the DE step's resolver.
+    fc_cut <- de_fc_cutoff(de_cfg, "metabolomics")
+    payload$log_fc_cutoff <- fc_cut$log2fc_cutoff
 
-    payload$fc_cutoff <- linear_fc
+    payload$fc_cutoff <- fc_cut$linear_fc_cutoff
     # Build normalization method description. Report the ACTUAL selected sample
     # normalization (chosen_norm) rather than the legacy preprocessing$sample_norm
     # field, which stays at its template default (e.g. "pqn") even when
@@ -506,6 +548,55 @@ build_shiny_payload_metabolomics <- function(
         contrasts     = names(de_res$de_tables),
         config        = config)
     for (key in names(enrichment_keys)) payload[key] <- list(enrichment_keys[[key]])
+
+    # ============================================================
+    # ANALYSIS INFO (extension key; field names as lipidomics)
+    # ============================================================
+    # Which test ran and whether it was paired, read from the DE result, not
+    # the config. fold_change_from names the metab_pre matrix the fold changes
+    # came from (de_res$de_input). A paired run has no de_model: the blocked
+    # fit is one model per contrast, and no single fit stands in for them.
+    ran_de <- !is.null(de_res) && !is.null(de_res$summary_df)
+    payload$analysis_info <- list(
+        de_method            = if (ran_de) de_res$method,
+        de_test              = if (ran_de) de_test_name(de_res$method, isTRUE(de_res$paired),
+                                                    model = de_res$pairing$model),
+        fold_change_from     = if (ran_de) de_res$de_input$fold_change_from,
+        paired               = ran_de && isTRUE(de_res$paired),
+        pairing_column       = de_res$pairing$column,
+        pairing_per_contrast = de_res$pairing$per_contrast,
+        # TRUE confirmed log2, NA unknown, NULL not applicable
+        # (metab_ave_expr_is_log2(); never FALSE until #569).
+        ave_expr_is_log2     = metab_ave_expr_is_log2(de_res, pre),
+        ave_expr_description = metab_ave_expr_description(de_res, pre)
+    )
+
+    # ============================================================
+    # DE RULE (extension key; same structure as lipidomics)
+    # ============================================================
+    # The rule pass.<contrast> was called with, resolved exactly as
+    # run_metabolomics_de() and load_precomputed_metabolomics_de() resolve it:
+    # de$p_cutoff (not the padj_cutoff alias the legacy key above also
+    # accepts), the fold-change cutoff from the same resolver, and only
+    # de$use_adjusted_pval, TRUE when absent and raw for anything but TRUE.
+    # de_uses_adjusted_p() is not used: it also reads use_adj and
+    # use_adj_for_pass1, which metabolomics DE ignores. NULL, with the key
+    # present, when DE did not run.
+    payload["de_rule"] <- list(if (ran_de) {
+        rule <- list(p_cutoff         = de_cfg$p_cutoff %||% 0.05,
+                     log2fc_cutoff    = fc_cut$log2fc_cutoff,
+                     linear_fc_cutoff = fc_cut$linear_fc_cutoff,
+                     use_adjusted_p   = isTRUE(de_cfg$use_adjusted_pval %||% TRUE))
+        # A precomputed table may bring its own adjusted p-values, whose
+        # method is not recorded, so the label must not call them BH.
+        adjusted_p <- if (any(de_res$padj_provenance$padj_source == "input")) {
+            paste("adjusted p-value (as given in the precomputed DE table,",
+                  "or Benjamini-Hochberg where it had none)")
+        } else {
+            "Benjamini-Hochberg adjusted p-value"
+        }
+        c(rule, list(label = de_rule_label(rule, adjusted_p = adjusted_p)))
+    })
 
     # ============================================================
     # VALIDATION

@@ -69,7 +69,7 @@ get_run_out_dir <- function(config) {
 #'
 #' @param config Config object (uses \code{project$name}, \code{project$analysis_round}
 #'   and \code{project$dir}).
-#' @return A character scalar, e.g. \code{"Noam_Ziv_A07"}.
+#' @return A character scalar, e.g. \code{"My_Project_A07"}.
 get_run_name <- function(config) {
     sub("^Results_", "", basename(get_run_out_dir(config)))
 }

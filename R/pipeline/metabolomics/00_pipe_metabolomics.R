@@ -23,14 +23,22 @@
 #                    └────┴──── [chosen_norm] ──→ met_corrected
 #                                                      └─ metab_pre (adapter)
 #
+# ── Feature populations ──────────────────────────────────────────────────────
+#
+# The level files are read once (metab_inputs). The chain above is the main
+# analysis, on input.analysis_levels. Mummichog reads metab_mummichog_pre and
+# metab_mummichog_de_res: the main objects passed on, or -- when
+# enrichment.mummichog.analysis_levels names other levels -- the same steps
+# run on mummichog's own features (05b, docs/adr/0012).
+#
 # ── Reference files ──────────────────────────────────────────────────────────
 #
 # `reference_files` carries the fingerprints (md5 by path) of the GMT libraries
 # and the HMDB -> KEGG table, taken while the plan is defined
 # (metab_reference_fingerprints(), called from _targets.R). They become two
 # targets, so that a changed or newly present file reruns what reads it:
-#   metab_kegg_mapping_ref    -> met_raw, metab_enrichment_res,
-#                                metab_mummichog_sections
+#   metab_kegg_mapping_ref    -> met_raw, metab_mummichog_pre,
+#                                metab_enrichment_res, metab_mummichog_sections
 #   metab_enrichment_gmt_ref  -> metab_enrichment_res, metab_mummichog_sections
 # The mummichog report sections are listed because they read both files
 # themselves, to compare mummichog pathways with the identified-metabolite
@@ -38,7 +46,6 @@
 # See R/domain/metabolomics/06q_enrichment_reference_files.R.
 pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
                               mummichog_enabled = FALSE,
-                              mummichog_engine = "metaboanalyst",
                               reference_files = list(gmt = character(0),
                                                      mapping = character(0))) {
   # -- Validate chosen_norm at plan-definition time --------------------------
@@ -60,14 +67,16 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   # BASE TARGETS — always included (both modes)
   # ==================================================================
   base_targets <- list(
+    # An ordinary value, not format = "file": the targets below write into
+    # this folder, so tracking its contents would rerun everything downstream
+    # on each run. A target's own output files are tracked by that target.
     tar_target(
       metab_out_dir,
       {
         d <- get_mode_out_dir(run_dir, "metabolomics")
         ensure_dir(d)
         d
-      },
-      format = "file"
+      }
     ),
     tar_target(
       metab_input_files,
@@ -88,7 +97,19 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         sm_path <- cfg$files[["sample_map"]]
         if (!is.null(sm_path) && nzchar(sm_path))
           paths <- c(paths, resolve_raw_path(config, sm_path))
-        paths
+        # The contrasts file (read by load_omics_inputs(), under paths.raw) and
+        # the pre-computed DE tables (read by load_precomputed_metabolomics_de()
+        # through resolve_input_path(), so an absolute path is taken as given).
+        # Untracked, editing either would leave metab_de_res -- and everything
+        # built from it, the bundle included -- looking up to date.
+        ctr_path <- cfg$files[["contrasts"]]
+        if (is.character(ctr_path) && length(ctr_path) == 1 && nzchar(ctr_path))
+          paths <- c(paths, resolve_raw_path(config, ctr_path))
+        de_tables <- unlist(cfg$files[["de_table"]])
+        de_tables <- de_tables[is.character(de_tables) & nzchar(de_tables)]
+        if (length(de_tables) > 0)
+          paths <- c(paths, resolve_input_path(config, de_tables))
+        unique(paths)
       },
       format = "file"
     ),
@@ -306,44 +327,14 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     # metab_pre ADAPTER — bridges met_* targets → existing contract
     tar_target(
       metab_pre,
-      {
-        pre_cfg  <- config$modes$metabolomics$preprocessing %||% list()
-        miss_stats <- met_missingness_stats$stats_df
-        miss_samp  <- met_missingness_stats$samp_miss_df
-        info <- list(
-          mode            = "metabolomics",
-          n_features_raw  = nrow(met_raw$expr_raw),
-          n_features_filt = nrow(met_filtered$mat),
-          n_samples       = ncol(met_corrected$mat),
-          missingness     = list(
-            per_sample  = stats::setNames(
-              miss_samp$pct_missing,
-              miss_samp[[met_raw$sample_col]]
-            ),
-            per_feature = stats::setNames(
-              miss_stats$pct_missing,
-              miss_stats$feature_id
-            )
-          ),
-          normalization   = met_corrected$info$normalization,
-          norm_comparison_file = met_norm_comparison,
-          drift           = met_corrected$info[c("drift_applied", "drift_info")]
-        )
-        list(
-          expr_raw         = met_raw$expr_raw,
-          expr_filt        = met_filtered$mat,
-          expr_log         = met_log$mat,
-          # Transform applied to expr_log, as mod_met_log() resolved it.
-          expr_log_transform = met_log$transform,
-          expr_work        = met_corrected$mat,
-          # Normalized, transformed, not feature-scaled: the DE matrix (#287).
-          expr_unscaled    = met_corrected$mat_unscaled,
-          meta             = met_corrected$meta,
-          row_data         = met_corrected$row_data,
-          info             = info,
-          normalization_eval = NULL
-        )
-      }
+      build_metab_pre(
+        raw                  = met_raw,
+        filtered             = met_filtered,
+        logged               = met_log,
+        corrected            = met_corrected,
+        missingness          = met_missingness_stats,
+        norm_comparison_file = met_norm_comparison
+      )
     ),
     tar_target(
       metab_de_res,
@@ -384,72 +375,63 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   # ==================================================================
   # ANALYSIS MODE — Output targets (skipped when multiomics is active)
   # ==================================================================
-  # Pinned mummichog v2 stage (06c/05b), opt-in via
+  # The mummichog stage (05d, the MetaboAnalyst-compatible engine), opt-in via
   # modes.metabolomics.enrichment.mummichog.enabled. Added to the CORE targets so
-  # it also runs in multiomics mode (as the previous engine did), but only when
-  # enabled — a disabled config never needs the Python venv. Runs on the built-in
-  # human_mfn model by default; a custom model via model_ref/model_json (06d)
-  # overrides it (required for non-human organisms).
+  # it also runs in multiomics mode, but only when enabled. It needs a metabolic
+  # model (model_ref / model_json, 06d).
   #
   # Its report sections and their standalone exports (05c) are core for the same
   # reason: they are the stage's analytical outputs, so they belong with the
   # stage rather than with the HTML report that happens to display them.
   if (isTRUE(mummichog_enabled)) {
     analysis_core <- c(analysis_core, list(
-      # Per-contrast run as ONE format = "file" target: mod_mummichog_pinned()
-      # runs mummichog for every contrast (into mummichog_pinned/<contrast>/) and
-      # returns the flat list of every produced file (mcg result trees incl.
-      # mcg_modularanalysis_*, inputs, id-maps, manifests). Keeping the
-      # side-effecting run as the file-target command means {targets} re-runs the
-      # whole stage if any tracked output is deleted (self-healing).
+      # The feature population mummichog runs on (05b). With
+      # enrichment.mummichog.analysis_levels keeping other level files than
+      # input.analysis_levels, these two preprocess and test that population
+      # on its own, from the inputs loaded once in metab_inputs; otherwise
+      # they are metab_pre and metab_de_res, passed on unchanged.
+      # Every mummichog target below reads these two, never metab_pre or
+      # metab_de_res directly, so the stage, its evidence and its exports
+      # cannot mix the statistics of two populations.
       #
-      # The engine is chosen at plan-definition time (mmc_engine() on
-      # modes.metabolomics.enrichment.mummichog.engine): metaboanalyst (05d,
-      # the MetaboAnalyst-compatible engine, also the default when the key
-      # is absent) or python (the same call as before). Both fill this one
-      # target and write under mummichog_pinned/, so every downstream target
-      # reads either the same way.
-      #
-      # Both commands name metab_mummichog_engine_info first. Neither stage
-      # reads it: the dependency only orders the two, so the selection is on
-      # disk before any engine work that can stop the pipeline. Without it a
-      # stage that failed first would leave no record, or the previous run's
-      # record naming another engine.
-      if (identical(mummichog_engine, "metaboanalyst")) {
-        tar_target(
-          metab_mummichog_pinned_files,
-          {
-            .engine_info <- metab_mummichog_engine_info
-            mod_mummichog_metaboanalyst(
-              pre     = metab_pre,
-              de_res  = metab_de_res,
-              config  = config,
-              out_dir = metab_out_dir
-            )
-          },
-          format = "file"
-        )
-      } else {
-        tar_target(
-          metab_mummichog_pinned_files,
-          {
-            .engine_info <- metab_mummichog_engine_info
-            mod_mummichog_pinned(
-              pre     = metab_pre,
-              de_res  = metab_de_res,
-              config  = config,
-              out_dir = metab_out_dir
-            )
-          },
-          format = "file"
-        )
-      },
-      # Which engine the config selected and whether it named it or took the
-      # default (06n). The config snapshot holds the config as written, so a
-      # defaulted engine is recorded only here. Built before the stage above.
+      # The mapping fingerprint is named because this target parses the level
+      # files itself (mod_met_raw(), which fills row_data$KEGG from that file):
+      # a mapping change that only touches features outside the main analysis
+      # leaves metab_pre as it was, and would not reach this target through it.
       tar_target(
-        metab_mummichog_engine_info,
-        write_mummichog_engine_info(config = config, out_dir = metab_out_dir),
+        metab_mummichog_pre,
+        {
+          metab_kegg_mapping_ref
+          mod_mummichog_population_pre(
+            pre     = metab_pre,
+            inputs  = metab_inputs,
+            config  = config,
+            out_dir = metab_out_dir
+          )
+        }
+      ),
+      tar_target(
+        metab_mummichog_de_res,
+        mod_mummichog_population_de(
+          pre    = metab_mummichog_pre,
+          de_res = metab_de_res,
+          config = config,
+          inputs = metab_inputs
+        )
+      ),
+      # Per-contrast run as ONE format = "file" target: the stage runs every
+      # contrast (into mummichog_pinned/<contrast>/metaboanalyst/) and returns
+      # the flat list of every produced file. Keeping the side-effecting run as
+      # the file-target command means {targets} re-runs the whole stage if any
+      # tracked output is deleted (self-healing).
+      tar_target(
+        metab_mummichog_pinned_files,
+        mod_mummichog_metaboanalyst(
+          pre     = metab_mummichog_pre,
+          de_res  = metab_mummichog_de_res,
+          config  = config,
+          out_dir = metab_out_dir
+        ),
         format = "file"
       ),
       # Report-facing pathways: read each contrast's pathway table back from the
@@ -461,12 +443,12 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       ),
       # Report-facing file list: the same tracked paths under a stable symbol
       # the report target can depend on in both branches. The supporting-
-      # evidence layer (06f) reads the EmpiricalCompound tables from these; the
+      # evidence layer (06s) reads the matched-feature tables from these; the
       # pathway tables above do not carry them.
       #
       # format = "file" here too, not just upstream: as an ordinary target this
       # would hash the path vector rather than the files, so a rerun that
-      # rewrote an EmpiricalCompound table without renaming it would leave this
+      # rewrote a matched-feature table without renaming it would leave this
       # target's hash -- and therefore metab_report -- unchanged, and the report
       # would keep serving the previous run's evidence.
       tar_target(
@@ -495,10 +477,13 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
           mod_mummichog_sections(
             pathways = metab_mummichog_report_pathways,
             files    = metab_mummichog_report_files,
-            pre      = metab_pre,
-            de_res   = metab_de_res,
+            pre      = metab_mummichog_pre,
+            de_res   = metab_mummichog_de_res,
             config   = config,
-            enrichment_res = metab_enrichment_res
+            enrichment_res = metab_enrichment_res,
+            # The main analysis's DE, for the one count that describes it
+            # (the overall DE selection, which is not the mummichog input).
+            main_de_res    = metab_de_res
           )
         },
         memory = "transient"
@@ -507,9 +492,11 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       # that produced them, not in the outputs block, because they are
       # analytical artefacts rather than report furniture: they used to be
       # written inside mod_metabolomics_report(), which made them conditional on
-      # `rmarkdown` and absent in multiomics mode (issue #306). A leaf -- nothing
-      # consumes it -- and format = "file" so a deleted export rebuilds just this
-      # target, without re-running the GSEA permutations behind it.
+      # `rmarkdown` and absent in multiomics mode (issue #306). format = "file"
+      # so a deleted export rebuilds just this target, without re-running the
+      # GSEA permutations behind it. Its only consumer is the Shiny payload,
+      # which embeds the all-contrast workbook from these tracked paths; the
+      # report and the sections never depend on it.
       tar_target(
         metab_mummichog_exports,
         mod_mummichog_exports(
@@ -524,9 +511,12 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
     analysis_core <- c(analysis_core, list(
       tar_target(metab_mummichog_report_pathways, NULL),
       tar_target(metab_mummichog_report_files, NULL),
-      # Stable symbol for the report target in both branches; no exports target
-      # here, because a disabled stage has nothing to export.
-      tar_target(metab_mummichog_sections, NULL)
+      # Stable symbols for the report and Shiny payload targets in both
+      # branches. A disabled stage writes nothing, so the exports are NULL --
+      # a plain target, not a file target -- and the payload embeds no
+      # workbook, even one an earlier run left on disk.
+      tar_target(metab_mummichog_sections, NULL),
+      tar_target(metab_mummichog_exports, NULL)
     ))
   }
 
@@ -535,12 +525,51 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
   }
   
   analysis_outputs <- list(
+    # Omics bundle: this run's finished scientific objects (preprocessing, DE,
+    # enrichment), packaged for later integration
+    # (R/core/20_omics_bundle.R). Written next to the Results_<name>_<round>
+    # folder, as <paths.out>/bundles/metabolomics/<id>/, where a rerun of the
+    # round does not overwrite it. A leaf: nothing reads it, so it cannot
+    # change any analysis, report or output.
+    #
+    # Same contract as rna_bundle and prot_bundle: complete when its scientific
+    # inputs are available and its own integrity checks pass. It does not wait
+    # for the reporting targets and does not certify them. error = "continue":
+    # a failed bundle write is recorded as an errored target without stopping
+    # reporting, nothing is published (staged write, checksums last), the
+    # target is retried on the next tar_make(), and run.R reports it. Mummichog
+    # results are not part of the bundle.
+    tar_target(
+      metab_bundle,
+      write_omics_bundle(
+        parts      = build_metabolomics_bundle_parts(
+          pre                = metab_pre,
+          de_res             = metab_de_res,
+          enrichment_res     = metab_enrichment_res,
+          config             = config
+        ),
+        info       = omics_bundle_info(config, "metabolomics"),
+        root       = dirname(get_run_out_dir(config)),
+        provenance = bundle_provenance()
+      ),
+      format = "file",
+      error  = "continue"
+    ),
     tar_target(
       metab_qc_pre_obj,
       mod_metabolomics_qc_pre(
         pre     = metab_pre,
         config  = config,
-        out_dir = metab_out_dir
+        out_dir = metab_out_dir,
+        # Only set when exclude_after_norm removed QC samples from metab_pre.
+        qc_view = if (!is.null(met_corrected$with_qc)) {
+          list(expr_work = met_corrected$with_qc$mat,
+               expr_filt = met_filtered$mat,
+               meta      = met_corrected$with_qc$meta)
+        },
+        # The QC samples loaded before any sample filter, so the Shiny QC views
+        # tell absent QC samples from ones removed before normalization.
+        qc_samples_loaded = met_raw$qc_samples_loaded
       )
     ),
     tar_target(
@@ -548,15 +577,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
       mod_metabolomics_clustering(
         pre     = metab_pre,
         de_res  = metab_de_res,
-        config  = config,
-        out_dir = metab_out_dir
-      )
-    ),
-    tar_target(
-      metab_network,
-      mod_metabolomics_network(
-        de_res  = metab_de_res,
-        pre     = metab_pre,
         config  = config,
         out_dir = metab_out_dir
       )
@@ -599,19 +619,12 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         # The sections the HTML report renders, so the app gets the same
         # ORA and GSEA objects without anything being computed again.
         mummichog_sections = metab_mummichog_sections,
+        # The exports' tracked paths, so the payload embeds the workbook this
+        # run wrote (and rebuilds when it changes); NULL when disabled.
+        mummichog_files = metab_mummichog_exports,
         out_file       = file.path(metab_out_dir,
                                    sprintf("shiny_payload_metabolomics_%s.rds",
                                            get_run_name(config)))
-      ),
-      format = "file"
-    ),
-    tar_target(
-      metab_commentary,
-      mod_metabolomics_commentary(
-        de_res     = metab_de_res,
-        qc_pre_obj = metab_qc_pre_obj,
-        config     = config,
-        out_dir    = metab_out_dir
       ),
       format = "file"
     ),
@@ -624,12 +637,10 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         clustering_res     = metab_clustering_obj,
         feature_sel_res    = metab_feature_sel_res,
         enrichment_res     = metab_enrichment_res,
-        network_res        = metab_network,
         config             = config,
         out_dir            = metab_out_dir,
         qc_comparison_file = NULL,
         qc_suite_files     = NULL,
-        commentary_file    = metab_commentary,
         mummichog_sections = metab_mummichog_sections
       ),
       format = "file"
@@ -643,19 +654,6 @@ pipe_metabolomics <- function(chosen_norm = NULL, skip_outputs = FALSE,
         feature_sel_res = metab_feature_sel_res,
         enrichment_res  = metab_enrichment_res,
         run_dir         = metab_out_dir
-      ),
-      format = "file"
-    ),
-    tar_target(
-      metab_pptx,
-      mod_metabolomics_powerpoint(
-        pre             = metab_pre,
-        qc_res          = metab_qc_pre_obj,
-        de_res          = metab_de_res,
-        feature_sel_res = metab_feature_sel_res,
-        enrichment_res  = metab_enrichment_res,
-        config          = config,
-        out_dir         = metab_out_dir
       ),
       format = "file"
     )

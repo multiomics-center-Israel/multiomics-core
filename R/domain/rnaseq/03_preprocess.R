@@ -287,14 +287,3 @@ preprocess_rna <- function(inputs, config, gene_lengths = NULL, verbose = FALSE)
   attr(result, "source_type") <- source_type
   return(result)
 }
-get_sample_filter_rules <- function(config, mode) {
-  cfg <- config$modes[[mode]]
-  if (is.null(cfg)) {
-    return(NULL)
-  }
-  sf <- cfg$sample_filter
-  if (is.null(sf) || !isTRUE(sf$enabled)) {
-    return(NULL)
-  }
-  sf$rules %||% NULL
-}

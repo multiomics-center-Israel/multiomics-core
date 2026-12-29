@@ -7,7 +7,8 @@
 #   - "processed_wide"  : Already-processed wide table (clean sample columns)
 #
 # Reuses: resolve_raw_path, read_table_auto, check_has_cols,
-#         coerce_df_to_numeric_matrix, assert_numeric_matrix, assert_meta_contract
+#         coerce_df_to_numeric_matrix, assert_numeric_matrix, assert_meta_contract,
+#         apply_sample_map_to_colnames, .load_optional_sample_map (metabolomics)
 
 
 # ---- public entry point -----------------------------------------------------
@@ -15,7 +16,8 @@
 #' Load lipidomics inputs from config
 #'
 #' @param config Full pipeline config (list).
-#' @return list with: data (raw data.frame), metadata (data.frame or NULL),
+#' @return list with: data (raw data.frame, its sample columns renamed by
+#'         files$sample_map when one is set), metadata (data.frame or NULL),
 #'         format
 load_lipidomics_inputs <- function(config) {
     cfg <- config$modes$lipidomics
@@ -28,6 +30,14 @@ load_lipidomics_inputs <- function(config) {
     if (!file.exists(abs_data)) stop("Lipidomics data file not found: ", abs_data)
 
     data_df <- read_lipid_file(abs_data, sheet = cfg$input$sheet)
+
+    # Optional sample map: renamed here, before any parser, so the parsers'
+    # metadata matching, the group-row metadata, the pool / QC / blank rules
+    # and every output see the mapped sample IDs only.
+    sample_map <- .load_optional_sample_map(config, files)
+    if (!is.null(sample_map)) {
+        data_df <- apply_lipid_sample_map(data_df, sample_map, cfg$id_columns)
+    }
 
     # Optional metadata
     meta <- NULL
@@ -74,6 +84,54 @@ load_lipidomics_inputs <- function(config) {
 }
 
 
+#' Rename the sample columns of a lipidomics data table through a sample map
+#'
+#' The table holds annotation columns next to the samples, and which is which
+#' is decided later, by the format's parser. So only the columns the map lists
+#' in its \code{map_from} column are renamed, by
+#' \code{apply_sample_map_to_colnames()}; the annotation columns are left alone
+#' rather than reported as unmatched samples.
+#'
+#' @param data_df    Raw data.frame from \code{read_lipid_file()}.
+#' @param sample_map data.frame with the \code{map_from} and \code{map_to}
+#'   columns.
+#' @param id_cfg     The \code{id_columns} config block (\code{map_from},
+#'   \code{map_to}).
+#' @return \code{data_df} with its mapped columns renamed.
+apply_lipid_sample_map <- function(data_df, sample_map, id_cfg) {
+    map_from <- id_cfg$map_from
+    map_to   <- id_cfg$map_to
+    if (is.null(map_from) || is.null(map_to)) {
+        stop("lipidomics: id_columns$map_from and id_columns$map_to are required ",
+             "when files$sample_map is set", call. = FALSE)
+    }
+    check_has_cols(sample_map, c(map_from, map_to), df_name = "sample_map")
+
+    is_mapped <- colnames(data_df) %in% as.character(sample_map[[map_from]])
+    if (!any(is_mapped)) {
+        stop("lipidomics: no column of the data table is listed in sample_map$",
+             map_from, ". Check that id_columns$map_from names the column of ",
+             "raw sample names (as written in the data file's header), and ",
+             "map_to the column of sample IDs used in the metadata.", call. = FALSE)
+    }
+
+    renamed <- apply_sample_map_to_colnames(data_df[, is_mapped, drop = FALSE],
+                                            sample_map, map_from, map_to)
+    colnames(data_df)[is_mapped] <- colnames(renamed)
+
+    dup <- unique(colnames(data_df)[duplicated(colnames(data_df))])
+    if (length(dup) > 0) {
+        stop("lipidomics: after applying the sample map, these column names occur ",
+             "more than once: ", paste(head(dup, 10), collapse = ", "),
+             ". Each raw sample must map to its own sample ID, distinct from ",
+             "the annotation column names.", call. = FALSE)
+    }
+    message(sprintf("lipidomics: sample map renamed %d data column(s).",
+                    sum(is_mapped)))
+    data_df
+}
+
+
 #' Validate lipidomics config (called by validate_config dispatch)
 validate_lipidomics_config <- function(cfg) {
     assert_one_of(cfg$input$format, "input$format",
@@ -81,6 +139,13 @@ validate_lipidomics_config <- function(cfg) {
 
     if (is.null(cfg$files$data) || !nzchar(cfg$files$data)) {
         stop("lipidomics: files$data is required")
+    }
+
+    # If sample_map is provided, map_from and map_to must also be set
+    if (!is.null(cfg$files[["sample_map"]]) && nzchar(cfg$files[["sample_map"]] %||% "")) {
+        if (is.null(cfg$id_columns$map_from) || is.null(cfg$id_columns$map_to))
+            stop("lipidomics: id_columns$map_from and id_columns$map_to are required ",
+                 "when files$sample_map is set")
     }
 
     norm <- cfg$normalization
@@ -108,6 +173,9 @@ validate_lipidomics_config <- function(cfg) {
         }
     }
 
+    # Paired differential analysis: column, method and transform rules.
+    lipid_de_pairing(cfg, cfg$normalization$transform %||% "none")
+
     invisible(TRUE)
 }
 
@@ -131,7 +199,7 @@ read_lipid_file <- function(path, sheet = NULL) {
         }
         as.data.frame(df)
     } else if (ext == "tab") {
-        # The lipidomics wizard accepts .tab uploads, which read_table_auto()
+        # A lipidomics input can be a .tab file, which read_table_auto()
         # would parse with read_csv() (single column). Read as tab-delimited.
         as.data.frame(readr::read_tsv(path, show_col_types = FALSE))
     } else {
@@ -176,11 +244,21 @@ parse_lipidsearch <- function(data_df, cfg, meta = NULL) {
     }
 
     # Snapshot pool columns BEFORE exclude_patterns strips them. Captured for
-    # downstream pool-CV QC; matches `^Pool` (case-insensitive) on column
-    # names regardless of whether sample_filter$exclude_patterns also drops
-    # them.
-    pool_col_names <- sample_cols[grepl("^Pool", sample_cols,
-                                          ignore.case = TRUE)]
+    # downstream pool-CV QC regardless of whether
+    # sample_filter$exclude_patterns also drops them. The pools are the
+    # columns lipid_is_pool() names: `^Pool` (case-insensitive) on column
+    # names, and with a sample map also the pooled QC the metadata identifies,
+    # whose mapped IDs need not start with "Pool". A column the metadata
+    # lacks is judged by its name only.
+    is_pool_col <- grepl("^Pool", sample_cols, ignore.case = TRUE)
+    meta_sample_col <- cfg$effects$samples %||% "sample_id"
+    if (!is.null(meta) && meta_sample_col %in% colnames(meta)) {
+        col_meta <- meta[match(sample_cols, as.character(meta[[meta_sample_col]])), ,
+                         drop = FALSE]
+        col_meta[[meta_sample_col]] <- sample_cols
+        is_pool_col <- lipid_is_pool(sample_cols, col_meta, cfg)
+    }
+    pool_col_names <- sample_cols[is_pool_col]
 
     # Optionally filter to specific samples via metadata or config
     exclude_patterns <- cfg$sample_filter$exclude_patterns %||% NULL
@@ -409,16 +487,42 @@ build_lipid_feature_ids <- function(data_df, id_cfg) {
 
 #' Detect lipid bond type from lipid name
 #'
-#' Classifies the bond linkage type based on class-name suffixes
-#' (e.g. "PC-O", "PE-P") and chain-level prefixes (e.g. "(O-", "(P-").
+#' How the fatty chains of a lipid are linked, as its name writes it: "Acyl"
+#' (no ether prefix), "Alkyl" (O-, plasmanyl) or "Alkenyl" (P-, plasmenyl).
+#'
+#' The name is read by \code{parse_shorthand_chains()}, the one parser of
+#' shorthand names, and the answer is its \code{linkage}: the O- / P- prefixes
+#' of the name. It is therefore the same at both levels of annotation,
+#' "PC O-16:0/18:1" and the sum composition "PC O-34:1". A vendor name written
+#' "CLASS(chains)", with or without a trailing adduct, is read as
+#' "CLASS chains". Class names that carry the linkage themselves ("PC-O",
+#' "PE-P") are recognised as before.
+#'
+#' A name that cannot be parsed, and carries none of these ether markers, gets
+#' NA: an ester bond is not assumed for a name that was not read.
+#'
+#' Known limitation: "Acyl" means "a parsed name without an ether prefix". It
+#' is not a chemically verified acyl linkage. Every such lipid gets it,
+#' including classes that have no ester-linked chain at all: a free sterol, a
+#' free sphingoid base, or a ceramide, whose fatty acid is amide-bound. A
+#' class-specific value needs the class decisions of issue #519 and is
+#' deferred to it.
 #'
 #' @param lipid_names Character vector of lipid names.
-#' @return Character vector: "Acyl", "Alkyl", or "Alkenyl".
+#' @return Character vector: "Acyl", "Alkyl", "Alkenyl" or NA.
+#' @examples
+#' detect_lipid_bond_type(c("PC 16:0/18:1", "PC O-34:1", "PE P-18:0/22:6", "Co(Q8)"))
 detect_lipid_bond_type <- function(lipid_names) {
-    bond_type <- rep("Acyl", length(lipid_names))
-    # Alkyl: class names ending in -O or chains with O- prefix
+    lipid_names <- as.character(lipid_names)
+    as_shorthand <- sub("^([^()[:space:]]+)\\(([^()]*)\\)([+-][A-Za-z0-9+-]*)?$", "\\1 \\2",
+                        trimws(lipid_names))
+    linkage <- vapply(as_shorthand, function(name) {
+        attr(parse_shorthand_chains(name), "linkage")
+    }, character(1), USE.NAMES = FALSE)
+    bond_type <- unname(c("acyl" = "Acyl", "ether (O-)" = "Alkyl",
+                          "plasmalogen (P-)" = "Alkenyl")[linkage])
+    # Class names ending in -O / -P, and a prefix written inside parentheses.
     bond_type[grepl("-O\\b|\\(O-", lipid_names)] <- "Alkyl"
-    # Alkenyl: class names ending in -P or chains with P- prefix
     bond_type[grepl("-P\\b|\\(P-", lipid_names)] <- "Alkenyl"
     bond_type
 }

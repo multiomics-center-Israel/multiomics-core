@@ -246,6 +246,29 @@ test_that("P3 linearFC is the signed reciprocal of 2^log2FC, exactly", {
     expect_false(isTRUE(all.equal(linear[2], lfc[2], tolerance = 1e-3)))
 })
 
+test_that("P3 extract_contrast_table recovers log2FC from linearFC, silently", {
+    # Sourced into its own environment: the metabolomics DE file defines
+    # helpers whose names other modes' files also use.
+    metab <- new.env()
+    sys.source(find_repo_file("R/domain/metabolomics/03_differential.R"), envir = metab)
+
+    lfc    <- c(-2, -0.5, 0, 0.5, 3, NA)
+    linear <- ifelse(lfc >= 0, 2^lfc, -1 * (2^-lfc))
+    sdf <- data.frame(
+        feature_id      = paste0("F", seq_along(lfc)),
+        linearFC.T_vs_C = linear,
+        AveExpr.T_vs_C  = 10,
+        pvalue.T_vs_C   = 0.01,
+        padj.T_vs_C     = 0.05,
+        check.names     = FALSE
+    )
+
+    # The negative linearFC values used to trigger "NaNs produced" from ifelse().
+    expect_no_warning(out <- metab$extract_contrast_table(sdf, "T_vs_C"))
+    expect_equal(out$logFC, lfc)
+    expect_identical(out$feature_id, sdf$feature_id)
+})
+
 
 # =============================================================================
 # P4 — build_rnaseq_summary_df emits log2FC

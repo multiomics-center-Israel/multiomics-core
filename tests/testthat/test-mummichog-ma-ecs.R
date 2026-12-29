@@ -139,6 +139,168 @@ test_that("pathways keep >= min_lib compounds and at least one EC", {
                    c("syn01", "syn02"))
 })
 
+# ---- EC score provenance (#458) ----------------------------------------------------
+#
+# ec_score_by_match says which match set its EC's score (the signed maximum
+# GSEA ranks). The peak lists below were checked to match only as stated in
+# their comments.
+
+# The library above plus extra compounds (id -> mw), all in pathway syn01.
+ma_ec_lib_plus <- function(extra) {
+  cpd <- data.frame(id = c(sprintf("C9000%d", 1:5), names(extra)),
+                    name = c(sprintf("syn %d", 1:5), names(extra)),
+                    mw = c(MW_A, MW_B, 300.9995, 400.5, 500.25, unname(extra)),
+                    stringsAsFactors = FALSE)
+  mmc_ma_library_from_model(ma_write_model(cpd, list(
+    syn01 = c("C90001", "C90002", "C90003", names(extra)),
+    syn03 = c("C90003", "C90004", "C90005"))))
+}
+
+# Prepare -> match -> ECs, and the provenance with each match's feature id.
+ma_prov_for <- function(pk, lib = ma_ec_lib(), mode = "mixed") {
+  prep <- mmc_ma_prepare_peaks(pk, mode, min_features = 1)
+  ecs <- mmc_ma_build_ecs(mmc_ma_match_peaks(prep, lib, ppm = 10), prep,
+                          prep$ref_mzlist[1])
+  p <- ecs$ec_score_by_match
+  p$feature_id <- prep$table$feature_id[match(p$Query.Mass, prep$table$mz)]
+  p$compound <- ecs$matched_res$Matched.Compound
+  list(prep = prep, ecs = ecs, prov = p)
+}
+
+# The flag(s) of one feature in one EC (one value when consistent).
+flag_in <- function(p, feature, ec) {
+  unique(p$determines_ec_score[p$feature_id == feature & p$Empirical.Compound == ec])
+}
+
+with_stats <- function(pk, s) { pk$statistic <- s; pk }
+
+test_that("the EC score is the signed maximum, not the largest magnitude", {
+  r <- ma_prov_for(pk_both)                    # C90001: A_pos 2, A_neg -3
+  ec <- ec_of(r$ecs, "C90001")
+  p <- r$prov
+  expect_identical(unique(p$ec_score[p$Empirical.Compound == ec]), 2)
+  expect_identical(flag_in(p, "A_pos", ec), TRUE)
+  expect_identical(flag_in(p, "A_neg", ec), FALSE)
+  # the score is ec_exp itself, row for row, and ec_exp is unchanged
+  expect_identical(p$ec_score, unname(r$ecs$ec_exp[p$Empirical.Compound]))
+  expect_identical(unname(r$ecs$ec_exp[ec]), 2)
+  expect_true(.mmc_ma_check_ec_score_provenance(r$ecs, r$prep))
+})
+
+test_that("with only negative statistics, the least negative sets the score", {
+  r <- ma_prov_for(with_stats(pk_both, c(-2, -3, -1)))
+  ec <- ec_of(r$ecs, "C90001")
+  expect_identical(unique(r$prov$ec_score[r$prov$Empirical.Compound == ec]), -2)
+  expect_identical(flag_in(r$prov, "A_pos", ec), TRUE)
+  expect_identical(flag_in(r$prov, "A_neg", ec), FALSE)
+})
+
+test_that("every tied maximum determines the score; a lower member does not", {
+  # C90001 at one RT: A_pos [M+H]+ 2, A_neg [M-H]- 2, A_na [M+Na]+ 0.5
+  pk <- rbind(pk_both, data.frame(
+    feature_id = "A_na", mz = MW_A + 21.9820 + PROTON, rt = 4.02,
+    p_value = 0.3, statistic = 0.5, polarity = "positive"))
+  pk$statistic[pk$feature_id == "A_neg"] <- 2
+  r <- ma_prov_for(pk)
+  ec <- ec_of(r$ecs, "C90001")
+  expect_length(ec, 1L)
+  expect_identical(flag_in(r$prov, "A_pos", ec), TRUE)
+  expect_identical(flag_in(r$prov, "A_neg", ec), TRUE)
+  expect_identical(flag_in(r$prov, "A_na", ec), FALSE)
+  # a tie across polarities: one positive and one negative feature
+  expect_setequal(r$prov$feature_id[r$prov$Empirical.Compound == ec &
+                                      r$prov$determines_ec_score],
+                  c("A_pos", "A_neg"))
+})
+
+test_that("a feature's several candidate matches in one EC carry one flag", {
+  # C90006 is isobaric with C90001: A_pos and A_neg each match both compounds.
+  r <- ma_prov_for(pk_both, ma_ec_lib_plus(c(C90006 = MW_A)))
+  p <- r$prov
+  expect_gt(sum(p$feature_id == "A_pos"), 1L)
+  pair <- paste(p$Empirical.Compound, p$feature_id)
+  expect_true(all(tapply(p$determines_ec_score, pair,
+                         function(x) length(unique(x)) == 1L)))
+  expect_true(all(tapply(p$ec_score, p$Empirical.Compound,
+                         function(x) length(unique(x)) == 1L)))
+  expect_true(.mmc_ma_check_ec_score_provenance(r$ecs, r$prep))
+})
+
+test_that("a feature in two ECs is judged against each EC's own score", {
+  # A_pos is [M+H]+ of C90001 and [M+Na]+ of C90007. C90001's EC also holds
+  # A_neg (5 > 2); C90007's EC holds A_pos alone.
+  pk <- with_stats(pk_both, c(2, 5, 1))
+  r <- ma_prov_for(pk, ma_ec_lib_plus(c(C90007 = MW_A - 21.9820)))
+  ec_x <- ec_of(r$ecs, "C90001")
+  ec_y <- ec_of(r$ecs, "C90007")
+  expect_length(ec_x, 1L)
+  expect_length(ec_y, 1L)
+  expect_false(identical(ec_x, ec_y))
+  expect_identical(flag_in(r$prov, "A_pos", ec_x), FALSE)   # A_neg's 5 wins
+  expect_identical(flag_in(r$prov, "A_neg", ec_x), TRUE)    # negative ion, positive members
+  expect_identical(flag_in(r$prov, "A_pos", ec_y), TRUE)
+  expect_identical(unname(r$ecs$ec_exp[c(ec_x, ec_y)]), c(5, 2))
+})
+
+test_that("only retained features enter the provenance (duplicate m/z dropped)", {
+  # B_dup repeats B_pos's m/z with a larger p and a larger statistic. The
+  # engine keeps the lower-p feature of a duplicate m/z, whatever its polarity.
+  pk <- rbind(pk_both, data.frame(
+    feature_id = "B_dup", mz = MW_B + PROTON, rt = 20, p_value = 0.9,
+    statistic = 9, polarity = "negative"))
+  r <- ma_prov_for(pk)
+  expect_identical(unname(r$prep$removed["duplicate_mz"]), 1L)
+  expect_false("B_dup" %in% r$prov$feature_id)
+  ec <- ec_of(r$ecs, "C90002")
+  expect_identical(unique(r$prov$ec_score[r$prov$Empirical.Compound == ec]), 1)
+  expect_identical(flag_in(r$prov, "B_pos", ec), TRUE)
+})
+
+test_that("a non-finite EC score marks no member; the engine refuses one first", {
+  p <- .mmc_ma_ec_score_provenance(
+    query_mass = c("1", "2", "3", "4", "5", "6"),
+    ec = c("E1", "E1", "E2", "E3", "E3", "E4"),
+    statistic = c(1, NA, 2, Inf, 1, NaN),
+    ec_exp = c(E1 = NA, E2 = 2, E3 = Inf, E4 = NaN))
+  expect_identical(p$ec_score, c(NA, NA, 2, Inf, Inf, NaN))
+  expect_identical(p$determines_ec_score, c(FALSE, FALSE, TRUE, FALSE, FALSE, FALSE))
+  # unchanged upstream of it: a non-finite statistic stops the peak list
+  bad <- pk_both
+  bad$statistic[1] <- Inf
+  expect_error(mmc_ma_prepare_peaks(bad, "mixed", min_features = 1),
+               "no usable 'statistic'")
+})
+
+test_that("misaligned or inconsistent provenance is refused before writing", {
+  r <- ma_prov_for(with_stats(pk_both, c(2, 5, 1)))
+  ok <- r$ecs
+  expect_true(.mmc_ma_check_ec_score_provenance(ok, r$prep))
+  refused <- function(ecs, prep = r$prep) {
+    expect_error(.mmc_ma_check_ec_score_provenance(ecs, prep),
+                 "EC score provenance is inconsistent")
+  }
+  shuffled <- ok
+  shuffled$ec_score_by_match <- ok$ec_score_by_match[rev(seq_len(nrow(
+    ok$ec_score_by_match))), ]
+  refused(shuffled)
+  short <- ok
+  short$ec_score_by_match <- ok$ec_score_by_match[-1, ]
+  refused(short)
+  missing <- ok
+  missing$ec_score_by_match <- NULL
+  refused(missing)
+  wrong_score <- ok
+  wrong_score$ec_score_by_match$ec_score[1] <- wrong_score$ec_score_by_match$ec_score[1] + 1
+  refused(wrong_score)
+  wrong_flag <- ok
+  wrong_flag$ec_score_by_match$determines_ec_score <-
+    !wrong_flag$ec_score_by_match$determines_ec_score
+  refused(wrong_flag)
+  wrong_stat <- ok
+  wrong_stat$ec_score_by_match$statistic[1] <- 99
+  refused(wrong_stat)
+})
+
 # ---- parity with the pinned MetaboAnalystR ---------------------------------------
 
 ma_ecs_ref <- function() {
@@ -174,6 +336,8 @@ for (case in c("mixed", "positive", "negative", "mixed_no_primary")) {
                 "total_matched_ecpds")) {
       expect_identical(ecs[[d]], up[[d]], label = d)
     }
+    # The provenance added beside upstream's outputs is consistent on them.
+    expect_true(.mmc_ma_check_ec_score_provenance(ecs, prep))
 
     pw <- mmc_ma_pathway_ecs(lib, ecs, min_lib = ref$min_lib)
     expect_identical(pw$cpds, up$pathways$cpds)

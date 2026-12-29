@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# Regenerate synthetic metabolomics example data used by the wizard.
+# Regenerate the synthetic metabolomics example data (also used by the e2e tests).
 # Run from the repo root: Rscript data/example_metabolomics/metabolomics/generate_example.R
 
 set.seed(1234)

@@ -39,7 +39,7 @@ if (!identical(sha, PINNED_SHA)) {
 
 # ---- ours -------------------------------------------------------------------
 `%||%` <- function(x, y) if (is.null(x)) y else x
-for (f in c("06c_mummichog_pinned.R", "06f_mummichog_evidence.R",
+for (f in c("06c_mummichog_common.R", "06f_mummichog_evidence.R",
             "06j_mummichog_ma_library.R")) {
   source(file.path(repo_root, "R", "domain", "metabolomics", f))
 }

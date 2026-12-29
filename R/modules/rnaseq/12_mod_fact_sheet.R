@@ -25,15 +25,20 @@
 #'   files. Naming run_dir alone depends on a directory string, not on its
 #'   writer, so a fresh or parallel run could reach here first and record the
 #'   provenance rows as permanently absent.
+#' @param batch_record The record of the batch correction that ran
+#'   (`rna_batch_corrected$record`), or `NULL`; the sample-structure rows then
+#'   say they describe the uncorrected values.
 #' @return Path to the written fact sheet, or character(0) if nothing was written.
 #' @export
 mod_rnaseq_fact_sheet <- function(pre, inputs, config, out_dir, run_dir = NULL,
                                   outputs_legacy = NULL, pathway_res = NULL,
-                                  execution_info = NULL, qc_pre_obj = NULL) {
+                                  execution_info = NULL, qc_pre_obj = NULL,
+                                  batch_record = NULL) {
     sheet <- tryCatch(
         build_rnaseq_fact_sheet(
             out_dir = out_dir, config = config, pre = pre,
-            inputs = inputs, run_dir = run_dir, qc_pre_obj = qc_pre_obj
+            inputs = inputs, run_dir = run_dir, qc_pre_obj = qc_pre_obj,
+            batch_record = batch_record
         ),
         error = function(e) {
             # A fact sheet is a convenience artifact. It must never be the

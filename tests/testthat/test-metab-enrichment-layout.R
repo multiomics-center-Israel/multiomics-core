@@ -176,54 +176,6 @@ test_that("clean contrast names pass through silently and unchanged", {
     expect_error(metab_enrichment_contrast_dirs("A", c("A", "B")), "same length")
 })
 
-# ---- flat (pre-layout) names -------------------------------------------------
-
-test_that("every unit plot maps back to the flat name it had before the layout", {
-    root <- file.path("res", "metabolomics", "Enrichment")
-    unit <- function(method, contrast = NULL)
-        metab_enrichment_unit_dir(root, method, contrast)
-
-    new <- c(
-        file.path(unit("qea"), c("barplot.png", "lollipop.png", "library_kegg.png")),
-        file.path(unit("ssgsea"), c("barplot.png", "boxplots.png", "lollipop.png")),
-        file.path(unit("ora", "A_vs_B"), c("dotplot.png", "lollipop.png", "barplot.png")),
-        file.path(unit("gsea", "A_vs_B"), c("nes_barplot.png", "lollipop.png", "barplot.png")),
-        file.path(unit("qea", "A_vs_B"), c("lollipop.png", "barplot.png")),
-        file.path(unit("ssgsea", "A_vs_B"), c("lollipop.png", "barplot.png")),
-        # the first-contrast copies stay flat and keep their own names
-        file.path(root, c("enrichment_ora_dotplot.png", "enrichment_gsea_barplot.png"))
-    )
-    old <- c(
-        "enrichment_qea_barplot.png", "enrichment_qea_lollipop.png",
-        "enrichment_qea_kegg.png",
-        "enrichment_ssgsea_barplot.png", "enrichment_ssgsea_boxplots.png",
-        "enrichment_ssgsea_lollipop.png",
-        "enrichment_ora_dotplot_A_vs_B.png", "enrichment_ora_lollipop_A_vs_B.png",
-        "enrichment_ora_barplot_A_vs_B.png",
-        "enrichment_gsea_nes_barplot_A_vs_B.png", "enrichment_gsea_lollipop_A_vs_B.png",
-        "enrichment_gsea_barplot_A_vs_B.png",
-        "enrichment_qea_lollipop_A_vs_B.png", "enrichment_qea_barplot_A_vs_B.png",
-        "enrichment_ssgsea_lollipop_A_vs_B.png", "enrichment_ssgsea_barplot_A_vs_B.png",
-        "enrichment_ora_dotplot.png", "enrichment_gsea_barplot.png"
-    )
-    expect_identical(metab_enrichment_legacy_plot_name(new, root), old)
-    # Windows separators give the same answer.
-    expect_identical(
-        metab_enrichment_legacy_plot_name(gsub("/", "\\\\", new), root), old)
-    # The flat names are distinct, so ordering by them is a total order.
-    expect_identical(anyDuplicated(old), 0L)
-})
-
-test_that("a file outside Enrichment/ keeps its own name", {
-    expect_identical(
-        metab_enrichment_legacy_plot_name("res/metabolomics/Network/net.png",
-                                          "res/metabolomics/Enrichment"),
-        "net.png")
-    expect_identical(
-        metab_enrichment_legacy_plot_name(character(0), "res/Enrichment"),
-        character(0))
-})
-
 # ---- manifest ----------------------------------------------------------------
 
 test_that("the manifest has the RNA-seq manifest columns and one row per unit", {
@@ -879,7 +831,7 @@ test_that("a run whose plots were not written reports none and clears the old on
     res <- suppressMessages(suppressWarnings(mod_metabolomics_enrichment(
         fx$pre, fx$de_res, fx$config, out, inputs = fx$inputs)))
 
-    # No plot is reported, so none can reach the PowerPoint ...
+    # No plot is reported ...
     expect_false(any(grepl("\\.png$", res$files)))
     expect_true(all(file.exists(res$files)))
     # ... and the earlier first-contrast copies were removed, not kept as current.
@@ -922,22 +874,4 @@ test_that("plots are written beside their table under fixed names", {
           "enrichment_ora_barplot.png", "enrichment_gsea_nes_barplot.png",
           "enrichment_gsea_lollipop.png", "enrichment_gsea_barplot.png"))
     expect_true(all(file.exists(pngs)))
-
-    # The deck labels and orders slides by the flat names these plots had before
-    # the layout: one distinct name per plot, the same set as before.
-    flat <- metab_enrichment_legacy_plot_name(pngs, enr)
-    expect_identical(anyDuplicated(flat), 0L)
-    expect_setequal(flat, c(
-        "enrichment_qea_barplot.png", "enrichment_qea_lollipop.png",
-        "enrichment_ssgsea_barplot.png", "enrichment_ssgsea_lollipop.png",
-        "enrichment_ora_dotplot_A_vs_B.png", "enrichment_ora_lollipop_A_vs_B.png",
-        "enrichment_ora_barplot_A_vs_B.png",
-        "enrichment_gsea_nes_barplot_A_vs_B.png",
-        "enrichment_gsea_lollipop_A_vs_B.png", "enrichment_gsea_barplot_A_vs_B.png",
-        "enrichment_qea_lollipop_A_vs_B.png", "enrichment_qea_barplot_A_vs_B.png",
-        "enrichment_ssgsea_lollipop_A_vs_B.png",
-        "enrichment_ssgsea_barplot_A_vs_B.png",
-        "enrichment_ora_dotplot.png", "enrichment_ora_lollipop.png",
-        "enrichment_ora_barplot.png", "enrichment_gsea_nes_barplot.png",
-        "enrichment_gsea_lollipop.png", "enrichment_gsea_barplot.png"))
 })

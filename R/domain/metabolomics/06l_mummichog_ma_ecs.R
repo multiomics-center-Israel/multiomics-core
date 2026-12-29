@@ -107,6 +107,8 @@
 #'       upstream saves them (`ec`, `mz`, `form`, `rt`, `cpd`, `str_row_inx`).}
 #'     \item{ec_exp_dict, ec_exp, cpd_exp_dict}{Statistic per EC (all
 #'       members / their max) and per compound.}
+#'     \item{ec_score_by_match}{Row-aligned with `matched_res`: which match
+#'       set its EC's score. See `.mmc_ma_ec_score_provenance()`.}
 #'     \item{cpd_ecpd_dict, ecpd_cpd_dict, mz2cpd_dict, mz2ec_dict,
 #'       ec2mz_dict, cpd_form_dict}{Lookup dictionaries.}
 #'     \item{cpd_ecpd_counts}{Per compound, its ECs after joining.}
@@ -274,12 +276,18 @@ mmc_ma_build_ecs <- function(matched, prep, input_mzlist,
   input_num <- suppressWarnings(as.numeric(as.character(input_mzlist)))
   input_num <- unique(input_num[!is.na(input_num)])
   hits_index <- which(!is.na(refmz_num) & refmz_num %in% input_num)
+  ec_exp <- unlist(lapply(ec_exp_dict, max))
 
   list(
     matched_res = matched_res,
     initial_ecs = df_ecs,
     ec_exp_dict = ec_exp_dict,
-    ec_exp = unlist(lapply(ec_exp_dict, max)),
+    ec_exp = ec_exp,
+    # Provenance of the EC score, from the very values above (not part of
+    # upstream's output; matched_res itself is left exactly as upstream has it).
+    ec_score_by_match = .mmc_ma_ec_score_provenance(
+      matched_res$Query.Mass, matched_res$Empirical.Compound,
+      as.numeric(matched_ts), ec_exp),
     cpd_exp_dict = .mmc_ma_dict(data.frame(key = matched_res[, 2],
                                            value = as.numeric(matched_ts))),
     cpd_ecpd_dict = .mmc_ma_dict(matched_res[, c(2, 6)]),
@@ -292,6 +300,89 @@ mmc_ma_build_ecs <- function(matched, prep, input_mzlist,
     input_ecpdlist = unique(unlist(mz2ec_dict[hits_index])),
     total_matched_ecpds = unique(as.vector(matched_res$Empirical.Compound))
   )
+}
+
+#' Which matched feature set each EC's score
+#'
+#' An EC's score (`ec_exp`, the one GSEA ranks) is the signed maximum of its
+#' members' statistics. This records, for every row of `matched_res`, that
+#' score and whether the row's own statistic equals it. It is computed from the
+#' values `ec_exp` was built from, never re-derived from exported numbers.
+#'
+#' * Equality is exact: `max()` returns one of its inputs unchanged, so every
+#'   member at the maximum is marked, ties included, and none is chosen over
+#'   another.
+#' * The flag belongs to an (EC, feature) pair: a feature in several ECs is
+#'   judged against each EC's own score, and its several matches within one EC
+#'   (several compounds or ion forms) all carry the same flag.
+#' * An EC whose score is not finite is not ranked by GSEA, so none of its
+#'   members is marked. The engine refuses non-finite statistics before this
+#'   point (`mmc_ma_prepare_peaks()`), so this only defines the case.
+#'
+#' This is not leading-edge membership, which is per pathway and comes from
+#' the GSEA result.
+#'
+#' @param query_mass Each match's m/z key (`matched_res$Query.Mass`).
+#' @param ec         Each match's EC (`matched_res$Empirical.Compound`).
+#' @param statistic  Each match's statistic, as `ec_exp` was built from it.
+#' @param ec_exp     The EC scores, named by EC.
+#' @return A data frame, one row per match in `matched_res` order:
+#'   `Query.Mass`, `Empirical.Compound` (for alignment checks), `statistic`,
+#'   `ec_score` and `determines_ec_score`.
+#' @noRd
+.mmc_ma_ec_score_provenance <- function(query_mass, ec, statistic, ec_exp) {
+  ec_score <- unname(ec_exp[ec])
+  data.frame(Query.Mass = query_mass, Empirical.Compound = ec,
+             statistic = statistic, ec_score = ec_score,
+             determines_ec_score = is.finite(ec_score) & !is.na(statistic) &
+               statistic == ec_score,
+             stringsAsFactors = FALSE)
+}
+
+#' Check EC score provenance before it is written
+#'
+#' Stops, rather than let wrong provenance be written, unless
+#' `ecs$ec_score_by_match` is row-aligned with `ecs$matched_res` (same m/z key
+#' and EC, in order), every `ec_score` is identical to its EC's `ec_exp`, every
+#' flag follows the rule of `.mmc_ma_ec_score_provenance()`, and every EC with
+#' a finite score has at least one determining match. When `prep` is given,
+#' each statistic must also be the engine's own statistic for that m/z key, so
+#' only the features the engine kept (after its m/z range and duplicate
+#' filters) can appear.
+#'
+#' @param ecs  Output of `mmc_ma_build_ecs()`.
+#' @param prep Optional peak list from `mmc_ma_prepare_peaks()`.
+#' @return `invisible(TRUE)`; stops on any inconsistency.
+#' @noRd
+.mmc_ma_check_ec_score_provenance <- function(ecs, prep = NULL) {
+  p <- ecs$ec_score_by_match
+  m <- ecs$matched_res
+  fail <- function(what) {
+    .mmc_stop("EC score provenance is inconsistent (", what, "), so it is not ",
+              "written. This is a bug in the mummichog engine, not in the data.")
+  }
+  need <- c("Query.Mass", "Empirical.Compound", "statistic", "ec_score",
+            "determines_ec_score")
+  if (!is.data.frame(p) || !all(need %in% names(p))) fail("missing")
+  if (nrow(p) != nrow(m)) fail("row count differs from the matches")
+  if (!identical(p$Query.Mass, m$Query.Mass) ||
+      !identical(p$Empirical.Compound, m$Empirical.Compound)) {
+    fail("rows not aligned with the matches")
+  }
+  if (!identical(p$ec_score, unname(ecs$ec_exp[m$Empirical.Compound]))) {
+    fail("a score differs from its EC's score")
+  }
+  rule <- is.finite(p$ec_score) & !is.na(p$statistic) & p$statistic == p$ec_score
+  if (!identical(p$determines_ec_score, rule)) fail("a flag breaks its rule")
+  scored <- unique(m$Empirical.Compound[is.finite(p$ec_score)])
+  if (!all(scored %in% m$Empirical.Compound[p$determines_ec_score])) {
+    fail("an EC with a finite score has no determining match")
+  }
+  if (!is.null(prep) &&
+      !identical(p$statistic, unname(as.numeric(prep$expr_dic[m$Query.Mass])))) {
+    fail("a statistic is not the engine's own for its m/z")
+  }
+  invisible(TRUE)
 }
 
 #' Pathway sets in empirical-compound space (MetaboAnalystR's library setup)

@@ -11,7 +11,8 @@ wb_sheets <- function() {
 }
 
 strip_contrast <- function(sheet, ct) {
-  x <- sheet[sheet$Contrast == ct, setdiff(names(sheet), c("Contrast", "Evidence status")),
+  x <- sheet[sheet$Contrast == ct, setdiff(names(sheet), c("Contrast", "Evidence status",
+                                                         "GSEA Evidence status")),
              drop = FALSE]
   rownames(x) <- NULL
   x
@@ -20,9 +21,11 @@ strip_contrast <- function(sheet, ct) {
 test_that("the workbook has the agreed sheets, each detailed one with a Contrast column", {
   sh <- wb_sheets()$sheets
   expect_named(sh, c("README", "README_input", "Across Contrasts", "Pathway Overview",
-                     "ORA Results", "GSEA Results", "EC Evidence", "Feature Evidence"))
+                     "ORA Results", "GSEA Results", "EC Evidence", "Feature Evidence",
+                     "GSEA Evidence Pathways", "GSEA EC Evidence", "GSEA Feature Evidence"))
   for (nm in c("Pathway Overview", "ORA Results", "GSEA Results", "EC Evidence",
-               "Feature Evidence", "README_input")) {
+               "Feature Evidence", "README_input", "GSEA Evidence Pathways",
+               "GSEA EC Evidence", "GSEA Feature Evidence")) {
     expect_identical(names(sh[[nm]])[1], "Contrast", label = nm)
     expect_setequal(unique(sh[[nm]]$Contrast), c("HL_vs_LL", "LL_vs_DD"))
   }
@@ -138,7 +141,7 @@ test_that("candidate names: first model synonym, and a missing name keeps its sl
                                  "Candidate metabolite name(s) (putative)", "Agreement"))
   expect_identical(out[["Candidate metabolite name(s) (putative)"]],
                    c("Alpha; (no name in model)", "(no name in model)", NA))
-  # Without a candidate column (python engine) the sheet is left as it is.
+  # Without a candidate column (no evidence anywhere) the sheet is left as it is.
   py <- data.frame(Contrast = "X", Feature = "f1", stringsAsFactors = FALSE)
   expect_identical(.mmc_add_candidate_names(py, list()), py)
   expect_null(mmc_candidate_name_map(py, list(compound_names = character(0))))
@@ -165,7 +168,7 @@ test_that("the Feature Evidence layout only relabels and moves the candidate col
   for (cl in setdiff(names(fe), "Pathway candidate(s) matched by feature")) {
     expect_identical(out[[cl]], fe[[cl]], label = cl)
   }
-  # No candidate column (python engine): left exactly as it is.
+  # No candidate column (no evidence anywhere): left exactly as it is.
   py <- fe[, c("Contrast", "Feature", "Original annotation", "Agreement")]
   expect_identical(.mmc_feature_sheet_layout(py), py)
 })
@@ -187,7 +190,7 @@ test_that("the candidate names touch only the Feature Evidence sheet, not the ev
   bare <- lapply(tc$sections, function(x) { x$candidate_names <- NULL; x })
   a <- build_mummichog_workbook_sheets(tc$sections)
   b <- build_mummichog_workbook_sheets(bare)
-  for (nm in setdiff(names(a), "Feature Evidence")) {
+  for (nm in setdiff(names(a), c("Feature Evidence", "GSEA Feature Evidence"))) {
     expect_identical(a[[nm]], b[[nm]], label = nm)
   }
 })
@@ -242,7 +245,8 @@ test_that("the written workbook keeps numbers numeric, ids as text, headers froz
   expect_true(file.exists(path))
   expect_setequal(openxlsx::getSheetNames(path),
                   c("README", "Across Contrasts", "Pathway Overview", "ORA Results",
-                    "GSEA Results", "EC Evidence", "Feature Evidence"))
+                    "GSEA Results", "EC Evidence", "Feature Evidence",
+                    "GSEA Evidence Pathways", "GSEA EC Evidence", "GSEA Feature Evidence"))
   # read.xlsx() replaces blanks in column names with "." by default (sep.names)
   # and drops all-empty columns (skipEmptyCols); both would hide the columns
   # this test checks, so the workbook is read back as written.
@@ -258,7 +262,8 @@ test_that("the written workbook keeps numbers numeric, ids as text, headers froz
   # Every data sheet round-trips: same columns, numbers back as numbers (to
   # Excel's 15 significant digits), text as text, missing values as missing.
   for (nm in c("Across Contrasts", "Pathway Overview", "ORA Results", "GSEA Results",
-               "EC Evidence", "Feature Evidence")) {
+               "EC Evidence", "Feature Evidence", "GSEA Evidence Pathways",
+               "GSEA EC Evidence", "GSEA Feature Evidence")) {
     orig <- w$sheets[[nm]]
     back <- rx(nm)
     expect_identical(names(back), names(orig), label = nm)
@@ -284,9 +289,9 @@ test_that("the written workbook keeps numbers numeric, ids as text, headers froz
                            full.names = TRUE)
   txt <- vapply(sheets_xml, function(f) paste(readLines(f, warn = FALSE), collapse = ""),
                 character(1))
-  # Six data sheets, each with a filter and a frozen header row.
-  expect_identical(sum(grepl("<autoFilter", txt, fixed = TRUE)), 6L)
-  expect_identical(sum(grepl("state=\"frozen\"", txt, fixed = TRUE)), 6L)
+  # Nine data sheets, each with a filter and a frozen header row.
+  expect_identical(sum(grepl("<autoFilter", txt, fixed = TRUE)), 9L)
+  expect_identical(sum(grepl("state=\"frozen\"", txt, fixed = TRUE)), 9L)
 })
 
 test_that("the exports target writes the workbook beside the CSVs and touches nothing else", {
@@ -312,4 +317,102 @@ test_that("the exports target writes the workbook beside the CSVs and touches no
   # No sections: a stale workbook is removed rather than left reading as current.
   mod_mummichog_exports(list(), c(tc$a$files, tc$b$files), out)
   expect_false(file.exists(wb))
+})
+
+# ---- GSEA Evidence sheets ---------------------------------------------------------
+
+test_that("the GSEA Evidence sheets equal the sections' GSEA Evidence, all rows", {
+  w <- wb_sheets(); secs <- w$tc$sections; sh <- w$sheets
+  for (ct in names(secs)) {
+    gev <- secs[[ct]]$gsea_evidence
+    expect_false(is.null(gev), label = ct)
+    ps <- gev$pathway_summary; rownames(ps) <- NULL
+    expect_identical(strip_contrast(sh[["GSEA Evidence Pathways"]], ct), ps)
+    et <- gev$ec_table; rownames(et) <- NULL
+    expect_identical(strip_contrast(sh[["GSEA EC Evidence"]], ct), et)
+    ft <- gev$feature_table; rownames(ft) <- NULL
+    fe <- strip_contrast(sh[["GSEA Feature Evidence"]], ct)
+    names(fe)[names(fe) == "Pathway-matched metabolite candidate ID(s)"] <-
+      "Pathway candidate(s) matched by feature"
+    expect_setequal(setdiff(names(fe), "Candidate metabolite name(s) (putative)"), names(ft))
+    expect_identical(fe[, names(ft), drop = FALSE], ft)
+  }
+  # Every tested pathway, the GSEA-only one included.
+  expect_true("TCA cycle" %in% sh[["GSEA Evidence Pathways"]]$Pathway)
+})
+
+test_that("the GSEA Feature Evidence sheet has the Feature Evidence layout and names", {
+  sh <- wb_sheets()$sheets
+  fe <- sh[["GSEA Feature Evidence"]]
+  # The ORA sheet's layout, with the GSEA columns where the evidence puts them.
+  at <- function(cl) match(cl, names(fe))
+  expect_identical(at("Candidate metabolite name(s) (putative)"),
+                   at("Pathway-matched metabolite candidate ID(s)") + 1L)
+  expect_identical(at("Original annotation"),
+                   at("Candidate metabolite name(s) (putative)") + 1L)
+  expect_true(all(c("In leading edge", "EC score", "Determines EC score") %in% names(fe)))
+  row <- function(pw, ec, f) {
+    r <- fe[fe$Contrast == "HL_vs_LL" & fe$Pathway == pw & fe$EmpiricalCompound == ec &
+              fe$Feature == f, , drop = FALSE]
+    expect_identical(nrow(r), 1L, label = paste(pw, ec, f))
+    r
+  }
+  name_of <- function(r) r[["Candidate metabolite name(s) (putative)"]]
+  # Outside the leading edge, still named, and its feature still determines it.
+  r <- row("Glycolysis", "EC0003", "F01")
+  expect_identical(name_of(r), "alpha-D-Glucose")
+  expect_false(r[["In leading edge"]])
+  expect_true(r[["Determines EC score"]])
+  # A GSEA-only pathway's candidate is named from the same map.
+  expect_identical(name_of(row("TCA cycle", "EC0002", "F06")), "Pyruvate")
+})
+
+test_that("each contrast's GSEA Evidence status reaches the README and the overview", {
+  tc <- ma_two_contrast_sections()
+  secs <- tc$sections
+  secs$LL_vs_DD$gsea_evidence <- NULL
+  secs$LL_vs_DD$gsea_evidence_note <- "synthetic reason"
+  sh <- build_mummichog_workbook_sheets(secs)
+  st <- stats::setNames(sh[["README_input"]][["GSEA Evidence status"]],
+                        sh[["README_input"]]$Contrast)
+  expect_identical(st[["HL_vs_LL"]], "GSEA Evidence built")
+  expect_identical(st[["LL_vs_DD"]], "GSEA Evidence not built: synthetic reason")
+  ov <- sh[["Pathway Overview"]]
+  expect_true(all(ov[["GSEA Evidence status"]][ov$Contrast == "LL_vs_DD"] ==
+                    "GSEA Evidence not built: synthetic reason"))
+  # Its GSEA sheets hold the other contrast only.
+  expect_setequal(unique(sh[["GSEA EC Evidence"]]$Contrast), "HL_vs_LL")
+  # No GSEA at all: said so, and the sheets are empty, not missing.
+  secs$HL_vs_LL$gsea <- NULL
+  secs$HL_vs_LL$gsea_evidence <- NULL
+  secs$LL_vs_DD$gsea <- NULL
+  secs$LL_vs_DD$gsea_evidence_note <- NULL
+  sh <- build_mummichog_workbook_sheets(secs)
+  expect_true(all(sh[["README_input"]][["GSEA Evidence status"]] ==
+                    "GSEA not run for this contrast"))
+  for (nm in c("GSEA Evidence Pathways", "GSEA EC Evidence", "GSEA Feature Evidence")) {
+    expect_identical(nrow(sh[[nm]]), 0L, label = nm)
+  }
+  guide <- paste(sh$README$Explanation, collapse = " ")
+  expect_match(guide, "Determines EC score", fixed = TRUE)
+  expect_match(guide, "GSEA Evidence Pathways, GSEA EC Evidence and GSEA Feature Evidence",
+               fixed = TRUE)
+})
+
+test_that("adding the GSEA Evidence leaves every existing sheet as it was", {
+  tc <- ma_two_contrast_sections()
+  without <- lapply(tc$sections, function(s) {
+    s$gsea_evidence <- NULL; s$gsea_evidence_note <- NULL
+    s$gsea_evidence_log2fc_note <- NULL; s
+  })
+  a <- build_mummichog_workbook_sheets(tc$sections)
+  b <- build_mummichog_workbook_sheets(without)
+  for (nm in c("README", "Across Contrasts", "ORA Results", "GSEA Results",
+               "EC Evidence", "Feature Evidence")) {
+    expect_identical(a[[nm]], b[[nm]], label = nm)
+  }
+  for (nm in c("README_input", "Pathway Overview")) {
+    keep <- setdiff(names(a[[nm]]), "GSEA Evidence status")
+    expect_identical(a[[nm]][keep], b[[nm]][keep], label = nm)
+  }
 })

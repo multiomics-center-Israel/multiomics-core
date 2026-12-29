@@ -15,6 +15,8 @@
 #' @param contrast_labels Character vector of contrast labels.
 #' @param row_data Optional feature annotation data.frame. Defaults to pre$row_data.
 #' @param feature_id_col Name of ID column (default "feature_id").
+#' @param mode Mode whose DE column naming \code{summary_df} follows:
+#'   "metabolomics" (default) or "lipidomics", which shares it.
 #' @return A data.frame matching the proteomics final_results structure.
 build_final_results_metabolomics <- function(
     pre,
@@ -23,7 +25,8 @@ build_final_results_metabolomics <- function(
     row_data       = NULL,
     feature_id_col = "feature_id",
     cv_contrasts_df = NULL,
-    config          = NULL
+    config          = NULL,
+    mode            = "metabolomics"
 ) {
     # Wrap contrast labels into contrasts_df for the generic API
     contrasts_df <- data.frame(
@@ -58,7 +61,7 @@ build_final_results_metabolomics <- function(
         annot_cols     = annot_cols,
         row_data       = rd,
         fc_is_signed   = TRUE,
-        mode           = "metabolomics",
+        mode           = mode,
         cv_cols        = cv_cols
     )
 }

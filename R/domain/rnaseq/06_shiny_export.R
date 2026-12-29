@@ -20,8 +20,10 @@
 #' @param config Full config object
 #' @param pca_res Optional: pre-computed PCA results
 #' @param clustering_res Optional: pre-computed clustering results
-#' @param annot Optional: external annotation data.frame
+#' @param annot Optional: annotation table from \code{load_and_process_annotation()}
 #' @param trinotate_main Optional: Trinotate annotation data.frame (for legacy compatibility)
+#' @param batch_qc Optional: the `batch_qc` block from
+#'   `mod_rnaseq_batch_qc_payload()`; NULL (default) when no correction ran.
 #'
 #' @return A named list containing every canonical key (NULL where not applicable),
 #'   plus any omics-specific extension keys.
@@ -38,7 +40,8 @@ build_shiny_payload_rnaseq <- function(
     trinotate_main = NULL,
     xlsx_files = NULL,
     pathway_res = NULL,
-    out_dir = NULL
+    out_dir = NULL,
+    batch_qc = NULL
 ) {
     # ============================================================
     # Initialize canonical payload structure
@@ -72,13 +75,18 @@ build_shiny_payload_rnaseq <- function(
     payload["contrasts"] <- list(inputs$contrasts)
 
     # feature_annot: Feature annotations (gene symbols, descriptions).
-    # An explicit `annot` arg overrides; otherwise derive from pre$row_data via
-    # the shared helper so future annotation columns flow through automatically.
-    payload["feature_annot"] <- list(if (!is.null(annot)) {
-        annot
-    } else {
-        build_feature_annot(pre$row_data, rna_cfg$id_columns$gene_id)
-    })
+    # The annotation file (`annot`) is used when it can be keyed by gene id;
+    # otherwise derive from pre$row_data via the shared helper so future
+    # annotation columns flow through automatically.
+    feature_annot <- if (!is.null(annot)) {
+        prepare_rna_feature_annot(annot, rownames(pre$expr_work),
+                                  source = rna_cfg$annotation$source,
+                                  gene_id_col = rna_cfg$id_columns$gene_id)
+    }
+    if (is.null(feature_annot)) {
+        feature_annot <- build_feature_annot(pre$row_data, rna_cfg$id_columns$gene_id)
+    }
+    payload["feature_annot"] <- list(feature_annot)
 
     # ============================================================
     # EXPRESSION DATA
@@ -113,6 +121,10 @@ build_shiny_payload_rnaseq <- function(
         if (!is.null(pca_res$plots$dist_heatmap)) payload$samples_hm <- pca_res$plots$dist_heatmap
 
     }
+
+    # batch_qc: before/after batch-correction figures, built upstream by
+    # mod_rnaseq_batch_qc_payload() (NULL when no correction ran).
+    payload["batch_qc"] <- list(batch_qc)
 
     # ============================================================
     # DE RESULTS
@@ -255,6 +267,7 @@ build_shiny_payload_rnaseq <- function(
 
         val <- src$clusters %||% src$New_clusters
         if (!is.null(val)) payload$clust_partition <- val
+        payload["clust_partition_order"] <- list(src$partition_order)
         if (!is.null(src$patterns)) {
           payload$clust_patterns <- src$patterns
           payload["clust_patterns_list"] <- list(src$patterns_list)}

@@ -38,7 +38,7 @@ render_rnaseq_report <- function(run_dir, config, config_file = NULL, pre_info =
     }
 
     # The Rmd and its HTML output live in the *parent* results directory
-    # (alongside the pptx / pipeline summary), not inside the rna/ sub-folder.
+    # (alongside the pipeline summary), not inside the rna/ sub-folder.
     # The template already references paths as run_dir/rna/... internally.
     dir.create(run_dir, recursive = TRUE, showWarnings = FALSE)
     parent_dir <- if (basename(run_dir) %in% c("rna", "rnaseq")) dirname(run_dir) else run_dir

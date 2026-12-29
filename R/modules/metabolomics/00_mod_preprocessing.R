@@ -12,41 +12,6 @@
 # Inlined helpers (previously in deleted files):
 #   filter_by_missingness()  — threshold-based feature + sample filtering
 
-#' Detect QC pool sample names from metadata
-#'
-#' Looks for samples where is_QC == TRUE/1/"yes", or Group/sample_type contains
-#' "Pool"/"QC", or sample name starts with "Pool".
-#'
-#' @param meta     Metadata data.frame.
-#' @param cfg_mode metabolomics mode config.
-#' @return Character vector of pool sample names (may be empty).
-.detect_pool_samples <- function(meta, cfg_mode) {
-  sample_col <- cfg_mode$effects$samples %||% "sample_id"
-  ids <- as.character(meta[[sample_col]])
-  
-  # Check is_QC column
-  if ("is_QC" %in% colnames(meta)) {
-    qc_flag <- meta$is_QC
-    is_pool <- !is.na(qc_flag) & (qc_flag %in% c(TRUE, 1, "1", "yes", "Yes", "TRUE"))
-    if (any(is_pool)) return(ids[is_pool])
-  }
-  
-  # Check group/condition column for "Pool" or "QC"
-  group_col <- cfg_mode$effects$color %||% cfg_mode$de$condition_column
-  if (!is.null(group_col) && group_col %in% colnames(meta)) {
-    grp <- as.character(meta[[group_col]])
-    is_pool <- grepl("(?i)^(pool|qc)", grp)
-    if (any(is_pool)) return(ids[is_pool])
-  }
-  
-  # Fallback: sample names starting with "Pool"
-  is_pool <- grepl("(?i)^pool", ids)
-  if (any(is_pool)) return(ids[is_pool])
-  
-  character(0)
-}
-
-
 # ==============================================================================
 # mod_met_raw — load, parse, apply sample filter, align metadata
 # ==============================================================================
@@ -56,12 +21,29 @@
 #' Dispatches to the appropriate format parser, applies optional sample filter
 #' (QC/blank exclusion), and aligns metadata to the expression matrix.
 #'
+#' For \code{multi_level} input, only the level files of the requested feature
+#' population are parsed (\code{resolve_metab_analysis_levels()},
+#' \code{select_metab_level_files()}). The files were all read once, by
+#' \code{load_metabolomics_inputs()}; the selection happens here, on the loaded
+#' tables.
+#'
 #' @param inp    Pre-loaded inputs list from \code{load_metabolomics_inputs()}.
 #' @param config Full pipeline config list.
+#' @param population Which feature population to parse: \code{"main"}
+#'   (\code{input.analysis_levels}, the default) or \code{"mummichog"}
+#'   (\code{enrichment.mummichog.analysis_levels}).
 #' @return list with: \code{expr_raw}, \code{meta}, \code{row_data},
-#'   \code{sample_col}, \code{format}.
+#'   \code{sample_col}, \code{format}, \code{duplicate_log}, and
+#'   \code{population}: what was parsed, as \code{list(levels, source_files,
+#'   unlevelled_files)} -- the identification levels present, the level files
+#'   they came from, and those of the files whose name carries no level; all
+#'   \code{NULL} for single-file formats. \code{qc_samples_loaded}: the IDs of
+#'   the samples \code{metab_qc_flag_mask()} names as pooled QC among the
+#'   loaded samples, after metadata and expression are aligned and before any
+#'   sample filter; \code{character(0)} when there are none.
 #'
-mod_met_raw <- function(inp, config) {
+mod_met_raw <- function(inp, config, population = c("main", "mummichog")) {
+  population <- match.arg(population)
   cfg        <- config$modes$metabolomics
   fmt        <- inp$format %||% cfg$input$format %||% "cd_raw"
   sample_col <- cfg$effects$samples %||% "sample_id"
@@ -79,6 +61,10 @@ mod_met_raw <- function(inp, config) {
   # parse_processed_wide matches them against metadata IDs -> rename BEFORE
   # parsing.  For multi_level we rename each level's data_df individually.
   inp_data <- inp$data
+  if (fmt == "multi_level") {
+    inp_data <- select_metab_level_files(
+      inp_data, resolve_metab_analysis_levels(cfg)[[population]])
+  }
   if (!is.null(inp$sample_map) && level_format == "processed_wide") {
     if (is.null(map_from) || is.null(map_to))
       stop("mod_met_raw: id_columns$map_from and id_columns$map_to are required ",
@@ -120,9 +106,36 @@ mod_met_raw <- function(inp, config) {
   expr_raw <- align_matrix_to_meta(expr_raw, meta, sample_col)
   meta <- align_meta_to_matrix(colnames(expr_raw), meta, sample_col)
   
+  # Every loaded sample is in `meta` here, before any sample filter, and this
+  # runs once per run in every mode, QC review included. So this is where a QC
+  # value that matches no sample is reported; a configured column the metadata
+  # lacks stops the run here too.
+  is_qc <- metab_qc_flag_mask(meta, cfg[["qc"]])
+  # Recorded before the sample filter, so the QC views can tell QC samples
+  # that never existed from QC samples the filter removed before
+  # normalization. The metadata file alone cannot: it may list samples that
+  # were not measured, a sample map renames IDs, and runs without one build
+  # their metadata above.
+  qc_samples_loaded <- as.character(meta[[sample_col]][is_qc])
+  if (!is.null(cfg[["qc"]][["qc_flag_column"]]) && !any(is_qc)) {
+    warning(sprintf(paste0(
+      "metabolomics: no sample has the value '%s' in metadata column '%s' ",
+      "(qc.qc_flag_value / qc.qc_flag_column), so no sample is treated as QC: ",
+      "none is left out of differential abundance, QEA or clustering, and the ",
+      "'without QC' plots are skipped. If the experiment has no QC samples, ",
+      "set both keys to null; otherwise check the value against the column."),
+      as.character(cfg[["qc"]][["qc_flag_value"]]),
+      cfg[["qc"]][["qc_flag_column"]]), call. = FALSE)
+  }
+
   # Apply optional sample filter (QC/blank exclusion)
   rules <- get_sample_filter_rules_metab(cfg)
   if (!is.null(rules)) {
+    # Two-phase filter: with exclude_after_norm the QC samples stay for the
+    # missingness filter, normalization and drift correction, and
+    # mod_met_corrected() removes them afterwards. Blanks and exclude_samples
+    # always go here, so an excluded sample never shapes the normalization.
+    if (isTRUE(cfg$sample_filter$exclude_after_norm)) rules$exclude_qc <- FALSE
     keep_ids <- apply_sample_filter_metab(colnames(expr_raw), meta, rules, sample_col)
     if (length(keep_ids) < ncol(expr_raw)) {
       message(sprintf(
@@ -161,13 +174,100 @@ mod_met_raw <- function(inp, config) {
   # may have created the KEGG column itself. Idempotent on already-clean cells.
   row_data <- clean_kegg_chemspider(row_data)
 
+  # What this population holds, read back from the files that were parsed
+  # rather than from the config that asked for them. A file without a level in
+  # its name is part of the population too, so it is recorded, not dropped.
+  parsed_population <- if (fmt == "multi_level") {
+    file_levels <- parse_identification_level(names(inp_data))
+    list(levels           = sort(unique(file_levels[!is.na(file_levels)])),
+         source_files     = names(inp_data),
+         unlevelled_files = names(inp_data)[is.na(file_levels)])
+  } else {
+    list(levels = NULL, source_files = NULL, unlevelled_files = NULL)
+  }
+
   list(
     expr_raw      = expr_raw,
     meta          = meta,
     row_data      = row_data,
     sample_col    = sample_col,
     format        = fmt,
-    duplicate_log = parsed$duplicate_log
+    duplicate_log = parsed$duplicate_log,
+    population    = parsed_population,
+    qc_samples_loaded = qc_samples_loaded
+  )
+}
+
+
+# ==============================================================================
+# build_metab_pre -- assemble the preprocessing contract from the met_* stages
+# ==============================================================================
+
+#' Assemble the metabolomics preprocessing object
+#'
+#' The adapter from the met_* stages to the \code{pre} contract that DE,
+#' enrichment, the report and the exports read. One builder for both feature
+#' populations, so the main analysis (\code{metab_pre}) and a mummichog
+#' population of its own (\code{mod_mummichog_population_pre()}) are put
+#' together the same way.
+#'
+#' @param raw       List from \code{mod_met_raw()}.
+#' @param filtered  List from \code{mod_met_filtered()}.
+#' @param logged    List from \code{mod_met_log()}.
+#' @param corrected List from \code{mod_met_corrected()}.
+#' @param missingness Optional list with \code{stats_df} and
+#'   \code{samp_miss_df} (the \code{met_missingness_stats} target), recorded
+#'   as \code{info$missingness}.
+#' @param norm_comparison_file Optional path of the normalization comparison
+#'   table, recorded as \code{info$norm_comparison_file}.
+#' @return list with \code{expr_raw}, \code{expr_filt}, \code{expr_log},
+#'   \code{expr_log_transform} (the transform \code{mod_met_log()} applied),
+#'   \code{expr_work}, \code{expr_unscaled}, \code{meta}, \code{row_data},
+#'   \code{info} and \code{normalization_eval}. \code{info$population} is
+#'   \code{raw$population}: the identification levels and level files this
+#'   object was built from.
+build_metab_pre <- function(raw, filtered, logged, corrected,
+                            missingness = NULL, norm_comparison_file = NULL) {
+  info <- list(
+    mode            = "metabolomics",
+    n_features_raw  = nrow(raw$expr_raw),
+    n_features_filt = nrow(filtered$mat),
+    n_samples       = ncol(corrected$mat),
+    missingness     = if (!is.null(missingness)) list(
+      per_sample  = stats::setNames(
+        missingness$samp_miss_df$pct_missing,
+        missingness$samp_miss_df[[raw$sample_col]]
+      ),
+      per_feature = stats::setNames(
+        missingness$stats_df$pct_missing,
+        missingness$stats_df$feature_id
+      )
+    ),
+    normalization   = corrected$info$normalization,
+    norm_comparison_file = norm_comparison_file,
+    drift           = corrected$info[c("drift_applied", "drift_info")],
+    population      = raw$population
+  )
+  # sample_filter.exclude_after_norm removes the QC samples after
+  # normalization and drift correction. The earlier matrices drop the
+  # same samples, so every matrix in pre matches pre$meta; the QC
+  # diagnostics get those samples through qc_view instead.
+  late_removed <- setdiff(colnames(corrected$with_qc$mat),
+                          colnames(corrected$mat))
+  analysed <- function(m) m[, !colnames(m) %in% late_removed, drop = FALSE]
+  list(
+    expr_raw         = analysed(raw$expr_raw),
+    expr_filt        = analysed(filtered$mat),
+    expr_log         = analysed(logged$mat),
+    # Transform applied to expr_log, as mod_met_log() resolved it.
+    expr_log_transform = logged$transform,
+    expr_work        = corrected$mat,
+    # Normalized, transformed, not feature-scaled: the DE matrix (#287).
+    expr_unscaled    = corrected$mat_unscaled,
+    meta             = corrected$meta,
+    row_data         = corrected$row_data,
+    info             = info,
+    normalization_eval = NULL
   )
 }
 
@@ -392,7 +492,10 @@ mod_met_norm_comparison <- function(norm_tss, norm_median, norm_pqn,
 #'   \code{preprocessing.scaling} is set; becomes \code{expr_work}),
 #'   \code{mat_unscaled} (the same samples and features without feature
 #'   scaling; the matrix differential abundance tests, becomes
-#'   \code{expr_unscaled}), \code{meta}, \code{row_data}, \code{info}.
+#'   \code{expr_unscaled}), \code{meta}, \code{row_data}, \code{info}, and
+#'   \code{with_qc}: \code{list(mat, meta)} holding the working matrix and
+#'   metadata before \code{sample_filter.exclude_after_norm} removed the QC
+#'   samples, for the QC diagnostics; NULL when that filter removed nothing.
 #'
 mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
                               logged, meta, out_dir, config,
@@ -433,27 +536,6 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
   if (scaling_method != "none") {
     message(sprintf("mod_met_corrected: applying '%s' scaling", scaling_method))
     chosen_mat <- scale_metab(chosen_mat, method = scaling_method)
-  }
-  
-  # Phase 2 of sample filter: remove QC/pool samples AFTER normalization
-  # (only when exclude_after_norm = true)
-  if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
-    rules <- get_sample_filter_rules_metab(cfg_mode)
-    if (!is.null(rules)) {
-      sample_col <- cfg_mode$effects$samples %||% "sample_id"
-      all_ids <- colnames(chosen_mat)
-      keep_ids <- apply_sample_filter_metab(all_ids, meta, rules, sample_col)
-      if (length(keep_ids) < length(all_ids)) {
-        removed <- setdiff(all_ids, keep_ids)
-        message(sprintf(
-          "mod_met_corrected: post-normalization filter removed %d sample(s): %s",
-          length(removed), paste(removed, collapse = ", ")
-        ))
-        chosen_mat   <- chosen_mat[, keep_ids, drop = FALSE]
-        unscaled_mat <- unscaled_mat[, keep_ids, drop = FALSE]
-        meta <- meta[meta[[sample_col]] %in% keep_ids, , drop = FALSE]
-      }
-    }
   }
   
   drift_result <- apply_drift_correction(chosen_mat, meta, cfg_mode)
@@ -501,6 +583,32 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     }
   }
   
+  # Phase 2 of the sample filter (only with exclude_after_norm): remove the QC
+  # samples that mod_met_raw() kept. It runs after drift correction because
+  # LOESS is fitted on those samples; removing them first would skip the
+  # correction. The matrices as they were with the QC samples are kept for the
+  # QC diagnostics (with_qc), which is NULL when nothing was removed.
+  with_qc <- NULL
+  if (isTRUE(cfg_mode$sample_filter$exclude_after_norm)) {
+    rules <- get_sample_filter_rules_metab(cfg_mode)
+    if (!is.null(rules)) {
+      sample_col <- cfg_mode$effects$samples %||% "sample_id"
+      all_ids <- colnames(final_mat)
+      keep_ids <- apply_sample_filter_metab(all_ids, meta, rules, sample_col)
+      if (length(keep_ids) < length(all_ids)) {
+        removed <- setdiff(all_ids, keep_ids)
+        message(sprintf(
+          "mod_met_corrected: post-normalization filter removed %d sample(s): %s",
+          length(removed), paste(removed, collapse = ", ")
+        ))
+        with_qc      <- list(mat = final_mat, meta = meta)
+        final_mat    <- final_mat[, keep_ids, drop = FALSE]
+        mat_unscaled <- mat_unscaled[, keep_ids, drop = FALSE]
+        meta <- meta[meta[[sample_col]] %in% keep_ids, , drop = FALSE]
+      }
+    }
+  }
+
   norm_info <- list(
     sample_norm   = chosen_norm,
     transform     = norm_cfg$transform %||% "log2",
@@ -519,6 +627,7 @@ mod_met_corrected <- function(norm_tss, norm_median, norm_pqn,
     mat          = final_mat,
     mat_unscaled = mat_unscaled,
     meta         = meta,
+    with_qc      = with_qc,
     row_data     = logged$row_data,
     info         = list(
       chosen_norm   = chosen_norm,
@@ -581,8 +690,8 @@ mod_met_normalize_linear <- function(data, method, config) {
         stop(sprintf(paste0(
           "mod_met_normalize_linear: preprocessing.pqn_reference = \"pooled_qc\" ",
           "needs at least 2 pooled QC samples, but QC flag column '%s' marks %d. ",
-          "Values are read as logical: TRUE / \"TRUE\" / \"true\" count, while ",
-          "\"yes\", \"1\" or \"qc\" do not. Fix the column, or set ",
+          "Values are read as flags: TRUE / \"TRUE\" / \"true\" / 1 count, while ",
+          "\"yes\" or \"qc\" do not. Fix the column, or set ",
           "pqn_reference: \"all_samples\"."), qc_col, length(idx)))
       }
       qc_idx <- idx
@@ -662,7 +771,7 @@ mod_met_normalize_eigenms <- function(data, config) {
 #' Apply forced EigenMS normalization then log2 transformation
 #'
 #' Forces removal of eigentrends without statistical significance testing.
-#' This replicates the NOREVA/Ifat Abramovich approach.
+#' This replicates the NOREVA / Technion metabolomics unit approach.
 #'
 #' @param data   List returned by \code{mod_met_imputed()} (Linear scale).
 #' @param config Full pipeline config list.
@@ -679,7 +788,7 @@ mod_met_normalize_eigenms_forced <- function(data, config) {
     NULL
   }
   
-  # Forced EigenMS operates on log2 scale (like Ifat's pipeline)
+  # Forced EigenMS operates on log2 scale (as in the Technion metabolomics unit's pipeline)
   pre_cfg <- config$modes$metabolomics$preprocessing %||% list()
   n_forced <- pre_cfg$n_eigentrends_forced
   # If user specified an explicit count, convert to fraction of samples

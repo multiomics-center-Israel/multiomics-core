@@ -13,8 +13,9 @@
 #
 # Wired into 00_pipe_metabolomics.R as metab_mummichog_sections (ordinary
 # target, consumed by the report) and metab_mummichog_exports (format = "file",
-# a leaf). Both sit in the CORE targets beside the stage they describe, so the
-# exports are produced in both single-omics and multiomics mode. See issue #306.
+# consumed only by the Shiny payload, for the workbook). Both sit in the CORE
+# targets beside the stage they describe, so the exports are produced in both
+# single-omics and multiomics mode. See issue #306.
 
 
 #' Build the per-contrast mummichog report sections
@@ -33,27 +34,33 @@
 #'   all contrasts (`metab_mummichog_report_files`). Activates the supporting-
 #'   evidence layer and the complementary GSEA, both of which read the
 #'   EmpiricalCompound tables the pathway tables alone do not carry.
-#' @param pre      Preprocessing results; `pre$row_data` supplies the feature
-#'   annotations the evidence layer compares against.
-#' @param de_res   DE results from `mod_metabolomics_de()`. Supplies both the
-#'   ranking statistic and `de_res$method`, which decides which column that is.
+#' @param pre      Preprocessing results of mummichog's feature population
+#'   (`metab_mummichog_pre`); `pre$row_data` supplies the feature annotations
+#'   the evidence layer compares against.
+#' @param de_res   DE results for the same features
+#'   (`metab_mummichog_de_res`). Supplies both the ranking statistic and
+#'   `de_res$method`, which decides which column that is.
 #' @param config   Full pipeline config.
 #' @param enrichment_res Identified-metabolite enrichment results
 #'   (`metab_enrichment_res`), so each contrast's Summary can say whether a
 #'   pathway is also supported there. NULL makes every comparable pathway read
 #'   "Not tested".
+#' @param main_de_res The main analysis's DE results (`metab_de_res`), for the
+#'   overall DE selection the input counts report. Defaults to `de_res`.
 #' @return A named list keyed by contrast — `list(title, subtitle, plot, table,
 #'   gsea, gsea_plot, evidence, summary, slug)` per section — exactly as
 #'   `build_mummichog_report_sections()` returns it. Empty list when there is
 #'   nothing to show.
 mod_mummichog_sections <- function(pathways, files, pre, de_res, config,
-                                   enrichment_res = NULL) {
+                                   enrichment_res = NULL,
+                                   main_de_res = de_res) {
     build_mummichog_report_sections(
         pathways, config,
         files    = files,
         row_data = pre$row_data,
         de_res   = de_res,
-        enrichment_res = enrichment_res)
+        enrichment_res = enrichment_res,
+        main_de_res    = main_de_res)
 }
 
 
@@ -61,8 +68,8 @@ mod_mummichog_sections <- function(pathways, files, pre, de_res, config,
 #'
 #' Saves each section's presentation exports into `mummichog_pinned/` (plots as
 #' PNG + PDF, tables as TSV + CSV: the ORA bubble and pathway table, the GSEA
-#' scatter and table, the three evidence tables when they were built, and the
-#' Summary), plus one workbook for every contrast
+#' scatter and table, the three ORA evidence tables and the three GSEA Evidence
+#' tables when they were built, and the Summary), plus one workbook for every contrast
 #' (`mummichog_results_all_contrasts.xlsx`, 06v), named
 #' by the section's de-duplicated slug so labels that collapse to the same token
 #' cannot overwrite each other. The engine's own mcg_* result files are
@@ -86,7 +93,8 @@ mod_mummichog_exports <- function(sections, files, out_dir) {
                                             gsea      = s$gsea,
                                             gsea_plot = s$gsea_plot,
                                             evidence  = s$evidence,
-                                            summary   = s$summary))
+                                            summary   = s$summary,
+                                            gsea_evidence = s$gsea_evidence))
     }
 
     # A contrast the stage ran but that produced no section never reaches the

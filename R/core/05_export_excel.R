@@ -57,6 +57,78 @@ de_uses_adjusted_p <- function(de_cfg, mode = "proteomics") {
     default
 }
 
+#' The fold-change cutoff of a mode's DE step, in both forms
+#'
+#' The one place the fold-change keys of a \code{de} block are turned into a
+#' threshold. The DE steps, the Cutoffs sheet, the static volcano and MA plots,
+#' the clustering annotations, the metabolomics report, pipeline summary and
+#' Shiny payload call it, so they all state and apply the same threshold.
+#'
+#' The threshold is the same; a comparison made with it elsewhere can still
+#' differ at the boundary. The workbook's \code{manual_cutoffs} formulas compare
+#' the rounded \code{linearFC} column (3 significant digits) with
+#' \code{LFC_CO}, and compare the p-value with \code{<=} where the pass flags
+#' use \code{<}, so a feature lying on a cutoff can be called differently there.
+#'
+#' \code{linear_fc_cutoff} is the recommended key: a linear fold change,
+#' compared on |log2 fold change| as \code{log2(linear_fc_cutoff)}.
+#' Metabolomics and lipidomics also accept \code{logfc_cutoff}, applied to
+#' |log2 fold change| as given; when both are set, \code{logfc_cutoff} is used,
+#' as their DE steps always did. RNA and proteomics DE never read
+#' \code{logfc_cutoff}, so it is ignored for them (and for an unknown or NULL
+#' mode) and their thresholds are unchanged. Neither key gives a fold change of
+#' 1.5.
+#'
+#' The key that was set is returned as given, so a configuration that sets
+#' only \code{linear_fc_cutoff} gets exactly that number back (not
+#' \code{2^log2()} of it); the other form is derived from it.
+#'
+#' @param de_cfg The \code{de} config list for the mode (may be NULL).
+#' @param mode Mode string, e.g. "metabolomics", "lipidomics", "rna",
+#'   "proteomics"; NULL reads \code{linear_fc_cutoff} only.
+#' @return list(log2fc_cutoff, linear_fc_cutoff): the cutoff on |log2 fold
+#'   change| and the same cutoff as a linear fold change
+#'   (\code{2^log2fc_cutoff}).
+#' @examples
+#' de_fc_cutoff(list(linear_fc_cutoff = 1.5), "metabolomics")
+#' de_fc_cutoff(list(logfc_cutoff = 1), "lipidomics")
+de_fc_cutoff <- function(de_cfg, mode = NULL) {
+    de_cfg <- de_cfg %||% list()
+    reads_log_key <- length(mode) == 1L && mode %in% c("metabolomics", "lipidomics")
+    if (reads_log_key && !is.null(de_cfg$logfc_cutoff)) {
+        log2fc <- de_cfg$logfc_cutoff
+        return(list(log2fc_cutoff = log2fc, linear_fc_cutoff = 2^log2fc))
+    }
+    linear_fc <- de_cfg$linear_fc_cutoff %||% 1.5
+    list(log2fc_cutoff = log2(linear_fc), linear_fc_cutoff = linear_fc)
+}
+
+#' The significance rule of a DE run, as a phrase
+#'
+#' Describes thresholds a DE step has already resolved; it decides nothing.
+#'
+#' @param thresholds list(p_cutoff, log2fc_cutoff, linear_fc_cutoff,
+#'   use_adjusted_p), e.g. \code{lipid_de_thresholds()}.
+#' @param html Logical; TRUE writes the comparison signs as HTML entities.
+#' @param adjusted_p Name of the adjusted p-value when \code{use_adjusted_p}
+#'   is TRUE. Pass another wording when the adjustment method is not known
+#'   to be Benjamini-Hochberg (e.g. p-values supplied by an input table).
+#' @return Character scalar, e.g. "Benjamini-Hochberg adjusted p-value < 0.05
+#'   and |log2 fold change| >= 0.585 (fold change >= 1.5)".
+#' @examples
+#' de_rule_label(list(p_cutoff = 0.05, log2fc_cutoff = log2(1.5),
+#'                    linear_fc_cutoff = 1.5, use_adjusted_p = FALSE))
+de_rule_label <- function(thresholds, html = FALSE,
+                          adjusted_p = "Benjamini-Hochberg adjusted p-value") {
+    lt <- if (html) "&lt;" else "<"
+    ge <- if (html) "&ge;" else ">="
+    sprintf("%s %s %s and |log2 fold change| %s %s (fold change %s %s)",
+            if (isTRUE(thresholds$use_adjusted_p)) adjusted_p else "raw p-value",
+            lt, format(thresholds$p_cutoff),
+            ge, format(signif(thresholds$log2fc_cutoff, 3)),
+            ge, format(signif(thresholds$linear_fc_cutoff, 3)))
+}
+
 #' Drop worksheet relationships for parts openxlsx never writes
 #'
 #' \code{openxlsx::addWorksheet()} registers a drawing relationship, a
@@ -142,7 +214,7 @@ add_cutoffs_sheet_legacy <- function(wb, config, mode = "proteomics", sheet = "C
 
     FDR_ADJ <- de_uses_adjusted_p(de_cfg, mode)
     P_CUTOFF <- de_cfg$p_cutoff %||% 0.05
-    LINEAR_FC_CUTOFF <- de_cfg$linear_fc_cutoff %||% 1.5
+    LINEAR_FC_CUTOFF <- de_fc_cutoff(de_cfg, mode)$linear_fc_cutoff
 
     if (sheet %in% names(wb)) openxlsx::removeWorksheet(wb, sheet)
     openxlsx::addWorksheet(wb, sheetName = sheet, gridLines = TRUE)
@@ -896,13 +968,20 @@ write_final_results_excels_legacy_generic <- function(final_results, config, out
             if (!is.null(excel_ord$partition_clusters)) {
                 pc <- excel_ord$partition_clusters
                 de_df$Partition_Cluster_ID <- pc[match(de_df[[id_col]], names(pc))]
-                # Partition_Order: rank features by cluster ID, then Hierarchical_Order within
-                sort_key <- order(
-                    ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
-                    ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
-                )
-                de_df$Partition_Order <- NA_integer_
-                de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                if (!is.null(excel_ord$partition_order)) {
+                    # Row position in the combined partition heatmap; NA for a
+                    # feature the heatmap could not draw.
+                    de_df$Partition_Order <- match(de_df[[id_col]], excel_ord$partition_order)
+                } else {
+                    # Clustering results saved before partition_order existed:
+                    # rank by cluster ID, then Hierarchical_Order within.
+                    sort_key <- order(
+                        ifelse(is.na(de_df$Partition_Cluster_ID), Inf, de_df$Partition_Cluster_ID),
+                        ifelse(is.na(de_df$Hierarchical_Order), Inf, de_df$Hierarchical_Order)
+                    )
+                    de_df$Partition_Order <- NA_integer_
+                    de_df$Partition_Order[sort_key] <- seq_len(nrow(de_df))
+                }
             }
 
             # 4. Binary pattern columns
@@ -1948,25 +2027,43 @@ attach_final_results_xlsx_bytes <- function(payload, xlsx_files) {
                 "all_final_xlsx / de_final_xlsx left NULL")
         return(payload)
     }
-    xlsx_files <- as.character(xlsx_files)
 
-    read_one <- function(pattern, key) {
-        hits <- xlsx_files[grepl(pattern, basename(xlsx_files))]
-        if (length(hits) == 0) {
-            message(sprintf("[shiny payload] no match for %s; %s left NULL",
-                            pattern, key))
-            return(NULL)
-        }
-        path <- hits[[1]]
-        if (!file.exists(path)) {
-            message(sprintf("[shiny payload] file missing: %s; %s left NULL",
-                            path, key))
-            return(NULL)
-        }
-        readBin(path, what = "raw", n = file.info(path)$size)
-    }
-
-    payload$all_final_xlsx <- read_one(.final_xlsx_all_pattern, "all_final_xlsx")
-    payload$de_final_xlsx  <- read_one(.final_xlsx_de_pattern,  "de_final_xlsx")
+    payload$all_final_xlsx <- read_xlsx_bytes(xlsx_files, .final_xlsx_all_pattern,
+                                              "all_final_xlsx")
+    payload$de_final_xlsx  <- read_xlsx_bytes(xlsx_files, .final_xlsx_de_pattern,
+                                              "de_final_xlsx")
     payload
+}
+
+#' Raw bytes of the first tracked file whose name matches a pattern
+#'
+#' Reads only from \code{files}, the paths a \code{format = "file"} target
+#' returned, never from a path built here: a file left on disk by an earlier
+#' run is therefore never picked up, and targets reruns the caller when the
+#' file changes.
+#'
+#' @param files Character vector of file paths (NULL or empty is allowed).
+#' @param pattern Regular expression matched against \code{basename(files)}.
+#' @param key Payload key the bytes are for; used only in messages.
+#' @return A \code{raw} vector with the file's exact bytes, or NULL (with a
+#'   \code{message()}) when no path matches or the file is missing.
+#' @examples
+#' f <- tempfile(fileext = ".xlsx")
+#' writeBin(as.raw(1:4), f)
+#' read_xlsx_bytes(f, "[.]xlsx$", "example_xlsx")
+read_xlsx_bytes <- function(files, pattern, key) {
+    files <- as.character(files)
+    hits <- files[grepl(pattern, basename(files))]
+    if (length(hits) == 0) {
+        message(sprintf("[shiny payload] no match for %s; %s left NULL",
+                        pattern, key))
+        return(NULL)
+    }
+    path <- hits[[1]]
+    if (!file.exists(path)) {
+        message(sprintf("[shiny payload] file missing: %s; %s left NULL",
+                        path, key))
+        return(NULL)
+    }
+    readBin(path, what = "raw", n = file.info(path)$size)
 }

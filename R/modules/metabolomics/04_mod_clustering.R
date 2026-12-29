@@ -19,12 +19,13 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
   cfg <- config$modes$metabolomics
   cl  <- cfg$clustering
   
-  # ---- Filter to biological samples only (exclude QC/blanks) ----
+  # ---- Filter to biological samples only (same QC mask as DE) ----
   sample_col    <- cfg$effects$samples %||% "sample_id"
   condition_col <- (cfg$de %||% list())$condition_column %||%
     cfg$effects$color %||% "sample_type"
   bio <- filter_to_biological(pre$expr_work, pre$meta, condition_col,
-                              sample_col, label = "metabolomics clustering")
+                              sample_col, label = "metabolomics clustering",
+                              is_qc = metab_qc_flag_mask(pre$meta, cfg[["qc"]]))
   pre$expr_work <- bio$mat
   pre$meta      <- bio$meta
   
@@ -34,6 +35,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
   patterns_list       <- NULL
   heatmaps_by_pattern <- NULL
   clusters_vec        <- NULL
+  partition_order     <- NULL
   written             <- character(0)
   plots               <- list()
   
@@ -70,7 +72,7 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
   annot_context <- list(
     summary_df    = de_res$summary_df,
     p_cutoff      = de_cfg$p_cutoff %||% 0.05,
-    log2fc_cutoff = log2(de_cfg$linear_fc_cutoff %||% 1.5),
+    log2fc_cutoff = de_fc_cutoff(de_cfg, "metabolomics")$log2fc_cutoff,
     id_col        = "feature_id"
   )
   
@@ -93,9 +95,11 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
     plots        <- c(plots, p$plots)
     plots$pt_tbl <- p$table_df
     clusters_vec <- p$clusters %||% clusters_vec
+    partition_order <- p$row_order
     if (!is.null(excel_order)) {
       excel_order$partition_clusters <- p$clusters
       excel_order$partition_k        <- p$k
+      excel_order$partition_order    <- p$row_order
     }
   }
   
@@ -130,7 +134,8 @@ mod_metabolomics_clustering <- function(pre, de_res, config, out_dir) {
       patterns            = patterns_tbl,
       patterns_list       = patterns_list,
       heatmaps_by_pattern = heatmaps_by_pattern,
-      clusters            = clusters_vec
+      clusters            = clusters_vec,
+      partition_order     = partition_order
     )
   )
 }

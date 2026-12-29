@@ -63,10 +63,6 @@ modes:
       databases: ["GO", "KEGG"]
       gmt_file: null          # Custom GMT for non-model organisms; enables the GMT-based multi-ORA fallback (absolute or relative to raw/)
 
-    commentary:
-      enabled: true
-      backend: "claude-code"
-
   # --- Proteomics configuration ---
   proteomics:
     engine: "DIANN"
@@ -118,10 +114,6 @@ modes:
       enabled: true
       string_score_threshold: 400
 
-    commentary:
-      enabled: true
-      backend: "claude-code"
-
   # --- Metabolomics configuration (optional) ---
   # metabolomics:
   #   input:
@@ -164,6 +156,7 @@ modes:
         # harmonization: false           # "Data Harmonization" section, heading included
         # sample_concordance: false      # "Sample Concordance Across Omics" section
         # mechanistic: false             # "Mechanistic & Causal Inference" section
+        # multigsea_pairwise: true       # pairwise layer-vs-layer MultiGSEA scatter figures (off unless true)
 
     # --- Feature selection for integration ---
     feature_selection:

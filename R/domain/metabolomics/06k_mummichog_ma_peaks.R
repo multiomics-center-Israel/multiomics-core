@@ -30,8 +30,7 @@
 # reproduced and is refused.
 #
 # Reproduced as upstream does it, including what may surprise:
-#   * m/z kept only when 50 < m/z < 2001 (upstream's own bound, wider than
-#     python mummichog's 2000);
+#   * m/z kept only when 50 < m/z < 2001 (upstream's own bound);
 #   * the list is ordered by p-value (stable for ties), and a feature whose m/z
 #     EXACTLY equals an earlier one is dropped — across polarities, so of a
 #     positive and a negative feature sharing an m/z only the smaller p

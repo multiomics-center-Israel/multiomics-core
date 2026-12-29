@@ -49,7 +49,8 @@ test_that("the RNA report wires the hierarchical tab to that gate and drops the 
     src <- rna_report_lines()
     expect_true(any(grepl("{r clustering-hier-rna, eval=clustering_show_rna && has_hier_rna,", src,
                           fixed = TRUE)))
-    expect_true(any(grepl("(has_hier_rna || has_part_rna || has_binary_rna || bc_clust_show_rna)",
+    # The section also shows when it only has a batch-correction note to give.
+    expect_true(any(grepl("(has_hier_rna || has_part_rna || has_binary_rna || bc_clust_show_rna ||",
                           src, fixed = TRUE)))
     expect_length(grep("Hierarchical clustering is omitted", src, fixed = TRUE), 0L)
     # The clustering root follows rna_dir, so a report rendered from inside

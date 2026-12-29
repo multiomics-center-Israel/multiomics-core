@@ -42,7 +42,7 @@ check_drift_preconditions <- function(meta, injection_order_col, qc_flag_col) {
                 )))
   }
 
-  is_qc   <- as.logical(meta[[qc_flag_col]])
+  is_qc   <- isTRUE_vec(meta[[qc_flag_col]])
   n_qc    <- sum(is_qc, na.rm = TRUE)
   min_qc  <- 4L
 
@@ -90,7 +90,7 @@ correct_drift_loess <- function(mat, meta, sample_col,
   mat       <- as.matrix(mat)
   meta      <- as.data.frame(meta)
   order_all <- as.numeric(meta[[injection_order_col]])
-  is_qc     <- as.logical(meta[[qc_flag_col]])
+  is_qc     <- isTRUE_vec(meta[[qc_flag_col]])
 
   n_qc       <- sum(is_qc, na.rm = TRUE)
   span_use   <- max(loess_span, 4 / n_qc)

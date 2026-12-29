@@ -722,6 +722,55 @@ qc_sample_correlation_heatmap <- function(expr_mat, meta, cfg, out_file,
   invisible(ph)
 }
 
+#' Features a sample-distance computation uses
+#'
+#' The one place that decides which features enter a QC sample distance, so the
+#' heatmap and an exported distance matrix cannot disagree about it.
+#'
+#' @param expr_mat Numeric matrix or data.frame (features x samples).
+#' @param with_na  FALSE (default) keeps only features observed in every sample
+#'   of \code{expr_mat}; TRUE keeps every feature.
+#' @return The numeric matrix restricted to those features, columns unchanged.
+#' @examples
+#' m <- matrix(c(1, NA, 3, 4, 5, 6), nrow = 3,
+#'             dimnames = list(c("f1", "f2", "f3"), c("S1", "S2")))
+#' qc_distance_features(m)   # f2 is dropped
+qc_distance_features <- function(expr_mat, with_na = FALSE) {
+  # as.matrix first: complete.cases() on a data.frame would coerce differently.
+  expr_mat <- as.matrix(expr_mat)
+  if (!with_na) {
+    expr_mat <- expr_mat[stats::complete.cases(expr_mat), , drop = FALSE]
+  }
+  expr_mat
+}
+
+
+#' Sample–sample distance matrix (QC)
+#'
+#' The distances \code{qc_sample_distance_heatmap()} draws, as numbers: the
+#' same features (\code{qc_distance_features()}) and the same
+#' \code{stats::dist()} call as \code{plot_sample_distance_heatmap()}.
+#'
+#' @param expr_mat    Numeric matrix (features x samples), columns named by
+#'   sample ID.
+#' @param dist_method Distance passed to \code{stats::dist()}; the heatmap's
+#'   default is \code{"euclidean"}.
+#' @param with_na     As in \code{qc_distance_features()}.
+#' @return A symmetric numeric matrix (samples x samples) with the column
+#'   order of \code{expr_mat}, and attribute \code{n_features}: the number of
+#'   features the distances are computed over.
+#' @examples
+#' m <- matrix(c(0, 0, 3, 4), nrow = 2, dimnames = list(c("f1", "f2"), c("S1", "S2")))
+#' qc_sample_distance_matrix(m)   # distance 5 between S1 and S2
+qc_sample_distance_matrix <- function(expr_mat, dist_method = "euclidean",
+                                      with_na = FALSE) {
+  expr_mat <- qc_distance_features(expr_mat, with_na = with_na)
+  d <- as.matrix(stats::dist(t(expr_mat), method = dist_method))
+  attr(d, "n_features") <- nrow(expr_mat)
+  d
+}
+
+
 #' Sample–sample distance heatmap (QC)
 #' @param annot_cols Character vector of metadata columns for annotations.
 #'   If NULL (default), uses cfg$effects$color only (backward compatible).
@@ -735,15 +784,8 @@ qc_sample_distance_heatmap <- function(expr_mat, meta, cfg, out_file,
                                        show_labels = TRUE,
                                        cluster_samples = TRUE,
                                        title = NULL) {
-  # FIX: Ensure matrix conversion happens BEFORE complete.cases logic
-  # This prevents data.frame type coercion issues
-  expr_mat <- as.matrix(expr_mat)
-  
-  if (!with_na) {
-    keep <- stats::complete.cases(expr_mat)
-    expr_mat <- expr_mat[keep, , drop = FALSE]
-  }
-  
+  expr_mat <- qc_distance_features(expr_mat, with_na = with_na)
+
   # Validate & Prepare (after filtering NAs)
   d <- prepare_qc_data(expr_mat, meta, cfg)
   

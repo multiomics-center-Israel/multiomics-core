@@ -169,6 +169,44 @@ get_proteomics_batch_config <- function(cfg) {
   )
 }
 
+#' How the proteomics DE treated batch, from what ran
+#'
+#' The proteomics counterpart of [rna_de_batch_treatment()], for the `de` field
+#' of the Shiny `batch_qc` block.
+#'
+#' Pre-computed DE tables were fitted outside the pipeline, and nothing in this
+#' run's config describes how: they are reported as not fitted, with no input
+#' and no batch term, whatever `batch_correction` says. For a model the pipeline
+#' fitted, the batch term is read from `de_res$batch_design`, which
+#' `mod_proteomics_de()` returns only when limma modelled batch. The input is
+#' read through `get_proteomics_batch_config()`, the resolver `mod_proteomics_de()`
+#' chooses its input matrix with; that module stops rather than fit
+#' `legacy_corrected` without a correction, so the mode names the matrix that
+#' was fitted.
+#'
+#' @param de_res DE results list from `mod_proteomics_de()`, or `NULL`.
+#' @param p_cfg The `config$modes$proteomics` sub-config.
+#' @return A list with `fitted` (`FALSE` when the pipeline fitted no model),
+#'   `input` (`"uncorrected"` or `"corrected"`; `NA` when not fitted) and
+#'   `batch_covariate` (logical; `NA` when not fitted).
+#' @examples
+#' proteomics_de_batch_treatment(list(method = "precomputed"), list())
+#' proteomics_de_batch_treatment(
+#'     list(method = "limma", batch_design = list(notes = character(0))),
+#'     list(batch_correction = list(method = "combat", batch_col = "Batch")))
+proteomics_de_batch_treatment <- function(de_res, p_cfg) {
+  method <- de_res$method
+  if (is.null(method) || identical(method, "precomputed")) {
+    return(list(fitted = FALSE, input = NA_character_, batch_covariate = NA))
+  }
+  de_mode <- get_proteomics_batch_config(p_cfg)$de_mode
+  list(
+    fitted          = TRUE,
+    input           = if (identical(de_mode, "legacy_corrected")) "corrected" else "uncorrected",
+    batch_covariate = !is.null(de_res$batch_design)
+  )
+}
+
 #' Resolve a batch grouping vector aligned to matrix columns
 #'
 #' @param meta Sample metadata data.frame.

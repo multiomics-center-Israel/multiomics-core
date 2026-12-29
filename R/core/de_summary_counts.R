@@ -83,6 +83,38 @@ build_de_summary_counts_generic <- function(de_stats,
 }
 
 
+#' Direction of each feature from the pipeline's pass flag: "Up", "Down" or "NS"
+#'
+#' The row-level counterpart of \code{build_de_summary_counts_generic()}: a
+#' feature has a direction only when the pipeline flagged it (\code{pass == 1});
+#' the direction is then the sign of its signed fold change. Nothing is
+#' compared against a cutoff here, so a report's Direction column and the
+#' pipeline's counts cannot disagree.
+#'
+#' Pass the signed fold change the pipeline stored (e.g. the signed
+#' \code{linearFC.<contrast>} of the metabolomics/lipidomics summary, whose
+#' magnitude is never below 1, so rounding cannot change its sign), not a log
+#' fold change rebuilt from it.
+#'
+#' @param pass Pass flags, one per feature: 1 (or TRUE) = flagged; 0, FALSE
+#'   or NA = not flagged.
+#' @param fc   Signed fold change, one per feature; only its sign is read.
+#' @return Character vector the length of \code{pass}.
+#' @examples
+#' de_direction_from_pass(pass = c(1, 1, 0, NA), fc = c(2, -3, 4, 4))
+#' # "Up" "Down" "NS" "NS"
+de_direction_from_pass <- function(pass, fc) {
+    if (is.null(pass) || is.null(fc) || length(pass) != length(fc)) {
+        stop("de_direction_from_pass(): needs one pass flag and one fold change per ",
+             "feature (got ", length(pass), " flags and ", length(fc), " fold changes). ",
+             "Is the contrast's pass.<contrast> or fold-change column missing from the ",
+             "DE summary?", call. = FALSE)
+    }
+    flagged <- !is.na(pass) & pass == 1 & !is.na(fc)
+    ifelse(flagged & fc > 0, "Up", ifelse(flagged & fc < 0, "Down", "NS"))
+}
+
+
 #' Merge row_data annotation columns into a DE statistics data.frame
 #'
 #' Left-joins annotation columns from \code{row_data} onto \code{de_stats} by
@@ -201,4 +233,39 @@ annotate_de_stats <- function(de_stats,
 
     other <- setdiff(colnames(out), c(id_col_de, annot_cols))
     out[, c(id_col_de, annot_cols, other), drop = FALSE]
+}
+
+
+#' Add the exact log2 fold change of every contrast to a DE summary
+#'
+#' A DE summary stores each contrast's fold change as a signed linear value
+#' rounded to three significant digits (\code{linearFC.<contrast>}). Rounding
+#' loses small fold changes: they round to +1 or -1, which converts back to a
+#' log2 fold change of 0, so the sign is gone. This adds
+#' \code{log2FC.<contrast>}, the unrounded \code{logFC} of that contrast's DE
+#' table, matched by \code{feature_id}. Nothing is recomputed: it is the value
+#' the significance flags (\code{pass.<contrast>}) were tested against.
+#'
+#' Shared by the Shiny payloads that hand the app the pipeline's own statistics
+#' (lipidomics, metabolomics).
+#'
+#' @param summary_df DE summary with a \code{feature_id} column, or NULL.
+#' @param de_tables  Named list of per-contrast DE tables, each with
+#'   \code{feature_id} and \code{logFC}; the names are the contrast labels of
+#'   the summary's columns.
+#' @return \code{summary_df} with one \code{log2FC.<contrast>} column appended
+#'   per DE table, NA where a feature is not in that table; NULL when
+#'   \code{summary_df} is NULL.
+#' @examples
+#' sdf <- data.frame(feature_id = c("F1", "F2"), linearFC.B_vs_A = c(1, -1))
+#' tables <- list(B_vs_A = data.frame(feature_id = c("F2", "F1"), logFC = c(-0.004, 0.003)))
+#' add_exact_log2fc(sdf, tables)
+add_exact_log2fc <- function(summary_df, de_tables) {
+    if (is.null(summary_df)) return(NULL)
+    ids <- as.character(summary_df$feature_id)
+    for (label in names(de_tables)) {
+        tbl <- de_tables[[label]]
+        summary_df[[paste0("log2FC.", label)]] <- tbl$logFC[match(ids, as.character(tbl$feature_id))]
+    }
+    summary_df
 }

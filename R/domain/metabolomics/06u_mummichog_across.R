@@ -18,17 +18,20 @@
 #' One contrast's evidence for one pathway, as short text
 #'
 #' @param ora_lvl,gsea_lvl Levels from `.mmc_evidence_level()`.
-#' @param fdr Adjusted-p threshold (for the wording).
+#' @param gsea_p_unavailable Logical: GSEA tested the pathway but could give no
+#'   p-value. Its level is `"absent"` (there is no p to grade), yet it has a
+#'   result, so it must not read `"No result"`.
 #' @return Character vector, e.g. `"ORA Holm · GSEA nominal"`, `"—"` (results
 #'   but no nominal evidence) or `"No result"` (in neither test).
 #' @noRd
-.mmc_across_cell <- function(ora_lvl, gsea_lvl) {
+.mmc_across_cell <- function(ora_lvl, gsea_lvl,
+                             gsea_p_unavailable = rep(FALSE, length(gsea_lvl))) {
   ora  <- c(adjusted = "ORA Holm", nominal = "ORA nominal", none = "", absent = "")[ora_lvl]
   gsea <- c(adjusted = "GSEA FDR", nominal = "GSEA nominal", none = "", absent = "")[gsea_lvl]
   out <- ifelse(nzchar(ora) & nzchar(gsea), paste(ora, "·", gsea),
                 ifelse(nzchar(ora), ora, gsea))
   out[!nzchar(out)] <- "—"
-  out[ora_lvl == "absent" & gsea_lvl == "absent"] <- "No result"
+  out[ora_lvl == "absent" & gsea_lvl == "absent" & !gsea_p_unavailable] <- "No result"
   unname(out)
 }
 
@@ -54,11 +57,9 @@ mmc_across_report_rows <- function(wide) {
 
 #' Pathways across contrasts, from each contrast's overview
 #'
-#' Recurrence is counted over DE contrasts, not over report sections: the
-#' python engine's mixed mode gives one section per polarity of a contrast
-#' (labels resolved by `mmc_run_label_parts()` into each section's
-#' `de_contrast`), and two polarity runs of one contrast are not two contrasts.
-#' The per-section evidence cells are kept as they are.
+#' Recurrence is counted over DE contrasts (each section's `de_contrast`). Each
+#' section is one DE contrast: in mixed mode the engine analyses both
+#' polarities of a contrast jointly, in one section.
 #'
 #' @param sections Report sections (`build_mummichog_report_sections()`), each
 #'   carrying `overview`, `p_cutoff` and `de_contrast`. Sections without an
@@ -108,7 +109,9 @@ build_mummichog_across_contrasts <- function(sections, fdr = .MMC_SUMMARY_FDR) {
       "GSEA BH FDR"         = ov[["GSEA BH FDR"]],
       "ORA level"           = ora_lvl,
       "GSEA level"          = gsea_lvl,
-      "Evidence"            = .mmc_across_cell(ora_lvl, gsea_lvl))
+      "Evidence"            = .mmc_across_cell(
+        ora_lvl, gsea_lvl,
+        gsea_p_unavailable = ov[["GSEA status"]] %in% .MMC_GSEA_P_UNAVAILABLE))
   }))
   if (is.null(long) || nrow(long) == 0L) return(NULL)
 

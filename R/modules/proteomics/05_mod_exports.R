@@ -19,6 +19,8 @@
 #' @param qc_pre_obj QC pre-processing results (with PCA)
 #' @param clustering_res Clustering results
 #' @param out_dir Output directory
+#' @param batch_qc The Shiny payload's `batch_qc` block from
+#'   `mod_proteomics_batch_qc_payload()`; NULL (default) when no correction ran.
 #'
 #' @return List with:
 #'   - files: character vector of all written file paths
@@ -33,7 +35,8 @@ mod_proteomics_exports <- function(
     config,
     qc_pre_obj = NULL,
     clustering_res = NULL,
-    out_dir
+    out_dir,
+    batch_qc = NULL
 ) {
     files <- character(0)
     dirs <- create_legacy_output_dirs(out_dir)
@@ -200,7 +203,8 @@ mod_proteomics_exports <- function(
         # the payload as raw bytes through xlsx_files.
         final_results = final_results,
         xlsx_files = excel_files,
-        out_dir = out_dir
+        out_dir = out_dir,
+        batch_qc = batch_qc
     )
 
     saveRDS(shiny_payload, shiny_payload_file)

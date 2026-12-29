@@ -1,21 +1,22 @@
 # R/modules/lipidomics/09_mod_qc_enhanced.R
 #
 # Enhanced QC module: PCA loading/scree, PLS-DA CV/confusion, PERMANOVA,
-# lipid class correlation, category donut chart.
+# category donut chart.
 
 
 #' Lipidomics enhanced QC module
 #'
 #' Generates additional QC plots beyond the basic QC module:
 #' PCA loading and scree plots, PLS-DA cross-validation and confusion matrix,
-#' lipid class correlation heatmap, category donut chart, and PERMANOVA.
+#' category donut chart, and PERMANOVA.
 #'
 #' @param pre             List from preprocess_lipidomics().
 #' @param qc_res          List from mod_lipidomics_qc_pre() (for PCA objects).
 #' @param feature_sel_res List from mod_lipidomics_feature_selection() (for PLS-DA).
 #' @param config          Full config.
 #' @param out_dir         Output directory for this mode.
-#' @return list(plots, files, permanova)
+#' @return list(plots, files, permanova), plus \code{permanova_skipped} (the
+#'   reason, as text) when PERMANOVA was not run because the study is paired.
 mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
                                         config, out_dir) {
     assert_pre_contract(pre, stage = "lipidomics")
@@ -65,7 +66,8 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     plsda_res <- if (!is.null(feature_sel_res)) feature_sel_res$plsda else NULL
     if (!is.null(plsda_res) && !is.null(plsda_res$X)) {
         cv_result <- tryCatch(
-            compute_plsda_cv(plsda_res$X, plsda_res$condition),
+            compute_plsda_cv(plsda_res$X, plsda_res$condition,
+                             seed = config$params$seed %||% 1),
             error = function(e) {
                 warning("PLS-DA cross-validation failed: ", e$message)
                 NULL
@@ -112,26 +114,6 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
         }
     }
 
-    # ---- Lipid Class Correlation Heatmap ----
-    f_class_cor <- file.path(out_qc, "lipid_class_correlation.png")
-    p_class_cor <- tryCatch({
-        pc <- plot_lipid_class_correlation(pre, config)
-        # pheatmap saves directly; check if file was made
-        if (!is.null(pc)) {
-            grDevices::png(f_class_cor, width = 800, height = 700, res = 150)
-            print(pc)
-            grDevices::dev.off()
-        }
-        pc
-    }, error = function(e) {
-        warning("Lipid class correlation failed: ", e$message)
-        NULL
-    })
-    if (!is.null(p_class_cor) && file.exists(f_class_cor)) {
-        files <- c(files, f_class_cor)
-        plots$class_correlation <- p_class_cor
-    }
-
     # ---- Category Donut Charts (one per condition) ----
     cat_data <- tryCatch(
         compute_lipid_category_composition(pre, config),
@@ -163,13 +145,23 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
     }
 
     # ---- PERMANOVA ----
-    permanova <- tryCatch(
-        run_permanova(pre, config),
-        error = function(e) {
-            warning("PERMANOVA failed: ", e$message)
-            NULL
-        }
-    )
+    # Not run for a paired study: its free permutation of the group labels
+    # assumes independent samples. The reason travels with the result so the
+    # reports state it instead of guessing why the table is missing.
+    permanova_skipped <- NULL
+    permanova <- if (lipid_de_is_paired(cfg)) {
+        permanova_skipped <- lipid_permanova_paired_note(cfg$de$pairing_col)
+        message("lipidomics QC: ", permanova_skipped)
+        NULL
+    } else {
+        tryCatch(
+            run_permanova(pre, config),
+            error = function(e) {
+                warning("PERMANOVA failed: ", e$message)
+                NULL
+            }
+        )
+    }
     if (!is.null(permanova)) {
         perm_df <- data.frame(
             statistic = c("F", "R2", "p_value"),
@@ -180,9 +172,12 @@ mod_lipidomics_qc_enhanced <- function(pre, qc_res, feature_sel_res,
         files <- c(files, f_perm)
     }
 
-    list(
+    res <- list(
         plots     = plots,
         files     = unique(files),
         permanova = permanova
     )
+    # Present only for a paired study, so an unpaired result is unchanged.
+    if (!is.null(permanova_skipped)) res$permanova_skipped <- permanova_skipped
+    res
 }

@@ -178,6 +178,29 @@ rna_de_design_record <- function(engine, mode, formula, batch_cols, design_matri
     )
 }
 
+#' How the RNA DE treated batch, from the recorded design
+#'
+#' Read from `de_res$design` ([rna_de_design_record()]), the record of the
+#' model that was fitted, not from `batch_in_model` in the config. The DE
+#' input is always the uncorrected analysis matrix: the batch-corrected copy
+#' ([compute_rna_batch_correction()]) is never DE input.
+#'
+#' @param de_res DE results list from `mod_rnaseq_de()`.
+#' @return A list with `fitted` (`FALSE` when no model ran, e.g. pre-computed
+#'   DE tables), `input` (`"uncorrected"`, or `NA` when not fitted) and
+#'   `batch_covariate` (logical, `NA` when not fitted).
+#' @examples
+#' rna_de_batch_treatment(list(design = data.frame(batch_cols = "Batch")))
+#' rna_de_batch_treatment(list(design = NULL))  # pre-computed: not fitted
+rna_de_batch_treatment <- function(de_res) {
+    design <- de_res$design
+    if (is.null(design) || nrow(design) == 0) {
+        return(list(fitted = FALSE, input = NA_character_, batch_covariate = NA))
+    }
+    cols <- as.character(design$batch_cols[1])
+    list(fitted = TRUE, input = "uncorrected", batch_covariate = !is.na(cols) && nzchar(cols))
+}
+
 #' Methods sentence for batch in the DE model, from the recorded design
 #'
 #' @param design_tbl The `de_design.tsv` table ([rna_de_design_record()]), or

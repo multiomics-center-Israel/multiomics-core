@@ -60,8 +60,8 @@ cfg_from_yaml <- function(txt) {
   cfg
 }
 
-# A preprocessing block of the kind the run.R wizard writes: wizard_metabolomics()
-# never emits drift_correction.
+# A preprocessing block of the kind the former run.R wizard wrote: it never
+# emitted drift_correction, and such configs still run with --config.
 wizard_preprocessing_yaml <- paste(
   "preprocessing:",
   "  chosen_norm: \"pqn\"",
@@ -129,6 +129,7 @@ metab_cfg_with_drift <- function(dc) {
   cfg <- list(
     input = list(format = "processed_wide"),
     files = list(data = "data.csv"),
+    qc = list(qc_flag_column = NULL, qc_flag_value = NULL),
     preprocessing = list(chosen_norm = "pqn")
   )
   cfg$preprocessing["drift_correction"] <- list(dc)

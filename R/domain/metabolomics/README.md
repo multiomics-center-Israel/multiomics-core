@@ -23,6 +23,43 @@ Inputs are set by `modes.metabolomics.input.format`: `cd_raw` (default),
 `processed_wide` or `multi_level`. Alternatively, DE can be loaded from
 pre-computed per-contrast tables (`files.de_table`) instead of being computed.
 
+### Identification levels and feature populations (`multi_level`)
+
+`multi_level` reads one table per identification level from `files.data_dir`.
+The level is the number after "Level" in the file name, however the rest of
+the name reads: `Level_1.xlsx` and `Level 1 Compounds.xlsx` are both level 1
+(`parse_identification_level()`). It becomes `row_data$identification_level`,
+and the file label is kept in `Source_File`.
+
+Feature IDs are `Level_<n>__<per-file id>`, so they do not depend on the
+descriptive part of the file name. Two cases keep the full file label as the
+prefix instead: a file with no level in its name, and files that share a level
+(for example one per polarity), which would otherwise collide.
+
+Files named exactly `Level_<n>` keep the IDs they always had.
+
+Two keys choose which levels are analysed, both read by
+`resolve_metab_analysis_levels()` and nowhere else:
+
+| Key | Absent or `null` | `all` | A list, e.g. `[1, 2]` |
+|---|---|---|---|
+| `input.analysis_levels` (main analysis) | every file in `data_dir` | every file | those levels |
+| `enrichment.mummichog.analysis_levels` | the main analysis's features and DE results | every file | those levels |
+
+The files are read once (`metab_inputs`); a population is selected as whole
+files before parsing, so the main analysis is exactly what a folder holding
+only its levels would give. When mummichog's selection keeps other files than
+the main one, its features are filtered, normalized and tested on their own,
+with the same functions and settings (`metab_mummichog_pre`,
+`metab_mummichog_de_res`), and the main analysis does not change. When the two
+selections keep the same files, however they are written, those targets pass
+`metab_pre` and `metab_de_res` on and nothing is computed twice
+(`metab_mummichog_selects_other_files()`). A list needs every file to carry a
+level, and every listed level to be present; a mummichog selection written
+differently from the main one needs DE computed by the pipeline (not
+`files.de_table`, not `de.skip`). The reasoning is in
+[ADR 0012](../../../docs/adr/0012-metabolomics-feature-populations.md).
+
 ## Preprocessing flow
 
 ```
@@ -81,6 +118,17 @@ There is no separate `normalization:` block.
     with `scaling` other than `"none"` the run stops, because the correction is
     not valid on centered or scaled features (see #362).
 
+## QC samples: `qc.qc_flag_column` and `qc.qc_flag_value`
+
+Both keys are required. A sample is pooled QC when its value in
+`qc_flag_column` equals `qc_flag_value`; two `null`s declare an experiment
+without QC samples. `metab_qc_flag_mask()` (`00_inputs.R`) is the only reader,
+and differential abundance, QEA/ssGSEA, clustering and the "without QC" plots
+all use it. `mod_met_raw()` warns once when the value matches no loaded
+sample. The reasons and the consequences for existing projects are in
+[ADR 0008](../../../docs/adr/0008-metabolomics-qc-samples-named-explicitly.md);
+the template comments show how to write the keys.
+
 ## Main targets after `metab_pre`
 
 | Target | Built by | Domain code |
@@ -88,12 +136,23 @@ There is no separate `normalization:` block.
 | `metab_de_res` | `mod_metabolomics_de()` | `03_differential.R`: `run_metabolomics_de()` (`de.method`: `limma`, `t_test` (Welch), `t_test_equal`, `wilcoxon`), `load_precomputed_metabolomics_de()`, `build_de_summary()` |
 | `metab_feature_sel_res` | `mod_metabolomics_feature_selection()` | `04_feature_selection.R` (random forest, PLS-DA) |
 | `metab_enrichment_res` | `mod_metabolomics_enrichment()` | `06_enrichment.R`: QEA, ssGSEA, ORA, GSEA |
-| `metab_mummichog_pinned_files` | `mod_mummichog_pinned()` (only when mummichog is enabled), or `mod_mummichog_metaboanalyst()` with `mummichog.engine: metaboanalyst` | `06c`–`06e_mummichog_*.R`; MetaboAnalyst-compatible engine `06j`–`06n_mummichog_ma_*.R` |
-| `metab_mummichog_sections` | `mod_mummichog_sections()` | `06e_mummichog_plots.R`: `build_mummichog_report_sections()` (ORA plot + table, GSEA, evidence, Summary); evidence from `06f_mummichog_evidence.R` (python engine) or `06s_mummichog_ma_evidence.R` (MetaboAnalyst-compatible engine); report-facing overview, detailed ORA table and input counts from `06t_mummichog_presentation.R` (beside the Shiny-facing Summary, never instead of it) |
+| `metab_mummichog_pre`, `metab_mummichog_de_res` | `mod_mummichog_population_pre()`, `mod_mummichog_population_de()` (only when mummichog is enabled) | `05b_mod_mummichog_population.R`: the preprocessing and DE objects every mummichog target reads. The main analysis's, or the same steps run on mummichog's own identification levels (see above) |
+| `metab_mummichog_pinned_files` | `mod_mummichog_metaboanalyst()` (only when mummichog is enabled) | the MetaboAnalyst-compatible engine `06j`–`06o_mummichog_ma_*.R`; shared helpers `06c_mummichog_common.R`, model selection `06d`, GSEA methods `06g`, feature polarity `06i` |
+| `metab_mummichog_sections` | `mod_mummichog_sections()` | `06e_mummichog_plots.R`: `build_mummichog_report_sections()` (ORA plot + table, GSEA, evidence, Summary); ORA evidence from `06s_mummichog_ma_evidence.R` and GSEA Evidence from `06w_mummichog_ma_gsea_evidence.R`, with the shared parts in `06f_mummichog_evidence.R`; report-facing overview, detailed ORA table and input counts from `06t_mummichog_presentation.R` (beside the Shiny-facing Summary, never instead of it) |
 | `metab_mummichog_exports` | `mod_mummichog_exports()` | `06e_mummichog_plots.R`: `save_mummichog_exports()`, `clear_orphan_mummichog_gsea_exports()`; the all-contrast workbook from `06v_mummichog_workbook.R`, with the across-contrast view from `06u_mummichog_across.R` |
 | `metab_final_results` | `write_metabolomics_final_results()` | `05_outputs_legacy.R`: `build_final_results_metabolomics()`, `build_group_cv_metabolomics()` |
 | `metab_shiny_payload` | `save_shiny_payload_metabolomics()` → `build_shiny_payload_metabolomics()` | `07_shiny_export.R` |
 | `metab_report` | `mod_metabolomics_report()` | `R/pipeline/metabolomics/templates/report_metabolomics.Rmd` |
+
+Paired engines live beside `03_differential.R`. Metabolomics runs them when `de.paired` is set
+(`run_metabolomics_de()` via `metab_de_pairing()`, ADR 0014):
+`03c_differential_paired.R` (`de_paired_t_test()`, `de_paired_wilcoxon()`) and
+`03b_differential_blocked.R` (`fit_blocked_limma_contrasts()`, limma with the subject as a
+fixed effect). Lipidomics uses them when `de.paired` is set (ADR 0010), through the shared
+pairing rules and dispatch in `03d_de_pairing.R` (`de_pairing()`, `run_paired_de()`).
+With `de.pairing_model: duplicate_correlation`, paired limma uses
+`fit_dupcor_limma_contrasts()` in `03e_differential_dupcor.R` (subject as a random
+block) instead of the fixed-effect model.
 
 ## Enrichment reference files
 
@@ -103,7 +162,7 @@ tracked by `{targets}`:
 | Config key | Read by | Target that carries its fingerprint |
 |---|---|---|
 | `enrichment.gmt_file` (one or a list) | `metab_enrichment_res`, `metab_mummichog_sections` | `metab_enrichment_gmt_ref` |
-| `enrichment.mapping_file` (HMDB → KEGG) | `met_raw`, `metab_enrichment_res`, `metab_mummichog_sections` | `metab_kegg_mapping_ref` |
+| `enrichment.mapping_file` (HMDB → KEGG) | `met_raw`, `metab_mummichog_pre`, `metab_enrichment_res`, `metab_mummichog_sections` | `metab_kegg_mapping_ref` |
 
 The fingerprint is the md5 of each existing file, taken each time the plan is
 defined and written into the target's command
@@ -329,8 +388,8 @@ Enrichment/
     `Enrichment/enrichment_{ora,gsea}_*.png`.
 -   The mummichog stage is separate and keeps its own `mummichog_pinned/` tree.
 
-Other domain files: `08_metabolite_network.R`, `10_drift_correction.R`,
-`10_pipeline_summary.R`, `11_powerpoint.R`. The preprocessing modules
+Other domain files: `10_drift_correction.R`,
+`10_pipeline_summary.R`. The preprocessing modules
 (`mod_met_*`) are in `R/modules/metabolomics/00_mod_preprocessing.R`.
 
 User-facing text says "features", "metabolites" and "differential abundance".

@@ -26,8 +26,7 @@ params:
 modes:
   metabolomics:
 
-    # Organism, as free text. Optional. Used in report titles, and by the
-    # mummichog python engine, whose built-in model is human only.
+    # Organism, as free text. Optional. Used in report titles.
     # organism: "Homo sapiens"
 
     # ---- Input files ----
@@ -40,6 +39,12 @@ modes:
       # For multi_level only: the format of each table, and which files to read.
       level_format: "processed_wide"
       level_pattern: "\\.xlsx$"
+
+      # For multi_level only: the identification levels the main analysis uses.
+      # The level is the number after "Level" in each file name ("Level_1.xlsx",
+      # "Level 1 Compounds.xlsx"). Absent, null or "all": every file in data_dir.
+      # Mummichog can use other levels: enrichment.mummichog.analysis_levels.
+      # analysis_levels: [1, 2]
 
       # Excel sheet name (optional)
       sheet: null
@@ -193,8 +198,22 @@ modes:
     # ==============================================================================
     # exclude_blanks / exclude_qc act on TRUE/FALSE metadata columns named
     # is_blank / is_QC; exclude_samples is a list of sample ids.
+    # Flag columns (is_QC, is_blank, the drift-correction QC flag) are read the
+    # same way everywhere: TRUE/FALSE, 1/0, or the text "TRUE"/"FALSE"/"1"/"0".
+    # A rule here stops the run if its column has a missing or other value,
+    # rather than keep a sample it cannot classify.
+    #
+    # exclude_after_norm: true keeps the QC samples (exclude_qc) through the
+    # missingness filter, normalization and LOESS drift correction, and removes
+    # them afterwards, so they are in the QC plots "with QC samples" but not in
+    # any analysis. Use it when the QC samples are needed by a step
+    # (pqn_reference: "pooled_qc", drift correction) but must not be analysed.
+    # Blanks and exclude_samples are always removed when the data is loaded.
+    # Note that the QC samples then count in the feature missingness filter and
+    # in every normalization that uses all samples.
     sample_filter:
       enabled: false
+      exclude_after_norm: false
       rules:
         exclude_blanks: true
         exclude_qc: false
@@ -242,39 +261,23 @@ modes:
     qc:
       enabled: true
 
-      # Metadata column that flags QC (pooled) samples.
-      # THIS SETTING AFFECTS WHICH SAMPLES ARE ANALYSED, not only plots.
-      #
-      # Recommended, and what this template uses: a metadata column named
-      # is_QC, holding TRUE for QC samples and FALSE for biological samples.
-      # That one column is read the same way by the QC plots, by differential
-      # abundance and QEA (QC samples are excluded from the test), by
-      # sample_filter.exclude_qc and by drift correction's default.
-      #   * If the metadata has no is_QC column, or it flags no sample, the QC
-      #     plots "without QC samples" are skipped; the others are still made.
-      #   * Blanks are separate: flag them in their own TRUE/FALSE metadata
-      #     column named is_blank. is_QC does not cover them.
-      #
-      # Any other column can be named here, but its two readers then differ:
-      #   * QC plots "without QC samples": a sample is dropped when the value
-      #     is TRUE (or "TRUE"/"1"), or equals qc_flag_value below ("qc",
-      #     ignoring case). "blank" or "pooled_QC" is NOT dropped here.
-      #   * Differential abundance and QEA: a sample is EXCLUDED FROM THE TEST
-      #     when the value starts with qc or pool, or has qc, blank, blanks,
-      #     pool or pooled as a whole or underscore-separated part (ignoring
-      #     case): "QC", "Blank", "pooled_QC", "pool_1". A TRUE/FALSE value in
-      #     a column not named is_QC or is_blank is not read here.
-      # EXISTING PROJECTS that name a text column here (e.g. "treatment"): do
-      # not switch to is_QC without checking which samples are excluded
-      # before and after. The run prints how many it excluded from the test.
-      #
-      # Whatever this key says, differential abundance and QEA also exclude
-      # samples whose de.condition_column value matches the rule above, or
-      # whose sample id starts with qc or pool. So never give a biological
-      # group a name that matches (e.g. "pool_A"): it would be dropped from
-      # the test. Using is_QC does not change that.
-      qc_flag_column: "is_QC"       # <-- YOUR DATA: needs an is_QC column (TRUE/FALSE) in the metadata
-      # qc_flag_value: "qc"         # QC plots only, for a text column: the value that marks a QC sample
+      # Which samples are pooled QC. REQUIRED: both keys, or the config is
+      # rejected. THIS AFFECTS WHICH SAMPLES ARE ANALYSED, not only plots: a
+      # sample whose value in qc_flag_column equals qc_flag_value (ignoring
+      # case and surrounding spaces) is left out of differential abundance,
+      # QEA/ssGSEA, clustering and the "without QC samples" plots. Sample and
+      # group names are not read, so a group called "pool_A" stays in the test.
+      #   * A label column works too: qc_flag_column: "treatment",
+      #     qc_flag_value: "QC". For a 1/0 column write qc_flag_value: 1.
+      #   * No QC samples: set BOTH keys to null.
+      #   * Blanks are NOT covered here: an is_blank column no longer keeps a
+      #     sample out of the test. Remove blanks before loading, or enable
+      #     sample_filter with exclude_blanks.
+      # EXISTING PROJECTS: samples are no longer excluded by name (ids starting
+      # qc/pool, groups such as "Blank"). Check who is excluded before and after.
+      # Details: R/domain/metabolomics/README.md and docs/adr/0008.
+      qc_flag_column: "is_QC"       # <-- YOUR DATA: metadata column marking the QC samples
+      qc_flag_value: true           # <-- YOUR DATA: the value in that column that means QC
 
       thresholds:
         max_samples_for_heatmaps: 120
@@ -298,6 +301,27 @@ modes:
       # This does not affect enrichment: ORA has its own choice,
       # enrichment.pvalue_column, which defaults to the RAW p-value.
       use_adjusted_pval: true
+      # Paired design (the same subjects measured in more than one group).
+      # Off unless paired is true; never inferred from a column name.
+      #   limma    -> subject as a fixed effect;  t_test -> paired t-test;
+      #   wilcoxon -> signed-rank test;  t_test_equal has no paired form and stops.
+      # Every paired method needs preprocessing.transform "log2" (the default),
+      # and pre-computed files.de_table cannot be paired.
+      # pairing_col: metadata column with the subject of every biological sample
+      # (QC samples need none). Fold changes are then within-subject log2 fold
+      # changes of the tested values. Only DE is paired; PCA, clustering,
+      # RF, PLS-DA, QEA and ssGSEA treat samples as independent.
+      paired: false
+      pairing_col: null
+      # Paired limma only: how the subject enters the model.
+      #   fixed_effect (default)  -> ~ condition + subject; within-subject
+      #                              differences only, one parameter per subject.
+      #   duplicate_correlation   -> ~ condition with the subject as a random block
+      #                              (limma::duplicateCorrelation): one within-subject
+      #                              correlation shared by every feature; more residual
+      #                              df, and subjects seen in one group still count.
+      # The report states the consensus correlation and its per-feature spread.
+      pairing_model: "fixed_effect"
 
     # ---- Clustering ----
     clustering:
@@ -343,9 +367,6 @@ modes:
     # automatically when they exist. There is no separate switch for that.
     enrichment:
       run_enrichment: false
-      # Build the significant-metabolite KEGG network (the report's "Network/"
-      # HTML). Off by default.
-      run_network: false
       libraries: []
       gmt_file: null         # pathway library: one .gmt path or a list
       mapping_file: null     # HMDB -> KEGG id table
@@ -374,25 +395,30 @@ modes:
         standardize: false
 
       # ---- Mummichog: m/z-based pathway analysis (ORA + GSEA) ----
-      # Off unless enabled: true, whatever run_enrichment says. Full details,
-      # outputs and the differences between the two engines: docs/mummichog.md.
+      # Off unless enabled: true, whatever run_enrichment says. It runs the
+      # MetaboAnalyst-compatible R engine. Full details and outputs:
+      # docs/mummichog.md. (The pinned python mummichog engine was removed;
+      # `engine: python` now stops the run. See "The python engine was
+      # removed" in docs/mummichog.md.)
       mummichog:
         enabled: false
-
-        # Engine. Leave this out for the default, the MetaboAnalyst-compatible
-        # engine. Set it only to use the legacy pinned python mummichog, or to
-        # reproduce an older analysis with the engine that analysis used.
-        # engine: python
 
         p_cutoff: 0.05
         n_permutations: 100
         tolerance_ppm: 10
-        ionization_mode: positive      # positive | negative | mixed (python engine also: pos_default)
+        ionization_mode: positive      # positive | negative | mixed
 
-        # REQUIREMENTS OF THE DEFAULT (MetaboAnalyst-compatible) ENGINE. If one
-        # is missing the stage stops; it never falls back to python.
+        # For multi_level input: the identification levels mummichog runs on.
+        # Absent or null: the main analysis's features and its DE statistics
+        # (input.analysis_levels). "all" or a list such as [1, 2, 3, 4, 5]: when
+        # that is not the main analysis's selection, these features are
+        # filtered, normalized and tested on their own, with the same settings,
+        # and the main analysis is unaffected.
+        # analysis_levels: all
+
+        # REQUIREMENTS. If one is missing the stage stops:
         #   * a metabolic model: model_ref or model_json (at the end of this block);
-        #   * ionization_mode positive, negative or mixed (not pos_default);
+        #   * ionization_mode positive, negative or mixed;
         #   * for mixed: polarity_column (below);
         #   * m/z and retention-time columns in the data;
         #   * the fitdistrplus package (in renv.lock).
@@ -400,48 +426,52 @@ modes:
         # MIXED-POLARITY DATA (ionization_mode: mixed)
         #   polarity_column: the feature-annotation column giving each
         #     feature's polarity, as an ion label ending in its charge sign
-        #     ([M+H]+1, [M-2H]2-) or the word positive/negative. Required by
-        #     both engines; a missing or unreadable value stops the stage.
-        #   Default engine: ONE joint analysis of both polarities.
-        #   Python engine:  one run per polarity, and it also needs
-        #     positive_mode: pos_default (8 ion forms) | positive (25 ion forms).
+        #     ([M+H]+1, [M-2H]2-) or the word positive/negative. A missing or
+        #     unreadable value stops the stage. Both polarities form ONE joint
+        #     analysis.
         # polarity_column: "Reference Ion"   # <-- YOUR DATA
-        # positive_mode: positive            # python engine only
 
-        # PYTHON ENGINE (engine: python) needs the pinned venv instead:
-        # `make mummichog-venv`, then
-        # `export MUMMICHOG_PYTHON="$(pwd)/envs/mummichog/bin/python"`.
-        # It can run without a model on its built-in HUMAN model.
-
-        # Optional, default engine only (MetaboAnalyst defaults shown):
+        # Optional (MetaboAnalyst defaults shown):
         # rt_frac: 0.02          # RT tolerance = max(RT) * rt_frac; rank tolerance = n * rt_frac
         # min_pathway_size: 3    # pathways with fewer model compounds are not tested
 
         # Require a primary ion (M+H[+] / M-H[-]) before accepting a metabolite
-        # prediction, which reduces noise from irrelevant adducts. true is both
-        # engines' default; false allows non-primary adducts.
+        # prediction, which reduces noise from irrelevant adducts. true is the
+        # default; false allows non-primary adducts.
         force_primary_ion: true
 
         # GSEA on the same compounds and pathways as the mummichog ORA, in
         # addition to it. It uses the full ranked list (no p-value cutoff).
-        # Needs fgsea and a readable model (model_ref / model_json); with the
-        # python engine's built-in human model it is skipped with a message.
-        # On by default when mummichog is enabled; false runs the ORA alone.
+        # Needs fgsea. On by default when mummichog is enabled; false runs the ORA alone.
         gsea_enabled: true
 
-        # GSEA settings. All four are optional and commented out on purpose:
-        # the values shown are the MetaboAnalystR defaults, and overriding any
-        # of them is a methodological deviation that the result records.
+        # GSEA method. Leave unset for the default, "fgsea": standard
+        # fgsea::fgsea() (adaptive multilevel p-values, the same call as the
+        # other omics' GSEA) on the signed EmpiricalCompound scores, every EC
+        # at its own ranking position. "metaboanalyst_legacy" is the earlier
+        # MetaboAnalyst-compatible GSEA; it has known defects (hit weights that
+        # are not the hits' own, and ES = 0 for pathways holding ECs with equal
+        # scores) and exists ONLY to reproduce results reported with it. It
+        # warns when used, and any other value stops the run.
+        # gsea_method: metaboanalyst_legacy
+
+        # GSEA settings. All optional and commented out on purpose; the values
+        # shown are the defaults (MetaboAnalystR's). With the legacy method,
+        # overriding one is recorded as a deviation from the reference.
         # gsea_seed is NOT the project seed above.
-        # gsea_permutations: 100
         # gsea_seed: 123
         # gsea_min_size: 1
         # gsea_max_size: .inf
+        #
+        # gsea_permutations belongs to gsea_method: metaboanalyst_legacy ONLY
+        # (default 100, that method's number of permutations). The default
+        # method has no permutation count to set, and setting this key with it
+        # (while gsea_enabled is true) stops the run instead of being ignored
+        # or given another meaning.
+        # gsea_permutations: 100
 
-        # Metabolic model (precedence: model_ref > model_json > built-in human).
-        # Required by the default engine. The built-in model belongs to the
-        # python engine and is HUMAN ONLY: a non-human `organism` with no
-        # custom model is refused, not run against human pathways.
+        # Metabolic model (precedence: model_ref > model_json). Required: there
+        # is no built-in model. Use a model for your organism.
         #
         #   model_ref  a published model fetched by URL and verified against its
         #              sha256, then cached under envs/mummichog-models/<sha256>.json.

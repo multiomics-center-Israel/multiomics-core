@@ -1,24 +1,3 @@
-#' Auto-generate all pairwise contrasts from metadata
-#' @param meta    data.frame with sample metadata
-#' @param group_col character, column name defining biological groups
-#' @return data.frame with Contrast_name, Factor, Numerator, Denominator
-auto_generate_contrasts <- function(meta, group_col) {
-    lvls <- sort(unique(as.character(meta[[group_col]])))
-    lvls <- lvls[!is.na(lvls) & nzchar(lvls)]
-    if (length(lvls) < 2) stop("Cannot auto-generate contrasts: fewer than 2 groups in '", group_col, "'.")
-    pairs <- combn(lvls, 2)
-    df <- data.frame(
-        Contrast_name = apply(pairs, 2, function(p) paste0(p[1], "_vs_", p[2])),
-        Factor        = group_col,
-        Numerator     = pairs[1, ],
-        Denominator   = pairs[2, ],
-        stringsAsFactors = FALSE
-    )
-    message(sprintf("Auto-generated %d pairwise contrast(s) from '%s': %s",
-                    nrow(df), group_col, paste(df$Contrast_name, collapse = ", ")))
-    df
-}
-
 #' Generate one contrast per non-control level, each against the control
 #'
 #' Used by the "limma_percontrast" DE method: every other level of `group_col` is
@@ -61,7 +40,12 @@ auto_generate_control_contrasts <- function(meta, group_col, control) {
 #' @param inputs  output of load_proteomics_inputs()
 #' @param config  full config
 #' @param verbose logical
-#' @return list(method, runs, runs_de_tables, summary_df, de_model)
+#' @return list(method, imputations, runs, runs_de_tables, summary_df,
+#'   de_model, contrasts); limma also returns batch_design. \code{contrasts} is
+#'   the contrast table the DE step used: the supplied one, or the one it
+#'   generated (pairwise, or each condition against the control for
+#'   \code{limma_percontrast}). On the pre-computed route it is set by
+#'   \code{load_precomputed_proteomics_de()}.
 mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
     assert_pre_contract(pre, stage = "proteomics")
 
@@ -77,15 +61,17 @@ mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
         return(load_precomputed_proteomics_de(config, contrasts_df = inputs$contrasts))
     }
 
-    # Auto-generate contrasts if not provided
+    # ---- choose DE method ----
+    method <- cfg$de$method %||% "limma"
+
+    # Auto-generate contrasts if not provided. limma_percontrast builds its own
+    # control-referenced set below, so pairwise contrasts are not generated for
+    # it only to be replaced.
     contrasts_df <- inputs$contrasts
-    if (is.null(contrasts_df)) {
+    if (is.null(contrasts_df) && !identical(method, "limma_percontrast")) {
         group_col <- cfg$effects$color %||% "Condition"
         contrasts_df <- auto_generate_contrasts(pre$meta, group_col)
     }
-
-    # ---- choose DE method ----
-    method <- cfg$de$method %||% "limma"
 
     # pre$expr_filt is the measured matrix and is never batch-corrected, so it is
     # the DE input in modes "covariate" and "none". legacy_corrected reproduces
@@ -156,7 +142,8 @@ mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
             runs_de_tables = runs_de_tables,
             summary_df = summary_df,
             de_model = runs[[1]]$fit2,
-            batch_design = batch_design
+            batch_design = batch_design,
+            contrasts = contrasts_df
         ))
     }
 
@@ -202,7 +189,8 @@ mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
             runs = runs,
             runs_de_tables = runs_de_tables,
             summary_df = summary_df,
-            de_model = NULL
+            de_model = NULL,
+            contrasts = contrasts_df
         ))
     }
 
@@ -233,7 +221,8 @@ mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
             runs = runs,
             runs_de_tables = runs_de_tables,
             summary_df = summary_df,
-            de_model = NULL
+            de_model = NULL,
+            contrasts = contrasts_df
         ))
     }
 
@@ -262,7 +251,8 @@ mod_proteomics_de <- function(pre, inputs, config, verbose = FALSE) {
             runs = runs,
             runs_de_tables = runs_de_tables,
             summary_df = summary_df,
-            de_model = NULL
+            de_model = NULL,
+            contrasts = contrasts_df
         ))
     }
 

@@ -1,7 +1,9 @@
 # tests/testthat/test-proteomics-batch-pca.R
 #
 # The before/after batch-correction PCA (issue #354):
-# mod_proteomics_batch_pca() and select_shared_pca_features(), both in
+# mod_proteomics_batch_pca() and select_shared_pca_features(), and the Shiny
+# payload's batch_qc block built from the same panels
+# (mod_proteomics_batch_qc_payload()), all in
 # R/modules/proteomics/01b_mod_batch_correction.R, loaded by helper.R.
 #
 # All data here is synthetic. The "correction" is faked by subtracting the
@@ -89,4 +91,123 @@ test_that("a correction that ran writes the four-panel PNG", {
                                     "PCA_batch_before_after.png"))
     expect_true(file.exists(res))
     expect_gt(file.size(res), 0)
+})
+
+# --- Shiny payload: batch_qc --------------------------------------------------
+
+test_that("the panel builder returns the report's four plots, uncorrected first", {
+    fx <- make_batch_pca_fixture()
+    cfg <- fx$config$modes$proteomics
+    panels <- build_proteomics_batch_pca_panels(fx$pre_raw, fx$pre, cfg)
+
+    expect_identical(
+        vapply(panels, function(p) p$labels$title, character(1)),
+        c("Uncorrected — by Condition", "Batch-corrected — by Condition",
+          "Uncorrected — by pair_no", "Batch-corrected — by pair_no"))
+    expect_identical(proteomics_batch_pca_panel_columns(cfg, "pair_no"),
+                     data.frame(column = c("Condition", "pair_no"),
+                                label = c("Condition", "pair_no"),
+                                stringsAsFactors = FALSE))
+})
+
+test_that("proteomics_de_batch_treatment reads what was fitted", {
+    with_bc <- function(...) list(batch_correction = list(method = "combat",
+                                                          batch_col = "pair_no", ...))
+    batch_design <- list(notes = character(0))
+
+    expect_identical(
+        proteomics_de_batch_treatment(list(method = "limma", batch_design = batch_design),
+                                      with_bc()),
+        list(fitted = TRUE, input = "uncorrected", batch_covariate = TRUE))
+    expect_identical(
+        proteomics_de_batch_treatment(list(method = "limma"), with_bc(de_mode = "none")),
+        list(fitted = TRUE, input = "uncorrected", batch_covariate = FALSE))
+    expect_identical(
+        proteomics_de_batch_treatment(list(method = "limma"),
+                                      with_bc(de_mode = "legacy_corrected")),
+        list(fitted = TRUE, input = "corrected", batch_covariate = FALSE))
+
+    # Fitted outside the pipeline: the config of this run says nothing about
+    # it, whatever de_mode it resolves to.
+    not_fitted <- list(fitted = FALSE, input = NA_character_, batch_covariate = NA)
+    expect_identical(
+        proteomics_de_batch_treatment(list(method = "precomputed"),
+                                      with_bc(de_mode = "legacy_corrected")),
+        not_fitted)
+    expect_identical(proteomics_de_batch_treatment(NULL, with_bc()), not_fitted)
+})
+
+test_that("mod_proteomics_batch_qc_payload is NULL when no correction ran", {
+    fx <- make_batch_pca_fixture()
+    # Configured, but the runtime record says it did not run.
+    fx$pre$batch_corrected <- NULL
+    expect_null(mod_proteomics_batch_qc_payload(fx$pre_raw, fx$pre, NULL, fx$config, NULL))
+})
+
+test_that("mod_proteomics_batch_qc_payload adds the uncorrected side and repeats nothing", {
+    skip_if_not_installed("pheatmap")
+    skip_if_not_installed("plotly")
+    fx <- make_batch_pca_fixture()
+    cfg <- fx$config$modes$proteomics
+    corrected <- fx$pre$expr_imp_single
+    # The two QC objects the payload reads, as mod_proteomics_qc_pre() builds them.
+    qc_pre <- list(plots = list(
+        dist_heatmap = build_proteomics_dist_heatmap(corrected, fx$pre$meta, cfg),
+        pca_3d       = qc_pca_3d(corrected, fx$pre$meta, cfg)
+    ))
+    de_res <- list(method = "limma", batch_design = list(notes = character(0)))
+
+    bq <- mod_proteomics_batch_qc_payload(fx$pre_raw, fx$pre, de_res, fx$config, qc_pre)
+
+    expect_true(validate_batch_qc_payload(bq))
+    expect_identical(bq$method, "combat")
+    expect_identical(bq$batch_cols, "pair_no")
+    expect_identical(bq$group_col, NA_character_)
+    expect_true(bq$qc_keys_corrected)
+    expect_identical(bq$de, list(fitted = TRUE, input = "uncorrected", batch_covariate = TRUE))
+
+    expect_identical(vapply(bq$figures$pca, `[[`, character(1), "column"),
+                     c("Condition", "pair_no"))
+    expect_null(bq$figures$top_de_hm)
+    # The corrected side is the object QC already drew, not a second drawing.
+    expect_identical(bq$figures$samples_hm$corrected, qc_pre$plots$dist_heatmap)
+    expect_true(inherits(bq$figures$samples_hm$uncorrected, "pheatmap"))
+
+    # The canonical keys hold the corrected values; they are not copied here.
+    expect_true(all(vapply(bq$corrected, is.null, logical(1))))
+    expect_identical(bq$uncorrected$expr_norm, fx$pre_raw$expr_imp_single)
+    expect_equal(
+        bq$uncorrected$pca_object$sdev,
+        attr(qc_pca_scatter(fx$pre_raw$expr_imp_single, fx$pre$meta, cfg), "pca_result")$sdev)
+    expect_true(inherits(bq$uncorrected$pca_3d, "plotly"))
+})
+
+test_that("an uncorrected figure is built only when QC drew its corrected side", {
+    fx <- make_batch_pca_fixture()
+    bq <- mod_proteomics_batch_qc_payload(fx$pre_raw, fx$pre, list(method = "precomputed"),
+                                          fx$config, list(plots = list()))
+
+    expect_true(validate_batch_qc_payload(bq))
+    expect_null(bq$figures$samples_hm)
+    expect_null(bq$uncorrected$pca_3d)
+    expect_true(inherits(bq$uncorrected$pca_object, "prcomp"))
+    expect_identical(bq$de, list(fitted = FALSE, input = NA_character_, batch_covariate = NA))
+})
+
+test_that("the proteomics exports wait for the batch-QC objects", {
+    skip_if_not_installed("targets")
+    withr::local_package("targets")
+    targets_list <- pipe_proteomics()
+    names(targets_list) <- vapply(targets_list, function(t) t$settings$name, character(1))
+    # $command$deps is internal; fall back to the symbols of the command.
+    deps_of <- function(tgt) {
+        deps <- tgt$command$deps
+        if (length(deps) > 0) return(deps)
+        unlist(lapply(as.list(tgt$command$expr), all.vars))
+    }
+    expect_true("prot_batch_qc_obj" %in% deps_of(targets_list$prot_exports))
+    expect_true(all(c("prot_pre_raw", "prot_pre", "prot_de_res", "prot_qc_pre_obj") %in%
+                    deps_of(targets_list$prot_batch_qc_obj)))
+    # An R object, not a file: the payload reads it, nothing tracks it on disk.
+    expect_false(identical(targets_list$prot_batch_qc_obj$settings$format, "file"))
 })

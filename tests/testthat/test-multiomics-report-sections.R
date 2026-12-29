@@ -65,7 +65,11 @@ test_that("each whole-section switch is read and gates its heading", {
 test_that("RNA-protein tabs appear only with results, otherwise one top-level note", {
     src <- template_lines()
     headings <- static_headings(src)
-    for (h in c("Concordance Distribution", "DE Scatter (All Contrasts)",
+    # The per-gene expression-correlation histogram is not shown: it tracks
+    # between-sample differences rather than the contrast.
+    expect_false(any(grepl("Concordance Distribution", src, fixed = TRUE)))
+    expect_false(any(grepl("rna_protein_concordance.png", src, fixed = TRUE)))
+    for (h in c("DE Scatter (All Contrasts)",
                 "Per-Contrast DE Details", "Top Proteins by RNA Agreement")) {
         expect_false(any(grepl(h, headings, fixed = TRUE)), info = h)
         # Per-contrast details need a contrast with files, the rest the results.
@@ -75,11 +79,14 @@ test_that("RNA-protein tabs appear only with results, otherwise one top-level no
     }
     expect_true(any(grepl('`r if (has_rna_prot && show_translation_eff) "## Translation Efficiency',
                           src, fixed = TRUE)))
-    # Without results: the same top-level heading, no tabset, and one note that
-    # says whether the RNA layer is missing or the analysis produced nothing.
+    # With an RNA layer but no results: the heading without a tabset and one
+    # note. Without an RNA layer: no section at all, heading and rule included.
     expect_true(any(grepl(paste0('`r if (has_rna_prot) "# RNA-Protein Correlation {.tabset}" ',
-                                 'else "# RNA-Protein Correlation"`'), src, fixed = TRUE)))
-    expect_true(any(grepl("rna-prot-note, eval=!has_rna_prot", src, fixed = TRUE)))
+                                 'else if (has_transcriptomics) "# RNA-Protein Correlation"`'),
+                          src, fixed = TRUE)))
+    expect_true(any(grepl("rna-prot-note, eval=has_transcriptomics && !has_rna_prot", src, fixed = TRUE)))
+    expect_true(any(grepl('`r if (has_transcriptomics) "---"`', src, fixed = TRUE)))
+    expect_false(any(grepl("this study has no RNA-seq layer", src, fixed = TRUE)))
     expect_false(any(grepl("## RNA-Protein Analyses", src, fixed = TRUE)))
 })
 
@@ -94,6 +101,19 @@ test_that("a single-contrast run gets one tab, not a combined and a per-contrast
         expect_length(line, 1)
         expect_true(grepl("!single_contrast", line, fixed = TRUE), info = chunk)
     }
+})
+
+test_that("the pairwise MultiGSEA figures are off unless set to true", {
+    section_cfg <- list()
+    expect_false(isTRUE(section_cfg[["multigsea_pairwise"]]))
+    section_cfg <- list(multigsea_pairwise = FALSE)
+    expect_false(isTRUE(section_cfg[["multigsea_pairwise"]]))
+    section_cfg <- list(multigsea_pairwise = TRUE)
+    expect_true(isTRUE(section_cfg[["multigsea_pairwise"]]))
+    cfg <- yaml::read_yaml(file.path(root_dir, "config", "templates",
+                                     "multiomics_config.yaml"))
+    sections <- (cfg$modes$multiomics$report %||% list())$sections %||% list()
+    expect_false(isTRUE(sections[["multigsea_pairwise"]]))
 })
 
 test_that("the shipped config template leaves the new switches on", {
@@ -616,16 +636,54 @@ test_that("the loadings legends stay within 100 words with their caveat", {
     expect_lte(n_words(paste(ora$text, caveat)), 100)
 })
 
-test_that("the DIABLO variable and interactive loadings plots are gone", {
+test_that("the DIABLO variable, interactive loadings and latent-space plots are gone", {
     src <- paste(template_lines(), collapse = "\n")
     for (gone in c("diablo_variable_plot", "diablo-variable-plot", "diablo-variable-legend",
                    "diablo_loadings_interactive", "diablo-loadings-interactive",
+                   "diablo_feature_heatmap_latent", "Latent Space Distance",
                    "Interactive Loadings Plot")) {
         expect_false(grepl(gone, src, fixed = TRUE), info = gone)
     }
     diablo <- readLines(file.path(root_dir, "R", "domain", "multiomics",
                                   "04_integration_diablo.R"), warn = FALSE)
     expect_false(any(grepl("plotVar|plot_diablo_loadings_interactive", diablo)))
+})
+
+# ---- DIABLO wording (ADR 0005) -----------------------------------------------
+
+test_that("the DIABLO text describes the non-sparse model and claims no DA evidence", {
+    src <- template_lines()
+    joined <- paste(src, collapse = "\n")
+    # Methods: the main model is block.plsda; only the separate stability
+    # analysis uses block.splsda, so the report must not call DIABLO sparse.
+    start <- grep('if ("DIABLO" %in% methods) {', src, fixed = TRUE)
+    expect_length(start, 1)
+    end <- start + which(grepl("step_num <- step_num + 1", src[start:length(src)], fixed = TRUE))[1] - 1
+    methods_txt <- paste(src[start:end], collapse = " ")
+    expect_false(grepl("sparse PLS-DA", methods_txt, fixed = TRUE))
+    expect_match(methods_txt, "non-sparse", fixed = TRUE)
+    expect_match(methods_txt, "block.plsda", fixed = TRUE)
+    expect_match(methods_txt, "not differential-abundance evidence", fixed = TRUE)
+
+    legends <- legend_calls(src)$text
+    sample <- legends[grepl("^DIABLO sample scores plot", legends)]
+    expect_length(sample, 1)
+    expect_match(sample, "does not demonstrate a reliable or predictive biomarker panel", fixed = TRUE)
+
+    circos <- legends[grepl("^DIABLO circos plot", legends)]
+    expect_length(circos, 1)
+    expect_false(grepl("absolute Pearson correlation above the cutoff", circos, fixed = TRUE))
+    expect_false(grepl("bar heights show DIABLO loading magnitude", circos, fixed = TRUE))
+    expect_match(circos, "component-derived associations", fixed = TRUE)
+    expect_match(circos, "do not show regulatory or causal relationships", fixed = TRUE)
+
+    # The top-feature tables say how they are ranked and what they are not.
+    expect_match(joined, "Top DIABLO features are ranked by absolute loading", fixed = TRUE)
+    expect_match(joined, "it is not a significance test, differential-abundance evidence or a validated biomarker",
+                 fixed = TRUE)
+    # The existing loadings-enrichment caveat stays.
+    expect_match(joined, "the FDR is not an independent, confirmatory error rate for a condition effect",
+                 fixed = TRUE)
 })
 
 # ---- figures dropped on request --------------------------------------------
@@ -664,10 +722,15 @@ test_that("the pairwise MultiGSEA figures show whenever there is no per-contrast
     expect_true(grepl('pattern = "^multigsea_.*\\\\.png$",\n                                         recursive = TRUE)) > 0',
                       joined, fixed = TRUE))
     expect_false(grepl('list.dirs(file.path(multigsea_dir, "per_contrast")', joined, fixed = TRUE))
-    expect_true(grepl("show_mg_per_contrast <- has_multigsea && has_mg_per_contrast && !single_contrast",
+    expect_true(grepl(paste0("show_mg_per_contrast <- show_multigsea_pairwise && has_multigsea && ",
+                             "has_mg_per_contrast &&\n    !single_contrast"),
                       joined, fixed = TRUE))
-    expect_true(grepl("show_mg_top_pairs <- has_multigsea && !show_mg_per_contrast",
+    expect_true(grepl("show_mg_top_pairs <- show_multigsea_pairwise && has_multigsea && !show_mg_per_contrast",
                       joined, fixed = TRUE))
+    # The pairwise figures are off unless a project asks for them.
+    expect_true(grepl('show_multigsea_pairwise <- isTRUE(section_cfg[["multigsea_pairwise"]])',
+                      joined, fixed = TRUE))
+    expect_false(grepl('show_section("multigsea_pairwise")', joined, fixed = TRUE))
     expect_true(grepl('`r if (show_mg_top_pairs) combined_tab(2, "All Contrasts (Pooled)")`',
                       joined, fixed = TRUE))
     expect_true(grepl('`r if (show_mg_per_contrast) "## Per-Contrast MultiGSEA {.tabset .unnumbered}"`',

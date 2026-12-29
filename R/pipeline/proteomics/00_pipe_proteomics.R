@@ -2,15 +2,17 @@
 pipe_proteomics <- function(skip_outputs = FALSE) {
   # ---- Core targets — always needed (multiomics depends on these) ----
   targets <- list(
-    # ---- output dir (create once, targets tracks it as a file path) ----
+    # ---- output dir ----
+    # An ordinary value, not format = "file": the targets below write into
+    # this folder, so tracking its contents would rerun everything downstream
+    # on each run. A target's own output files are tracked by that target.
     tar_target(
       prot_out_dir,
       {
         d <- get_mode_out_dir(run_dir, "proteomics")
         ensure_dir(d)
         d
-      },
-      format = "file"
+      }
     ),
     
     # ---- declare input files as file targets (so changes retrigger) ----
@@ -31,7 +33,17 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           if (nzchar(cfg$files$sample_map %||% ""))
             paths <- c(paths, resolve_raw_path(config, cfg$files$sample_map))
         }
-        paths
+        # Pre-computed DE tables are read by load_precomputed_proteomics_de()
+        # (one file per contrast, or one wide file). Untracked, editing one
+        # would leave prot_de_res -- and every result and bundle built from
+        # it -- looking up to date with the old values.
+        de_tables <- unlist(cfg$files$de_table)
+        for (rel in de_tables) {
+          if (is.character(rel) && nzchar(rel)) {
+            paths <- c(paths, resolve_raw_path(config, rel))
+          }
+        }
+        unique(paths)
       },
       format = "file"
     ),
@@ -132,6 +144,20 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
       
+      # ---- Before/after batch-correction figures as R objects for the Shiny
+      #      payload (NULL unless a correction ran). prot_batch_pca_file writes
+      #      a file only, so its plots cannot be read from it. ----
+      tar_target(
+        prot_batch_qc_obj,
+        mod_proteomics_batch_qc_payload(
+          pre_raw    = prot_pre_raw,
+          pre        = prot_pre,
+          de_res     = prot_de_res,
+          config     = config,
+          qc_pre_obj = prot_qc_pre_obj
+        )
+      ),
+
       # ---- unified exports (TSV, Excel, Shiny payload) ----
       tar_target(
         prot_exports,
@@ -142,7 +168,8 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
           config         = config,
           qc_pre_obj     = prot_qc_pre_obj,
           clustering_res = prot_clustering_obj,
-          out_dir        = prot_out_dir
+          out_dir        = prot_out_dir,
+          batch_qc       = prot_batch_qc_obj
         )
       ),
       
@@ -158,22 +185,44 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
 
+      # ---- Omics bundle: this run's finished scientific objects
+      #      (preprocessing, DE with its imputations, enrichment), packaged for
+      #      later integration (R/core/20_omics_bundle.R). Written next to the
+      #      Results_<name>_<round> folder, as <paths.out>/bundles/proteomics/<id>/,
+      #      where a rerun of the round does not overwrite it. A leaf: nothing
+      #      reads it, so it cannot change any analysis, report or output.
+      #
+      #      Same contract as rna_bundle: complete when its scientific inputs
+      #      are available and its own integrity checks pass. It does not wait
+      #      for the reporting targets and does not certify them. error =
+      #      "continue": a failed bundle write is recorded as an errored target
+      #      without stopping reporting, nothing is published (staged write,
+      #      checksums last), the target is retried on the next tar_make(), and
+      #      run.R reports it, since tar_make() returns normally in that case. ----
+      tar_target(
+        prot_bundle,
+        write_omics_bundle(
+          parts      = build_proteomics_bundle_parts(
+            pre                = prot_pre,
+            de_res             = prot_de_res,
+            pathway_res        = prot_pathway_res,
+            pathway_pooled_res = prot_pathway_pooled_res,
+            config             = config
+          ),
+          info       = omics_bundle_info(config, "proteomics"),
+          root       = dirname(get_run_out_dir(config)),
+          provenance = bundle_provenance()
+        ),
+        format = "file",
+        error  = "continue"
+      ),
+
       # ---- PPI network analysis ----
       tar_target(
         prot_ppi_res,
         mod_proteomics_ppi(
           de_res  = prot_de_res,
           pre     = prot_pre,
-          config  = config,
-          out_dir = prot_out_dir
-        )
-      ),
-      
-      # ---- Protein domain analysis ----
-      tar_target(
-        prot_domain_res,
-        mod_proteomics_domain_analysis(
-          de_res  = prot_de_res,
           config  = config,
           out_dir = prot_out_dir
         )
@@ -206,30 +255,15 @@ pipe_proteomics <- function(skip_outputs = FALSE) {
         )
       ),
       
-      # ---- AI commentary ----
-      tar_target(
-        prot_commentary_file,
-        {
-          force(prot_qc_post_obj)
-          force(prot_pathway_res)
-          force(prot_ppi_res)
-          force(prot_adv_stats)
-          force(prot_exec_summary)
-          mod_proteomics_commentary(prot_de_res, prot_qc_pre_obj, config, prot_out_dir)
-        },
-        format = "file"
-      ),
-      
       # Proteomics HTML report
       tar_target(
         prot_report,
         {
+          force(prot_qc_post_obj)
           force(prot_pathway_res)
           force(prot_pathway_pooled_res)
           force(prot_ppi_res)
-          force(prot_domain_res)
           force(prot_adv_stats)
-          force(prot_commentary_file)
           force(prot_exec_summary)
           force(prot_exports)
           force(prot_batch_pca_file)

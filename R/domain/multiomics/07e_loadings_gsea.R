@@ -224,8 +224,7 @@ mofa_weight_entries <- function(mofa_results, n_factors = 3L) {
 loadings_sample_conditions <- function(harmonization_res, config) {
     mae <- harmonization_res$mae
     if (is.null(mae)) return(NULL)
-    cond_col <- config$modes$multiomics$condition_column %||%
-                config$design$condition_column %||% "condition"
+    cond_col <- resolve_multiomics_condition_column(config)
     cd <- as.data.frame(SummarizedExperiment::colData(mae))
     if (!cond_col %in% names(cd)) return(NULL)
     stats::setNames(as.character(cd[[cond_col]]), rownames(cd))
