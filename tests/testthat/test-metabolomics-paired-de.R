@@ -392,7 +392,9 @@ test_that("dupcor estimates equal feature-wise GLS on unbalanced, partly missing
     r <- y - x %*% beta
     sigma <- sqrt(drop(t(r) %*% vi %*% r) / (length(y) - ncol(x)))
     expect_equal(unname(fit$coefficients[f, 2]), beta[2], tolerance = 1e-8, info = f)
-    expect_equal(unname(fit$stdev.unscaled[f, 2] * fit$sigma[f]),
+    # limma's sigma is an unnamed vector, so it is indexed by row position.
+    row <- match(f, rownames(fit$coefficients))
+    expect_equal(unname(fit$stdev.unscaled[f, 2] * fit$sigma[row]),
                  sigma * sqrt(xtvx_inv[2, 2]), tolerance = 1e-8, info = f)
     expect_equal(tbl$logFC[tbl$feature_id == f], beta[2], tolerance = 1e-8, info = f)
   }
