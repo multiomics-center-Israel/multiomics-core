@@ -236,3 +236,182 @@ test_that("config validation applies the pairing rules with the preprocessing's 
   cfg$files$de_table <- "de_B_vs_A.tsv"
   expect_error(validate_metabolomics_config(cfg), "pre-computed DE tables")
 })
+
+
+# ---- paired limma with the subject as a random block ------------------------
+
+paired_dupcor_config <- function(...) {
+  cfg <- paired_metab_config("limma", ...)
+  cfg$modes$metabolomics$de$pairing_model <- "duplicate_correlation"
+  cfg
+}
+
+test_that("pairing_model 'fixed_effect' is the default and changes nothing", {
+  pre <- paired_metab_pre()
+  base <- run_paired_metab(paired_metab_config("limma"), pre)
+  cfg  <- paired_metab_config("limma")
+  cfg$modes$metabolomics$de$pairing_model <- "fixed_effect"
+  expect_equal(run_paired_metab(cfg, pre), base)
+  expect_identical(base$pairing$model, "fixed_effect")
+  expect_null(base$pairing$correlation)
+  # The paired tests have no model to choose.
+  expect_null(run_paired_metab(paired_metab_config("t_test"), pre)$pairing$model)
+})
+
+test_that("duplicate_correlation is limma ~ condition with the subject as a random block", {
+  pre <- paired_metab_pre()
+  res <- run_paired_metab(paired_dupcor_config(), pre)
+  b   <- paired_metab_bio(pre)
+
+  # By hand: cell-means design, one consensus correlation, contrasts.fit (exact
+  # here: no value is missing).
+  design <- stats::model.matrix(~ 0 + b$condition)
+  colnames(design) <- levels(b$condition)
+  dc  <- limma::duplicateCorrelation(b$mat, design, block = b$block)
+  fit <- limma::lmFit(b$mat, design, block = b$block,
+                      correlation = dc$consensus.correlation)
+  cm  <- limma::makeContrasts(contrasts = paired_expressions, levels = design)
+  fit <- limma::eBayes(limma::contrasts.fit(fit, cm))
+  for (i in seq_along(paired_expressions)) {
+    tt  <- limma::topTable(fit, coef = i, number = Inf, sort.by = "none")
+    tbl <- res$de_tables[[paired_contrasts$Contrast_name[i]]]
+    expect_equal(tbl$feature_id, rownames(b$mat))
+    expect_equal(tbl$logFC, tt$logFC, tolerance = 1e-8, info = paired_expressions[i])
+    expect_equal(tbl$P.Value, tt$P.Value, tolerance = 1e-8, info = paired_expressions[i])
+    expect_equal(tbl$adj.P.Val, tt$adj.P.Val, tolerance = 1e-8, info = paired_expressions[i])
+  }
+
+  expect_true(res$paired)
+  expect_identical(res$pairing$model, "duplicate_correlation")
+  expect_equal(res$pairing$correlation$consensus, dc$consensus.correlation)
+  expect_identical(res$pairing$correlation$n_blocks, 6L)
+  expect_named(res$pairing$correlation$feature_quantiles,
+               c("q10", "q25", "q50", "q75", "q90"))
+  expect_identical(res$pairing$per_contrast$subjects_in_both, c(6L, 6L))
+  expect_null(res$de_model)
+  expect_identical(res$de_input$fold_change_from, "expr_unscaled")
+})
+
+test_that("with complete pairs both limma models give the same fold change", {
+  pre <- paired_metab_pre()
+  fx <- run_paired_metab(paired_metab_config("limma"), pre)
+  dc <- run_paired_metab(paired_dupcor_config(), pre)
+  for (lab in paired_contrasts$Contrast_name) {
+    expect_equal(dc$de_tables[[lab]]$logFC, fx$de_tables[[lab]]$logFC, tolerance = 1e-8,
+                 info = lab)
+  }
+})
+
+test_that("a feature that cannot estimate a contrast is not tested", {
+  pre <- paired_metab_pre()
+  b_samples <- pre$meta$sample_id[pre$meta$grp == "B"]
+  pre$expr_unscaled["m2", b_samples] <- NA
+  # limma warns "Partial NA coefficients" for m2, once per contrast fit.
+  res <- suppressWarnings(run_paired_metab(paired_dupcor_config(), pre))
+  tbl <- res$de_tables$week4_vs_base
+  expect_true(is.na(tbl$P.Value[tbl$feature_id == "m2"]))
+  expect_true(is.na(tbl$logFC[tbl$feature_id == "m2"]))
+  expect_false(anyNA(tbl$P.Value[tbl$feature_id != "m2"]))
+  # m2 is still tested where both of its groups were measured.
+  expect_false(is.na(res$de_tables$week8_vs_base$P.Value[tbl$feature_id == "m2"]))
+})
+
+test_that("duplicate_correlation is refused where it has no meaning", {
+  cfg <- paired_dupcor_config()$modes$metabolomics
+  expect_identical(metab_de_pairing(cfg, "log2")$model, "duplicate_correlation")
+
+  t_cfg <- cfg
+  t_cfg$de$method <- "t_test"
+  expect_error(metab_de_pairing(t_cfg, "log2"), "is a limma model")
+
+  unpaired <- cfg
+  unpaired$de$paired <- FALSE
+  expect_error(metab_de_pairing(unpaired, "log2"), "de\\$paired is not true")
+
+  unknown <- cfg
+  unknown$de$pairing_model <- "random"
+  expect_error(metab_de_pairing(unknown, "log2"), "must be 'fixed_effect' or")
+})
+
+test_that("the dupcor engine stops when there is no correlation to estimate", {
+  mat <- matrix(c(1, 2, 3, 4, 2, 3, 4, 6), nrow = 2, byrow = TRUE,
+                dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
+  cond <- c("A", "A", "B", "B")
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, c("S1", "S2", "S3", "S4"),
+                                          "B - A", "B_vs_A"),
+               "every subject has a single sample")
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, rep("S1", 4), "B - A", "B_vs_A"),
+               "every sample has the same subject ID")
+})
+
+test_that("the dupcor engine refuses subjects the conditions already separate", {
+  # One subject per condition: limma zeroes the correlation with a warning, and
+  # before this check the run went on as an unpaired fit reported as blocked.
+  mat <- withr::with_seed(3, matrix(rnorm(10 * 6), nrow = 10,
+                                    dimnames = list(paste0("f", 1:10), paste0("s", 1:6))))
+  cond <- rep(c("A", "B"), each = 3)
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, rep(c("S1", "S2"), each = 3),
+                                          "B - A", "B_vs_A"),
+               "already tell every subject apart")
+  # The pairing column set to the condition itself is the same case.
+  expect_error(fit_dupcor_limma_contrasts(mat, cond, cond, "B - A", "B_vs_A"),
+               "already tell every subject apart")
+})
+
+test_that("dupcor estimates equal feature-wise GLS on unbalanced, partly missing data", {
+  # Unbalanced: S1-S3 in both groups, S4 a singleton in A, S5 twice in B only.
+  cond  <- c("A", "A", "A", "A", "B", "B", "B", "B", "B")
+  block <- c("S1", "S2", "S3", "S4", "S1", "S2", "S3", "S5", "S5")
+  n_feat <- 20
+  mat <- withr::with_seed(11, {
+    subj <- stats::rnorm(5)[match(block, paste0("S", 1:5))]
+    matrix(rep(subj, each = n_feat) + stats::rnorm(n_feat * 9) +
+             rep(ifelse(cond == "B", 0.8, 0), each = n_feat),
+           nrow = n_feat,
+           dimnames = list(paste0("f", seq_len(n_feat)), paste0("s", 1:9)))
+  })
+  mat["f2", "s1"] <- NA               # partly observed, still estimable
+  mat["f3", c(2:4, 6:9)] <- NA        # one sample per group: no residual df
+  res <- fit_dupcor_limma_contrasts(mat, cond, block, "B - A", "B_vs_A")
+  rho <- res$correlation$consensus
+  fit <- res$fits$B_vs_A
+  tbl <- res$de_tables$B_vs_A
+
+  # Independent generalized least squares with the recorded correlation.
+  x_all <- cbind(1, as.numeric(cond == "B"))
+  for (f in setdiff(rownames(mat), "f3")) {
+    obs <- !is.na(mat[f, ])
+    x <- x_all[obs, , drop = FALSE]
+    y <- mat[f, obs]
+    b <- block[obs]
+    v <- outer(b, b, function(i, j) ifelse(i == j, rho, 0))
+    diag(v) <- 1
+    vi <- solve(v)
+    xtvx_inv <- solve(t(x) %*% vi %*% x)
+    beta <- xtvx_inv %*% t(x) %*% vi %*% y
+    r <- y - x %*% beta
+    sigma <- sqrt(drop(t(r) %*% vi %*% r) / (length(y) - ncol(x)))
+    expect_equal(unname(fit$coefficients[f, 2]), beta[2], tolerance = 1e-8, info = f)
+    # limma's sigma is an unnamed vector, so it is indexed by row position.
+    row <- match(f, rownames(fit$coefficients))
+    expect_equal(unname(fit$stdev.unscaled[f, 2] * fit$sigma[row]),
+                 sigma * sqrt(xtvx_inv[2, 2]), tolerance = 1e-8, info = f)
+    expect_equal(tbl$logFC[tbl$feature_id == f], beta[2], tolerance = 1e-8, info = f)
+  }
+
+  # No residual df: not tested, and left out of the BH adjustment.
+  expect_true(is.na(tbl$P.Value[tbl$feature_id == "f3"]))
+  expect_true(is.na(tbl$adj.P.Val[tbl$feature_id == "f3"]))
+  tested <- tbl$feature_id != "f3"
+  expect_equal(tbl$adj.P.Val[tested],
+               stats::p.adjust(tbl$P.Value[tested], method = "BH"))
+})
+
+test_that("the test name says which paired limma model ran", {
+  expect_match(de_test_name("limma", paired = TRUE, model = "duplicate_correlation"),
+               "random block")
+  expect_identical(de_test_name("limma", paired = TRUE, model = "fixed_effect"),
+                   de_test_name("limma", paired = TRUE))
+  expect_identical(de_test_name("limma", paired = FALSE, model = "duplicate_correlation"),
+                   "limma moderated t-tests")
+})

@@ -156,6 +156,49 @@ blocked_coef_estimable <- function(observed, design, coef_index) {
 }
 
 
+#' Check what a paired limma fit is given and parse its contrasts
+#'
+#' The input rules shared by the paired limma engines: one name per contrast,
+#' unique names, one condition per sample, and contrasts written "B - A" that
+#' compare two groups present.
+#'
+#' @param mat       Numeric matrix (features x samples).
+#' @param condition Condition of each column of \code{mat}.
+#' @param contrasts Character vector of two-group contrasts, e.g. \code{"B - A"}.
+#' @param labels    Contrast names, one per contrast.
+#' @return list(condition = factor with unused levels dropped, groups = list of
+#'   list(numerator, denominator), one per contrast).
+#' @examples
+#' mat <- matrix(1:8, nrow = 2, dimnames = list(c("f1", "f2"), paste0("s", 1:4)))
+#' paired_limma_inputs(mat, c("A", "B", "A", "B"), "B - A", "B_vs_A")$groups
+paired_limma_inputs <- function(mat, condition, contrasts, labels) {
+    if (length(contrasts) == 0 || length(contrasts) != length(labels)) {
+        stop("paired limma DE: expected one name per contrast, got ", length(contrasts),
+             " contrast(s) and ", length(labels), " name(s).")
+    }
+    if (anyNA(labels) || anyDuplicated(labels) > 0) {
+        stop("paired limma DE: contrast names must be unique and non-missing.")
+    }
+    if (anyNA(condition) || length(condition) != ncol(mat)) {
+        stop("paired limma DE: the condition must give one non-missing value per sample; got ",
+             length(condition), " value(s), ", sum(is.na(condition)), " missing, for ",
+             ncol(mat), " sample(s).")
+    }
+    condition <- droplevels(factor(condition))
+    groups <- lapply(contrasts, parse_metab_contrast)
+    for (i in seq_along(groups)) {
+        g <- groups[[i]]
+        if (!all(c(g$numerator, g$denominator) %in% levels(condition)) ||
+            identical(g$numerator, g$denominator)) {
+            stop("paired limma DE: contrast '", contrasts[i], "' must compare two of the ",
+                 "groups present (", paste(levels(condition), collapse = ", "),
+                 "), written 'B - A'.", call. = FALSE)
+        }
+    }
+    list(condition = condition, groups = groups)
+}
+
+
 #' Fit limma with the subject as a fixed effect and test every contrast
 #'
 #' One model, \code{~ condition + subject}, fitted to all the samples given.
@@ -206,31 +249,10 @@ fit_blocked_limma_contrasts <- function(mat, condition, block, contrasts, labels
     if (!requireNamespace("limma", quietly = TRUE)) {
         stop("Package 'limma' is required for limma DE.")
     }
-    if (length(contrasts) == 0 || length(contrasts) != length(labels)) {
-        stop("paired limma DE: expected one name per contrast, got ", length(contrasts),
-             " contrast(s) and ", length(labels), " name(s).")
-    }
-    if (anyNA(labels) || anyDuplicated(labels) > 0) {
-        stop("paired limma DE: contrast names must be unique and non-missing.")
-    }
-    if (anyNA(condition) || length(condition) != ncol(mat)) {
-        stop("paired limma DE: the condition must give one non-missing value per sample; got ",
-             length(condition), " value(s), ", sum(is.na(condition)), " missing, for ",
-             ncol(mat), " sample(s).")
-    }
-    condition <- droplevels(factor(condition))
+    inputs <- paired_limma_inputs(mat, condition, contrasts, labels)
+    condition <- inputs$condition
+    groups <- inputs$groups
     block <- de_block_factor(block, ncol(mat))
-
-    groups <- lapply(contrasts, parse_metab_contrast)
-    for (i in seq_along(groups)) {
-        g <- groups[[i]]
-        if (!all(c(g$numerator, g$denominator) %in% levels(condition)) ||
-            identical(g$numerator, g$denominator)) {
-            stop("paired limma DE: contrast '", contrasts[i], "' must compare two of the ",
-                 "groups present (", paste(levels(condition), collapse = ", "),
-                 "), written 'B - A'.", call. = FALSE)
-        }
-    }
     design_info <- assess_blocked_design(condition, block, groups, labels)
 
     de_tables <- list()

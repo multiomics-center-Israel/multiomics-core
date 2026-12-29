@@ -250,6 +250,21 @@ test_that("the pairing rules are checked when the config is validated", {
   expect_error(validate_lipidomics_config(full), NA)
 })
 
+test_that("a pairing_model lipidomics does not support stops instead of being ignored", {
+  dupcor <- paired_lipid_config("limma", pairing_model = "duplicate_correlation")
+  expect_error(suppressMessages(run_lipidomics_de(paired_lipid_pre(), dupcor)),
+               "pairing_model 'duplicate_correlation' is not supported")
+  unpaired <- paired_lipid_config("limma", paired = FALSE,
+                                  pairing_model = "duplicate_correlation")
+  expect_error(lipid_de_pairing(unpaired$modes$lipidomics, "log2"), "is not supported")
+
+  # The model lipidomics fits may be named; the result is the default's.
+  skip_if_not_installed("limma")
+  named <- paired_lipid_config("limma", pairing_model = "fixed_effect")
+  expect_equal(suppressMessages(run_lipidomics_de(paired_lipid_pre(), named)),
+               suppressMessages(run_lipidomics_de(paired_lipid_pre(), paired_lipid_config("limma"))))
+})
+
 test_that("the report names the test that ran", {
   expect_identical(lipid_de_test_name("t_test"), "Welch's t-test")
   expect_identical(lipid_de_test_name("wilcoxon"), "the Wilcoxon rank-sum test")

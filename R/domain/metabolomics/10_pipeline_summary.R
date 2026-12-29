@@ -181,7 +181,9 @@ collect_metab_pipeline_stats <- function(config, pre, de_res,
             scaling      = norm_cfg$scaling %||% "none",
             # Paired as the run recorded it, not as the config asked.
             de_method    = paste0(metab_cfg$de$method %||% "limma",
-                                  if (isTRUE(de_res$paired)) ", paired" else ""),
+                                  if (isTRUE(de_res$paired)) ", paired" else "",
+                                  if (identical(de_res$pairing$model, "duplicate_correlation"))
+                                      " (duplicateCorrelation)" else ""),
             p_cutoff     = metab_cfg$de$p_cutoff %||% 0.05,
             fc_cutoff    = fc_cut$linear_fc_cutoff
         ),
