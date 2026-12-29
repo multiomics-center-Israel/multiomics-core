@@ -165,6 +165,16 @@ get_payload_key_definitions <- function() {
                 "the hierarchical tree cut at k"
             )
         ),
+        clust_partition_order = list(
+            type = "character",
+            required = FALSE,
+            description = paste(
+                "Feature IDs in the row order of the partition heatmap, top to",
+                "bottom. Features the heatmap cannot draw (zero or undefined",
+                "variance) are absent but keep their cluster in clust_partition.",
+                "NULL when partition clustering did not run."
+            )
+        ),
         clust_patterns = list(
             type = "list",
             required = FALSE,
@@ -377,8 +387,10 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   # ABSENT in older/pre-3C RNA payloads and in non-RNA omics. Never flag its
   # absence (present-but-NULL and present-block are both handled below).
   missing_keys <- setdiff(missing_keys, "enrichment")
-  # Same for `batch_qc`: payloads written before it existed do not carry it.
+  # Same for `batch_qc` and `clust_partition_order`: payloads written before
+  # they existed do not carry them.
   missing_keys <- setdiff(missing_keys, "batch_qc")
+  missing_keys <- setdiff(missing_keys, "clust_partition_order")
   if (length(missing_keys) > 0) {
     signal(paste0(
       prefix, " missing canonical keys: ",
@@ -451,6 +463,13 @@ assert_shiny_payload_contract <- function(payload, strict = FALSE, context = "pa
   # new_batch_qc_payload() builds, so a malformed one is caught here rather
   # than when the app dereferences it.
   validate_batch_qc_payload(payload$batch_qc, strict = strict, context = context)
+
+  # clust_partition_order (optional). Read with [[: `$` would complete a missing
+  # clust_partition to this key.
+  for (problem in find_partition_order_problems(payload[["clust_partition_order"]],
+                                                payload[["clust_partition"]])) {
+    signal(paste0(prefix, " clust_partition_order ", problem))
+  }
 
   # 5. Dimensional consistency
   expr_samples <- colnames(payload$expr_norm)
@@ -963,23 +982,55 @@ build_shiny_de_final_table <- function(final_results, id_col = "feature_id",
     de_df
 }
 
+#' What is wrong with a payload's partition row order
+#'
+#' A valid order holds each drawn feature once and lists the clusters of
+#' \code{clust_partition} one after the other, by ascending number. A feature of
+#' \code{clust_partition} that is absent from it is not a problem: the heatmap
+#' could not draw it.
+#'
+#' @param partition_order Value of \code{clust_partition_order}; NULL is valid.
+#' @param clusters Value of \code{clust_partition}, or NULL.
+#' @return Character vector of problems, empty when the order is valid.
+#' @examples
+#' find_partition_order_problems(c("F2", "F1"), c(F1 = 1L, F2 = 1L))
+find_partition_order_problems <- function(partition_order, clusters) {
+    if (is.null(partition_order)) return(character(0))
+    if (!is.character(partition_order) || length(partition_order) == 0) {
+        return("must be a non-empty character vector or NULL")
+    }
+    problems <- c(
+        if (anyNA(partition_order)) "contains NA",
+        if (anyDuplicated(partition_order) > 0) "contains duplicated feature IDs",
+        if (!all(partition_order %in% c(names(clusters), NA))) {
+            "contains feature IDs that are not in clust_partition"
+        }
+    )
+    if (length(problems) > 0) return(problems)
+    if (!isFALSE(is.unsorted(clusters[partition_order]))) { # NA for a missing cluster
+        return("does not list the clusters one after the other, by ascending number")
+    }
+    character(0)
+}
+
 #' The \code{clust_*} keys of a payload, from a clustering result
 #'
 #' Reads the shape every clustering module returns: \code{objects}
-#' (\code{clusters}, \code{patterns}, \code{patterns_list},
+#' (\code{clusters}, \code{partition_order}, \code{patterns}, \code{patterns_list},
 #' \code{heatmaps_by_pattern}, \code{hm_hier_de}) and \code{plots}
 #' (\code{partition_heatmap}; \code{hm_hier_de} or \code{p_cluster_hier} as a
 #' fallback for the hierarchical heatmap). The drawable figures are the
 #' \code{gtable} of the stored pheatmap objects. Nothing is computed.
 #'
 #' @param clustering_res Clustering result, or NULL.
-#' @return Named list with the eight \code{clust_*} canonical keys, each NULL
+#' @return Named list with the nine \code{clust_*} canonical keys, each NULL
 #'   when the clustering did not produce it. Assign with
 #'   \code{payload[names(keys)] <- keys}, which keeps NULL keys present.
 #' @examples
 #' names(extract_shiny_clustering_keys(NULL))
 extract_shiny_clustering_keys <- function(clustering_res) {
-    keys <- c("clust_partition", "clust_patterns", "clust_patterns_list",
+    keys <- c("clust_partition", "clust_partition_order",
+              "clust_patterns", "clust_patterns_list",
               "clust_heatmap_hier", "clust_heatmaps_by_pattern",
               "clust_heatmap_partition", "clust_heatmap_partition_fig",
               "clust_heatmap_hier_fig")
@@ -990,6 +1041,7 @@ extract_shiny_clustering_keys <- function(clustering_res) {
     # `patterns_list`.
     src <- clustering_res[["objects"]] %||% clustering_res
     out["clust_partition"] <- list(src[["clusters"]] %||% src[["New_clusters"]])
+    out["clust_partition_order"] <- list(src[["partition_order"]])
     # The pattern list belongs to the patterns: without patterns it stays NULL.
     if (!is.null(src[["patterns"]])) {
         out["clust_patterns"]      <- list(src[["patterns"]])

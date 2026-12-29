@@ -185,7 +185,7 @@ test_that("correct_batch_combat rejects missing and non-finite values", {
     expect_error(correct_batch_combat(fx$expr, fx$batch, fx$group), "finite")
 })
 
-# --- block_encoded_in_design(): the case limma zeroes the correlation for ---
+# --- block_encoded_in_design(): the case limma warns "already encoded" for ---
 
 block_cases <- function() {
     two <- rep(c("ctl", "trt"), each = 4)
@@ -213,9 +213,9 @@ test_that("block_encoded_in_design flags exactly the encoded layouts", {
     }
 })
 
-test_that("block_encoded_in_design is TRUE iff limma zeroes the correlation", {
-    # limma's own check (dups.R) warns "already encoded" and returns a
-    # consensus of exactly zero; the predicate must agree case by case.
+test_that("block_encoded_in_design is TRUE iff limma warns 'already encoded'", {
+    # The predicate must agree, case by case, with limma's own check (dups.R).
+    # The warning is what is compared, not the returned correlation.
     skip_if_not_installed("limma")
     expr <- withr::with_seed(7, matrix(rnorm(30 * 8), nrow = 30))
     cases <- block_cases()
@@ -233,6 +233,11 @@ test_that("block_encoded_in_design is TRUE iff limma zeroes the correlation", {
         expect_identical(block_encoded_in_design(design, case$block), warned,
                          label = nm)
     }
+})
+
+test_that("block_encoded_in_design is FALSE for a rank-zero design", {
+    design <- matrix(0, nrow = 4, ncol = 1)
+    expect_false(block_encoded_in_design(design, c("S1", "S1", "S2", "S2")))
 })
 
 test_that("block_encoded_in_design sees batch columns of the design", {

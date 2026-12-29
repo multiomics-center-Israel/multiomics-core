@@ -6,8 +6,10 @@
 #' @param mae MultiAssayExperiment object with aligned samples
 #' @param config Full config object
 #' @param out_dir Output directory for plots
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}; NULL builds it from \code{mae}.
 #' @return List with: fused_network, clusters, silhouette, plots
-run_snf_integration <- function(mae, config, out_dir = NULL) {
+run_snf_integration <- function(mae, config, out_dir = NULL, cond_colors = NULL) {
 
     if (!requireNamespace("SNFtool", quietly = TRUE)) {
         stop(
@@ -101,21 +103,22 @@ run_snf_integration <- function(mae, config, out_dir = NULL) {
 
         # Heatmap of fused network
         plots$network_heatmap <- file.path(out_dir, "snf_network_heatmap.png")
-        png(plots$network_heatmap, width = 800, height = 800, res = 120)
-        tryCatch({
-            SNFtool::displayClustersWithHeatmap(fused_network, clusters)
-        }, error = function(e) {
-            plot.new()
-            text(0.5, 0.5, paste("Heatmap failed:", e$message), cex = 1.2)
-        })
-        dev.off()
+        n <- length(clusters)
+        labels_in <- label_width_inches(names(clusters), 8)
+        draw_heatmap_png(
+            plots$network_heatmap, width = max(5, n * 0.14) + labels_in + 2.5,
+            height = max(5, n * 0.14) + labels_in + 1.2, res = 120,
+            plot_snf_network_heatmap(
+                fused_network, clusters,
+                conditions = multiomics_sample_conditions(mae, config),
+                cond_colors = cond_colors %||% multiomics_condition_colors(mae, config)))
 
         # Silhouette plot
         plots$silhouette_plot <- file.path(out_dir, "snf_silhouette.png")
-        png(plots$silhouette_plot, width = 800, height = 600, res = 120)
+        png(plots$silhouette_plot, width = 6 + labels_in, height = max(5, 2 + n * 0.16),
+            units = "in", res = 120)
         tryCatch({
-            plot(sil, col = clusters, border = NA,
-                 main = sprintf("SNF Clusters (avg silhouette = %.3f)", sil_avg))
+            plot_snf_silhouette(sil, names(clusters), sil_avg)
         }, error = function(e) {
             plot.new()
             text(0.5, 0.5, paste("Silhouette plot failed:", e$message), cex = 1.2)
@@ -134,6 +137,99 @@ run_snf_integration <- function(mae, config, out_dir = NULL) {
         plots = plots,
         config = cfg
     )
+}
+
+
+#' Greys for the SNF clusters
+#'
+#' Clusters are found without the condition labels, so they never share the
+#' hues that stand for conditions.
+#'
+#' @param clusters Integer cluster per sample.
+#' @return Named character vector, grey by cluster number.
+snf_cluster_colors <- function(clusters) {
+    k <- sort(unique(as.integer(clusters)))
+    stats::setNames(grDevices::gray.colors(length(k), start = 0.25, end = 0.8), k)
+}
+
+
+#' Draw the fused network as a heatmap of its own affinities
+#'
+#' Samples are ordered by cluster, and by input order within one. The
+#' off-diagonal values are drawn as SNF returned them, unlike
+#' \code{SNFtool::displayClustersWithHeatmap()}, which normalises a copy. The
+#' diagonal is greyed out: SNF sets every self-affinity to 0.5, far above the
+#' others, which would leave them one colour.
+#'
+#' @param fused_network Samples x samples affinity matrix with sample IDs as
+#'   dimnames.
+#' @param clusters Cluster per sample, named by sample ID.
+#' @param conditions Condition per sample, named by sample ID, or NULL. Shown
+#'   as an annotation only.
+#' @param cond_colors Colour by condition, from
+#'   \code{multiomics_condition_colors()}.
+#' @return Invisibly, the drawn ComplexHeatmap object.
+plot_snf_network_heatmap <- function(fused_network, clusters, conditions = NULL,
+                                     cond_colors = NULL) {
+    ids <- names(clusters)[order(clusters)]
+    shown <- fused_network[ids, ids]
+    diag(shown) <- NA
+    limits <- range(shown, na.rm = TRUE)
+    # Colour breaks must differ, also when every affinity is the same.
+    if (diff(limits) == 0) limits <- limits + c(-1, 1) * max(abs(limits[1]), 1) * 1e-3
+
+    annotation <- data.frame(Cluster = as.character(clusters[ids]))
+    colors <- list(Cluster = snf_cluster_colors(clusters))
+    if (!is.null(cond_colors)) {
+        annotation <- cbind(Condition = unname(conditions[ids]), annotation)
+        colors$Condition <- cond_colors
+    }
+    label_gp <- grid::gpar(fontsize = 8)
+    label_room <- ComplexHeatmap::max_text_width(ids, gp = label_gp)
+    ticks <- seq(limits[1], limits[2], length.out = 5)
+
+    ht <- ComplexHeatmap::Heatmap(
+        shown,
+        name = "Fused affinity",
+        col = circlize::colorRamp2(seq(limits[1], limits[2], length.out = 9),
+                                   RColorBrewer::brewer.pal(9, "YlOrRd")),
+        na_col = "grey90",
+        cluster_rows = FALSE,
+        cluster_columns = FALSE,
+        row_names_gp = label_gp,
+        column_names_gp = label_gp,
+        row_names_max_width = label_room,
+        column_names_max_height = label_room,
+        top_annotation = ComplexHeatmap::HeatmapAnnotation(
+            df = annotation, col = colors, annotation_name_gp = label_gp),
+        column_title = paste0("SNF fused network\n",
+                              "(grey diagonal: self-affinity, excluded from the color scale)"),
+        column_title_gp = grid::gpar(fontsize = 10),
+        heatmap_legend_param = list(at = ticks, labels = signif(ticks, 2))
+    )
+    invisible(ComplexHeatmap::draw(ht, merge_legend = TRUE))
+}
+
+
+#' Draw the silhouette of the SNF clusters with sample IDs
+#'
+#' Labels a copy: naming the result's own rows would add a column to
+#' snf_silhouette_scores.csv.
+#'
+#' @param sil Silhouette object, rows in the order of \code{sample_ids}.
+#' @param sample_ids Sample ID per row.
+#' @param sil_avg Average silhouette width, for the title.
+#' @return Invisibly, NULL.
+plot_snf_silhouette <- function(sil, sample_ids, sil_avg) {
+    rownames(sil) <- sample_ids
+    # plot() sorts the bars but takes one colour per bar as already sorted.
+    sil <- cluster::sortSilhouette(sil)
+    bar_colors <- unname(snf_cluster_colors(sil[, "cluster"])[as.character(sil[, "cluster"])])
+    graphics::par(mai = c(1, label_width_inches(sample_ids, 8) + 0.4, 0.8, 0.4))
+    plot(sil, col = bar_colors, border = NA, nmax.lab = Inf,
+         max.strlen = max(nchar(sample_ids)), cex.names = 8 / graphics::par("ps"),
+         main = sprintf("SNF Clusters (avg silhouette = %.3f)", sil_avg))
+    invisible(NULL)
 }
 
 

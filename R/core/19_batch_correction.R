@@ -119,7 +119,8 @@ assert_batch_not_confounded <- function(batch_var, group_var = NULL,
 #'   \code{limma::duplicateCorrelation()}, one row per sample.
 #' @param block Block label per design row (factor or vector).
 #' @return \code{TRUE} when the design already encodes the blocks;
-#'   \code{FALSE} otherwise, including when there is a single block.
+#'   \code{FALSE} otherwise, including when there is a single block or the
+#'   design has rank zero.
 #' @examples
 #' design <- stats::model.matrix(~ 0 + factor(rep(c("A", "B"), each = 2)))
 #' block_encoded_in_design(design, c("S1", "S1", "S2", "S2"))  # TRUE
@@ -128,6 +129,9 @@ block_encoded_in_design <- function(design, block) {
   block <- factor(block)
   if (nlevels(block) < 2) return(FALSE)
   qr_design <- qr(design)
+  # A rank-zero design encodes nothing, and -seq_len(0) below would drop every
+  # row and read as "encoded".
+  if (qr_design$rank == 0L) return(FALSE)
   block_dummies <- stats::model.matrix(~ block)[, -1, drop = FALSE]
   # Rows past the design's rank hold what the design cannot explain; limma
   # uses the same 1e-8 tolerance.

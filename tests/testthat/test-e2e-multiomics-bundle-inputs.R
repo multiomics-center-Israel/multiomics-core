@@ -13,6 +13,7 @@
 # The WP3 inputs (links, contrasts, MAE, DE) are checked first and on their
 # own; an engine is validated only by an "ok" status, never by a skip.
 # Each engine's status is printed (synthetic shipped data only).
+# With pandoc available, the bundle-mode report is rendered from the same run.
 #
 # Heavy + opt-in: set RUN_E2E_OMICS=1. Kept in its own file so it can be run
 # alone, e.g. on Windows. It also reports the longest bundle file path, for
@@ -36,12 +37,14 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
              metabolomics = metab$values[["metab_bundle"]],
              lipidomics = lipid$values[["lipid_bundle"]])
 
+  with_report <- rmarkdown::pandoc_available("1.12.3")
   res <- run_omic_e2e(
     "e2e_multiomics_bundles_config.yaml",
     function(raw_dir, repo_root) invisible(NULL),
     c("multiomics_bundles", "multiomics_sample_links", "multiomics_contrasts",
       "multiomics_mae", "multiomics_de_std",
-      "multiomics_mofa", "multiomics_diablo", "multiomics_snf"),
+      "multiomics_mofa", "multiomics_diablo", "multiomics_snf",
+      if (with_report) c("multiomics_engine_records", "multiomics_report")),
     config_edit = function(cfg) {
       cfg$modes$multiomics$bundles <- as.list(paths)
       cfg
@@ -132,6 +135,18 @@ test_that("bundle mode builds the union MAE and standardized DE from real bundle
   }
 
   expect_gt(n_ok, 0L)   # a run where every engine skipped is not WP4a working
+
+  # Report: rendered from these bundles, naming each and every engine's status.
+  if (with_report) {
+    html <- res$values[["multiomics_report"]]
+    expect_identical(basename(html), "report_multiomics.html")
+    txt <- gsub("\\s+", " ", paste(readLines(html, warn = FALSE, encoding = "UTF-8"),
+                                  collapse = " "))
+    for (id in basename(unname(paths))) expect_match(txt, id, fixed = TRUE)
+    rec <- res$values[["multiomics_engine_records"]]
+    said <- c(ok = "completed", skipped = "skipped")[rec$status]
+    expect_match(txt, paste(sprintf("%s: %s", rec$engine, said), collapse = "; "), fixed = TRUE)
+  }
 
   longest <- max(nchar(unlist(lapply(unname(paths), omics_bundle_files))))
   message("Longest bundle file path in this run: ", longest, " characters.")

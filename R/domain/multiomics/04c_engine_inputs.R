@@ -73,6 +73,91 @@ align_mae_samples <- function(mae, samples = c("union", "complete")) {
 }
 
 
+#' Condition of each canonical sample
+#'
+#' @param mae MultiAssayExperiment.
+#' @param config Full config object, for the condition column.
+#' @return Named character vector, condition by canonical sample ID; NULL when
+#'   colData lacks the condition column.
+multiomics_sample_conditions <- function(mae, config) {
+    cd <- MultiAssayExperiment::colData(mae)
+    condition_col <- resolve_multiomics_condition_column(config)
+    if (!condition_col %in% colnames(cd)) return(NULL)
+    stats::setNames(as.character(cd[[condition_col]]), rownames(cd))
+}
+
+
+#' One colour per biological condition, shared by the engines' plots
+#'
+#' Depends only on the set of condition names, sorted in the C locale, so
+#' neither the sample order nor the machine's locale moves a colour. In bundle
+#' mode it is built from the MAE holding every canonical sample, before an
+#' engine drops any: a condition missing from one engine's samples must not
+#' shift the colours of the others.
+#'
+#' @param mae MultiAssayExperiment.
+#' @param config Full config object, for the condition column.
+#' @return Named character vector, colour by condition; NULL when there is no
+#'   condition to colour by.
+multiomics_condition_colors <- function(mae, config) {
+    conditions <- unique(stats::na.omit(multiomics_sample_conditions(mae, config)))
+    if (length(conditions) == 0) return(NULL)
+    conditions <- sort(conditions, method = "radix")
+    stats::setNames(scales::hue_pal()(length(conditions)), conditions)
+}
+
+
+#' Room a set of labels needs, in inches
+#'
+#' An estimate from the character count (0.7 em per character, the average
+#' capital of a proportional font), so that an image can be sized before its
+#' graphics device is open.
+#'
+#' @param labels Character vector.
+#' @param fontsize Font size in points.
+#' @return Width of the longest label in inches.
+label_width_inches <- function(labels, fontsize) {
+    max(nchar(labels), 0) * 0.7 * fontsize / 72
+}
+
+
+#' Draw a ComplexHeatmap into a PNG, leaving other graphics devices alone
+#'
+#' While a heatmap is built and drawn, ComplexHeatmap opens throwaway devices
+#' and afterwards goes back to the device numbered just below, not to the one
+#' it came from. With a gap in the numbers of the open devices, that is another
+#' plot's device: it is drawn on and closed, and the PNG stays open. Filling
+#' the gaps first makes the PNG the highest device, so the one below a
+#' throwaway device is the PNG.
+#'
+#' @param path PNG path.
+#' @param width,height Size in inches.
+#' @param res Resolution in dpi.
+#' @param expr Code that builds and draws the heatmap, evaluated once the
+#'   device is open. An error is written into the image instead of being raised.
+#' @return Invisibly, \code{path}.
+draw_heatmap_png <- function(path, width, height, res, expr) {
+    caller <- grDevices::dev.cur()
+    opened <- integer(0)
+    on.exit({
+        for (d in rev(opened)) grDevices::dev.off(d)
+        if (caller > 1) grDevices::dev.set(caller)
+    })
+    # Device numbers start at 2; a new device takes the lowest free one.
+    while (length(grDevices::dev.list()) < max(grDevices::dev.list(), 1) - 1) {
+        grDevices::pdf(NULL)
+        opened <- c(opened, grDevices::dev.cur())
+    }
+    grDevices::png(path, width = width, height = height, units = "in", res = res)
+    opened <- c(opened, grDevices::dev.cur())
+    tryCatch(expr, error = function(e) {
+        graphics::plot.new()
+        graphics::text(0.5, 0.5, paste("Heatmap failed:", e$message), cex = 1.2)
+    })
+    invisible(path)
+}
+
+
 #' Usable MOFA2 views on the union of samples
 #'
 #' A feature is usable when it has at least \code{min_obs} observed values and a

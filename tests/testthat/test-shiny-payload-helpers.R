@@ -49,7 +49,8 @@ helper_fixture <- function(pass = c(1L, 1L, 0L, 0L, 1L)) {
             patterns            = data.frame(pattern = "p1"),
             patterns_list       = c("010", "101"),
             heatmaps_by_pattern = list(`010` = fake_heatmap("010")),
-            clusters            = c(F1 = 1L, F2 = 2L, F5 = 1L)),
+            clusters            = c(F1 = 1L, F2 = 2L, F5 = 1L),
+            partition_order     = c("F5", "F1", "F2")),
         plots = list(partition_heatmap = fake_heatmap("partition")))
 
     list(pre = pre, de_res = de_res, inputs = inputs, config = config,
@@ -70,7 +71,7 @@ final_results_of <- function(fx) {
         config = fx$config)
 }
 
-clust_keys <- c("clust_partition", "clust_patterns", "clust_patterns_list",
+clust_keys <- c("clust_partition", "clust_partition_order", "clust_patterns", "clust_patterns_list",
                 "clust_heatmap_hier", "clust_heatmaps_by_pattern",
                 "clust_heatmap_partition", "clust_heatmap_partition_fig",
                 "clust_heatmap_hier_fig")

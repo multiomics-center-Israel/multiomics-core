@@ -194,13 +194,28 @@ plot_sample_correlation_heatmap <- function(expr_mat,
   )
 }
 
+#' Which rows a heatmap can draw
+#'
+#' Rows whose variance is zero or undefined (fewer than two observed values, or
+#' an infinite value) cannot be row-scaled or clustered. The one rule shared by
+#' [plot_heatmap_core()] and [build_partition_row_layout()], so that a row order
+#' or gap computed ahead of a heatmap refers to the rows it draws.
+#'
+#' @param expr_mat Numeric matrix (features x samples).
+#' @return Logical vector, one value per row.
+heatmap_drawable_rows <- function(expr_mat) {
+  row_vars <- apply(expr_mat, 1, stats::var, na.rm = TRUE)
+  !is.na(row_vars) & row_vars > 0
+}
+
 #' Core wrapper for pheatmap
 #'
 #' @param expr_mat Numeric matrix (features x samples).
 #' @param annotation_col Optional data.frame of column annotations.
 #' @param title Optional plot title.
 #' @param scale_rows Logical; z-score rows before drawing.
-#' @param cluster_cols,cluster_rows Logical; cluster samples / features.
+#' @param cluster_cols,cluster_rows Logical; cluster samples / features. An
+#'   \code{hclust} object draws that tree instead of computing one.
 #' @param max_rows Optional cap on rows; when exceeded, the \code{max_rows}
 #'   most variable rows are kept, in their input order.
 #' @param ... Extra arguments passed to \code{pheatmap::pheatmap()}.
@@ -223,8 +238,7 @@ plot_heatmap_core <- function(expr_mat,
   # This is purely a visualization safeguard — the upstream matrix is
   # not modified.
   if (isTRUE(cluster_rows) || isTRUE(scale_rows)) {
-    row_vars <- apply(expr_mat, 1, stats::var, na.rm = TRUE)
-    keep <- !is.na(row_vars) & row_vars > 0
+    keep <- heatmap_drawable_rows(expr_mat)
     n_dropped <- sum(!keep)
     if (n_dropped > 0) {
       message(sprintf(
@@ -551,6 +565,74 @@ build_cluster_profile_plots <- function(long_df, x_label = "Group",
 
 # R/plots/plot_de.R
 
+#' Shared and unique DE feature counts between contrasts
+#'
+#' Cell \code{[i, j]} counts the features DE in both contrast i and contrast j.
+#' The diagonal counts the features DE in that contrast and in no other.
+#'
+#' @param gene_sets Named list of feature vectors, one per contrast.
+#' @return Integer matrix, contrasts on both dimensions, in input order.
+#' @examples
+#' de_overlap_matrix(list(a = c("g1", "g2", "g3"), b = c("g2", "g4"), c = "g2"))
+de_overlap_matrix <- function(gene_sets) {
+  sets <- lapply(gene_sets, function(x) unique(as.character(x[!is.na(x)])))
+  k <- length(sets)
+  m <- matrix(0L, k, k, dimnames = list(names(sets), names(sets)))
+  for (i in seq_len(k)) {
+    for (j in seq_len(k)) {
+      m[i, j] <- if (i == j) {
+        length(setdiff(sets[[i]], unlist(sets[-i])))
+      } else {
+        length(intersect(sets[[i]], sets[[j]]))
+      }
+    }
+  }
+  m
+}
+
+#' Heatmap of shared and unique DE features between contrasts
+#'
+#' A table-like view of \code{\link{de_overlap_matrix}} for studies with many
+#' contrasts, where a Venn diagram has too many regions to read. Each cell is
+#' labelled with its count; diagonal cells are outlined.
+#'
+#' @param gene_sets Named list of feature vectors, one per contrast.
+#' @param title Plot title.
+#' @param fill_high Fill colour for the largest count.
+#' @param feature_label Word used in the caption, e.g. "genes" or "proteins".
+#' @return ggplot object.
+plot_de_overlap_matrix <- function(gene_sets, title = NULL, fill_high = "steelblue",
+                                   feature_label = "features") {
+  m <- de_overlap_matrix(gene_sets)
+  k <- nrow(m)
+  totals <- vapply(gene_sets, function(x) length(unique(x[!is.na(x)])), integer(1))
+  lab <- paste0(names(gene_sets), " (n = ", totals, ")")
+  # as.vector() is column-major: the row index varies fastest.
+  df <- data.frame(
+    row = factor(rep(lab, times = k), levels = rev(lab)),
+    col = factor(rep(lab, each = k), levels = lab),
+    value = as.vector(m),
+    is_diag = rep(seq_len(k), times = k) == rep(seq_len(k), each = k)
+  )
+  ggplot2::ggplot(df, ggplot2::aes(x = col, y = row, fill = value)) +
+    ggplot2::geom_tile(colour = "grey85") +
+    ggplot2::geom_tile(data = df[df$is_diag, , drop = FALSE], colour = "grey20",
+                       fill = NA, linewidth = 0.6) +
+    ggplot2::geom_text(ggplot2::aes(label = value), size = 3.5) +
+    ggplot2::scale_fill_gradient(low = "white", high = fill_high, name = "Count") +
+    ggplot2::labs(
+      title = title, x = NULL, y = NULL,
+      caption = paste0("Diagonal (outlined): DE ", feature_label, " found only in that contrast. ",
+                       "Off-diagonal: DE in both contrasts. n = DE ", feature_label,
+                       " in the contrast.")
+    ) +
+    ggplot2::theme_minimal() +
+    ggplot2::theme(axis.text.x = ggplot2::element_text(angle = 45, hjust = 1),
+                   panel.grid = ggplot2::element_blank(),
+                   plot.title = ggplot2::element_text(hjust = 0),
+                   plot.caption = ggplot2::element_text(hjust = 0))
+}
+
 #' Volcano plot for a single DE table (one contrast)
 #'
 #' Consistent logic — everything is driven by the *selected* p-value column
@@ -872,7 +954,9 @@ save_heatmap_to_file <- function(pheatmap_obj, out_file,
 #' Save per-cluster heatmaps from partition clustering
 #'
 #' For each cluster, subsets features and generates a separate heatmap PNG.
-#' Within each cluster, rows are hierarchically clustered for readability.
+#' Within each cluster, rows follow the hierarchical clustering of the cluster's
+#' features across samples: the same trees, and so the same row order, as the
+#' combined partition heatmap.
 #'
 #' @param expr_mat Feature x sample expression matrix (full, not just DE)
 #' @param clusters Named integer vector (feature IDs -> cluster numbers)
@@ -880,18 +964,28 @@ save_heatmap_to_file <- function(pheatmap_obj, out_file,
 #' @param out_dir Output directory for heatmap PNGs
 #' @param title_tag Optional text appended to each title ([tag_plot_title()]);
 #'   NULL keeps the titles.
+#' @param row_layout Row layout from [build_partition_row_layout()]. Pass the
+#'   one the combined heatmap was drawn from.
 #' @param ... Additional arguments passed to plot_heatmap_core()
 #' @return Character vector of written file paths
 #' @export
 save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_dir,
-                                      title_tag = NULL, ...) {
+                                      title_tag = NULL,
+                                      row_layout = build_partition_row_layout(expr_mat, clusters),
+                                      ...) {
   expr_mat <- as.matrix(expr_mat)
   unique_clusters <- sort(unique(clusters))
   written <- character(0)
   
   for (ci in unique_clusters) {
-    feats <- names(clusters[clusters == ci])
-    valid_feats <- intersect(feats, rownames(expr_mat))
+    tree <- row_layout$trees[[as.character(ci)]]
+    # pheatmap reorders the rows by the tree itself, so they must arrive in the
+    # order the tree was built on. Without a tree they are drawn as laid out.
+    valid_feats <- if (is.null(tree)) {
+      names(row_layout$clusters)[row_layout$clusters == ci]
+    } else {
+      tree$labels
+    }
     # A heatmap needs >=2 features; a singleton (or empty) cluster would make
     # plot_heatmap_core() abort and take the whole clustering target down with
     # it. Skip those clusters instead.
@@ -907,7 +1001,7 @@ save_per_cluster_heatmaps <- function(expr_mat, clusters, annotation_col, out_di
         title          = tag_plot_title(
           sprintf("Partition Cluster %d (%d features)", ci, length(valid_feats)), title_tag),
         scale_rows     = TRUE,
-        cluster_rows   = TRUE,
+        cluster_rows   = tree %||% FALSE,
         cluster_cols   = FALSE,
         max_rows       = NULL,
         ...
