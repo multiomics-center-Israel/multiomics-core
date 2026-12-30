@@ -9,6 +9,8 @@
 .LIPID_CLASS_UNKNOWN <- "Unknown / not annotated"
 .LIPID_ID_UNMATCHED  <- "ID not matched"
 .LIPID_OWN_NAME      <- "Own name only"
+# What create_mofa_plots() draws in mofa_top_weights_<layer>.png.
+.TOP_WEIGHTS_FIGURE  <- list(features = 20L, factors = 3L)
 .LIPID_STATUS_CLASS  <- "Biological class"
 .LIPID_STATUS_OPEN   <- "Not recorded whether the class is only the lipid's name"
 .LIPID_CLASS_NONE    <- c(.LIPID_OWN_NAME, .LIPID_CLASS_UNKNOWN, .LIPID_ID_UNMATCHED)
@@ -183,7 +185,8 @@ lipid_class_coverage <- function(ids, lipids, engine) {
 #'   \code{summary} (one row per factor and class), \code{coverage},
 #'   \code{features} (one row per lipid, with its weight on every factor) and
 #'   \code{points} (one row per lipid and factor, ranked by absolute weight
-#'   among all lipids in the model).
+#'   among all lipids in the model; \code{in_figure} says whether the lipid is
+#'   in the engine's top weights figure, NA for a factor the figure leaves out).
 mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
     file <- paste0("mofa_weights_", .LIPID_ASSAY, ".csv")
     fail <- function(...) list(problem = paste0(...))
@@ -213,6 +216,9 @@ mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
         `Top-ranked features` = as.integer(table(factor(top_cls[top$Factor == f], classes))),
         `Mean absolute weight` = as.numeric(tapply(abs(values[, f]), factor(cls, classes), mean)),
         check.names = FALSE, stringsAsFactors = FALSE)))
+    drawn <- if (file.exists(file.path(dir, paste0("mofa_top_weights_", .LIPID_ASSAY, ".png")))) {
+        utils::head(factors, .TOP_WEIGHTS_FIGURE$factors)
+    }
     list(problem = NULL, summary = summary,
          coverage = lipid_class_coverage(
              c(list(`All lipids in the model` = w$feature_id),
@@ -223,9 +229,16 @@ mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
                                `Lipid class` = cls,
                                `Annotation status` = .lipid_status_of(w$feature_id, lipids, "MOFA2"),
                                values, check.names = FALSE, stringsAsFactors = FALSE),
-         points = do.call(rbind, lapply(factors, function(f) .lipid_points(
-             f, w$feature_id, values[, f], rank(-abs(values[, f]), ties.method = "min"),
-             lipids, "MOFA2"))))
+         points = do.call(rbind, lapply(factors, function(f) {
+             # The exported ranks go first: the engine's figure and its table of
+             # top weights break ties in the same way, by the engine's row order.
+             exported <- top[top$Factor == f, ]
+             exported <- exported$Rank[match(w$feature_id, exported$`Feature ID`)]
+             rank <- integer(nrow(w))
+             rank[order(exported, -abs(values[, f]))] <- seq_len(nrow(w))
+             data.frame(.lipid_points(f, w$feature_id, values[, f], rank, lipids, "MOFA2"),
+                        in_figure = if (f %in% drawn) rank <= .TOP_WEIGHTS_FIGURE$features else NA)
+         })))
 }
 
 
@@ -330,10 +343,12 @@ lipid_factor_titles <- function(variance, factors) {
 #'
 #' One panel per factor or component and one point per lipid. All panels have
 #' the same horizontal scale, centred on zero, so a factor with small weights
-#' looks small.
+#' looks small. Color is the sign, a diamond is a lipid without a confirmed
+#' class, and a black outline is a lipid of the engine's top weights figure.
 #'
 #' @param points The \code{points} of \code{mofa_lipid_classes()} or
-#'   \code{diablo_lipid_classes()}.
+#'   \code{diablo_lipid_classes()}; without a column \code{in_figure}, nothing
+#'   is outlined and the tooltip does not mention the figure.
 #' @param what \code{"Weight"} or \code{"Loading"}.
 #' @param titles Panel titles, named by panel; the panel's name by default.
 #' @return A plotly widget.
@@ -345,7 +360,7 @@ lipid_factor_titles <- function(variance, factors) {
 plot_lipid_class_values <- function(points, what, titles = NULL) {
     panels <- unique(points$panel)
     titles <- titles %||% stats::setNames(panels, panels)
-    limit <- max(abs(points$value), 1e-12) * 1.05
+    limit <- max(abs(points$value), 1e-12) * 1.08
     # Colors of the engines' own weight plots.
     signs <- c(Positive = "firebrick", Zero = "grey50", Negative = "steelblue")
     points$sign <- names(signs)[2 - sign(points$value)]
@@ -354,10 +369,25 @@ plot_lipid_class_values <- function(points, what, titles = NULL) {
     points$hover <- sprintf(
         "<b>%s</b><br>Feature ID: %s<br>Lipid class: %s<br>Annotation status: %s<br>%s<br>%s: %s<br>Rank by absolute %s: %s",
         esc(points$name), esc(points$feature_id), esc(points$lipid_class), esc(points$status),
-        esc(points$panel), what, format(signif(points$value, 4), trim = TRUE, digits = 4, drop0trailing = TRUE),
+        esc(points$panel), what, formatC(points$value, digits = 4, width = 1, format = "g"),
         tolower(what), ifelse(is.na(points$rank), "not recorded", points$rank))
-    keys <- expand.grid(sign = names(signs), known = c(TRUE, FALSE), stringsAsFactors = FALSE)
-    in_legend <- character(0)
+    points$top <- FALSE
+    if ("in_figure" %in% names(points)) {
+        points$top <- points$in_figure %in% TRUE
+        points$hover <- paste0(points$hover, "<br>In the Top Weights figure (top ",
+                               .TOP_WEIGHTS_FIGURE$features, "): ",
+                               ifelse(is.na(points$in_figure), "the figure does not show this factor",
+                                      ifelse(points$top, "yes", "no")))
+    }
+    marker <- function(color, known, top) {
+        list(color = color, size = if (top) 11 else if (known) 8 else 10,
+             symbol = if (known) "circle" else if (top) "diamond" else "diamond-open",
+             line = list(width = if (top || !known) 2 else 0.5,
+                         color = if (top) "black" else if (known) "white" else color))
+    }
+    # Outlined points last, so that no other point covers them.
+    keys <- expand.grid(sign = names(signs), known = c(TRUE, FALSE), top = c(FALSE, TRUE),
+                        stringsAsFactors = FALSE)
 
     n_col <- min(2, length(panels))
     n_row <- ceiling(length(panels) / n_col)
@@ -375,19 +405,13 @@ plot_lipid_class_values <- function(points, what, titles = NULL) {
         }
         p <- plotly::plot_ly(height = height)
         for (k in seq_len(nrow(keys))) {
-            g <- d[d$sign == keys$sign[k] & d$known == keys$known[k], , drop = FALSE]
+            key <- keys[k, ]
+            g <- d[d$sign == key$sign & d$known == key$known & d$top == key$top, , drop = FALSE]
             if (nrow(g) == 0) next
-            label <- paste0(keys$sign[k], if (!keys$known[k]) ", no confirmed class")
             p <- plotly::add_markers(
                 p, x = g$value, y = g$y, text = g$hover, customdata = as.list(g$feature_id),
-                hoverinfo = "text", name = label, legendgroup = label,
-                showlegend = !label %in% in_legend,
-                marker = list(color = grDevices::adjustcolor(signs[[keys$sign[k]]], 0.75),
-                              symbol = if (keys$known[k]) "circle" else "diamond-open",
-                              size = if (keys$known[k]) 8 else 10,
-                              line = list(width = if (keys$known[k]) 0.5 else 2,
-                                          color = if (keys$known[k]) "white" else signs[[keys$sign[k]]])))
-            in_legend <- union(in_legend, label)
+                hoverinfo = "text", showlegend = FALSE, opacity = if (key$top) 0.95 else 0.75,
+                marker = marker(plotly::toRGB(signs[[key$sign]]), key$known, key$top))
         }
         plots[[panel]] <- plotly::layout(
             p, xaxis = list(title = paste("Signed", tolower(what)), range = c(-limit, limit),
@@ -402,8 +426,19 @@ plot_lipid_class_values <- function(points, what, titles = NULL) {
     }
     p <- plotly::subplot(plots, nrows = n_row, titleX = TRUE, titleY = FALSE,
                          margin = c(0.08, 0.08, 40 / height, 60 / height))
-    p <- plotly::layout(p, legend = list(orientation = "h", x = 0, y = 1 + 45 / (height - 130),
-                                         yanchor = "bottom"),
+    # The legend explains each visual feature once, with entries that hold no data.
+    entries <- c(
+        lapply(intersect(names(signs), points$sign), function(x) {
+            list(name = x, marker = marker(plotly::toRGB(signs[[x]]), TRUE, FALSE))
+        }),
+        if (any(!points$known)) list(list(name = "No confirmed class", marker = marker("grey", FALSE, FALSE))),
+        if (any(points$top)) list(list(name = "In the Top Weights figure", marker = marker("lightgrey", TRUE, TRUE))))
+    p$x$data <- c(p$x$data, lapply(entries, function(e) {
+        c(e, list(type = "scatter", mode = "markers", x = list(NULL), y = list(NULL),
+                  xaxis = "x", yaxis = "y", showlegend = TRUE))
+    }))
+    p <- plotly::layout(p, legend = list(itemclick = FALSE, itemdoubleclick = FALSE, orientation = "h",
+                                         x = 0, y = 1 + 45 / (height - 130), yanchor = "bottom"),
                         margin = list(t = 90, b = 40), hoverlabel = list(align = "left"))
     plotly::config(p, displaylogo = FALSE)
 }

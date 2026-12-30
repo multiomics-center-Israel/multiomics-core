@@ -119,6 +119,9 @@ test_that("the lipid class sections are there only for a completed engine that u
     # A weight is a contribution in the model, not a measured correlation.
     expect_true(grepl("lipids contribute more to the factor in the fitted model", txt, fixed = TRUE))
     expect_false(grepl("lipids of this class follow the factor", txt, fixed = TRUE))
+    # The stand-in's three factors are all in the figure.
+    expect_true(grepl("shown in the Top Weights figure (Weights tab): on each factor, the 20", txt, fixed = TRUE))
+    expect_false(grepl("The figure shows only", txt, fixed = TRUE))
     # The note on names is there for each engine whose file has another name
     # (the MOFA2 stand-in writes no names).
     notes <- function(txt) lengths(regmatches(txt, gregexpr("The engine wrote another name", txt, fixed = TRUE)))

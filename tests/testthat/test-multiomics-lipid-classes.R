@@ -285,10 +285,13 @@ test_that("only completed engines that used lipidomics get classes, and nothing 
 
 # The points of a built plotly widget, one row each.
 drawn <- function(p) {
-    do.call(rbind, lapply(plotly::plotly_build(p)$x$data, function(t) data.frame(
+    traces <- Filter(function(t) !is.null(t$customdata), plotly::plotly_build(p)$x$data)
+    do.call(rbind, lapply(traces, function(t) data.frame(
         id = unlist(t$customdata), x = as.numeric(t$x), y = as.numeric(t$y), text = as.character(t$text),
-        color = as.character(t$marker$color)[1], symbol = t$marker$symbol[1], axis = t$xaxis)))
+        color = as.character(t$marker$color)[1], symbol = t$marker$symbol[1], axis = t$xaxis,
+        outline = t$marker$line$color[1])))
 }
+legend_of <- function(p) unlist(lapply(plotly::plotly_build(p)$x$data, function(t) if (isTRUE(t$showlegend)) t$name))
 
 test_that("the MOFA2 plot has every lipid once per factor, with its exact signed weight", {
     d <- mofa_dir()
@@ -311,9 +314,13 @@ test_that("the MOFA2 plot has every lipid once per factor, with its exact signed
     # The tooltip belongs to its point: F1 and F2 share a name, not an ID.
     at <- pts[pts$id == "F2" & pts$x == -3, ]
     for (t in c("<b>PC a</b>", "Feature ID: F2<", "Lipid class: PC<", "status: Biological class<",
-                "Factor1", "Weight: -3<", "weight: 1$")) expect_match(at$text, t)
+                "Factor1", "Weight: -3<", "weight: 1<")) expect_match(at$text, t)
     expect_true(all(mapply(function(id, text) grepl(paste0("Feature ID: ", id, "<"), text, fixed = TRUE),
                            pts$id, pts$text)))
+    # Each value is written by itself: a tiny one does not change the others.
+    expect_match(pts$text[pts$id == "F1_lipidomics"][1], "Weight: 0.1235<", fixed = TRUE)
+    tiny <- transform(r$points, value = replace(value, 1, 1e-9))
+    expect_true(any(grepl("Weight: 0.1235<", drawn(plot_lipid_class_values(tiny, "Weight"))$text, fixed = TRUE)))
     expect_match(pts$text[pts$id == "F6"][1], "Lipid class: Own name only<br>Annotation status: Own name only")
 
     lay <- plotly::plotly_build(p)$x$layout
@@ -330,6 +337,57 @@ test_that("the MOFA2 plot has every lipid once per factor, with its exact signed
     expect_identical(drawn(plot_lipid_class_values(r$points, "Weight")), pts)
 })
 
+test_that("the outlined lipids are those of the engine's own top weights figure", {
+    skip_if_not_installed("patchwork")
+    # Four factors, 30 lipids; Factor1 has ties across the 20th place, and
+    # Factor2 only ties. The engine draws, ranks and writes them itself.
+    ids <- sprintf("L%02d", c(17:30, 1:16))
+    w <- cbind(Factor1 = c(rep(c(-1, 1), 9), rep(c(0.5, -0.5), 3), rep(0.1, 6)),
+               Factor2 = rep(c(-2, 2), 15), Factor3 = seq(-3.1, 2.7, by = 0.2), Factor4 = 30:1)
+    w <- list(lipidomics = `rownames<-`(w, ids))
+    d <- withr::local_tempdir()
+    res <- list(weights = w, factors = data.frame(sample_id = "S1", t(c(Factor1 = 1, Factor2 = 1, Factor3 = 1, Factor4 = 1))),
+                top_features = extract_top_mofa_features(w))
+    figs <- suppressWarnings(suppressMessages(create_mofa_plots(NULL, res, data.frame(), list(), d)))
+    # Its plots of one view; the IDs are short, so the figure shows them whole.
+    panels <- figs$top_weights_lipidomics
+    in_fig <- lapply(1:3, function(k) as.character(panels[[k]]$data$feature))
+    expect_identical(lengths(in_fig), rep(20L, 3))
+    expect_length(panels$patches$plots, 2)   # and the last one: three factors
+    suppressMessages(write_mofa_results(res, d))
+    l <- data.frame(feature_id = ids, name = ids, lipid_class = "PC", own_name = FALSE, shared = FALSE)
+    get <- function() mofa_lipid_classes(d, l, mofa_result_tables(d, character(0), "lipidomics")$weights, 30)
+    pts <- get()$points
+    for (k in 1:3) {
+        one <- pts[pts$panel == paste0("Factor", k), ]
+        expect_setequal(one$feature_id[one$in_figure], in_fig[[k]])
+        # The figure's own order is the rank.
+        expect_identical(one$feature_id[order(one$rank)][1:20], in_fig[[k]])
+        expect_setequal(one$rank, 1:30)
+    }
+    expect_true(all(is.na(pts$in_figure[pts$panel == "Factor4"])))
+
+    p <- plot_lipid_class_values(pts, "Weight")
+    shown <- drawn(p)
+    expect_identical(nrow(shown), 120L)
+    for (k in 1:4) {
+        one <- shown[shown$axis == c("x", "x2", "x3", "x4")[k], ]
+        expect_setequal(one$id[one$outline == "black"], if (k < 4) in_fig[[k]] else character(0))
+    }
+    expect_identical(grepl("figure (top 20): yes", shown$text, fixed = TRUE), shown$outline == "black")
+    expect_true(all(grepl("does not show this factor", shown$text[shown$axis == "x4"])))
+    # The outline leaves the color of the sign as it is.
+    expect_length(unique(shown$color[shown$x > 0]), 1)
+    expect_length(unique(shown$color), 2)
+    expect_identical(legend_of(p), c("Positive", "Negative", "In the Top Weights figure"))
+
+    # Without the figure nothing is said to be in it.
+    file.remove(file.path(d, "mofa_top_weights_lipidomics.png"))
+    pts <- get()$points
+    expect_true(all(is.na(pts$in_figure)))
+    expect_false("In the Top Weights figure" %in% legend_of(plot_lipid_class_values(pts, "Weight")))
+})
+
 test_that("the DIABLO plot counts the exported lipids of each component", {
     l <- lipids6()
     tab <- add_lipid_class(data.frame(
@@ -344,6 +402,8 @@ test_that("the DIABLO plot counts the exported lipids of each component", {
     lay <- plotly::plotly_build(p)$x$layout
     expect_identical(rev(lay$yaxis$ticktext), c("PC (2)", "Own name only (1)"))
     expect_identical(as.character(lay$yaxis2$ticktext), "TG (1)")
+    # The top weights figure is MOFA2's.
+    expect_false(any(grepl("Top Weights", c(pts$text, legend_of(p)))))
 })
 
 test_that("points are kept apart, names are escaped, and missing facts are said", {
