@@ -68,6 +68,7 @@ R/pipeline/multiomics/ → {targets} orchestration
 | `08b_bundle_report.R` | Bundle route: facts for the report from the bundles, samples and contrasts |
 | `08c_engine_records.R` | Bundle route: what the engines recorded (status, features, settings, files) |
 | `08d_engine_results.R` | Bundle route: the completed engines' result tables, read for the report |
+| `08e_lipid_class_summary.R` | Bundle route: lipid class of the MOFA2 and DIABLO lipid features, counted for the report |
 | `report_template_multiomics_bundles.Rmd` | Bundle route: report template; displays the facts, computes nothing |
 | `90_config_validate.R` | Config validation for multi-omics mode |
 

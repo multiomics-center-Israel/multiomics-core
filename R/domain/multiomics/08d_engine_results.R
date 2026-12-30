@@ -33,19 +33,24 @@
 #' @param integration_dir The run's \code{integration/} directory.
 #' @param samples Output of \code{bundle_sample_facts()}, for the condition of
 #'   each canonical sample.
+#' @param lipids Output of \code{lipid_feature_classes()}; NULL without
+#'   lipidomics.
 #' @return Named list, one element per completed engine (see
 #'   \code{mofa_result_tables()}, \code{diablo_result_tables()} and
-#'   \code{snf_result_tables()}). A table whose file is missing is NULL.
-engine_result_tables <- function(records, integration_dir, samples) {
+#'   \code{snf_result_tables()}). A table whose file is missing is NULL. MOFA2
+#'   and DIABLO with lipidomics also hold \code{lipid_classes}
+#'   (\code{add_lipid_class_results()}).
+engine_result_tables <- function(records, integration_dir, samples, lipids = NULL) {
     conditions <- stats::setNames(samples$availability$Condition,
                                   samples$availability$`Sample ID`)
     ok <- engines_ok(records)
     lapply(stats::setNames(ok, ok), function(e) {
         dir <- file.path(integration_dir, .ENGINE_DIR[[e]])
         layers <- engine_layers(records, e)
-        switch(e, MOFA2 = mofa_result_tables(dir, conditions, layers),
-               DIABLO = diablo_result_tables(dir, conditions, layers),
-               SNF = snf_result_tables(dir, conditions))
+        tables <- switch(e, MOFA2 = mofa_result_tables(dir, conditions, layers),
+                         DIABLO = diablo_result_tables(dir, conditions, layers),
+                         SNF = snf_result_tables(dir, conditions))
+        if (e == "SNF") tables else add_lipid_class_results(tables, e, dir, records, lipids)
     })
 }
 

@@ -297,6 +297,23 @@ if (nrow(facts$filtering) > 0) {
 
 ```{r results-setup, include=FALSE}
 res <- facts$results
+mofa_lipids <- res$MOFA2$lipid_classes
+diablo_lipids <- res$DIABLO$lipid_classes
+
+has_lipid_summary <- function(x) !is.null(x) && is.null(x$problem)
+no_lipid_summary <- function(x) {
+  if (!is.null(x$problem)) cat("<div class='alert alert-warning'>The summary is not shown: ",
+                               htmltools::htmlEscape(x$problem), ".</div>\n\n", sep = "")
+}
+lipid_name_note <- function(x) {
+  if (isTRUE(x$lipid_names_differ)) cat("**Lipid names.** The table names each lipid as its own lipidomics result does. The engine wrote another name, or only the ID, for some of them, so the plots and result files can differ. The feature ID identifies the lipid.\n\n")
+}
+lipid_class_intro <- "Lipids of the same class can differ in their fatty acids and in their biological roles. This section groups the lipids of the integration result by class, to give an overview of which classes are represented in the patterns above. The model itself works on single lipids, not on classes."
+lipid_plot_guide <- paste(
+  "Each point is one lipid. Point at it to see its full name, feature ID, class and rank. Points to the right of the black zero line are positive (red), points to the left are negative (blue), and points far from the line contribute more to the pattern. All panels use the same scale, so a panel with small values looks narrow; drag over an area to zoom in and double-click to return. Within a class, points are moved up or down only to keep them apart. Diamonds are lipids without a confirmed biological class.\n\n**How to read it.** Lipids of one class can follow the same pattern, with their points on one side of the line, or opposing patterns, with points on both sides. A point far from the rest of its class is a lipid whose value differs from that of most of its class, and may be worth a closer look.")
+lipid_class_limits <- paste(
+  "**What this section does not show.** These are descriptive distributions. They are not an enrichment test, not a test of whether the total abundance of a class differs between groups (that question belongs to the class analysis in the lipidomics report), and not the variance that a class explains. The result depends on which lipids were measured, identified and selected for the integration.\n\n**Classes.** Each lipid has the class that its own lipidomics run gave it, linked by feature ID.",
+  "*Own name only* marks a lipid whose recorded class is just its own name, so it does not say to which group the lipid belongs. These lipids are listed together, but they are not one class. *Unknown / not annotated* means that the lipidomics result holds no class. *ID not matched* means that the exported ID could not be linked to one lipid with certainty. None of these three counts as biological class coverage. *Not recorded* means that the lipidomics result does not show which classes are only own names.")
 ```
 
 ## MOFA2 {.tabset}
@@ -395,6 +412,54 @@ weight is not a fold change or a significance test.
 **Names.** Plots shorten long names; the table holds the full feature ID and name.
 ```
 
+```{r mofa-lipid-names, results='asis', eval=is_ok[["MOFA2"]]}
+lipid_name_note(res$MOFA2)
+```
+
+```{r mofa-lipid-intro, results='asis', eval=!is.null(mofa_lipids)}
+cat("### Lipid Class Summary\n\n", lipid_class_intro, "\n\n", sep = "")
+no_lipid_summary(mofa_lipids)
+```
+
+```{r mofa-lipid-text, results='asis', eval=has_lipid_summary(mofa_lipids)}
+cat("**Lipid Class Weight Distribution.** The signed weight of every lipid in the model, one panel per factor. In brackets: the number of lipids of the class in the model.\n\n", lipid_plot_guide, "\n\n", sep = "")
+in_figure <- mofa_lipids$points$in_figure
+cat(if (all(is.na(in_figure))) "The Top Weights figure of the lipids is missing in this run, so no point is outlined." else paste0(
+  "**Black outline.** The lipids shown in the Top Weights figure (Weights tab): on each factor, the ", .TOP_WEIGHTS_FIGURE$features, " with the highest absolute weight. If they lie among the other lipids of their class, the leading lipids reflect a broader pattern of the class. If they lie apart, they are exceptions within it.",
+  if (anyNA(in_figure)) paste0(" The figure shows only ", paste(unique(mofa_lipids$points$panel[!is.na(in_figure)]), collapse = ", "), ", so the other panels have no outlines; the tooltip still gives the rank.")), "\n\n", sep = "")
+cat("Read the weights together with the factor values of the samples (Factor plots): the weights say which lipids go with a factor, and the factor values say which samples are high or low on it. The sign of a whole factor is arbitrary, so a positive weight alone does not mean an increase in a condition; it is not the direction of a fold change. A large weight does not establish statistical significance.\n\n")
+```
+
+```{r mofa-lipid-plot, eval=has_lipid_summary(mofa_lipids)}
+plot_lipid_class_values(mofa_lipids$points, "Weight", mofa_lipids$titles)
+```
+
+```{r mofa-lipid-mean, results='asis', eval=has_lipid_summary(mofa_lipids)}
+cat("The table below gives the mean absolute weight of each class. A larger mean says that, on average, its lipids contribute more to the factor in the fitted model. It is not a measured correlation. The mean ignores the signs, so it cannot show whether the lipids of a class agree or oppose each other; the plot does. The mean of a class with one or two lipids describes those lipids, not a class-wide pattern.\n\n")
+```
+
+```{r mofa-lipid-table, eval=has_lipid_summary(mofa_lipids)}
+make_dt(mofa_lipids$summary, "MOFA2 lipid class summary")
+```
+
+```{asis, echo=has_lipid_summary(mofa_lipids)}
+*Model features* counts every lipid in the model, and the mean uses all of their weights. *Top-ranked
+features* counts the lipids in the table of top weights: up to 50 per factor, those with the highest
+absolute weight. When the model holds few lipids, all of them can be top-ranked.
+```
+
+```{r mofa-lipid-coverage, eval=has_lipid_summary(mofa_lipids)}
+make_dt(mofa_lipids$coverage, "MOFA2 lipid class annotation coverage")
+```
+
+```{r mofa-lipid-features, eval=has_lipid_summary(mofa_lipids)}
+make_dt(mofa_lipids$features, "MOFA2 lipid features and classes")
+```
+
+```{r mofa-lipid-limits, results='asis', eval=has_lipid_summary(mofa_lipids)}
+cat("The last table lists every lipid in the model, with its class and its weight on each factor.\n\n", lipid_class_limits, "\n\n", sep = "")
+```
+
 ## DIABLO {.tabset}
 
 ```{r diablo-status, results='asis', eval=!is_ok[["DIABLO"]]}
@@ -437,7 +502,51 @@ feature with a high absolute loading contributes more to that component. The mod
 every selected feature has a loading, and the ranking is not a feature selection. The sign gives the
 direction along the component, not an increase or decrease in one condition. A loading is not a
 significance test, evidence of differential abundance or a validated biomarker.
+```
 
+```{r diablo-lipid-names, results='asis', eval=is_ok[["DIABLO"]]}
+lipid_name_note(res$DIABLO)
+```
+
+```{r diablo-lipid-intro, results='asis', eval=!is.null(diablo_lipids)}
+cat("### Lipid Class Summary\n\n", lipid_class_intro, "\n\n", sep = "")
+no_lipid_summary(diablo_lipids)
+if (has_lipid_summary(diablo_lipids)) {
+  n_model <- facts$filtering$n_selected[facts$filtering$engine == "DIABLO" & facts$filtering$assay == "lipidomics"]
+  cat("<div class='alert alert-info'><strong>Based on the exported top-ranked features only.</strong> DIABLO's result files hold up to 50 lipids per component, those with the highest absolute loading. This run's files hold ",
+      paste(sprintf("%d for %s", diablo_lipids$coverage$`Lipid features`, unique(diablo_lipids$summary$Component)), collapse = ", "),
+      ", of ", n_model, " lipids in the model. ",
+      if (any(diablo_lipids$coverage$`Lipid features` < n_model)) "This is not a summary of the whole model." else
+        "In this run that is every lipid in the model.", "</div>\n\n", sep = "")
+}
+```
+
+```{r diablo-lipid-text, results='asis', eval=has_lipid_summary(diablo_lipids)}
+cat("**Lipid Class Loading Distribution (Top-ranked features).** The signed loading of each exported top-ranked lipid, one panel per component. In brackets: the number of exported top-ranked lipids of the class in that component, not of all lipids in the model.\n\n", lipid_plot_guide, "\n\n", sep = "")
+cat("The loadings describe a component that was fitted to separate the conditions, using the condition labels, so they are not independent evidence of a difference. The sign of a whole component is arbitrary: a positive loading alone does not mean an increase in a condition, and it is not the direction of a fold change. A large loading does not establish statistical significance. Lipids with small loadings are not exported, so an empty middle is expected. A class with many measured lipids can have many points for that reason alone.\n\n")
+```
+
+```{r diablo-lipid-plot, eval=has_lipid_summary(diablo_lipids)}
+plot_lipid_class_values(diablo_lipids$points, "Loading")
+```
+
+```{r diablo-lipid-table, eval=has_lipid_summary(diablo_lipids)}
+make_dt(diablo_lipids$summary, "DIABLO lipid class summary of top features")
+```
+
+```{r diablo-lipid-coverage, eval=has_lipid_summary(diablo_lipids)}
+make_dt(diablo_lipids$coverage, "DIABLO lipid class annotation coverage of top features")
+```
+
+```{r diablo-lipid-features, eval=has_lipid_summary(diablo_lipids)}
+make_dt(diablo_lipids$features, "DIABLO top lipid features and classes")
+```
+
+```{r diablo-lipid-limits, results='asis', eval=has_lipid_summary(diablo_lipids)}
+cat(lipid_class_limits, "\n\n", sep = "")
+```
+
+```{asis, echo=is_ok[["DIABLO"]]}
 ### Feature heatmap
 ```
 
@@ -619,6 +728,20 @@ for (e in records$engine) {
 ```
 
 Requested settings and software versions are listed under Analysis Parameters and Session Info.
+
+```{asis, echo=!is.null(mofa_lipids) || !is.null(diablo_lipids)}
+## Lipid classes
+
+The class of each lipid was read from the lipidomics bundle and joined by feature ID. MOFA2 adds the
+layer's name to an ID that two layers share; this was undone only for lipid IDs that also occur in
+another layer. IDs that could stand for more than one lipid were left unmatched. Lipid names in the
+tables and class plots also come from the bundle. A lipid whose recorded class is identical to its own
+recorded name is marked *Own name only*, whether the lipidomics run or its input table gave that class,
+and is not counted in the biological class coverage. The class plots show the exported weights and
+loadings unchanged. For MOFA2, class
+means are the unweighted means of the absolute weights of all lipids in the model. For DIABLO, only the
+exported top features were counted. No statistical test was done.
+```
 
 ## Scope
 
