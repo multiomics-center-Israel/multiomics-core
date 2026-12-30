@@ -18,8 +18,10 @@ report_text <- function(x, run, env = parent.frame()) {
         out <- withr::local_tempfile(.local_envir = env)
         e <- new.env(parent = globalenv())
         e$params <- list(facts = facts)
-        knitr::knit(file.path(root_dir, "R", "domain", "multiomics", .BUNDLE_REPORT_TEMPLATE),
-                    out, envir = e, quiet = TRUE)
+        # The figures the report draws go to a folder beside the output.
+        withr::with_dir(withr::local_tempdir(.local_envir = env), knitr::knit(
+            file.path(root_dir, "R", "domain", "multiomics", .BUNDLE_REPORT_TEMPLATE),
+            out, envir = e, quiet = TRUE))
     }
     # pandoc wraps lines, so white space is collapsed before text is searched.
     txt <- gsub("\\s+", " ", paste(readLines(out, warn = FALSE, encoding = "UTF-8"), collapse = " "))
@@ -51,10 +53,11 @@ test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
         expect_true(grepl("Ctl (5), Trt_x (5)", txt, fixed = TRUE))
         expect_identical(grepl("Lipidomics", txt), n == 4)
         expect_false(grepl("alert-warning'>|alert-warning\">", txt))
-        # Every plot the engines wrote is embedded once.
+        # Every plot the engines wrote is embedded once, and with lipidomics the
+        # report draws one lipid class plot for MOFA2 and one for DIABLO.
         pngs <- list.files(file.path(run, "integration"), "\\.png$", recursive = TRUE)
         expect_identical(lengths(regmatches(txt, gregexpr("src=\"data:image/png;base64", txt))),
-                         length(pngs))
+                         length(pngs) + if (n == 4) 2L else 0L)
         for (t in c("MOFA2 variance explained (percent)", "MOFA2 factor values", "MOFA2 top weights",
                     "DIABLO sample scores", "DIABLO top loadings", "SNF clusters")) {
             expect_true(grepl(t, txt, fixed = TRUE), info = t)
@@ -83,6 +86,59 @@ test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
         expect_false(grepl("illustrative|mock-up|DEMO_|fictional|## Error|object '", txt,
                            ignore.case = TRUE))
     }
+})
+
+test_that("the lipid class sections are there only for a completed engine that used lipidomics", {
+    need_engines()
+    sections <- function(txt) lengths(regmatches(txt, gregexpr("How to read it", txt, fixed = TRUE)))
+    downloads <- function(txt, t) lengths(regmatches(txt, gregexpr(sprintf('"filename":"%s"', t), txt)))
+    mofa <- c("MOFA2_lipid_class_summary", "MOFA2_lipid_class_annotation_coverage",
+              "MOFA2_lipid_features_and_classes")
+    diablo <- c("DIABLO_lipid_class_summary_of_top_features",
+                "DIABLO_lipid_class_annotation_coverage_of_top_features",
+                "DIABLO_top_lipid_features_and_classes")
+
+    x <- report_inputs(4)
+    run <- run_engines(x)
+    txt <- report_text(x, run)
+    expect_identical(sections(txt), 2L)
+    # CSV and Excel for each table.
+    for (t in c(mofa, diablo)) expect_identical(downloads(txt, t), 2L, info = t)
+    expect_true(grepl("Based on the exported top-ranked features only", txt, fixed = TRUE))
+    expect_true(grepl("In this run that is every lipid in the model", txt, fixed = TRUE))
+    expect_true(grepl("It is a description, not a test", txt, fixed = TRUE))
+    expect_true(grepl("No statistical test was done", txt, fixed = TRUE))
+    expect_false(grepl("LSEA|Error in", txt))
+
+    # A model with more lipids than DIABLO exported: not the whole model.
+    status <- file.path(run, "integration", "engine_status.csv")
+    kept <- readLines(status)
+    writeLines(sub("lipidomics:\\d+ selected,", "lipidomics:60 selected,", kept), status)
+    expect_true(grepl("60 lipids in the model. This is not a summary of the whole model",
+                      report_text(x, run), fixed = TRUE))
+    writeLines(kept, status)
+
+    # A weight file that is not this run's gives the reason instead of numbers.
+    path <- file.path(run, "integration", "mofa", "mofa_weights_lipidomics.csv")
+    utils::write.csv(utils::read.csv(path)[-1, ], path, row.names = FALSE)
+    txt <- report_text(x, run)
+    expect_true(grepl("summary is not shown: mofa_weights_lipidomics.csv does not hold", txt, fixed = TRUE))
+    expect_identical(sections(txt), 1L)
+    expect_identical(downloads(txt, mofa[1]), 0L)
+
+    # Without lipidomics, also when files of an older run with lipidomics are there.
+    x3 <- report_inputs(3)
+    run3 <- run_engines(x3)
+    add_stale_files(run3)
+    txt <- report_text(x3, run3)
+    expect_false(grepl("Lipid Class Summary|Lipid classes|Lipid class", txt))
+
+    # A failed DIABLO: its section goes, MOFA2's stays.
+    stub_fn("run_diablo_integration", function(...) stop("no fit"), environment())
+    txt <- report_text(x, run_engines(x))
+    expect_identical(sections(txt), 1L)
+    expect_identical(downloads(txt, mofa[1]), 2L)
+    expect_identical(downloads(txt, diablo[1]), 0L)
 })
 
 test_that("skipped and failed engines show their reason, and stale files show nothing", {

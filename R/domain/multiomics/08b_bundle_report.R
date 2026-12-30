@@ -5,7 +5,7 @@
 # (report_template_multiomics_bundles.Rmd) only displays them. Nothing here
 # recomputes a result or decides a rule; what a bundle did not record is
 # reported as not recorded. What the engines did is in 08c_engine_records.R, and
-# their result tables in 08d_engine_results.R.
+# their result tables in 08d_engine_results.R (lipid classes: 08e_lipid_class_summary.R).
 
 .BUNDLE_REPORT_TEMPLATE <- "report_template_multiomics_bundles.Rmd"
 
@@ -64,7 +64,8 @@ bundle_report_facts <- function(loaded, linked, contrasts, mae, records, config,
         filtering  = features,
         outputs    = engine_output_table(records, integration_dir),
         run_dir    = dirname(integration_dir),
-        results    = engine_result_tables(records, integration_dir, samples),
+        results    = engine_result_tables(records, integration_dir, samples,
+                                          lipid_feature_classes(mae)),
         comparison = engine_comparison_table(records),
         provenance = bundle_provenance_table(loaded),
         code       = code)
