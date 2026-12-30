@@ -42,7 +42,8 @@ test_that("classes come from the bundle's annotation, by feature ID", {
     expect_identical(l$lipid_class[!is.na(want)], want[!is.na(want)])
     expect_identical(l$lipid_class[is.na(want)], "Unknown / not annotated")
     expect_identical(l$name, rd$Name[match(l$feature_id, rd$feature_id)])
-    expect_true(all(is.na(l$own_name)))   # this bundle records no class source
+    # This bundle records no class source; a lipid without a class needs none.
+    expect_identical(l$own_name, ifelse(is.na(want), FALSE, NA))
     expect_false(any(l$shared))
     expect_null(lipid_feature_classes(report_inputs(3)$mae))
 })
@@ -60,7 +61,27 @@ test_that("empty and 'Unknown' classes are one group; a shared ID keeps the lipi
     expect_identical(l$lipid_class, c("PC", rep("Unknown / not annotated", 3), "Co(Q8)"))
     expect_identical(l$name, paste("lipid", 1:5))
     expect_identical(l$shared, c(TRUE, FALSE, FALSE, FALSE, FALSE))
-    expect_identical(l$own_name, c(FALSE, NA, NA, NA, TRUE))
+    expect_identical(l$own_name, c(FALSE, FALSE, FALSE, FALSE, TRUE))
+})
+
+test_that("a class that is only the lipid's own name is found also when the source does not say so", {
+    own <- function(...) {
+        rd <- data.frame(..., row.names = c("F1", "F2", "F3"))
+        lipid_feature_classes(MultiAssayExperiment::MultiAssayExperiment(list(
+            lipidomics = SummarizedExperiment::SummarizedExperiment(
+                list(expr = matrix(1, 3, 2, dimnames = list(rownames(rd), c("S1", "S2")))),
+                rowData = rd))))$own_name
+    }
+    cls <- c("PC", "Cholesterol", "Unknown")
+    name <- c("PC(34:1)", "Cholesterol", NA)
+    # The input table's class can be the name itself; an older bundle has no source.
+    parser <- .class_source_levels[["input_parser"]]
+    expect_identical(own(lipid_class = cls, shorthand_name = name, class_source = parser), c(FALSE, TRUE, FALSE))
+    expect_identical(own(lipid_class = cls, shorthand_name = name), c(FALSE, TRUE, FALSE))
+    # A supplied class stays a class; without source and name nothing is claimed.
+    supplied <- sprintf(.class_source_levels[["supplied"]], "Family")
+    expect_identical(own(lipid_class = cls, shorthand_name = name, class_source = supplied), rep(FALSE, 3))
+    expect_identical(own(lipid_class = cls), c(NA, NA, FALSE))
 })
 
 test_that("only MOFA2's suffix on a shared ID is undone, and nothing is guessed", {
@@ -92,9 +113,9 @@ test_that("MOFA2 means and counts use every weight, whatever the row order", {
     expect_null(r$problem)
     s <- r$summary[r$summary$Factor == "Factor1", ]
     # Calculated by hand; PC has three lipids, the others one each.
-    expect_identical(s$`Lipid class`, c("PC", "Co(Q8)", "TG", "Unknown / not annotated"))
+    expect_identical(s$`Lipid class`, c("PC", "TG", "Co(Q8) (own name)", "Unknown / not annotated"))
     expect_identical(s$`Model features`, c(3L, 1L, 1L, 1L))
-    expect_equal(s$`Mean absolute weight`, c((0.123456789012345 + 3 + 0.5) / 3, 1, 2, 0), tolerance = 1e-15)
+    expect_equal(s$`Mean absolute weight`, c((0.123456789012345 + 3 + 0.5) / 3, 2, 1, 0), tolerance = 1e-15)
     # Top three by |weight|: F2 (PC), F4 (TG), F6 (Co(Q8)). A mean of the top
     # features alone would give 3 for PC.
     expect_identical(s$`Top-ranked features`, c(1L, 1L, 1L, 0L))
@@ -112,14 +133,36 @@ test_that("coverage counts unknown, unmatched and own-name classes apart", {
     cv <- mofa_classes(mofa_dir(c("F1_lipidomics", "F2", "nowhere", "F4", "F5", "F6")))$coverage
     expect_identical(cv$Features, c("All lipids in the model", "Factor1 top-ranked", "Factor2 top-ranked"))
     a <- cv[1, ]
-    expect_identical(c(a$`Lipid features`, a$`With a class`, a$`Unknown / not annotated`, a$`ID not matched`),
-                     c(6L, 4L, 1L, 1L))
-    expect_equal(a$`Coverage (%)`, 100 * 4 / 6)
-    expect_identical(a$`Class is the lipid's own name`, "1")
+    expect_identical(c(a$`Lipid features`, a$`Biological class`, a$`Own name only`,
+                       a$`Unknown / not annotated`, a$`ID not matched`), c(6L, 3L, 1L, 1L, 1L))
+    # F1, F2 and F4 of six: the lipid that is its own class is not covered.
+    expect_equal(a$`Biological class coverage (%)`, 100 * 3 / 6)
+    # The source is not recorded for a lipid with a class: no split is claimed.
     l <- lipids6()
     l$own_name <- NA
-    expect_identical(lipid_class_coverage(list(a = "F1"), l, "DIABLO")$`Class is the lipid's own name`,
-                     "Not recorded")
+    cv <- lipid_class_coverage(list(a = c("F1", "F5")), l, "DIABLO")
+    expect_identical(unlist(cv[c("Biological class", "Own name only", "Biological class coverage (%)")],
+                            use.names = FALSE), rep("Not recorded", 3))
+    expect_identical(cv$`Unknown / not annotated`, 1L)
+})
+
+test_that("the top-weight table and the lipid tables give a lipid the same, bundle name", {
+    ids <- c("F1_lipidomics", "F2", "nowhere", "F4", "F5", "F6")
+    d <- mofa_dir(ids)   # the engine wrote "same name" for every feature
+    top <- utils::read.csv(file.path(d, "mofa_top_features.csv"))
+    put(rbind(top, data.frame(feature_id = "F1_metabolomics", weight = 9, factor = "Factor1",
+                              view = "metabolomics", original_name = "glucose")), d, "mofa_top_features.csv")
+    sums <- tools::md5sum(list.files(d, full.names = TRUE))
+    raw <- mofa_result_tables(d, character(0), c("metabolomics", "lipidomics"))$weights
+    tab <- add_lipid_class(raw, lipids6(), "MOFA2")
+    want <- c(F1_lipidomics = "PC a", F2 = "PC a", nowhere = "nowhere", F4 = "TG a", F5 = "x",
+              F6 = "Co(Q8)", F1_metabolomics = "glucose")
+    expect_identical(tab$Name, unname(want[tab$`Feature ID`]))
+    keep <- setdiff(names(raw), "Name")
+    expect_identical(tab[keep], raw[keep])
+    f <- mofa_lipid_classes(d, lipids6(), tab, 6)$features
+    expect_identical(f$Name, unname(want[f$`Feature ID`]))
+    expect_identical(tools::md5sum(list.files(d, full.names = TRUE)), sums)
 })
 
 test_that("a missing, incomplete, damaged or older weight file gives a reason, not a summary", {
@@ -152,8 +195,11 @@ test_that("DIABLO classes count the exported features only, per component", {
         "diablo_top_features_metabolomics.csv")
     raw <- diablo_result_tables(d, character(0), c("metabolomics", "lipidomics"))$loadings
     tab <- add_lipid_class(raw, lipids6(), "DIABLO")
-    # The table is unchanged but for the new column; the metabolite F1 has no class.
-    expect_identical(tab[names(raw)], raw)
+    # Only the lipids' names change: F1 is a metabolite and a lipid.
+    keep <- setdiff(names(raw), "Name")
+    expect_identical(tab[keep], raw[keep])
+    expect_identical(raw$Name[c(1, 3)], c("glucose", "glucose"))
+    expect_identical(tab$Name, c("glucose", "TG a", "PC a", "PC a", "F9", "PC b"))
     expect_identical(tab$`Lipid class`, c("Not applicable", "TG", "PC", "PC", "ID not matched", "PC"))
     r <- diablo_lipid_classes(tab, lipids6(), 6)
     expect_identical(names(r$summary), c("Component", "Lipid class", "Top-ranked features"))
@@ -181,10 +227,15 @@ test_that("only completed engines that used lipidomics get classes, and nothing 
     after <- engine_result_tables(records, integ, samples, lipids)
     for (e in c("MOFA2", "DIABLO")) {
         expect_null(after[[e]]$lipid_classes$problem)
-        after[[e]]$lipid_classes <- NULL
+        after[[e]]$lipid_classes <- after[[e]]$lipid_names_differ <- NULL
         tab <- c(MOFA2 = "weights", DIABLO = "loadings")[[e]]
         expect_true("Lipid class" %in% names(after[[e]][[tab]]))
         after[[e]][[tab]]$`Lipid class` <- NULL
+        # Lipids have the bundle's name; the other layers' names stay.
+        is_lipid <- after[[e]][[tab]]$`Omics layer` == "Lipidomics"
+        expect_identical(after[[e]][[tab]]$Name[is_lipid],
+                         lipids$name[match(after[[e]][[tab]]$`Feature ID`[is_lipid], lipids$feature_id)])
+        after[[e]][[tab]]$Name[is_lipid] <- before[[e]][[tab]]$Name[is_lipid]
     }
     expect_identical(after, before)
     expect_identical(tools::md5sum(files), sums)
@@ -207,10 +258,12 @@ test_that("the plot shows the summary's values and says how many classes it leav
     # Drawn from the bottom up; the class with the most lipids is on top.
     expect_identical(utils::tail(levels(p$data$class), 1), "PC")
     expect_silent(ggplot2::ggplot_build(p))
+    # Blue only for a biological class.
+    expect_identical(as.character(unique(p$data$class[p$data$known])), c("PC", "TG"))
     # The lipids without a class are drawn also when other classes are left out.
     p <- plot_lipid_classes(s, "Mean absolute weight", max_classes = 2)
     expect_identical(attr(p, "n_hidden"), 1L)
-    expect_identical(rev(levels(p$data$class)), c("PC", "Co(Q8)", "Unknown / not annotated"))
+    expect_identical(rev(levels(p$data$class)), c("PC", "TG", "Unknown / not annotated"))
     expect_gt(.lipid_plot_height(s), 0)
     expect_gt(.lipid_plot_height(NULL), 0)
 })

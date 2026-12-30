@@ -9,6 +9,7 @@
 .LIPID_CLASS_UNKNOWN <- "Unknown / not annotated"
 .LIPID_ID_UNMATCHED  <- "ID not matched"
 .LIPID_CLASS_NONE    <- c(.LIPID_CLASS_UNKNOWN, .LIPID_ID_UNMATCHED)
+.LIPID_OWN_NAME      <- " (own name)"
 
 
 #' The lipid class of every lipidomics feature, from the bundle's annotation
@@ -18,7 +19,7 @@
 #' @return Data frame, one row per lipidomics feature: \code{feature_id},
 #'   \code{name}, \code{lipid_class} (a missing, empty or "Unknown" class is
 #'   "Unknown / not annotated"), \code{own_name} (TRUE when the class is only
-#'   the lipid's own name; NA when the bundle does not record the source) and
+#'   the lipid's own name; NA when the bundle does not allow to tell) and
 #'   \code{shared} (the ID also occurs in another layer). NULL when the run has
 #'   no lipidomics layer.
 lipid_feature_classes <- function(mae) {
@@ -29,12 +30,18 @@ lipid_feature_classes <- function(mae) {
     cls <- trimws(as.character(rd$lipid_class %||% rep(NA_character_, length(ids))))
     cls[is.na(cls) | !nzchar(cls) | cls == "Unknown"] <- .LIPID_CLASS_UNKNOWN
     source <- as.character(rd$class_source %||% rep(NA_character_, length(ids)))
+    own <- source == .class_source_levels[["own_name"]]
+    # Without a recorded source, or with a class from the input table, the class
+    # can still be the lipid's whole name.
+    unsure <- is.na(source) | source == .class_source_levels[["input_parser"]]
+    whole <- cls == trimws(as.character(rd$shorthand_name %||% rep(NA_character_, length(ids))))
+    own[unsure] <- whole[unsure]
+    own[cls == .LIPID_CLASS_UNKNOWN] <- FALSE
     others <- lapply(setdiff(names(mae), .LIPID_ASSAY), function(a) rownames(mae[[a]]))
     # Only the lipid layer, so that a shared ID gets the lipid's name.
     name <- build_feature_name_map(suppressMessages(suppressWarnings(mae[, , .LIPID_ASSAY])))
     data.frame(feature_id = ids, name = unname(name[ids]), lipid_class = cls,
-               own_name = source == .class_source_levels[["own_name"]],
-               shared = ids %in% unlist(others), stringsAsFactors = FALSE)
+               own_name = own, shared = ids %in% unlist(others), stringsAsFactors = FALSE)
 }
 
 
@@ -65,17 +72,30 @@ match_lipid_ids <- function(ids, lipids, engine) {
     out
 }
 
-# Class of each exported ID; an ID without a match says so.
+# Class of each exported ID. A class that is only the lipid's own name, and an
+# ID without a match, say so.
 .lipid_class_of <- function(ids, lipids, engine) {
-    cls <- lipids$lipid_class[match_lipid_ids(ids, lipids, engine)]
+    cls <- paste0(lipids$lipid_class, ifelse(lipids$own_name %in% TRUE, .LIPID_OWN_NAME, ""))
+    cls <- cls[match_lipid_ids(ids, lipids, engine)]
     ifelse(is.na(cls), .LIPID_ID_UNMATCHED, cls)
 }
 
+.is_biological_class <- function(cls) !cls %in% .LIPID_CLASS_NONE & !endsWith(cls, .LIPID_OWN_NAME)
 
-#' Add the lipid class to a table of ranked features
+# The bundle's name of each exported ID. The engines look names up in one list
+# for all layers, so their name can be that of another layer's feature. An ID
+# without a match is shown as it is.
+.lipid_name_of <- function(ids, lipids, engine) {
+    name <- lipids$name[match_lipid_ids(ids, lipids, engine)]
+    ifelse(is.na(name), ids, name)
+}
+
+
+#' Add the lipid class and the bundle's lipid names to a table of ranked features
 #'
-#' A column is added after \code{Name}; every other value and the row order
-#' stay as they are. Features of other layers are "Not applicable".
+#' A column is added after \code{Name}, and \code{Name} is the bundle's own for
+#' lipids; every other value and the row order stay as they are. Features of
+#' other layers keep their name, and their class is "Not applicable".
 #'
 #' @param tab A \code{weights} or \code{loadings} table of
 #'   \code{engine_result_tables()}, or NULL.
@@ -86,41 +106,43 @@ add_lipid_class <- function(tab, lipids, engine) {
     is_lipid <- tab$`Omics layer` == .LAYER_LABEL[["lipidomics"]]
     cls <- rep("Not applicable", nrow(tab))
     cls[is_lipid] <- .lipid_class_of(tab$`Feature ID`[is_lipid], lipids, engine)
+    tab$Name[is_lipid] <- .lipid_name_of(tab$`Feature ID`[is_lipid], lipids, engine)
     at <- match("Name", names(tab))
     data.frame(tab[seq_len(at)], `Lipid class` = cls, tab[-seq_len(at)],
                check.names = FALSE, stringsAsFactors = FALSE)
 }
 
 
-#' How many features have a usable class
+#' How many features have a biological class
 #'
 #' @param ids Named list of exported feature IDs, one entry per set of features.
 #' @inheritParams match_lipid_ids
 #' @return Data frame, one row per set. A class that is only the lipid's own
-#'   name counts as a class and is also counted on its own.
+#'   name is counted apart and is not covered. When the bundle does not allow to
+#'   tell the two apart, both and the coverage are "Not recorded".
 lipid_class_coverage <- function(ids, lipids, engine) {
-    rows <- lapply(names(ids), function(set) {
-        cls <- .lipid_class_of(ids[[set]], lipids, engine)
-        own <- lipids$own_name[match_lipid_ids(ids[[set]], lipids, engine)]
-        known <- !cls %in% .LIPID_CLASS_NONE
-        data.frame(Features = set, `Lipid features` = length(cls), `With a class` = sum(known),
-                   Unknown = sum(cls == .LIPID_CLASS_UNKNOWN),
-                   Unmatched = sum(cls == .LIPID_ID_UNMATCHED),
-                   `Coverage (%)` = 100 * mean(known),
-                   Own = if (all(is.na(lipids$own_name))) .NOT_RECORDED else
-                       as.character(sum(own & known, na.rm = TRUE)),
-                   check.names = FALSE, stringsAsFactors = FALSE)
+    rows <- lapply(ids, function(set) {
+        cls <- .lipid_class_of(set, lipids, engine)
+        c(length(cls), sum(.is_biological_class(cls)), sum(endsWith(cls, .LIPID_OWN_NAME)),
+          sum(cls == .LIPID_CLASS_UNKNOWN), sum(cls == .LIPID_ID_UNMATCHED))
     })
-    out <- do.call(rbind, rows)
-    names(out)[c(4, 5, 7)] <- c(.LIPID_CLASS_NONE, "Class is the lipid's own name")
+    n <- do.call(rbind, rows)
+    out <- data.frame(names(ids), n, 100 * n[, 2] / n[, 1], row.names = NULL, stringsAsFactors = FALSE)
+    names(out) <- c("Features", "Lipid features", "Biological class", "Own name only",
+                    .LIPID_CLASS_NONE, "Biological class coverage (%)")
+    if (anyNA(lipids$own_name)) {
+        out[c("Biological class", "Own name only", "Biological class coverage (%)")] <- .NOT_RECORDED
+    }
     out
 }
 
-# Classes by number of features, the features without a class last.
+# Biological classes by number of features, then the lipids that are their own
+# class, then those without a class.
 .lipid_class_order <- function(cls) {
     n <- table(cls)
     known <- setdiff(names(n), .LIPID_CLASS_NONE)
-    c(known[order(-n[known], known, method = "radix")], intersect(.LIPID_CLASS_NONE, names(n)))
+    c(known[order(!.is_biological_class(known), -n[known], known, method = "radix")],
+      intersect(.LIPID_CLASS_NONE, names(n)))
 }
 
 
@@ -166,14 +188,13 @@ mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
         `Top-ranked features` = as.integer(table(factor(top_cls[top$Factor == f], classes))),
         `Mean absolute weight` = as.numeric(tapply(abs(values[, f]), factor(cls, classes), mean)),
         check.names = FALSE, stringsAsFactors = FALSE)))
-    name <- lipids$name[match_lipid_ids(w$feature_id, lipids, "MOFA2")]
     list(problem = NULL, summary = summary,
          coverage = lipid_class_coverage(
              c(list(`All lipids in the model` = w$feature_id),
                stats::setNames(lapply(factors, function(f) top$`Feature ID`[top$Factor == f]),
                                paste(factors, "top-ranked"))), lipids, "MOFA2"),
          features = data.frame(`Feature ID` = w$feature_id,
-                               Name = ifelse(is.na(name), w$feature_id, name),
+                               Name = .lipid_name_of(w$feature_id, lipids, "MOFA2"),
                                `Lipid class` = cls, values,
                                check.names = FALSE, stringsAsFactors = FALSE))
 }
@@ -207,9 +228,6 @@ diablo_lipid_classes <- function(loadings, lipids, n_selected) {
                    check.names = FALSE, stringsAsFactors = FALSE)
     }))
     ids <- lapply(comps, function(cp) top$`Feature ID`[top$Component == cp])
-    # The bundle's own name, also when another layer uses the same ID.
-    name <- lipids$name[match_lipid_ids(top$`Feature ID`, lipids, "DIABLO")]
-    top$Name <- ifelse(is.na(name), top$Name, name)
     rownames(top) <- NULL
     list(problem = NULL, summary = summary,
          coverage = lipid_class_coverage(stats::setNames(ids, paste(comps, "top-ranked")),
@@ -218,26 +236,28 @@ diablo_lipid_classes <- function(loadings, lipids, n_selected) {
 }
 
 
-#' Add the lipid classes to one engine's result tables
+#' Add the lipid classes and names to one engine's result tables
 #'
 #' @param tables Output of \code{mofa_result_tables()} or
 #'   \code{diablo_result_tables()}.
 #' @param records Output of \code{read_engine_records()}.
 #' @inheritParams match_lipid_ids
 #' @inheritParams mofa_lipid_classes
-#' @return \code{tables} with the class in its feature table and an element
-#'   \code{lipid_classes}; unchanged when the engine used no lipidomics.
+#' @return \code{tables} with the class and the bundle's name in its feature
+#'   table, and the elements \code{lipid_classes} and \code{lipid_names_differ}
+#'   (the engine wrote another name for a lipid in that table); unchanged when
+#'   the engine used no lipidomics.
 add_lipid_class_results <- function(tables, engine, dir, records, lipids) {
     n <- engine_feature_counts(records)
     n <- n$n_selected[n$engine == engine & n$assay == .LIPID_ASSAY]
     if (is.null(lipids) || !.LIPID_ASSAY %in% engine_layers(records, engine)) return(tables)
-    if (engine == "MOFA2") {
-        tables$weights <- add_lipid_class(tables$weights, lipids, engine)
-        tables$lipid_classes <- mofa_lipid_classes(dir, lipids, tables$weights, n)
-    } else {
-        tables$loadings <- add_lipid_class(tables$loadings, lipids, engine)
-        tables$lipid_classes <- diablo_lipid_classes(tables$loadings, lipids, n)
-    }
+    slot <- c(MOFA2 = "weights", DIABLO = "loadings")[[engine]]
+    exported <- tables[[slot]]$Name
+    tables[[slot]] <- add_lipid_class(tables[[slot]], lipids, engine)
+    tables$lipid_names_differ <- !identical(tables[[slot]]$Name, exported)
+    tables$lipid_classes <- if (engine == "MOFA2") {
+        mofa_lipid_classes(dir, lipids, tables$weights, n)
+    } else diablo_lipid_classes(tables$loadings, lipids, n)
     tables
 }
 
@@ -248,7 +268,7 @@ add_lipid_class_results <- function(tables, engine, dir, records, lipids) {
 #'   \code{diablo_lipid_classes()}.
 #' @param value Column to draw.
 #' @param max_classes Most classes drawn; those with the most features are
-#'   kept. Lipids without a usable class are always drawn.
+#'   kept. Lipids without a class are always drawn.
 #' @return A ggplot; \code{attr(, "n_hidden")} is the number of classes left out.
 #' @examples
 #' plot_lipid_classes(data.frame(Component = "comp1", `Lipid class` = c("PC", "TG"),
@@ -264,7 +284,7 @@ plot_lipid_classes <- function(summary, value, max_classes = 20) {
     d <- data.frame(axis = factor(summary[[axis]], unique(summary[[axis]])),
                     class = factor(summary$`Lipid class`, rev(shown)),
                     value = summary[[value]],
-                    known = !summary$`Lipid class` %in% .LIPID_CLASS_NONE)
+                    known = .is_biological_class(summary$`Lipid class`))
     d <- d[!is.na(d$class), , drop = FALSE]
     # A mean needs the number of lipids behind it, which is the same for every factor.
     n <- summary$`Model features`[match(shown, summary$`Lipid class`)]

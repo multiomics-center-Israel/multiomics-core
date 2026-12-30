@@ -307,12 +307,15 @@ no_lipid_summary <- function(x) {
 }
 hidden_classes <- function(p) {
   n <- attr(p, "n_hidden")
-  if (n > 0) sprintf("*The plot leaves out %d class(es) with fewer lipids; the table lists all of them.*", n) else ""
+  if (n > 0) sprintf("*The plot leaves out %d class(es) or own names; the table lists all of them.*", n) else ""
+}
+lipid_name_note <- function(x) {
+  if (isTRUE(x$lipid_names_differ)) cat("**Lipid names.** The table names each lipid as its own lipidomics result does. The engine wrote another name, or only the ID, for some of them, so the plots and result files can differ. The feature ID identifies the lipid.\n\n")
 }
 lipid_class_intro <- "Lipids of the same class can differ in their fatty acids and in their biological roles. This section groups the lipids of the integration result by class, to give an overview of which classes are represented in the patterns above. The model itself works on single lipids, not on classes."
 lipid_class_limits <- paste(
   "**What this summary does not show.** It is a description, not a test. It does not show that the total abundance of a class differs between groups; that question belongs to the class analysis in the lipidomics report. It is also not an enrichment analysis, and it does not say how much variation a class explains. Lipids of one class can point in opposite directions, and the result depends on which lipids were measured, identified and selected for the integration.\n\n**Classes.** Each lipid has the class that its own lipidomics run gave it, linked by feature ID.",
-  "*Unknown / not annotated* means that the lipidomics result holds no class. *ID not matched* means that the exported ID could not be linked to one lipid with certainty. Neither counts as covered. A class that is only the lipid's own name does count, and the coverage table states how many there are.")
+  "*Unknown / not annotated* means that the lipidomics result holds no class. *ID not matched* means that the exported ID could not be linked to one lipid with certainty. *(own name)* marks a lipid that was given its own name as its class, because no biological class was found for it. None of these three counts as biological class coverage. *Not recorded* in the coverage table means that the lipidomics result does not show which classes are only own names.")
 ```
 
 ## MOFA2 {.tabset}
@@ -411,6 +414,10 @@ weight is not a fold change or a significance test.
 **Names.** Plots shorten long names; the table holds the full feature ID and name.
 ```
 
+```{r mofa-lipid-names, results='asis', eval=is_ok[["MOFA2"]]}
+lipid_name_note(res$MOFA2)
+```
+
 ```{r mofa-lipid-intro, results='asis', eval=!is.null(mofa_lipids)}
 cat("### Lipid Class Summary\n\n", lipid_class_intro, "\n\n", sep = "")
 no_lipid_summary(mofa_lipids)
@@ -422,8 +429,8 @@ p
 ```
 
 ```{r mofa-lipid-text, results='asis', eval=has_lipid_summary(mofa_lipids)}
-cat("*Mean absolute weight of the lipids in each class, one panel per factor. In brackets: the number of lipids of the class in the model. Grey: lipids without a usable class.*", hidden_classes(p), "\n\n")
-cat("**How to read it.** A long bar means that the lipids of this class follow the factor more closely, on average, than those of a class with a short bar. Check the number of lipids in brackets: the mean of a class with one or two lipids describes those lipids, not a class-wide pattern. Compare bars within one factor. The bars show no direction, because weights of opposite sign are averaged by their size.\n\n")
+cat("*Mean absolute weight of the lipids in each class, one panel per factor. In brackets: the number of lipids of the class in the model. Grey: lipids without a biological class.*", hidden_classes(p), "\n\n")
+cat("**How to read it.** A long bar means that, on average, the lipids of this class contribute more to the factor in the fitted model than those of a class with a short bar. It is not a measured correlation. Check the number of lipids in brackets: the mean of a class with one or two lipids describes those lipids, not a class-wide pattern. Compare bars within one factor. The bars show no direction, because weights of opposite sign are averaged by their size.\n\n")
 ```
 
 ```{r mofa-lipid-table, eval=has_lipid_summary(mofa_lipids)}
@@ -492,6 +499,10 @@ direction along the component, not an increase or decrease in one condition. A l
 significance test, evidence of differential abundance or a validated biomarker.
 ```
 
+```{r diablo-lipid-names, results='asis', eval=is_ok[["DIABLO"]]}
+lipid_name_note(res$DIABLO)
+```
+
 ```{r diablo-lipid-intro, results='asis', eval=!is.null(diablo_lipids)}
 cat("### Lipid Class Summary\n\n", lipid_class_intro, "\n\n", sep = "")
 no_lipid_summary(diablo_lipids)
@@ -511,7 +522,7 @@ p
 ```
 
 ```{r diablo-lipid-text, results='asis', eval=has_lipid_summary(diablo_lipids)}
-cat("*Number of top-ranked lipids in each class, one panel per component. Grey: lipids without a usable class.*", hidden_classes(p), "\n\n")
+cat("*Number of top-ranked lipids in each class, one panel per component. Grey: lipids without a biological class.*", hidden_classes(p), "\n\n")
 cat("**How to read it.** The bars show which classes the top-ranked lipids belong to. A class with many measured lipids can have a long bar for that reason alone, so a long bar does not show that the class is especially important.\n\n")
 ```
 
@@ -719,7 +730,9 @@ Requested settings and software versions are listed under Analysis Parameters an
 
 The class of each lipid was read from the lipidomics bundle and joined by feature ID. MOFA2 adds the
 layer's name to an ID that two layers share; this was undone only for lipid IDs that also occur in
-another layer. IDs that could stand for more than one lipid were left unmatched. For MOFA2, class
+another layer. IDs that could stand for more than one lipid were left unmatched. Lipid names in the
+tables also come from the bundle. A lipid whose class is only its own name is marked as such and is not
+counted in the biological class coverage. For MOFA2, class
 means are the unweighted means of the absolute weights of all lipids in the model. For DIABLO, only the
 exported top features were counted. No statistical test was done.
 ```

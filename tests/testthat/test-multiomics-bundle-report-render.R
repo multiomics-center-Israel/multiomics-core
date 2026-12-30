@@ -109,6 +109,13 @@ test_that("the lipid class sections are there only for a completed engine that u
     expect_true(grepl("It is a description, not a test", txt, fixed = TRUE))
     expect_true(grepl("No statistical test was done", txt, fixed = TRUE))
     expect_false(grepl("LSEA|Error in", txt))
+    # A weight is a contribution in the model, not a measured correlation.
+    expect_true(grepl("contribute more to the factor in the fitted model", txt, fixed = TRUE))
+    expect_false(grepl("lipids of this class follow the factor", txt, fixed = TRUE))
+    # The note on names is there for each engine whose file has another name
+    # (the MOFA2 stand-in writes no names).
+    notes <- function(txt) lengths(regmatches(txt, gregexpr("The engine wrote another name", txt, fixed = TRUE)))
+    expect_identical(notes(txt), 1L)
 
     # A model with more lipids than DIABLO exported: not the whole model.
     status <- file.path(run, "integration", "engine_status.csv")
@@ -117,6 +124,15 @@ test_that("the lipid class sections are there only for a completed engine that u
     expect_true(grepl("60 lipids in the model. This is not a summary of the whole model",
                       report_text(x, run), fixed = TRUE))
     writeLines(kept, status)
+
+    # The engine's file names a lipid after another layer's feature.
+    path <- file.path(run, "integration", "diablo", "diablo_top_features_lipidomics.csv")
+    kept <- readLines(path)
+    utils::write.csv(transform(utils::read.csv(path), original_name = "WRONGNAME"), path, row.names = FALSE)
+    txt <- report_text(x, run)
+    expect_false(grepl("WRONGNAME", txt, fixed = TRUE))
+    expect_identical(notes(txt), 2L)
+    writeLines(kept, path)
 
     # A weight file that is not this run's gives the reason instead of numbers.
     path <- file.path(run, "integration", "mofa", "mofa_weights_lipidomics.csv")
