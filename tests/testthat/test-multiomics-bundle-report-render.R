@@ -54,10 +54,12 @@ test_that("the report renders for 2, 3 and 4 layers with incomplete overlap", {
         expect_identical(grepl("Lipidomics", txt), n == 4)
         expect_false(grepl("alert-warning'>|alert-warning\">", txt))
         # Every plot the engines wrote is embedded once, and with lipidomics the
-        # report draws one lipid class plot for MOFA2 and one for DIABLO.
+        # report draws one interactive lipid class plot for MOFA2 and one for DIABLO.
         pngs <- list.files(file.path(run, "integration"), "\\.png$", recursive = TRUE)
         expect_identical(lengths(regmatches(txt, gregexpr("src=\"data:image/png;base64", txt))),
-                         length(pngs) + if (n == 4) 2L else 0L)
+                         length(pngs))
+        expect_identical(lengths(regmatches(txt, gregexpr("class=\"plotly html-widget", txt))),
+                         if (n == 4) 2L else 0L)
         for (t in c("MOFA2 variance explained (percent)", "MOFA2 factor values", "MOFA2 top weights",
                     "DIABLO sample scores", "DIABLO top loadings", "SNF clusters")) {
             expect_true(grepl(t, txt, fixed = TRUE), info = t)
@@ -106,11 +108,16 @@ test_that("the lipid class sections are there only for a completed engine that u
     for (t in c(mofa, diablo)) expect_identical(downloads(txt, t), 2L, info = t)
     expect_true(grepl("Based on the exported top-ranked features only", txt, fixed = TRUE))
     expect_true(grepl("In this run that is every lipid in the model", txt, fixed = TRUE))
-    expect_true(grepl("It is a description, not a test", txt, fixed = TRUE))
+    for (t in c("These are descriptive distributions", "opposing patterns", "sign of a whole factor is arbitrary",
+                "using the condition labels", "does not establish statistical significance",
+                "together with the factor values", "not of all lipids in the model")) {
+        expect_true(grepl(t, txt, fixed = TRUE), info = t)
+    }
     expect_true(grepl("No statistical test was done", txt, fixed = TRUE))
-    expect_false(grepl("LSEA|Error in", txt))
+    # Whole word, and an error as knitr writes it: plotly's own code holds both strings.
+    expect_false(grepl("\\bLSEA\\b|(## |>)Error in", txt, perl = TRUE))
     # A weight is a contribution in the model, not a measured correlation.
-    expect_true(grepl("contribute more to the factor in the fitted model", txt, fixed = TRUE))
+    expect_true(grepl("lipids contribute more to the factor in the fitted model", txt, fixed = TRUE))
     expect_false(grepl("lipids of this class follow the factor", txt, fixed = TRUE))
     # The note on names is there for each engine whose file has another name
     # (the MOFA2 stand-in writes no names).

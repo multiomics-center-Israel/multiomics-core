@@ -78,10 +78,41 @@ test_that("a class that is only the lipid's own name is found also when the sour
     parser <- .class_source_levels[["input_parser"]]
     expect_identical(own(lipid_class = cls, shorthand_name = name, class_source = parser), c(FALSE, TRUE, FALSE))
     expect_identical(own(lipid_class = cls, shorthand_name = name), c(FALSE, TRUE, FALSE))
-    # A supplied class stays a class; without source and name nothing is claimed.
-    supplied <- sprintf(.class_source_levels[["supplied"]], "Family")
-    expect_identical(own(lipid_class = cls, shorthand_name = name, class_source = supplied), rep(FALSE, 3))
+    # Without source and name nothing is claimed.
     expect_identical(own(lipid_class = cls), c(NA, NA, FALSE))
+})
+
+test_that("a class the input table supplied is not covered when it is the lipid's own name", {
+    # As resolve_lipid_annotation() records a Family column that repeats the
+    # name: no shorthand name, and "Family column, as supplied" as the source.
+    rd <- data.frame(feature_id = paste0("F", 1:5),
+                     Name = c("PC(34:1)", "Co(Q8)", "Co(Q9)", "Cholesterol", "Zx"),
+                     Name_Shorthand = c("PC 34:1", NA, NA, "Cholesterol", NA),
+                     Family = c("PC", "Co(Q8)", "CoQ", "Cholesterol", NA))
+    ann <- resolve_lipid_annotation(rd)
+    expect_identical(ann$class_source[2:4], rep("Family column, as supplied", 3))
+    rd <- data.frame(rd, ann[c("shorthand_name", "lipid_class", "class_source")], row.names = rd$feature_id)
+    l <- lipid_feature_classes(MultiAssayExperiment::MultiAssayExperiment(list(
+        lipidomics = SummarizedExperiment::SummarizedExperiment(
+            list(expr = matrix(1, 5, 2, dimnames = list(rd$feature_id, c("S1", "S2")))), rowData = rd))))
+    # F3 has a supplied class that is not its name, so it stays a class.
+    expect_identical(l$own_name, c(FALSE, TRUE, FALSE, TRUE, FALSE))
+    expect_identical(l$name, rd$Name)
+    cv <- lipid_class_coverage(list(a = l$feature_id), l, "DIABLO")
+    expect_identical(c(cv$`Biological class`, cv$`Own name only`, cv$`Unknown / not annotated`), c(2L, 2L, 1L))
+    expect_equal(cv$`Biological class coverage (%)`, 40)
+    # The same answer in the table of top features, the lipid table and the plot.
+    tab <- add_lipid_class(data.frame(`Omics layer` = "Lipidomics", Component = "comp1", Rank = 1:5,
+                                      `Feature ID` = l$feature_id, Name = "x", Loading = c(5, -4, 3, -2, 1),
+                                      check.names = FALSE), l, "DIABLO")
+    want <- c("PC", "Own name only", "CoQ", "Own name only", "Unknown / not annotated")
+    x <- diablo_lipid_classes(tab, l, 5)
+    expect_identical(tab$`Lipid class`, want)
+    expect_identical(x$features$`Lipid class`, want)
+    expect_identical(x$points$lipid_class, want)
+    expect_identical(x$features$`Annotation status`, x$points$status)
+    expect_identical(x$points$status == "Biological class", c(TRUE, FALSE, TRUE, FALSE, FALSE))
+    expect_identical(x$features$Name, rd$Name)
 })
 
 test_that("only MOFA2's suffix on a shared ID is undone, and nothing is guessed", {
@@ -113,7 +144,7 @@ test_that("MOFA2 means and counts use every weight, whatever the row order", {
     expect_null(r$problem)
     s <- r$summary[r$summary$Factor == "Factor1", ]
     # Calculated by hand; PC has three lipids, the others one each.
-    expect_identical(s$`Lipid class`, c("PC", "TG", "Co(Q8) (own name)", "Unknown / not annotated"))
+    expect_identical(s$`Lipid class`, c("PC", "TG", "Own name only", "Unknown / not annotated"))
     expect_identical(s$`Model features`, c(3L, 1L, 1L, 1L))
     expect_equal(s$`Mean absolute weight`, c((0.123456789012345 + 3 + 0.5) / 3, 2, 1, 0), tolerance = 1e-15)
     # Top three by |weight|: F2 (PC), F4 (TG), F6 (Co(Q8)). A mean of the top
@@ -127,6 +158,8 @@ test_that("MOFA2 means and counts use every weight, whatever the row order", {
     expect_identical(f1$Factor1, 0.123456789012345)
     expect_identical(sum(f$Name == "PC a"), 2L)
     expect_identical(f$`Lipid class`[f$`Feature ID` == "F4"], "TG")
+    own <- f[f$`Feature ID` == "F6", ]
+    expect_identical(c(own$Name, own$`Annotation status`), c("Co(Q8)", "Own name only"))
 })
 
 test_that("coverage counts unknown, unmatched and own-name classes apart", {
@@ -250,20 +283,82 @@ test_that("only completed engines that used lipidomics get classes, and nothing 
     expect_false("Lipid class" %in% names(r$MOFA2$weights))
 })
 
-test_that("the plot shows the summary's values and says how many classes it leaves out", {
-    s <- mofa_classes(mofa_dir())$summary
-    p <- plot_lipid_classes(s, "Mean absolute weight")
-    expect_identical(attr(p, "n_hidden"), 0L)
-    expect_equal(p$data$value, s$`Mean absolute weight`)
-    # Drawn from the bottom up; the class with the most lipids is on top.
-    expect_identical(utils::tail(levels(p$data$class), 1), "PC")
-    expect_silent(ggplot2::ggplot_build(p))
-    # Blue only for a biological class.
-    expect_identical(as.character(unique(p$data$class[p$data$known])), c("PC", "TG"))
-    # The lipids without a class are drawn also when other classes are left out.
-    p <- plot_lipid_classes(s, "Mean absolute weight", max_classes = 2)
-    expect_identical(attr(p, "n_hidden"), 1L)
-    expect_identical(rev(levels(p$data$class)), c("PC", "TG", "Unknown / not annotated"))
-    expect_gt(.lipid_plot_height(s), 0)
-    expect_gt(.lipid_plot_height(NULL), 0)
+# The points of a built plotly widget, one row each.
+drawn <- function(p) {
+    do.call(rbind, lapply(plotly::plotly_build(p)$x$data, function(t) data.frame(
+        id = unlist(t$customdata), x = as.numeric(t$x), y = as.numeric(t$y), text = as.character(t$text),
+        color = as.character(t$marker$color)[1], symbol = t$marker$symbol[1], axis = t$xaxis)))
+}
+
+test_that("the MOFA2 plot has every lipid once per factor, with its exact signed weight", {
+    d <- mofa_dir()
+    r <- mofa_classes(d)
+    w <- utils::read.csv(file.path(d, "mofa_weights_lipidomics.csv"))
+    p <- plot_lipid_class_values(r$points, "Weight", lipid_factor_titles(
+        data.frame(Factor = c("Factor2", "Factor1"), Lipidomics = c(3, 41.26)), c("Factor1", "Factor2")))
+    pts <- drawn(p)
+    expect_identical(nrow(pts), 12L)
+    for (f in 1:2) {
+        one <- pts[pts$axis == c("x", "x2")[f], ]
+        expect_setequal(one$id, w$feature_id)
+        expect_identical(one$x, w[[paste0("Factor", f)]][match(one$id, w$feature_id)])
+    }
+    # Red is positive, blue negative, zero neither; a diamond has no class.
+    expect_length(unique(pts$color[pts$x > 0]), 1)
+    expect_length(unique(pts$color[pts$x < 0]), 1)
+    expect_length(unique(pts$color), 3)
+    expect_setequal(pts$id[pts$symbol == "diamond-open"], c("F5", "F6"))
+    # The tooltip belongs to its point: F1 and F2 share a name, not an ID.
+    at <- pts[pts$id == "F2" & pts$x == -3, ]
+    for (t in c("<b>PC a</b>", "Feature ID: F2<", "Lipid class: PC<", "status: Biological class<",
+                "Factor1", "Weight: -3<", "weight: 1$")) expect_match(at$text, t)
+    expect_true(all(mapply(function(id, text) grepl(paste0("Feature ID: ", id, "<"), text, fixed = TRUE),
+                           pts$id, pts$text)))
+    expect_match(pts$text[pts$id == "F6"][1], "Lipid class: Own name only<br>Annotation status: Own name only")
+
+    lay <- plotly::plotly_build(p)$x$layout
+    # One scale for both factors, centred on zero, that holds every weight.
+    expect_identical(lay$xaxis$range, lay$xaxis2$range)
+    expect_equal(sum(unlist(lay$xaxis$range)), 0)
+    expect_gt(max(unlist(lay$xaxis$range)), 4)
+    expect_identical(rev(lay$yaxis$ticktext), c("PC (3)", "TG (1)", "Own name only (1)", "Unknown /<br>not annotated (1)"))
+    expect_identical(vapply(lay$annotations, `[[`, "", "text"),
+                     c("Factor1<br>41.3% of lipidomics variance explained",
+                       "Factor2<br>3.0% of lipidomics variance explained"))
+    # Every point is on its class's line, and the layout is always the same.
+    expect_true(all(abs(pts$y - round(pts$y)) <= 0.4))
+    expect_identical(drawn(plot_lipid_class_values(r$points, "Weight")), pts)
+})
+
+test_that("the DIABLO plot counts the exported lipids of each component", {
+    l <- lipids6()
+    tab <- add_lipid_class(data.frame(
+        `Omics layer` = "Lipidomics", Component = c("comp1", "comp1", "comp1", "comp2"), Rank = c(1:3, 1L),
+        `Feature ID` = c("F1", "F2", "F6", "F4"), Name = "x", Loading = c(-.9, .5, .1, .2),
+        check.names = FALSE), l, "DIABLO")
+    r <- diablo_lipid_classes(tab, l, 6)
+    p <- plot_lipid_class_values(r$points, "Loading")
+    pts <- drawn(p)
+    expect_identical(pts$x[match(c("F1", "F2", "F6", "F4"), pts$id)], c(-.9, .5, .1, .2))
+    expect_match(pts$text[pts$id == "F2"], "comp1<br>Loading: 0.5<br>Rank by absolute loading: 2$")
+    lay <- plotly::plotly_build(p)$x$layout
+    expect_identical(rev(lay$yaxis$ticktext), c("PC (2)", "Own name only (1)"))
+    expect_identical(as.character(lay$yaxis2$ticktext), "TG (1)")
+})
+
+test_that("points are kept apart, names are escaped, and missing facts are said", {
+    y <- .swarm_offset(rep(0.1, 41), 0.01)
+    expect_length(unique(y), 41)
+    expect_equal(range(y), c(-0.4, 0.4))
+    expect_identical(.swarm_offset(c(0, 1, 2), 0.1), c(0, 0, 0))
+    pt <- data.frame(panel = "comp1", feature_id = "F1", name = "<i>x</i>", lipid_class = "PC",
+                     status = "Biological class", value = 0, rank = NA)
+    text <- drawn(plot_lipid_class_values(pt, "Loading"))$text
+    expect_match(text, "&lt;i&gt;x", fixed = TRUE)
+    expect_match(text, "not recorded")
+    expect_match(lipid_factor_titles(NULL, "Factor1"), "not recorded")
+    # An older bundle does not say what the class is, so the plot does not either.
+    l <- lipids6()
+    l$own_name <- NA
+    expect_identical(unique(.lipid_status_of("F1", l, "DIABLO")), .LIPID_STATUS_OPEN)
 })

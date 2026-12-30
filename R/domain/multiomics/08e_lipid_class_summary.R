@@ -8,11 +8,20 @@
 .LIPID_ASSAY         <- .BUNDLE_ASSAY[["lipidomics"]]
 .LIPID_CLASS_UNKNOWN <- "Unknown / not annotated"
 .LIPID_ID_UNMATCHED  <- "ID not matched"
-.LIPID_CLASS_NONE    <- c(.LIPID_CLASS_UNKNOWN, .LIPID_ID_UNMATCHED)
-.LIPID_OWN_NAME      <- " (own name)"
+.LIPID_OWN_NAME      <- "Own name only"
+.LIPID_STATUS_CLASS  <- "Biological class"
+.LIPID_STATUS_OPEN   <- "Not recorded whether the class is only the lipid's name"
+.LIPID_CLASS_NONE    <- c(.LIPID_OWN_NAME, .LIPID_CLASS_UNKNOWN, .LIPID_ID_UNMATCHED)
 
 
 #' The lipid class of every lipidomics feature, from the bundle's annotation
+#'
+#' A class can be only the lipid's own name. The lipidomics run records this
+#' when it used the name for want of a class, but a class it took from the input
+#' table (\code{class_source} "Family column, as supplied") can be the name just
+#' as well. For every class that was not read from a shorthand name, the class
+#' is therefore compared, whole and exactly, with the names recorded for the
+#' same lipid. No lipid or class is known here by name.
 #'
 #' @param mae Union-sample MAE from \code{build_mae_from_bundles()}; its
 #'   \code{rowData} is the bundle's own feature annotation, keyed by feature ID.
@@ -30,17 +39,20 @@ lipid_feature_classes <- function(mae) {
     cls <- trimws(as.character(rd$lipid_class %||% rep(NA_character_, length(ids))))
     cls[is.na(cls) | !nzchar(cls) | cls == "Unknown"] <- .LIPID_CLASS_UNKNOWN
     source <- as.character(rd$class_source %||% rep(NA_character_, length(ids)))
-    own <- source == .class_source_levels[["own_name"]]
-    # Without a recorded source, or with a class from the input table, the class
-    # can still be the lipid's whole name.
-    unsure <- is.na(source) | source == .class_source_levels[["input_parser"]]
-    whole <- cls == trimws(as.character(rd$shorthand_name %||% rep(NA_character_, length(ids))))
-    own[unsure] <- whole[unsure]
-    own[cls == .LIPID_CLASS_UNKNOWN] <- FALSE
     others <- lapply(setdiff(names(mae), .LIPID_ASSAY), function(a) rownames(mae[[a]]))
     # Only the lipid layer, so that a shared ID gets the lipid's name.
     name <- build_feature_name_map(suppressMessages(suppressWarnings(mae[, , .LIPID_ASSAY])))
-    data.frame(feature_id = ids, name = unname(name[ids]), lipid_class = cls,
+    name <- unname(name[ids])
+    # NA when no shorthand name is recorded and the display name differs.
+    is_name <- cls == trimws(name) |
+        cls == trimws(as.character(rd$shorthand_name %||% rep(NA_character_, length(ids))))
+    own <- source == .class_source_levels[["own_name"]]
+    from_input <- !source %in% .class_source_levels[c("shorthand", "own_name", "none")]
+    own[from_input] <- is_name[from_input]
+    # A recorded source other than the name itself settles the open cases.
+    own[is.na(own) & !is.na(source)] <- FALSE
+    own[cls == .LIPID_CLASS_UNKNOWN] <- FALSE
+    data.frame(feature_id = ids, name = name, lipid_class = cls,
                own_name = own, shared = ids %in% unlist(others), stringsAsFactors = FALSE)
 }
 
@@ -72,15 +84,21 @@ match_lipid_ids <- function(ids, lipids, engine) {
     out
 }
 
-# Class of each exported ID. A class that is only the lipid's own name, and an
-# ID without a match, say so.
+# Class of each exported ID. A class that is only the lipid's own name groups
+# nothing, so it is not shown as a class; the name is in the name column.
 .lipid_class_of <- function(ids, lipids, engine) {
-    cls <- paste0(lipids$lipid_class, ifelse(lipids$own_name %in% TRUE, .LIPID_OWN_NAME, ""))
+    cls <- ifelse(lipids$own_name %in% TRUE, .LIPID_OWN_NAME, lipids$lipid_class)
     cls <- cls[match_lipid_ids(ids, lipids, engine)]
     ifelse(is.na(cls), .LIPID_ID_UNMATCHED, cls)
 }
 
-.is_biological_class <- function(cls) !cls %in% .LIPID_CLASS_NONE & !endsWith(cls, .LIPID_OWN_NAME)
+# "Biological class", or why the lipid has none.
+.lipid_status_of <- function(ids, lipids, engine) {
+    cls <- .lipid_class_of(ids, lipids, engine)
+    own <- lipids$own_name[match_lipid_ids(ids, lipids, engine)]
+    ifelse(cls %in% .LIPID_CLASS_NONE, cls,
+           ifelse(is.na(own), .LIPID_STATUS_OPEN, .LIPID_STATUS_CLASS))
+}
 
 # The bundle's name of each exported ID. The engines look names up in one list
 # for all layers, so their name can be that of another layer's feature. An ID
@@ -123,26 +141,31 @@ add_lipid_class <- function(tab, lipids, engine) {
 lipid_class_coverage <- function(ids, lipids, engine) {
     rows <- lapply(ids, function(set) {
         cls <- .lipid_class_of(set, lipids, engine)
-        c(length(cls), sum(.is_biological_class(cls)), sum(endsWith(cls, .LIPID_OWN_NAME)),
-          sum(cls == .LIPID_CLASS_UNKNOWN), sum(cls == .LIPID_ID_UNMATCHED))
+        c(length(cls), sum(!cls %in% .LIPID_CLASS_NONE),
+          vapply(.LIPID_CLASS_NONE, function(none) sum(cls == none), integer(1)))
     })
     n <- do.call(rbind, rows)
     out <- data.frame(names(ids), n, 100 * n[, 2] / n[, 1], row.names = NULL, stringsAsFactors = FALSE)
-    names(out) <- c("Features", "Lipid features", "Biological class", "Own name only",
-                    .LIPID_CLASS_NONE, "Biological class coverage (%)")
+    names(out) <- c("Features", "Lipid features", .LIPID_STATUS_CLASS, .LIPID_CLASS_NONE, "Biological class coverage (%)")
     if (anyNA(lipids$own_name)) {
-        out[c("Biological class", "Own name only", "Biological class coverage (%)")] <- .NOT_RECORDED
+        out[c(.LIPID_STATUS_CLASS, .LIPID_OWN_NAME, "Biological class coverage (%)")] <- .NOT_RECORDED
     }
     out
 }
 
-# Biological classes by number of features, then the lipids that are their own
-# class, then those without a class.
+# Classes by number of features, then the groups without a biological class.
 .lipid_class_order <- function(cls) {
     n <- table(cls)
     known <- setdiff(names(n), .LIPID_CLASS_NONE)
-    c(known[order(!.is_biological_class(known), -n[known], known, method = "radix")],
-      intersect(.LIPID_CLASS_NONE, names(n)))
+    c(known[order(-n[known], known, method = "radix")], intersect(.LIPID_CLASS_NONE, names(n)))
+}
+
+# One row per lipid and factor or component, for plot_lipid_class_values().
+.lipid_points <- function(panel, ids, value, rank, lipids, engine) {
+    data.frame(panel = panel, feature_id = ids, name = .lipid_name_of(ids, lipids, engine),
+               lipid_class = .lipid_class_of(ids, lipids, engine),
+               status = .lipid_status_of(ids, lipids, engine),
+               value = value, rank = rank, stringsAsFactors = FALSE)
 }
 
 
@@ -157,8 +180,10 @@ lipid_class_coverage <- function(ids, lipids, engine) {
 #' @param weights The \code{weights} table of \code{mofa_result_tables()}.
 #' @param n_selected Lipids in the model, by the engine's status record.
 #' @return List: \code{problem} (why there is no summary, or NULL),
-#'   \code{summary} (one row per factor and class), \code{coverage} and
-#'   \code{features} (one row per lipid, with its weight on every factor).
+#'   \code{summary} (one row per factor and class), \code{coverage},
+#'   \code{features} (one row per lipid, with its weight on every factor) and
+#'   \code{points} (one row per lipid and factor, ranked by absolute weight
+#'   among all lipids in the model).
 mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
     file <- paste0("mofa_weights_", .LIPID_ASSAY, ".csv")
     fail <- function(...) list(problem = paste0(...))
@@ -195,8 +220,12 @@ mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
                                paste(factors, "top-ranked"))), lipids, "MOFA2"),
          features = data.frame(`Feature ID` = w$feature_id,
                                Name = .lipid_name_of(w$feature_id, lipids, "MOFA2"),
-                               `Lipid class` = cls, values,
-                               check.names = FALSE, stringsAsFactors = FALSE))
+                               `Lipid class` = cls,
+                               `Annotation status` = .lipid_status_of(w$feature_id, lipids, "MOFA2"),
+                               values, check.names = FALSE, stringsAsFactors = FALSE),
+         points = do.call(rbind, lapply(factors, function(f) .lipid_points(
+             f, w$feature_id, values[, f], rank(-abs(values[, f]), ties.method = "min"),
+             lipids, "MOFA2"))))
 }
 
 
@@ -209,7 +238,8 @@ mofa_lipid_classes <- function(dir, lipids, weights, n_selected) {
 #'   with \code{add_lipid_class()} applied.
 #' @inheritParams mofa_lipid_classes
 #' @return List: \code{problem}, \code{summary} (one row per component and
-#'   class), \code{coverage} and \code{features} (the exported lipids).
+#'   class), \code{coverage}, \code{features} (the exported lipids) and
+#'   \code{points} (the same lipids, for the plot).
 diablo_lipid_classes <- function(loadings, lipids, n_selected) {
     top <- loadings[loadings$`Omics layer` == .LAYER_LABEL[["lipidomics"]], , drop = FALSE]
     if (NROW(top) == 0) {
@@ -229,10 +259,16 @@ diablo_lipid_classes <- function(loadings, lipids, n_selected) {
     }))
     ids <- lapply(comps, function(cp) top$`Feature ID`[top$Component == cp])
     rownames(top) <- NULL
+    features <- top[setdiff(names(top), "Omics layer")]
+    at <- match("Lipid class", names(features))
     list(problem = NULL, summary = summary,
          coverage = lipid_class_coverage(stats::setNames(ids, paste(comps, "top-ranked")),
                                          lipids, "DIABLO"),
-         features = top[setdiff(names(top), "Omics layer")])
+         features = data.frame(features[seq_len(at)],
+                               `Annotation status` = .lipid_status_of(top$`Feature ID`, lipids, "DIABLO"),
+                               features[-seq_len(at)], check.names = FALSE, stringsAsFactors = FALSE),
+         points = .lipid_points(top$Component, top$`Feature ID`, top$Loading, top$Rank,
+                                lipids, "DIABLO"))
 }
 
 
@@ -258,56 +294,116 @@ add_lipid_class_results <- function(tables, engine, dir, records, lipids) {
     tables$lipid_classes <- if (engine == "MOFA2") {
         mofa_lipid_classes(dir, lipids, tables$weights, n)
     } else diablo_lipid_classes(tables$loadings, lipids, n)
+    if (engine == "MOFA2" && is.null(tables$lipid_classes$problem)) {
+        tables$lipid_classes$titles <- lipid_factor_titles(
+            tables$variance, unique(tables$lipid_classes$points$panel))
+    }
     tables
 }
 
 
-#' Bars of one value per lipid class, one panel per factor or component
+#' Panel titles with the lipidomics variance that each factor explains
 #'
-#' @param summary The \code{summary} of \code{mofa_lipid_classes()} or
-#'   \code{diablo_lipid_classes()}.
-#' @param value Column to draw.
-#' @param max_classes Most classes drawn; those with the most features are
-#'   kept. Lipids without a class are always drawn.
-#' @return A ggplot; \code{attr(, "n_hidden")} is the number of classes left out.
+#' @param variance The \code{variance} table of \code{mofa_result_tables()}.
+#' @param factors Factor names.
+#' @return Character vector of titles, named by factor.
 #' @examples
-#' plot_lipid_classes(data.frame(Component = "comp1", `Lipid class` = c("PC", "TG"),
-#'                               `Top-ranked features` = c(3, 1), check.names = FALSE),
-#'                    "Top-ranked features")
-plot_lipid_classes <- function(summary, value, max_classes = 20) {
-    axis <- names(summary)[1]
-    size <- intersect(c("Model features", "Top-ranked features"), names(summary))[1]
-    total <- tapply(summary[[size]], summary$`Lipid class`, sum)
-    classes <- .lipid_class_order(rep(names(total), total))
-    none <- intersect(classes, .LIPID_CLASS_NONE)
-    shown <- c(utils::head(setdiff(classes, none), max_classes), none)
-    d <- data.frame(axis = factor(summary[[axis]], unique(summary[[axis]])),
-                    class = factor(summary$`Lipid class`, rev(shown)),
-                    value = summary[[value]],
-                    known = .is_biological_class(summary$`Lipid class`))
-    d <- d[!is.na(d$class), , drop = FALSE]
-    # A mean needs the number of lipids behind it, which is the same for every factor.
-    n <- summary$`Model features`[match(shown, summary$`Lipid class`)]
-    labels <- stats::setNames(if (is.null(n)) shown else sprintf("%s (%d)", shown, n), shown)
-    p <- ggplot2::ggplot(d, ggplot2::aes(x = value, y = class, fill = known)) +
-        ggplot2::geom_col(width = 0.7) +
-        ggplot2::facet_wrap(~ axis, ncol = 3) +
-        ggplot2::scale_fill_manual(values = c(`TRUE` = "steelblue", `FALSE` = "grey70"),
-                                   guide = "none") +
-        ggplot2::scale_y_discrete(labels = labels) +
-        ggplot2::labs(x = value, y = NULL) +
-        ggplot2::theme_minimal(base_size = 12) +
-        ggplot2::theme(panel.grid.major.y = ggplot2::element_blank(),
-                       panel.spacing.x = ggplot2::unit(1.5, "lines"))
-    attr(p, "n_hidden") <- length(classes) - length(shown)
-    p
+#' lipid_factor_titles(data.frame(Factor = "Factor1", Lipidomics = 12.34), "Factor1")
+lipid_factor_titles <- function(variance, factors) {
+    r2 <- variance[[.LAYER_LABEL[["lipidomics"]]]][match(factors, variance$Factor)]
+    if (is.null(r2)) r2 <- rep(NA_real_, length(factors))
+    text <- ifelse(is.na(r2), "lipidomics variance explained: not recorded",
+                   sprintf("%.1f%% of lipidomics variance explained", r2))
+    stats::setNames(paste0(factors, ": ", text), factors)
 }
 
-# Figure height in inches for plot_lipid_classes(); knitr evaluates it also for
-# a chunk that is not run, so it takes a missing summary.
-.lipid_plot_height <- function(summary, max_classes = 20) {
-    if (is.null(summary)) return(4)
-    n_rows <- ceiling(length(unique(summary[[1]])) / 3)
-    n_classes <- min(length(unique(summary$`Lipid class`)), max_classes + length(.LIPID_CLASS_NONE))
-    n_rows * (0.7 + 0.24 * n_classes) + 0.6
+# Vertical positions that keep points of one class apart: points in the same
+# narrow bin of x are stacked around the class's line. Nothing is random.
+.swarm_offset <- function(x, bin_width) {
+    k <- stats::ave(x, floor(x / bin_width), FUN = function(v) rank(v, ties.method = "first")) - 1
+    side <- ceiling(k / 2) * ifelse(k %% 2 == 1, 1, -1)
+    side * min(0.15, 0.4 / max(abs(side), 1))
+}
+
+
+#' Signed weights or loadings of single lipids, by class
+#'
+#' One panel per factor or component and one point per lipid. All panels have
+#' the same horizontal scale, centred on zero, so a factor with small weights
+#' looks small.
+#'
+#' @param points The \code{points} of \code{mofa_lipid_classes()} or
+#'   \code{diablo_lipid_classes()}.
+#' @param what \code{"Weight"} or \code{"Loading"}.
+#' @param titles Panel titles, named by panel; the panel's name by default.
+#' @return A plotly widget.
+#' @examples
+#' plot_lipid_class_values(data.frame(
+#'     panel = "comp1", feature_id = c("F1", "F2"), name = c("PC 34:1", "TG 52:2"),
+#'     lipid_class = c("PC", "TG"), status = "Biological class", value = c(0.2, -0.1),
+#'     rank = 1:2), "Loading")
+plot_lipid_class_values <- function(points, what, titles = NULL) {
+    panels <- unique(points$panel)
+    titles <- titles %||% stats::setNames(panels, panels)
+    limit <- max(abs(points$value), 1e-12) * 1.05
+    # Colors of the engines' own weight plots.
+    signs <- c(Positive = "firebrick", Zero = "grey50", Negative = "steelblue")
+    points$sign <- names(signs)[2 - sign(points$value)]
+    points$known <- points$status == .LIPID_STATUS_CLASS
+    esc <- htmltools::htmlEscape
+    points$hover <- sprintf(
+        "<b>%s</b><br>Feature ID: %s<br>Lipid class: %s<br>Annotation status: %s<br>%s<br>%s: %s<br>Rank by absolute %s: %s",
+        esc(points$name), esc(points$feature_id), esc(points$lipid_class), esc(points$status),
+        esc(points$panel), what, format(signif(points$value, 4), trim = TRUE, digits = 4, drop0trailing = TRUE),
+        tolower(what), ifelse(is.na(points$rank), "not recorded", points$rank))
+    keys <- expand.grid(sign = names(signs), known = c(TRUE, FALSE), stringsAsFactors = FALSE)
+    in_legend <- character(0)
+
+    n_col <- min(2, length(panels))
+    n_row <- ceiling(length(panels) / n_col)
+    n_class <- max(tapply(points$lipid_class, points$panel, function(x) length(unique(x))))
+    height <- n_row * (110 + 26 * n_class) + 60
+    plots <- list()
+    for (panel in panels) {
+        d <- points[points$panel == panel, , drop = FALSE]
+        d <- d[order(d$feature_id, method = "radix"), , drop = FALSE]
+        classes <- .lipid_class_order(d$lipid_class)
+        line <- rev(seq_along(classes))
+        d$y <- line[match(d$lipid_class, classes)]
+        for (i in split(seq_len(nrow(d)), d$lipid_class)) {
+            d$y[i] <- d$y[i] + .swarm_offset(d$value[i], limit / 30)
+        }
+        p <- plotly::plot_ly(height = height)
+        for (k in seq_len(nrow(keys))) {
+            g <- d[d$sign == keys$sign[k] & d$known == keys$known[k], , drop = FALSE]
+            if (nrow(g) == 0) next
+            label <- paste0(keys$sign[k], if (!keys$known[k]) ", no confirmed class")
+            p <- plotly::add_markers(
+                p, x = g$value, y = g$y, text = g$hover, customdata = as.list(g$feature_id),
+                hoverinfo = "text", name = label, legendgroup = label,
+                showlegend = !label %in% in_legend,
+                marker = list(color = grDevices::adjustcolor(signs[[keys$sign[k]]], 0.75),
+                              symbol = if (keys$known[k]) "circle" else "diamond-open",
+                              size = if (keys$known[k]) 8 else 10,
+                              line = list(width = if (keys$known[k]) 0.5 else 2,
+                                          color = if (keys$known[k]) "white" else signs[[keys$sign[k]]])))
+            in_legend <- union(in_legend, label)
+        }
+        plots[[panel]] <- plotly::layout(
+            p, xaxis = list(title = paste("Signed", tolower(what)), range = c(-limit, limit),
+                            zeroline = TRUE, zerolinecolor = "black", zerolinewidth = 1.5),
+            yaxis = list(title = "", tickvals = rev(line), range = c(0.4, length(classes) + 0.6),
+                         ticktext = rev(sprintf("%s (%d)", sub(" / ", " /<br>", esc(classes)),
+                                                as.integer(table(factor(d$lipid_class, classes))))),
+                         zeroline = FALSE),
+            annotations = list(text = sub(": ", "<br>", esc(titles[[panel]])), align = "left", showarrow = FALSE,
+                               x = 0, y = 1, xref = "paper", yref = "paper",
+                               xanchor = "left", yanchor = "bottom", font = list(size = 12)))
+    }
+    p <- plotly::subplot(plots, nrows = n_row, titleX = TRUE, titleY = FALSE,
+                         margin = c(0.08, 0.08, 40 / height, 60 / height))
+    p <- plotly::layout(p, legend = list(orientation = "h", x = 0, y = 1 + 45 / (height - 130),
+                                         yanchor = "bottom"),
+                        margin = list(t = 90, b = 40), hoverlabel = list(align = "left"))
+    plotly::config(p, displaylogo = FALSE)
 }
